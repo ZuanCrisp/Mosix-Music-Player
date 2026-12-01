@@ -814,7 +814,11 @@ class MusicPlayerHandler extends BaseAudioHandler
     try {
       final session = await _dependencies.audioSession();
       _audioSession = session;
-      await session.configure(const AudioSessionConfiguration.music());
+      await session.configure(
+        AudioSessionConfiguration.music().copyWith(
+          androidWillPauseWhenDucked: true,
+        ),
+      );
       if (_disposed) return;
       _refreshPlaybackAutomation();
 
@@ -827,9 +831,9 @@ class MusicPlayerHandler extends BaseAudioHandler
             'playing=${playbackState.value.playing}',
           );
           if (event.begin) {
-            if (event.type == AudioInterruptionType.duck) {
-              return;
-            }
+            // A duck event means another app needs audio. Pause instead of
+            // only lowering the volume: some platform and player pairs keep
+            // reporting "playing" while the output is silent.
             // Some calls in other apps take focus for good and never give it
             // back, so only their end can resume the music.
             final permanent = event.type == AudioInterruptionType.unknown;
@@ -848,13 +852,10 @@ class MusicPlayerHandler extends BaseAudioHandler
               }),
             );
           } else {
-            if (event.type == AudioInterruptionType.duck) {
-              return;
-            }
-
             _interruptionActive = false;
             if (_pausedByInterruption &&
-                event.type == AudioInterruptionType.pause &&
+                (event.type == AudioInterruptionType.pause ||
+                    event.type == AudioInterruptionType.duck) &&
                 !_playbackAutomation.blocksPlayback) {
               unawaited(_resumeAfterInterruption());
             } else {

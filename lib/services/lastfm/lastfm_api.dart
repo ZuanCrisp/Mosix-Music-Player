@@ -17,7 +17,7 @@ class LastfmCredentials {
   const LastfmCredentials.librefm()
     : apiKey = const String.fromEnvironment(
         'LIBREFM_API_KEY',
-        defaultValue: 'mosixmusicplayerlibrefmclient01',
+        defaultValue: 'mosixmusicplayerlibrefmclient001',
       ),
       apiSecret = const String.fromEnvironment(
         'LIBREFM_API_SECRET',

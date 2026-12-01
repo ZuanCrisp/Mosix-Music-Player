@@ -29,33 +29,30 @@ void main() {
     expect(prefs.getBool(kMosixAccentMovedToBlueKey), isTrue);
   });
 
-  test(
-    'legacy appearance preferences migrate to Mosix fields',
-    () async {
-      SharedPreferences.setMockInitialValues({
-        kThemeStyleKey: 'mornye',
-        kLegacyMosixAccentKey: 'blue',
-        kLegacyMosixGlassClarityKey: 0.3,
-        kLegacyMosixGlassOutlinesKey: false,
-      });
-      final prefs = await SharedPreferences.getInstance();
-      final settings = loadBootstrapThemeSettings(prefs);
+  test('legacy appearance preferences migrate to Mosix fields', () async {
+    SharedPreferences.setMockInitialValues({
+      kThemeStyleKey: 'mornye',
+      kLegacyMosixAccentKey: 'blue',
+      kLegacyMosixGlassClarityKey: 0.3,
+      kLegacyMosixGlassOutlinesKey: false,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final settings = loadBootstrapThemeSettings(prefs);
 
-      expect(settings.style, AppThemeStyle.mosix);
-      expect(settings.mosixAccent, MosixAccent.blue);
-      expect(settings.mosixGlassClarity, 0.3);
-      expect(settings.mosixGlassOutlines, isFalse);
-      expect(
-        ThemeSettings.fromJson({
-          'theme_style': 'mornye',
-          'mornye_accent': 'blue',
-          'mornye_glass_clarity': 0.3,
-          'mornye_glass_outlines': false,
-        }),
-        settings,
-      );
-    },
-  );
+    expect(settings.style, AppThemeStyle.mosix);
+    expect(settings.mosixAccent, MosixAccent.blue);
+    expect(settings.mosixGlassClarity, 0.3);
+    expect(settings.mosixGlassOutlines, isFalse);
+    expect(
+      ThemeSettings.fromJson({
+        'theme_style': 'mornye',
+        'mornye_accent': 'blue',
+        'mornye_glass_clarity': 0.3,
+        'mornye_glass_outlines': false,
+      }),
+      settings,
+    );
+  });
 
   test(
     'early theme edits preserve untouched saved settings and await saving',

@@ -30,27 +30,6 @@ class AutoplayLearningTrack {
   final Duration? duration;
 }
 
-/// The kind of output music plays on. Only the kind enters the model, never
-/// a device's name or address; [unknown] adds no features.
-enum AutoplayOutput {
-  unknown(null),
-  speaker('speaker'),
-  wired('wired'),
-  bluetooth('bluetooth'),
-
-  /// A USB DAC, or a computer's output held in exclusive mode.
-  dac('dac'),
-  car('car'),
-
-  /// Another device plays: a Cast receiver, AirPlay or a Link device.
-  remote('remote');
-
-  const AutoplayOutput(this.token);
-
-  /// Hashed into the model, so it never changes once released.
-  final String? token;
-}
-
 enum AutoplayFeedbackKind {
   /// Played on, through at least half of the song.
   listened,
@@ -77,7 +56,6 @@ class AutoplayFeedback {
     required this.at,
     required this.reward,
     this.weight = 1,
-    this.output = AutoplayOutput.unknown,
   });
 
   final AutoplayFeedbackKind kind;
@@ -85,9 +63,6 @@ class AutoplayFeedback {
   final AutoplayLearningTrack? previous;
   final DateTime at;
   final double reward, weight;
-
-  /// Where the song played, as it played.
-  final AutoplayOutput output;
 }
 
 String _text(String value) {
@@ -150,13 +125,6 @@ class AutoplayPreferenceModel {
   AutoplayExploration explore(Random random) =>
       AutoplayExploration._(this, random);
 
-  /// How much the arms have seen of [artist], in weighted plays: 0 for an
-  /// artist never heard or long forgotten.
-  double artistEvidence(String artist) {
-    final arm = _arms[_artistArm(_text(artist))];
-    return arm == null ? 0 : arm.$1 + arm.$2;
-  }
-
   void _reward(int arm, double reward, double weight) {
     final (hits, misses) = _arms.remove(arm) ?? (0.0, 0.0);
     // Re-inserted last, so the map keeps the latest arms at its end.
@@ -177,7 +145,6 @@ class AutoplayPreferenceModel {
     AutoplayLearningTrack track,
     AutoplayLearningTrack? previous,
     DateTime at,
-    AutoplayOutput output,
   ) {
     final artist = _text(track.artist), album = _text(track.album);
     final genres = _genres(track.genre);
@@ -206,30 +173,14 @@ class AutoplayPreferenceModel {
       if (track.duration != null && track.duration! > Duration.zero)
         'duration:${min(5, track.duration!.inSeconds ~/ 90)}',
     ];
-    // Where and on which kind of day it plays. An unknown output adds
-    // nothing, so the features stay as they were before this context.
-    final route = output.token;
-    final day = at.weekday >= DateTime.saturday ? 'weekend' : 'weekday';
-    final context = <String>[
-      if (route != null) ...[
-        if (artist.isNotEmpty) 'output:$route|artist:$artist',
-        for (final genre in genres) 'output:$route|genre:$genre',
-        for (final genre in genres) 'day:$day|genre:$genre',
-      ],
-    ];
     final features = <int, double>{};
-    void add(String token) {
+    for (final token in tokens) {
       final hash = _hash(token);
       final index = hash & (dimensions - 1);
       final sign = (hash & 0x80000000) == 0 ? 1.0 : -1.0;
       features[index] = (features[index] ?? 0) + sign;
     }
-
-    tokens.forEach(add);
-    // The context takes the same scale as the other tokens without
-    // joining the norm, so learned weights keep their effect.
     final norm = sqrt(features.values.fold(0.0, (sum, v) => sum + v * v));
-    context.forEach(add);
     if (norm > 0) features.updateAll((_, value) => value / norm);
     return features;
   }
@@ -246,18 +197,16 @@ class AutoplayPreferenceModel {
     AutoplayLearningTrack track, {
     AutoplayLearningTrack? previous,
     required DateTime at,
-    AutoplayOutput output = AutoplayOutput.unknown,
-  }) => _probability(_features(track, previous, at, output));
+  }) => _probability(_features(track, previous, at));
 
   double rankAdjustment(
     AutoplayLearningTrack track, {
     required AutoplayLearningTrack previous,
     required DateTime at,
-    AutoplayOutput output = AutoplayOutput.unknown,
   }) =>
       20 *
       min(1.0, _observations / 20) *
-      (preference(track, previous: previous, at: at, output: output) - 0.5);
+      (preference(track, previous: previous, at: at) - 0.5);
 
   void learn(
     AutoplayLearningTrack track, {
@@ -265,10 +214,9 @@ class AutoplayPreferenceModel {
     required DateTime at,
     required double reward,
     double weight = 1,
-    AutoplayOutput output = AutoplayOutput.unknown,
   }) {
     if (!reward.isFinite || !weight.isFinite || weight <= 0) return;
-    final features = _features(track, previous, at, output);
+    final features = _features(track, previous, at);
     if (features.isEmpty) return;
     final last = _updatedAt;
     if (last != null) {
@@ -457,11 +405,10 @@ class AutoplayExploration {
 }
 
 class _LearningSession {
-  _LearningSession(this.track, this.previous, this.at, this.output);
+  _LearningSession(this.track, this.previous, this.at);
   AutoplayLearningTrack track;
   final AutoplayLearningTrack? previous;
   final DateTime at;
-  AutoplayOutput output;
   Duration listened = Duration.zero;
   Duration? lastElapsed;
   bool playing = false;
@@ -492,24 +439,10 @@ class AutoplayPersonalization {
   Timer? _saveTimer;
   _LearningSession? _session;
   AutoplayLearningTrack? _previous;
-  AutoplayOutput _output = AutoplayOutput.unknown;
   final _pending = <AutoplayFeedback>[];
   final _feedback = StreamController<AutoplayFeedback>.broadcast();
 
   int get observations => _model.observations;
-
-  /// The kind of output music plays on now, which a refill ranks with.
-  AutoplayOutput get output => _output;
-
-  /// A song keeps the output it began on; one that began before the output
-  /// was known takes the first known one.
-  set output(AutoplayOutput value) {
-    _output = value;
-    final session = _session;
-    if (session != null && session.output == AutoplayOutput.unknown) {
-      session.output = value;
-    }
-  }
 
   /// Whether learning is on, by its setting and the player mode.
   bool get enabled => _enabled && !_disposed;
@@ -567,7 +500,7 @@ class AutoplayPersonalization {
   void begin(AutoplayLearningTrack track) {
     if (!_enabled || _disposed) return;
     finish();
-    _session = _LearningSession(track, _previous, _now(), _output);
+    _session = _LearningSession(track, _previous, _now());
     _session!.lastElapsed = _elapsed();
     _previous = track;
   }
@@ -657,7 +590,6 @@ class AutoplayPersonalization {
         at: session.at,
         reward: reward,
         weight: weight,
-        output: session.output,
       ),
     );
   }
@@ -670,8 +602,7 @@ class AutoplayPersonalization {
   }
 
   /// The listener chose [track] outright, such as by loving it: a stronger
-  /// signal than letting it play. The current song keeps its context; any
-  /// other song did not play, so it has no output.
+  /// signal than letting it play. The current song keeps its context.
   void endorse(AutoplayLearningTrack track, AutoplayFeedbackKind kind) {
     if (!_enabled || _disposed) return;
     final session = _session;
@@ -687,7 +618,6 @@ class AutoplayPersonalization {
         at: _now(),
         reward: 1,
         weight: kind == AutoplayFeedbackKind.loved ? 2 : 1.5,
-        output: current ? session.output : AutoplayOutput.unknown,
       ),
     );
   }
@@ -708,7 +638,6 @@ class AutoplayPersonalization {
       at: feedback.at,
       reward: feedback.reward,
       weight: feedback.weight,
-      output: feedback.output,
     );
     if (!_feedback.isClosed) _feedback.add(feedback);
     _dirty = true;
@@ -727,7 +656,7 @@ class AutoplayPersonalization {
     DateTime at,
   ) => !_enabled || !_loaded || _disposed
       ? 0
-      : _model.rankAdjustment(track, previous: seed, at: at, output: _output);
+      : _model.rankAdjustment(track, previous: seed, at: at);
 
   Future<void> flush() {
     _saveTimer?.cancel();

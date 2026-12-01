@@ -7,16 +7,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/download_history_provider.dart';
-import 'package:mosix/providers/library_album_artwork_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
-import 'package:mosix/providers/player_motion_artwork_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/downloaded_album_screen.dart';
 import 'package:mosix/screens/local_album_screen.dart';
 import 'package:mosix/screens/track_metadata_screen.dart';
-import 'package:mosix/services/library_album_artwork.dart';
 import 'package:mosix/services/library_database.dart';
-import 'package:mosix/services/motion_artwork_store.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/album_track_tile.dart';
@@ -121,62 +117,6 @@ void main() {
         (tester) => _albumRowTapTest(tester, mosix: mosix, tapPlays: tapPlays),
       );
     }
-
-    testWidgets('artwork lookups that find nothing keep the album rows '
-        '($mosix)', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      tester.view.physicalSize = const Size(430, 1200);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      const path = '/missing/song-1.flac';
-      final found =
-          Completer<({String albumKey, AlbumArtworkRecord? record})?>();
-      final motion = Completer<MotionArtwork?>();
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            libraryAlbumArtworkForSongProvider(
-              path,
-            ).overrideWith((ref) => found.future),
-            songMotionArtworkProvider((
-              album: 'Album',
-              artist: 'Artist',
-              source: path,
-            )).overrideWith((ref) => motion.future),
-          ],
-          child: MaterialApp(
-            theme: mosix
-                ? MosixTheme.build(Brightness.light)
-                : AppTheme.light(),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: LocalAlbumScreen(
-              albumName: 'Album',
-              artistName: 'Artist',
-              tracks: [
-                LocalLibraryItem(
-                  id: '1',
-                  trackName: 'Song 1',
-                  artistName: 'Artist',
-                  albumName: 'Album',
-                  filePath: path,
-                  trackNumber: 1,
-                  scannedAt: DateTime(2026),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final row = tester.widget(find.byType(AlbumTrackTile));
-
-      found.complete((albumKey: 'album', record: null));
-      motion.complete(null);
-      await tester.pumpAndSettle();
-      expect(tester.widget(find.byType(AlbumTrackTile)), same(row));
-      expect(tester.takeException(), isNull);
-    });
   }
 }
 

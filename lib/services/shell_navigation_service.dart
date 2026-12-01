@@ -97,10 +97,13 @@ class ShellNavigationService {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (generation != _searchGeneration ||
           !identical(owner, _tabSelectionOwner) ||
-          _currentTabIndex != (_showRepoTab ? 3 : 2)) {
+          _currentTabIndex != (_showSearchTab ? (_showRepoTab ? 3 : 2) : 0)) {
         return;
       }
-      searchTabNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+      final navigatorKey = _showSearchTab
+          ? searchTabNavigatorKey
+          : homeTabNavigatorKey;
+      navigatorKey.currentState?.popUntil((route) => route.isFirst);
       searchRequests.value++;
       // Search scrolls to its field and requests focus after layout.
       // Scheduling that frame avoids waiting for another tap to wake it up.
@@ -120,6 +123,7 @@ class ShellNavigationService {
 
   static int _currentTabIndex = 0;
   static bool _showRepoTab = false;
+  static bool _showSearchTab = false;
   static Object? _tabSelectionOwner;
   static ValueChanged<ShellTab>? _tabSelectionHandler;
   static bool Function(String id)? _libraryLinkHandler;
@@ -158,13 +162,17 @@ class ShellNavigationService {
   static void syncState({
     required int currentTabIndex,
     required bool showRepoTab,
+    bool showSearchTab = false,
   }) {
-    if (_currentTabIndex == currentTabIndex && _showRepoTab == showRepoTab) {
+    if (_currentTabIndex == currentTabIndex &&
+        _showRepoTab == showRepoTab &&
+        _showSearchTab == showSearchTab) {
       return;
     }
     _currentTab ??= _tabAtCurrentIndex();
     _currentTabIndex = currentTabIndex;
     _showRepoTab = showRepoTab;
+    _showSearchTab = showSearchTab;
     // Every destination change reaches the shell here, whether it came from
     // the sidebar, a shortcut or a link, so history records it here too.
     recordTabVisit(_tabAtCurrentIndex());
@@ -177,7 +185,7 @@ class ShellNavigationService {
     if (_showRepoTab && _currentTabIndex == 2) {
       return repoTabNavigatorKey;
     }
-    if (_currentTabIndex == (_showRepoTab ? 3 : 2)) {
+    if (_showSearchTab && _currentTabIndex == (_showRepoTab ? 3 : 2)) {
       return searchTabNavigatorKey;
     }
     return null;
@@ -222,7 +230,7 @@ class ShellNavigationService {
     if (_currentTabIndex == 0) return ShellTab.home;
     if (_currentTabIndex == 1) return ShellTab.library;
     if (_showRepoTab && _currentTabIndex == 2) return ShellTab.repository;
-    if (_currentTabIndex == (_showRepoTab ? 3 : 2)) {
+    if (_showSearchTab && _currentTabIndex == (_showRepoTab ? 3 : 2)) {
       return ShellTab.search;
     }
     return ShellTab.settings;

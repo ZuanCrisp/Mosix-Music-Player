@@ -39,7 +39,6 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
   });
-  const searching = 'Looking for Google Cast, DLNA and FCast devices…';
 
   testWidgets(
     'iOS opens AirPlay from the sheet and keeps controls up until it closes',
@@ -98,20 +97,11 @@ void main() {
       await tester.pumpWidget(app(output: output));
       await tester.tap(findByTooltip('Audio Output'));
       await tester.pumpAndSettle();
-      expect(
-        find.text(
-          'Google Cast, DLNA and FCast devices on the same Wi-Fi network',
-        ),
-        findsOneWidget,
-      );
-      // iOS lists every kind under one row.
-      expect(find.text('Other TVs and speakers'), findsNothing);
       await tester.tap(find.text('Cast to TV'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text(searching), findsOneWidget);
-      final discover = calls.lastWhere((call) => call.method == 'discover');
-      expect(discover.arguments, {'on': true});
+      expect(find.text('Looking for Google Cast devices…'), findsOneWidget);
+      expect(calls.map((call) => call.method), contains('discover'));
 
       events.add({
         'devices': [
@@ -121,16 +111,16 @@ void main() {
       });
       await tester.pump();
       expect(find.text('Living Room'), findsOneWidget);
-      expect(find.text('Google Cast · Chromecast'), findsOneWidget);
+      expect(find.text('Chromecast'), findsOneWidget);
       expect(find.text('Broken entry'), findsNothing);
-      expect(find.text(searching), findsNothing);
+      expect(find.text('Looking for Google Cast devices…'), findsNothing);
 
       await tester.tap(find.text('Living Room'));
       await tester.pumpAndSettle();
       final connect = calls.lastWhere((call) => call.method == 'connect');
       expect(connect.arguments, {'deviceId': 'tv-1'});
       expect(output.connected, isTrue);
-      expect(find.text(searching), findsNothing);
+      expect(find.text('Looking for Google Cast devices…'), findsNothing);
       // Closing the list stops looking for receivers.
       expect(calls.last.method, 'discover');
       expect(calls.last.arguments, {'on': false});
@@ -159,11 +149,6 @@ void main() {
       find.text('Google Cast devices on the same Wi-Fi network'),
       findsOneWidget,
     );
-    expect(find.text('Other TVs and speakers'), findsOneWidget);
-    expect(
-      find.text('DLNA and FCast devices on the same Wi-Fi network'),
-      findsOneWidget,
-    );
     await tester.tap(find.text('This device and Bluetooth'));
     await tester.pumpAndSettle();
     expect(requests, 1);
@@ -173,130 +158,6 @@ void main() {
     expect(visibility, [true, false]);
     expect(find.text('Unable to open audio output settings.'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-  group('Android cast rows', () {
-    const castChannel = MethodChannel('android-cast-test');
-    late StreamController<Object?> events;
-    late List<MethodCall> calls;
-    late CastOutput output;
-
-    setUp(() {
-      events = StreamController<Object?>.broadcast(sync: true);
-      calls = [];
-      messenger.setMockMethodCallHandler(castChannel, (call) async {
-        calls.add(call);
-        if (call.method == 'disconnect') events.add({'connected': false});
-        return call.method == 'state' ? {'connected': false} : null;
-      });
-      output = CastOutput(channel: castChannel, events: events.stream);
-    });
-    tearDown(() async {
-      output.dispose();
-      await events.close();
-      messenger.setMockMethodCallHandler(castChannel, null);
-    });
-
-    Future<void> openSheet(WidgetTester tester) async {
-      await tester.pumpWidget(app(output: output));
-      await tester.tap(findByTooltip('Audio Output'));
-      await tester.pumpAndSettle();
-    }
-
-    Finder row(String key, String text) => find.descendant(
-      of: find.byKey(ValueKey(key)),
-      matching: find.text(text),
-    );
-
-    testWidgets('the other row opens the app list without Google Cast', (
-      tester,
-    ) async {
-      await openSheet(tester);
-      await tester.tap(find.text('Other TVs and speakers'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(calls.map((call) => call.method), isNot(contains('show')));
-      final discover = calls.lastWhere((call) => call.method == 'discover');
-      expect(discover.arguments, {
-        'on': true,
-        'kinds': ['dlna', 'fcast', 'roku'],
-      });
-      expect(find.text('Looking for DLNA and FCast devices…'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-    testWidgets('a session of another kind is named on its own row and stops', (
-      tester,
-    ) async {
-      await output.initialize();
-      events.add({
-        'connected': true,
-        'deviceId': 'dlna:uuid-1',
-        'deviceName': 'Kitchen',
-        'host': '192.0.2.40',
-        'kind': 'dlna',
-      });
-      await openSheet(tester);
-      expect(row('audio-output-cast', 'Cast to TV'), findsOneWidget);
-      expect(row('audio-output-cast-other', 'Kitchen'), findsOneWidget);
-      expect(find.text('Other TVs and speakers'), findsNothing);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('audio-output-cast-other')),
-          matching: find.byIcon(Icons.cast_connected),
-        ),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Stop casting'));
-      await tester.pumpAndSettle();
-      expect(calls.last.method, 'disconnect');
-      expect(output.connected, isFalse);
-      expect(find.byType(SnackBar), findsNothing);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-    testWidgets('a stop that fails names no Google service', (tester) async {
-      await output.initialize();
-      events.add({
-        'connected': true,
-        'deviceId': 'fcast:den',
-        'deviceName': 'Den',
-        'host': '192.0.2.41',
-        'kind': 'fcast',
-      });
-      messenger.setMockMethodCallHandler(castChannel, (call) async {
-        if (call.method == 'disconnect') {
-          throw PlatformException(code: 'CAST_UNAVAILABLE');
-        }
-        return null;
-      });
-      await openSheet(tester);
-      await tester.tap(find.text('Stop casting'));
-      await tester.pumpAndSettle();
-      expect(
-        find.text('Unable to reach cast devices. Check local network access.'),
-        findsOneWidget,
-      );
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-    testWidgets('a Google Cast session is named on the Cast row', (
-      tester,
-    ) async {
-      await output.initialize();
-      events.add({
-        'connected': true,
-        'deviceId': 'tv-1',
-        'deviceName': 'Living Room',
-        'host': '192.0.2.10',
-      });
-      await openSheet(tester);
-      expect(row('audio-output-cast', 'Living Room'), findsOneWidget);
-      expect(
-        row('audio-output-cast-other', 'Other TVs and speakers'),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('audio-output-stop')), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-  });
 
   testWidgets('successful native request has no error and disposal is safe', (
     tester,

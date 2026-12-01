@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoButton, CupertinoIcons;
+    show CupertinoActivityIndicator, CupertinoButton, CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,7 +14,6 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
-import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/track_card.dart' show TrackCoverPlaceholder;
@@ -695,7 +694,9 @@ class _TransferSongRow extends StatelessWidget {
         dimension: glyph,
         child: fraction != null
             ? LinkTransferRing(value: fraction, strokeWidth: 2.5)
-            : const AppLoadingIndicator(size: glyph, strokeWidth: 2.5),
+            : mosix
+            ? const CupertinoActivityIndicator(radius: glyph / 2)
+            : const AppProgressIndicator.circular(strokeWidth: 2.5),
       ),
       LinkTransferEntryState.pending => null,
     };

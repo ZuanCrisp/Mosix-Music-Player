@@ -7,7 +7,6 @@ import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
-import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart';
@@ -23,25 +22,26 @@ String desktopWindowModeLabel(BuildContext context, DesktopWindowMode mode) =>
 Future<void> _chooseMode(BuildContext context) async {
   final selected = await showAppBottomSheet<DesktopWindowMode>(
     context: context,
-    title: context.l10n.desktopWindowMode,
-    builder: (context) => SettingsGroup(
-      children: [
-        for (final mode in DesktopWindowMode.values)
-          SettingsItem(
-            title: desktopWindowModeLabel(context, mode),
-            selected: desktopWindowMode.value == mode,
-            showDivider: mode != DesktopWindowMode.values.last,
-            onTap: () => Navigator.pop(context, mode),
-          ),
-      ],
+    builder: (context) => AppBottomSheet(
+      title: context.l10n.desktopWindowMode,
+      child: SettingsGroup(
+        children: [
+          for (final mode in DesktopWindowMode.values)
+            SettingsItem(
+              title: desktopWindowModeLabel(context, mode),
+              selected: desktopWindowMode.value == mode,
+              showDivider: mode != DesktopWindowMode.values.last,
+              onTap: () => Navigator.pop(context, mode),
+            ),
+        ],
+      ),
     ),
   );
   if (selected == null || !context.mounted) return;
   final changed = await setDesktopWindowMode(selected);
   if (!changed && context.mounted) {
-    showAppSnackBar(
-      context,
-      content: Text(context.l10n.desktopWindowModeUnavailable),
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(context.l10n.desktopWindowModeUnavailable)),
     );
   }
 }

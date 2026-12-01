@@ -103,14 +103,6 @@ impl Output {
             }
         }
     }
-    /// Bytes the queue holds: 1.5 s at any rate, so a stalled source thread
-    /// does not cut a high-rate song sooner than a CD-rate one.
-    fn capacity(&self) -> usize {
-        descriptors::queue_bytes(
-            self.format.sample_rate,
-            self.format.subslot as usize * self.format.channels as usize,
-        )
-    }
     pub fn write(&self, data: Vec<u8>) -> Result<u32, String> {
         let frame = self.format.subslot as usize * self.format.channels as usize;
         if data.len() > 256 * 1024 || !data.len().is_multiple_of(frame) {
@@ -123,11 +115,8 @@ impl Output {
         if s.closed {
             return Err("USB output closed".into());
         }
-        let n = data
-            .len()
-            .min(self.capacity().saturating_sub(s.bytes.len()))
-            / frame
-            * frame;
+        let capacity = (self.format.sample_rate as usize * frame / 5).max(256 * 1024);
+        let n = data.len().min(capacity.saturating_sub(s.bytes.len())) / frame * frame;
         s.bytes.extend(&data[..n]);
         self.shared.1.notify_all();
         Ok(n as u32)
@@ -141,7 +130,8 @@ impl Output {
         if s.closed {
             return Err("USB output closed".into());
         }
-        Ok((self.capacity().saturating_sub(s.bytes.len()) / frame * frame) as u32)
+        let capacity = (self.format.sample_rate as usize * frame / 5).max(256 * 1024);
+        Ok((capacity.saturating_sub(s.bytes.len()) / frame * frame) as u32)
     }
     pub fn start(&self) -> Result<(), String> {
         let mut s = self.shared.0.lock().unwrap();
@@ -431,26 +421,6 @@ impl Session {
         }
         Ok(())
     }
-    /// The rates a UAC2 clock source lists (RANGE), or none when it does not
-    /// answer: the count first, then the whole list, as Linux asks for it.
-    fn clock_ranges(&self, index: u16) -> Vec<(u32, u32, u32)> {
-        let mut count = [0; 2];
-        if self
-            .control(true, 2, 0x100, index, &mut count, false)
-            .is_err()
-        {
-            return Vec::new();
-        }
-        let count = u16::from_le_bytes(count) as usize;
-        if count == 0 || count > 64 {
-            return Vec::new();
-        }
-        let mut reply = vec![0; 2 + 12 * count];
-        match self.control(true, 2, 0x100, index, &mut reply, false) {
-            Ok(()) => descriptors::clock_ranges(&reply),
-            Err(_) => Vec::new(),
-        }
-    }
     fn configure(&mut self, a: Alternate, f: UsbOutputFormat) -> Result<(), String> {
         let ep = a
             .endpoints
@@ -516,11 +486,6 @@ impl Session {
             let mut current = [0; 4];
             self.control(true, 1, 0x100, index, &mut current, false)?;
             if current != rate {
-                // A rate the clock does not list is never set: some DACs
-                // take the request and then play silence.
-                if !descriptors::clock_offers(&self.clock_ranges(index), f.sample_rate) {
-                    return Err(format!("USB clock does not offer {} Hz", f.sample_rate));
-                }
                 self.control(false, 1, 0x100, index, &mut rate, false)?;
             }
             self.control(true, 1, 0x100, index, &mut current, false)?;

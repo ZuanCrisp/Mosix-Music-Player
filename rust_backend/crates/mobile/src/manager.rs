@@ -9,9 +9,8 @@ use mosix_extensions::manager::ManagerError;
 use std::path::Path;
 use std::sync::Arc;
 
-#[derive(Debug, thiserror::Error)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Error))]
-#[cfg_attr(feature = "uniffi", uniffi(flat_error))]
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
 pub enum ExtensionManagerError {
     #[error("{0}")]
     Operation(String),
@@ -25,14 +24,14 @@ impl From<ManagerError> for ExtensionManagerError {
 
 /// Owns installed source, data, and JavaScript workers. Use a background native
 /// thread for operations that read packages or run extension code.
-#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+#[derive(uniffi::Object)]
 pub struct ExtensionManager {
     pub(crate) inner: CoreManager,
 }
 
-#[cfg_attr(feature = "uniffi", uniffi::export)]
+#[uniffi::export]
 impl ExtensionManager {
-    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
+    #[uniffi::constructor]
     pub fn new(
         source_directory: String,
         data_directory: String,
@@ -51,7 +50,7 @@ impl ExtensionManager {
         )
     }
 
-    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
+    #[uniffi::constructor]
     pub fn with_lyrics_settings(
         source_directory: String,
         data_directory: String,

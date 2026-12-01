@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_3_expressive/material_3_expressive.dart' show M3ETheme;
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/link/link_source_names.dart';
@@ -94,13 +93,8 @@ class PlayerPlaybackControls extends ConsumerWidget {
               valueListenable: seekPreview,
               builder: (context, preview, _) => Consumer(
                 builder: (context, ref, quality) {
-                  final visible = TickerMode.valuesOf(context).enabled;
-                  final position = visible
-                      ? ref.watch(playbackPositionProvider)
-                      : ref.read(playbackPositionProvider);
-                  final playback = visible
-                      ? ref.watch(playbackStateProvider).value
-                      : ref.read(playbackStateProvider).value;
+                  final position = ref.watch(playbackPositionProvider);
+                  final playback = ref.watch(playbackStateProvider).value;
                   return Padding(
                     padding: EdgeInsets.symmetric(
                       horizontal: edgeAligned
@@ -420,28 +414,19 @@ class PlayerPlaybackModeButton extends ConsumerWidget {
     required this.mode,
     required this.colorScheme,
     this.secondary = false,
-    this.size = 48,
-    this.iconSize = 24,
-    this.enabled = true,
   });
 
   final PlayerPlaybackMode mode;
   final ColorScheme colorScheme;
   final bool secondary;
 
-  /// Material only: the button's height and width.
-  final double size;
-  final double iconSize;
-  final bool enabled;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final (:selected, :icon, :tooltip, onPressed: toggle) = _watchPlaybackMode(
+    final (:selected, :icon, :tooltip, :onPressed) = _watchPlaybackMode(
       context,
       ref,
       mode,
     );
-    final onPressed = enabled ? toggle : null;
     if (context.isMosix) {
       // Plain over the player's backdrop; a fill marks the active mode, as
       // on the capsule.
@@ -465,8 +450,7 @@ class PlayerPlaybackModeButton extends ConsumerWidget {
       );
     }
     return ExpressiveIconButton(
-      size: size,
-      iconSize: iconSize,
+      iconSize: 24,
       selected: selected,
       tooltip: tooltip,
       icon: Icon(icon),
@@ -521,13 +505,12 @@ class _PlayerPlaybackModeToolbarState extends State<PlayerPlaybackModeToolbar>
           ? _segmentWidth
           : _segmentWidth *
                 (pressed == index ? 1 + squishRatio : 1 - squishRatio);
-      final motion = pressMotion;
       return pressSlot(
         index,
         TweenAnimationBuilder<double>(
           tween: Tween(end: width),
-          duration: motion.duration,
-          curve: motion.curve,
+          duration: pressSpring.duration,
+          curve: pressSpring,
           builder: (context, width, segment) =>
               SizedBox(width: width, height: height, child: segment),
           child: _PlaybackModeSegment(
@@ -628,29 +611,20 @@ class _PlaybackModeSegment extends ConsumerWidget {
   }
 }
 
-class _QualityBadge extends ConsumerWidget {
+class _QualityBadge extends StatelessWidget {
   final PlayerMetadataController metadata;
   final ColorScheme colorScheme;
 
   const _QualityBadge({required this.metadata, required this.colorScheme});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    // The Library's Simple label mode shortens this line as well.
-    final simple = ref.watch(
-      settingsProvider.select(
-        (s) =>
-            s.libraryQualityLabelMode == AppSettings.libraryQualityLabelSimple,
-      ),
-    );
-    return ListenableBuilder(
-      listenable: metadata,
-      builder: (context, _) => _buildBadge(context, simple: simple),
-    );
-  }
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: metadata,
+    builder: (context, _) => _buildBadge(context),
+  );
 
-  Widget _buildBadge(BuildContext context, {required bool simple}) {
-    final text = simple ? metadata.simpleQualityLabel : metadata.qualityLabel;
+  Widget _buildBadge(BuildContext context) {
+    final text = metadata.qualityLabel;
     if (text == null || text.isEmpty) return const SizedBox.shrink();
     final mosix = context.isMosix;
     final radius = BorderRadius.circular(20);
@@ -662,15 +636,15 @@ class _QualityBadge extends ConsumerWidget {
       decoration: mosix
           ? null
           : BoxDecoration(
-              color: colorScheme.surfaceContainerHigh,
+              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
               borderRadius: radius,
             ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          AppIcon.adaptive(
+          AppIcon(
             Icons.graphic_eq,
-            size: mosix ? 12 : 14,
+            size: mosix ? 11 : 14,
             color: colorScheme.onSurfaceVariant,
           ),
           SizedBox(width: mosix ? 5 : 6),
@@ -680,7 +654,7 @@ class _QualityBadge extends ConsumerWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontSize: mosix ? 11 : 12,
+                fontSize: mosix ? 10.5 : 12,
                 color: colorScheme.onSurfaceVariant,
                 letterSpacing: 0.2,
               ),
@@ -708,13 +682,7 @@ class _QualityBadge extends ConsumerWidget {
                 listen: false,
               ).read(linkSourceNamesProvider),
             ),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: mosix ? 44 : 48,
-                minWidth: mosix ? 44 : 48,
-              ),
-              child: Center(widthFactor: 1, child: badge),
-            ),
+            child: badge,
           ),
         ),
       ),

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/models/artist_concert.dart';
-import 'package:mosix/services/extension_link_resolver.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/string_utils.dart';
@@ -221,11 +220,31 @@ class TrackNotifier extends Notifier<TrackState> {
 
       _log.i('Found extension URL handler: $extensionHandler');
 
-      final result = await ExtensionLinkResolver.handle(
-        url,
-        isActive: () => _isRequestValid(requestId),
-      );
-      if (!_isRequestValid(requestId)) return;
+      Map<String, dynamic>? result;
+      for (int attempt = 1; attempt <= 3; attempt++) {
+        result = await PlatformBridge.handleURLWithExtension(url);
+        if (!_isRequestValid(requestId)) return;
+
+        if (result != null &&
+            result['type'] == 'track' &&
+            result['track'] != null) {
+          final trackData = result['track'] as Map<String, dynamic>;
+          final name = trackData['name']?.toString() ?? '';
+          if (name.isNotEmpty) {
+            break;
+          }
+        } else if (result != null &&
+            (result['type'] == 'album' || result['type'] == 'playlist')) {
+          break;
+        } else if (result != null && result['type'] == 'artist') {
+          break;
+        }
+
+        if (attempt < 3) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          if (!_isRequestValid(requestId)) return;
+        }
+      }
 
       if (result != null) {
         final type = result['type'] as String?;

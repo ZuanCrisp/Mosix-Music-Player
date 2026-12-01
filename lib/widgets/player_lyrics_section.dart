@@ -272,7 +272,7 @@ class PlayerLyricsSection extends ConsumerWidget {
           lyrics.plainText,
           textDirection: first ?? ambientDirection,
           style: style,
-          textAlign: TextAlign.start,
+          textAlign: TextAlign.center,
         );
       }
       return Column(
@@ -283,7 +283,7 @@ class PlayerLyricsSection extends ConsumerWidget {
               line,
               textDirection: directions.text[index] ?? ambientDirection,
               style: style,
-              textAlign: TextAlign.start,
+              textAlign: TextAlign.center,
             ),
         ],
       );
@@ -305,7 +305,7 @@ class PlayerLyricsSection extends ConsumerWidget {
                   line.text,
                   textDirection: directions.lines[index] ?? ambientDirection,
                   style: style,
-                  textAlign: TextAlign.start,
+                  textAlign: TextAlign.center,
                 ),
                 for (final supplement in [
                   shown(line.romanization, visibility.$1),
@@ -319,7 +319,7 @@ class PlayerLyricsSection extends ConsumerWidget {
                           directions.lines[index] ??
                           ambientDirection,
                       style: supplementStyle,
-                      textAlign: TextAlign.start,
+                      textAlign: TextAlign.center,
                     ),
               ],
             ),

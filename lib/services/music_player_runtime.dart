@@ -50,7 +50,6 @@ import 'package:mosix/services/scrobbling/scrobbler.dart';
 import 'package:mosix/services/song_analysis.dart';
 import 'package:mosix/services/source_deletion_events.dart';
 import 'package:mosix/services/source_metadata_events.dart';
-import 'package:mosix/services/suggestion_outcomes.dart';
 import 'package:mosix/services/system_volume_service.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/logger.dart';
@@ -89,10 +88,8 @@ class PlaybackDependencies {
     this.createPersonalization = AutoplayPersonalization.new,
     this.createTaste = AutoplayTaste.new,
     this.createRanker = AutoplayRanker.new,
-    this.createSuggestionOutcomes = SuggestionOutcomes.new,
     this.createSongAnalysis = _createSongAnalysis,
     this.convertAudio = _convertAudio,
-    this.callActive = AudioplayersPlaybackDeck.callActive,
     this.playbackCopies,
     AppStateDatabase? sessionDatabase,
     LibraryDatabase? libraryDatabase,
@@ -166,18 +163,12 @@ class PlaybackDependencies {
   final AutoplayTaste Function() createTaste;
   final AutoplayRanker Function() createRanker;
 
-  /// The log of how Home's mixes and recommendations go.
-  final SuggestionOutcomes Function() createSuggestionOutcomes;
-
   /// Analysis of how the Library's songs sound, reading songs from it.
   final SongAnalysis Function(LibraryDatabase library) createSongAnalysis;
 
   /// Runs FFmpeg with these arguments; true when it succeeded. Makes the
   /// FLAC copies AVPlayer plays in place of formats it cannot open.
   final Future<bool> Function(List<String> arguments) convertAudio;
-
-  /// Whether the phone rings or a call is under way.
-  final Future<bool> Function() callActive;
 
   /// Where those copies go, emptied before the first; a folder in the
   /// system temporary directory when null.
@@ -222,8 +213,7 @@ class PlaybackDependencies {
   // AVPlayer and moves to libmpv for exclusive output (hog mode). Android
   // moves ordinary sources to media3 while its beta engine is on.
   static PlaybackDeck _createDeck(String playerId) {
-    if (!kMosixMobileBuild &&
-        playbackEngine == PlaybackEngine.mediaKit &&
+    if (playbackEngine == PlaybackEngine.mediaKit &&
         MediaKitPlaybackDeck.isAvailable) {
       return MediaKitPlaybackDeck(playerId: playerId);
     }
@@ -350,31 +340,15 @@ class MusicPlayerRuntime {
   List<Scrobbler?> get _createdScrobblers => [_lastfm, _librefm, _listenBrainz];
   AutoplayPersonalization? _personalization;
   // What learning observes also teaches [taste] what plays together and
-  // [ranker] how much each part of a score counts, and tells
-  // [suggestionOutcomes] how a mix's songs go.
+  // [ranker] how much each part of a score counts.
   AutoplayPersonalization get personalization =>
       _personalization ??= (dependencies.createPersonalization()
         ..feedback.listen(taste.record)
-        ..feedback.listen(ranker.record)
-        ..feedback.listen(
-          (feedback) => suggestionOutcomes.recordPlay(
-            feedback,
-            queue: _handler?.queueGeneration,
-          ),
-        ));
+        ..feedback.listen(ranker.record));
   AutoplayTaste? _taste;
   AutoplayTaste get taste => _taste ??= dependencies.createTaste();
   AutoplayRanker? _ranker;
   AutoplayRanker get ranker => _ranker ??= dependencies.createRanker();
-  SuggestionOutcomes? _suggestionOutcomes;
-  SuggestionOutcomes get suggestionOutcomes =>
-      _suggestionOutcomes ??= (dependencies.createSuggestionOutcomes()
-        ..enabled = _learns(_settings));
-
-  /// Whether learning is on, as the player configures it, before the
-  /// player has started too.
-  static bool _learns(AppSettings settings) =>
-      settings.autoplayPersonalization && settings.playerMode == 'internal';
   SongAnalysis? _songAnalysis;
 
   /// How the Library's songs sound, analyzed in the background for Autoplay.
@@ -497,12 +471,8 @@ class MusicPlayerRuntime {
       semitones: settings.playbackPitch,
       followsRate: !settings.playbackKeepPitch,
     );
-    configureLockScreenLyrics(
-      enabled: settings.lockScreenLyrics,
-      keepTitle: settings.lockScreenLyricsKeepTitle,
-    );
+    configureLockScreenLyrics(enabled: settings.lockScreenLyrics);
     _songAnalysis?.configure(settings);
-    _suggestionOutcomes?.enabled = _learns(settings);
     _handler?.applySettings(previous);
     if (previous.playerMode == 'internal' &&
         settings.playerMode != 'internal') {
@@ -755,7 +725,6 @@ class MusicPlayerRuntime {
   Future<void> showRemote(RemotePlayback? remote) async {
     if (identical(remote, _remote)) return;
     _remote = remote;
-    _handler?.refreshPlaybackOutput();
     if (remote != null) {
       try {
         await initialize();
@@ -786,11 +755,7 @@ class MusicPlayerRuntime {
   set soundsBesideRemote(bool value) {
     _soundsBesideRemote = value;
     _remoteSession?.ownVolume = value;
-    _handler?.refreshPlaybackOutput();
   }
-
-  /// Whether a remote device plays in this one's place.
-  bool get playsElsewhere => _remote != null && !_soundsBesideRemote;
 
   /// The default runtime lives for the app lifetime. Scoped runtimes close
   /// subscriptions and reject new initialization when their owner disposes.
@@ -817,7 +782,6 @@ class MusicPlayerRuntime {
     await _personalization?.dispose();
     await _taste?.dispose();
     await _ranker?.dispose();
-    await _suggestionOutcomes?.dispose();
     await _songAnalysis?.dispose();
     await _handlers.close();
     await _mutedPlaybackEvents.close();

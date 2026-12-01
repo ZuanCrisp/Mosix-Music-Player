@@ -16,10 +16,6 @@ on:
         description: "Build and release desktop packages too"
         type: boolean
         default: true
-      mobile:
-        description: "Build and release Android and iOS packages too"
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -67,7 +63,6 @@ jobs:
   build-android:
     runs-on: ubuntu-latest
     needs: get-version
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mobile }}
     env:
       # The Discord Social SDK is staged only when DISCORD_MOBILE_SDK_PASSPHRASE
       # is set; without it the build is the Lite one and still ships.
@@ -157,9 +152,7 @@ jobs:
           restore-keys: pub-${{ runner.os }}-
 
       - name: Get Flutter dependencies
-        run: |
-          flutter pub get
-          dart scripts/gen_l10n.dart
+        run: flutter pub get
 
       - name: Prepare Flutter framework patch
         run: dart scripts/prepare_flutter_sdk.dart
@@ -294,7 +287,6 @@ jobs:
   build-ios:
     runs-on: xcode-27
     needs: get-version # Only depends on version, NOT android build!
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mobile }}
     env:
       MOSIX_DISCORD_SDK: "0"
 
@@ -337,12 +329,19 @@ jobs:
           restore-keys: pub-${{ runner.os }}-
 
       - name: Get Flutter dependencies
-        run: |
-          flutter pub get
-          dart scripts/gen_l10n.dart
+        run: flutter pub get
 
       - name: Prepare Flutter framework patch
         run: dart scripts/prepare_flutter_sdk.dart
+
+      - name: Normalize ffmpeg plugin shell scripts (strip CRLF)
+        run: |
+          find "$HOME/.pub-cache/hosted" -path "*ffmpeg_kit_flutter_new_audio*/scripts/*.sh" -type f -print0 |
+            while IFS= read -r -d '' f; do
+              perl -pi -e 's/\r$//' "$f"
+              chmod +x "$f"
+              echo "Normalized line endings: $f"
+            done
 
       - name: Generate app icons
         run: dart run flutter_launcher_icons
@@ -365,8 +364,6 @@ jobs:
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: |
           flutter build ios --release --no-codesign --config-only --target lib/main.dart \
-            --obfuscate --split-debug-info=build/symbols/ios \
-            --dart-define="MOSIX_MOBILE=true" \
             --dart-define="LASTFM_API_KEY=$LASTFM_API_KEY" \
             --dart-define="LASTFM_API_SECRET=$LASTFM_API_SECRET" \
             --dart-define="GIT_COMMIT=$(git rev-parse --short=8 HEAD)"
@@ -413,31 +410,9 @@ jobs:
           mkdir -p build/ios/ipa
           cd ios/build/Runner.xcarchive/Products/Applications
           mkdir Payload
-          ditto Runner.app Payload/Runner.app
-          # Prune non-iOS Flutter assets from the unsigned IPA bundle.
-          assets="Payload/Runner.app/Frameworks/App.framework/flutter_assets"
-          if [ -d "$assets" ]; then
-            rm -rf \
-              "$assets/packages/media_kit/assets/web" \
-              "$assets/packages/record_web" \
-              "$assets/packages/flutter_local_notifications_web"
-            rm -f \
-              "$assets/packages/liquid_glass_easy/lib/assets/shaders/metaball_"* \
-              "$assets/packages/liquid_glass_easy/lib/assets/shaders/liquid_glass_skia.frag" \
-              "$assets/packages/liquid_glass_easy/lib/assets/shaders/liquid_glass_desktop.frag" \
-              "$assets/packages/liquid_glass_easy/lib/assets/shaders/liquid_glass_border"* \
-              "$assets/assets/licenses/usb.txt" \
-              "$assets/assets/licenses/oboe.txt" \
-              "$assets/assets/licenses/wavpack.txt" \
-              "$assets/assets/licenses/flac.txt"
-          fi
-          ipa="$GITHUB_WORKSPACE/build/ios/ipa/Mosix-${VERSION}-ios-unsigned.ipa"
-          rm -f "$ipa"
-          if command -v 7z >/dev/null 2>&1; then
-            7z a -tzip -mx=9 "$ipa" Payload >/dev/null
-          else
-            zip -r -9 -y "$ipa" Payload
-          fi
+          cp -r Runner.app Payload/
+          # Use absolute path to avoid relative path issues
+          zip -r "$GITHUB_WORKSPACE/build/ios/ipa/Mosix-${VERSION}-ios-unsigned.ipa" Payload
           rm -rf Payload
 
       - name: Verify IPA created
@@ -450,14 +425,6 @@ jobs:
             exit 1
           fi
 
-      - name: Upload iOS symbol artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ios-symbols
-          retention-days: 90
-          if-no-files-found: error
-          path: build/symbols/ios/
-
       - name: Upload IPA artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -469,18 +436,10 @@ jobs:
   # AppImage and deb per Linux architecture, and a Windows installer and
   # portable zip. Each job uploads SHA256SUMS-<target>.txt for create-release.
   build-macos:
-    name: Build macOS (${{ matrix.arch }})
+    name: Build macOS (universal)
     runs-on: macos-15
     needs: get-version
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.desktop }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            xcode_arch: arm64
-          - arch: x64
-            xcode_arch: x86_64
 
     steps:
       - name: Checkout repository
@@ -496,8 +455,6 @@ jobs:
         run: rustup show
 
       - name: Build Rust desktop library
-        env:
-          MOSIX_MACOS_ARCH: ${{ matrix.xcode_arch }}
         run: bash scripts/build_rust_backend.sh desktop
 
       # The from-source LGPL build only changes with the script, which pins
@@ -506,12 +463,12 @@ jobs:
         id: ffmpeg-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: build/ffmpeg/macos-${{ matrix.arch }}
-          key: ffmpeg-macos-${{ matrix.arch }}-${{ hashFiles('scripts/fetch_desktop_ffmpeg.sh') }}
+          path: build/ffmpeg/macos-universal
+          key: ffmpeg-macos-universal-${{ hashFiles('scripts/fetch_desktop_ffmpeg.sh') }}
 
       - name: Build LGPL FFmpeg
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
-        run: bash scripts/fetch_desktop_ffmpeg.sh "macos-${{ matrix.arch }}"
+        run: bash scripts/fetch_desktop_ffmpeg.sh macos-universal
 
       - name: Setup Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -528,9 +485,7 @@ jobs:
           restore-keys: pub-${{ runner.os }}-
 
       - name: Get Flutter dependencies
-        run: |
-          flutter pub get
-          dart scripts/gen_l10n.dart
+        run: flutter pub get
 
       - name: Prepare Flutter framework patch
         run: dart scripts/prepare_flutter_sdk.dart
@@ -551,12 +506,10 @@ jobs:
         env:
           MOSIX_SKIP_RUST_BUILD: "1"
           MOSIX_REQUIRE_FFMPEG: "1"
-          MOSIX_MACOS_ARCH: ${{ matrix.arch }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: |
           flutter build macos --release --target lib/main.dart \
-            --obfuscate --split-debug-info="build/symbols/macos-${{ matrix.arch }}" \
             --dart-define="LASTFM_API_KEY=$LASTFM_API_KEY" \
             --dart-define="LASTFM_API_SECRET=$LASTFM_API_SECRET" \
             --dart-define="GIT_COMMIT=$(git rev-parse --short=8 HEAD)"
@@ -564,33 +517,26 @@ jobs:
       - name: Package disk image
         env:
           VERSION: ${{ needs.get-version.outputs.version }}
-          MOSIX_MACOS_ARCH: ${{ matrix.xcode_arch }}
         run: |
           app="build/macos/Build/Products/Release/Mosix.app"
           test -s "$app/Contents/Frameworks/libmosix_desktop.dylib"
           for tool in ffmpeg ffprobe; do
             test -x "$app/Contents/Resources/ffmpeg/$tool"
-            lipo "$app/Contents/Resources/ffmpeg/$tool" -verify_arch "${{ matrix.xcode_arch }}"
+            for arch in arm64 x86_64; do
+              lipo "$app/Contents/Resources/ffmpeg/$tool" -verify_arch "$arch"
+            done
           done
-          bash scripts/package_macos_dmg.sh "$app" "build/desktop/Mosix-${VERSION}-macos-${{ matrix.arch }}.dmg"
-          (cd build/desktop && shasum -a 256 Mosix-*.dmg > "SHA256SUMS-macos-${{ matrix.arch }}.txt")
-
-      - name: Upload macOS symbol artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop-symbols-macos-${{ matrix.arch }}
-          retention-days: 90
-          if-no-files-found: error
-          path: build/symbols/macos-${{ matrix.arch }}/
+          bash scripts/package_macos_dmg.sh "$app" "build/desktop/Mosix-${VERSION}-macos-universal.dmg"
+          (cd build/desktop && shasum -a 256 Mosix-*.dmg > SHA256SUMS-macos.txt)
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-release-macos-${{ matrix.arch }}
+          name: desktop-release-macos
           if-no-files-found: error
           path: |
             build/desktop/Mosix-*.dmg
-            build/desktop/SHA256SUMS-macos-${{ matrix.arch }}.txt
+            build/desktop/SHA256SUMS-macos.txt
 
   build-linux:
     name: Build Linux (${{ matrix.arch }})
@@ -623,9 +569,9 @@ jobs:
           # dependency; asking for it first lets apt replace the LLVM one.
           sudo apt-get install -y libunwind-dev
           sudo apt-get install -y \
-            clang cmake ninja-build pkg-config zip file patchelf \
+            clang cmake ninja-build pkg-config zip file \
             libgtk-3-dev liblzma-dev libsecret-1-dev libstdc++-12-dev \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libjson-glib-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libasound2-dev libclang-dev \
             desktop-file-utils appstream dpkg-dev
 
@@ -674,9 +620,7 @@ jobs:
           restore-keys: pub-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Get Flutter dependencies
-        run: |
-          flutter pub get
-          dart scripts/gen_l10n.dart
+        run: flutter pub get
 
       - name: Prepare Flutter framework patch
         run: dart scripts/prepare_flutter_sdk.dart
@@ -689,7 +633,6 @@ jobs:
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: |
           flutter build linux --release --target lib/main.dart \
-            --obfuscate --split-debug-info="build/symbols/linux-${{ matrix.flutter_arch }}" \
             --dart-define="LASTFM_API_KEY=$LASTFM_API_KEY" \
             --dart-define="LASTFM_API_SECRET=$LASTFM_API_SECRET" \
             --dart-define="GIT_COMMIT=$(git rev-parse --short=8 HEAD)"
@@ -722,14 +665,6 @@ jobs:
             grep -E 'usr/share/applications/com.zuancrisp.mosix.desktop|usr/lib/mosix/mosix$'
           file "build/desktop/Mosix-${VERSION}-linux-${ARCH}.AppImage"
           (cd build/desktop && sha256sum Mosix-* > "SHA256SUMS-linux-${ARCH}.txt")
-
-      - name: Upload Linux symbol artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop-symbols-linux-${{ matrix.arch }}
-          retention-days: 90
-          if-no-files-found: error
-          path: build/symbols/linux-${{ matrix.flutter_arch }}/
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -837,9 +772,7 @@ jobs:
           restore-keys: pub-${{ runner.os }}-${{ matrix.arch }}-
 
       - name: Get Flutter dependencies
-        run: |
-          flutter pub get
-          dart scripts/gen_l10n.dart
+        run: flutter pub get
 
       - name: Prepare Flutter framework patch
         run: dart scripts/prepare_flutter_sdk.dart
@@ -852,10 +785,9 @@ jobs:
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: |
           $commit = git rev-parse --short=8 HEAD
-          flutter build windows --release --target lib/main.dart --obfuscate --split-debug-info="build/symbols/windows-${{ matrix.arch }}" --dart-define="GIT_COMMIT=$commit" --dart-define="LASTFM_API_KEY=$env:LASTFM_API_KEY" --dart-define="LASTFM_API_SECRET=$env:LASTFM_API_SECRET"
+          flutter build windows --release --target lib/main.dart --dart-define="GIT_COMMIT=$commit" --dart-define="LASTFM_API_KEY=$env:LASTFM_API_KEY" --dart-define="LASTFM_API_SECRET=$env:LASTFM_API_SECRET"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $bundle = 'build\windows\${{ matrix.arch }}\runner\Release'
-          Get-ChildItem -LiteralPath $bundle -Recurse -File -Include '*.pdb','*.lib','*.exp','*.ilk' | Remove-Item -Force -ErrorAction SilentlyContinue
           ./scripts/check_windows_bundle.ps1 -BundleDir $bundle -Arch ${{ matrix.arch }}
           "MOSIX_WINDOWS_BUNDLE=$bundle" >> $env:GITHUB_ENV
           $productVersion = (Get-Item "$bundle\mosix.exe").VersionInfo.ProductVersion
@@ -955,14 +887,6 @@ jobs:
           [IO.File]::WriteAllText("$PWD\build\desktop\SHA256SUMS-windows-${{ matrix.arch }}.txt", (($lines -join "`n") + "`n"))
           Get-Content build\desktop\SHA256SUMS-windows-${{ matrix.arch }}.txt
 
-      - name: Upload Windows symbol artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop-symbols-windows-${{ matrix.arch }}
-          retention-days: 90
-          if-no-files-found: error
-          path: build/symbols/windows-${{ matrix.arch }}/
-
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1035,11 +959,9 @@ jobs:
           CURRENT_REF=$(git rev-list -n 1 "$VERSION" 2>/dev/null || git rev-parse HEAD)
           PREVIOUS_TAG=$(git describe --tags --abbrev=0 --exclude '*-desktop' "${CURRENT_REF}^" 2>/dev/null || true)
 
-          # The notes written in CHANGELOG.md lead and git-cliff's commit list
-          # is folded under them; without notes the list stands alone. Its
-          # compare footer gives way to a previous-tag lookup from git.
-          python3 scripts/release_notes.py body --version "$VERSION" \
-            --commits /tmp/changelog.txt --output /tmp/release_body.txt
+          # Start with git-cliff changelog, but replace its compare footer with a
+          # deterministic previous-tag lookup from git.
+          sed '/^## [0-9][0-9.[:alpha:]-]*$/d; /^\*\*Full Changelog\*\*/d' /tmp/changelog.txt > /tmp/release_body.txt
 
           if [ -n "$PREVIOUS_TAG" ]; then
             printf '\n**Full Changelog**: [%s...%s](https://github.com/%s/%s/compare/%s...%s)\n' \
@@ -1141,8 +1063,7 @@ jobs:
           CURRENT_REF=$(git rev-list -n 1 "$VERSION" 2>/dev/null || git rev-parse HEAD)
           PREVIOUS_TAG=$(git describe --tags --abbrev=0 --exclude '*-desktop' "${CURRENT_REF}^" 2>/dev/null || true)
 
-          python3 scripts/release_notes.py body --version "$VERSION" \
-            --commits /tmp/changelog.txt --output /tmp/release_body.txt
+          sed '/^## [0-9][0-9.[:alpha:]-]*$/d; /^\*\*Full Changelog\*\*/d' /tmp/changelog.txt > /tmp/release_body.txt
 
           # The source and its history live in the main repository.
           if [ -n "$PREVIOUS_TAG" ]; then
@@ -1169,8 +1090,6 @@ jobs:
               printf "| %s | \`%s\` | %s |\n" "$1" "$2" "$3" >> /tmp/release_body.txt
             fi
           }
-          desktop_row "macOS" "Mosix-${VERSION}-macos-arm64.dmg" "Apple silicon, macOS 12 or later"
-          desktop_row "macOS" "Mosix-${VERSION}-macos-x64.dmg" "Intel, macOS 12 or later"
           desktop_row "macOS" "Mosix-${VERSION}-macos-universal.dmg" "Apple silicon and Intel, macOS 12 or later"
           desktop_row "Windows" "Mosix-${VERSION}-windows-x64-setup.exe" "Installer (x64), no administrator rights needed"
           desktop_row "Windows" "Mosix-${VERSION}-windows-x64-portable.zip" "Portable (x64): extract and run mosix.exe"
@@ -1329,13 +1248,30 @@ jobs:
 
       - name: Convert changelog for Telegram
         id: changelog
-        env:
-          VERSION: ${{ needs.get-version.outputs.version }}
         run: |
-          # The notes written in CHANGELOG.md, else the commit list, as
-          # Telegram HTML kept under the message limit.
-          python3 scripts/release_notes.py telegram --version "$VERSION" \
-            --commits /tmp/cliff_tg.txt --output /tmp/changelog.txt
+          if [ ! -s /tmp/cliff_tg.txt ]; then
+            echo "See release notes on GitHub for details." > /tmp/changelog.txt
+          else
+            # Convert Markdown to Telegram HTML
+            CHANGELOG=$(cat /tmp/cliff_tg.txt | \
+              sed '/^## [0-9][0-9.[:alpha:]-]*$/d' | \
+              sed '/^\*\*Full Changelog\*\*/d' | \
+              sed 's/ by \[@[^]]*\](https:\/\/github\.com\/[^)]*)//g' | \
+              sed 's/ by @[A-Za-z0-9_-]\+//g' | \
+              sed 's/\[#\([0-9]*\)\]([^)]*)/#\1/g' | \
+              sed 's/\[@\([^]]*\)\]([^)]*)/@\1/g' | \
+              sed 's/&/\&amp;/g' | \
+              sed 's/</\&lt;/g' | \
+              sed 's/>/\&gt;/g' | \
+              sed 's/\*\*\([^*]*\)\*\*/<b>\1<\/b>/g' | \
+              sed 's/^### \(.*\)$/<b>\1<\/b>/g' | \
+              sed 's/^## \(.*\)$/<b>\1<\/b>/g' | \
+              sed 's/^- /• /g')
+
+            # Truncate for Telegram 4096 char limit
+            CHANGELOG=$(echo "$CHANGELOG" | head -c 2500 | sed '$d')
+            echo "$CHANGELOG" > /tmp/changelog.txt
+          fi
 
           echo "Telegram changelog:"
           cat /tmp/changelog.txt

@@ -3,9 +3,8 @@ use mosix_extensions::repository::{ExtensionRepository as CoreRepository, Reposi
 use std::path::Path;
 use std::sync::Arc;
 
-#[derive(Debug, thiserror::Error)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Error))]
-#[cfg_attr(feature = "uniffi", uniffi(flat_error))]
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
 pub enum ExtensionRepositoryError {
     #[error("{0}")]
     Operation(String),
@@ -19,15 +18,15 @@ impl From<RepositoryError> for ExtensionRepositoryError {
 
 /// Retains the manager for current installed versions and shares its network
 /// policy. Registry and package IO must run on a native background thread.
-#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+#[derive(uniffi::Object)]
 pub struct ExtensionRepository {
     inner: CoreRepository,
     manager: Arc<ExtensionManager>,
 }
 
-#[cfg_attr(feature = "uniffi", uniffi::export)]
+#[uniffi::export]
 impl ExtensionRepository {
-    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
+    #[uniffi::constructor]
     pub fn new(
         manager: Arc<ExtensionManager>,
         cache_directory: String,

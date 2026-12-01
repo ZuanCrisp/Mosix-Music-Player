@@ -8,12 +8,9 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
-import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_shape.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/animation_utils.dart';
-import 'package:mosix/widgets/error_card.dart';
-import 'package:mosix/widgets/settings_group.dart';
 
 class ArtistConcertsScreen extends StatefulWidget {
   const ArtistConcertsScreen({
@@ -59,8 +56,6 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
 
   Widget _buildPage(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final mosix = context.isMosix;
     final inset = wideListInset(context) + 24;
     final locale = Localizations.localeOf(context).toString();
     return Scaffold(
@@ -89,15 +84,13 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
                     child: SizedBox.square(
                       dimension: 96,
                       child: widget.coverUrl == null || widget.coverUrl!.isEmpty
-                          ? const AppIcon.adaptive(Icons.person, size: 56)
+                          ? const Icon(Icons.person, size: 56)
                           : CachedCoverImage(
                               imageUrl: widget.coverUrl!,
                               fit: BoxFit.cover,
                               memCacheWidth: 288,
-                              errorWidget: (_, _, _) => const AppIcon.adaptive(
-                                Icons.person,
-                                size: 56,
-                              ),
+                              errorWidget: (_, _, _) =>
+                                  const Icon(Icons.person, size: 56),
                             ),
                     ),
                   ),
@@ -108,15 +101,17 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
                       children: [
                         Text(
                           context.l10n.artistUpcomingConcerts,
-                          style: textTheme.labelLarge?.copyWith(
+                          style: TextStyle(
                             color: scheme.onSurfaceVariant,
+                            fontSize: 13,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           widget.artistName,
-                          style: textTheme.headlineMedium?.copyWith(
+                          style: const TextStyle(
+                            fontSize: 28,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
@@ -132,7 +127,8 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
             sliver: SliverToBoxAdapter(
               child: Text(
                 context.l10n.artistAllUpcomingConcerts,
-                style: textTheme.titleLarge?.copyWith(
+                style: const TextStyle(
+                  fontSize: 21,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -142,10 +138,7 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
             SliverPadding(
               padding: EdgeInsets.all(inset),
               sliver: SliverToBoxAdapter(
-                child: EmptyState(
-                  icon: Icons.event_busy_outlined,
-                  title: context.l10n.artistNoUpcomingConcerts,
-                ),
+                child: Text(context.l10n.artistNoUpcomingConcerts),
               ),
             )
           else
@@ -153,9 +146,8 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
               padding: EdgeInsets.symmetric(horizontal: inset),
               sliver: SliverList.separated(
                 itemCount: widget.concerts.length,
-                separatorBuilder: (_, _) => mosix
-                    ? const Divider(height: 1, indent: 60)
-                    : const SizedBox(height: 2),
+                separatorBuilder: (_, _) =>
+                    const Divider(height: 1, indent: 60),
                 itemBuilder: (context, index) {
                   final concert = widget.concerts[index];
                   final date = DateFormat.MMMEd(locale).format(concert.date);
@@ -166,16 +158,11 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
                     if (concert.hasTime)
                       DateFormat.Hm(locale).format(concert.date),
                   ].join(' · ');
-                  final row = InkWell(
+                  return InkWell(
                     onTap: () => _openConcert(context, concert),
-                    borderRadius: mosix ? BorderRadius.circular(12) : null,
+                    borderRadius: BorderRadius.circular(12),
                     child: Padding(
-                      padding: mosix
-                          ? const EdgeInsets.symmetric(vertical: 5)
-                          : const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 10,
-                            ),
+                      padding: const EdgeInsets.symmetric(vertical: 5),
                       child: Row(
                         children: [
                           Semantics(
@@ -185,13 +172,11 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
                               width: 48,
                               padding: const EdgeInsets.symmetric(vertical: 3),
                               decoration: BoxDecoration(
-                                color: mosix
-                                    ? scheme.surfaceContainerHigh
-                                    : scheme.surfaceContainerHighest,
+                                color: scheme.surfaceContainerHigh,
                                 borderRadius: BorderRadius.circular(9),
-                                border: mosix
-                                    ? Border.all(color: scheme.outlineVariant)
-                                    : null,
+                                border: Border.all(
+                                  color: scheme.outlineVariant,
+                                ),
                               ),
                               child: Column(
                                 children: [
@@ -204,7 +189,7 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
                                       maxLines: 1,
                                       style: TextStyle(
                                         color: scheme.primary,
-                                        fontSize: 11,
+                                        fontSize: 10,
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
@@ -213,7 +198,8 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
                                     fit: BoxFit.scaleDown,
                                     child: Text(
                                       DateFormat.d(locale).format(concert.date),
-                                      style: textTheme.headlineMedium?.copyWith(
+                                      style: const TextStyle(
+                                        fontSize: 28,
                                         height: 1.05,
                                       ),
                                     ),
@@ -229,7 +215,7 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
                               children: [
                                 Text(
                                   concert.location,
-                                  style: textTheme.bodyLarge,
+                                  style: const TextStyle(fontSize: 16),
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
@@ -248,7 +234,8 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
                                           1.3
                                       ? null
                                       : TextOverflow.ellipsis,
-                                  style: textTheme.bodySmall?.copyWith(
+                                  style: TextStyle(
+                                    fontSize: 13,
                                     color: scheme.onSurfaceVariant,
                                   ),
                                 ),
@@ -258,17 +245,6 @@ class _ArtistConcertsScreenState extends State<ArtistConcertsScreen> {
                         ],
                       ),
                     ),
-                  );
-                  if (mosix) return row;
-                  return Material(
-                    color: settingsGroupColor(context),
-                    clipBehavior: Clip.antiAlias,
-                    borderRadius: connectedRowRadius(
-                      context,
-                      first: index == 0,
-                      last: index == widget.concerts.length - 1,
-                    ),
-                    child: row,
                   );
                 },
               ),

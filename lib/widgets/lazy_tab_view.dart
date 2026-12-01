@@ -102,8 +102,9 @@ class _LazyTabViewState extends State<LazyTabView> {
   );
 }
 
-/// Keeps hidden tabs at their last visible size and padding, without a
-/// keyboard, so only the tab on screen rebuilds. A shown tab gets them anew.
+/// Keeps hidden tabs at their last visible window size and without a keyboard,
+/// so resizes and pane motion rebuild only the tab on screen. A tab gets the
+/// current size when it shows again.
 class HiddenTabMediaQuery extends StatefulWidget {
   const HiddenTabMediaQuery({
     super.key,
@@ -120,24 +121,14 @@ class HiddenTabMediaQuery extends StatefulWidget {
 
 class _HiddenTabMediaQueryState extends State<HiddenTabMediaQuery> {
   Size? _visibleSize;
-  EdgeInsets? _visiblePadding;
-  EdgeInsets? _visibleViewPadding;
 
   @override
   Widget build(BuildContext context) {
     final data = MediaQuery.of(context);
-    if (!widget.hidden || _visibleSize == null) {
-      _visibleSize = data.size;
-      _visiblePadding = data.padding;
-      _visibleViewPadding = data.viewPadding;
-    }
+    if (!widget.hidden || _visibleSize == null) _visibleSize = data.size;
     return MediaQuery(
       data: data
-          .copyWith(
-            size: _visibleSize,
-            padding: _visiblePadding,
-            viewPadding: _visibleViewPadding,
-          )
+          .copyWith(size: _visibleSize)
           .removeViewInsets(removeBottom: widget.hidden),
       child: widget.child,
     );

@@ -1,17 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoColors;
 import 'package:flutter/physics.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassBackdropGroup;
 import 'package:material_3_expressive/material_3_expressive.dart';
-import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
-import 'package:mosix/widgets/mosix_chrome.dart';
-import 'package:mosix/widgets/mosix_liquid_backdrop.dart';
 
 /// One switch style for settings, extension controls and editing sheets.
 /// Mosix keeps its wide oval thumb even when glass or motion is disabled.
@@ -42,7 +36,9 @@ class AppSwitch extends StatelessWidget {
       );
     }
     if (!context.isMosix) {
-      return Switch(value: value, onChanged: onChanged);
+      return adaptive
+          ? Switch.adaptive(value: value, onChanged: onChanged)
+          : Switch(value: value, onChanged: onChanged);
     }
 
     return _MosixSwitch(
@@ -69,16 +65,9 @@ class _MosixSwitch extends StatefulWidget {
 }
 
 class _MosixSwitchState extends State<_MosixSwitch>
-    with TickerProviderStateMixin {
+    with SingleTickerProviderStateMixin {
   /// How far the thumb travels, from off to on.
   static const double _travel = 22;
-
-  /// The held lens at iOS 27's size: 58 x 38.33 around the 37 x 24 thumb.
-  static const double _heldWidthGrowth = 21;
-  static const double _heldHeightGrowth = 43 / 3;
-
-  /// The iOS 27 switch lens bends more than the selection lens.
-  static const double _heldRefractiveIndex = 1.38;
 
   double? _dragPosition;
   bool _dragCancelled = false;
@@ -98,37 +87,10 @@ class _MosixSwitchState extends State<_MosixSwitch>
   /// The finger's velocity, in thumb travels a second, for the next move.
   double? _releaseVelocity;
 
-  /// How far a held thumb has turned to glass.
-  late final AnimationController _press = AnimationController.unbounded(
-    vsync: this,
-  );
-  late final Listenable _thumbChanges = Listenable.merge([_thumb, _press]);
-
-  @override
-  void didUpdateWidget(_MosixSwitch oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.onChanged == null && _press.value != 0) _press.value = 0;
-  }
-
   @override
   void dispose() {
     _thumb.dispose();
-    _press.dispose();
     super.dispose();
-  }
-
-  /// The lens lifts within about 120 ms and settles more slowly, as on iOS 27.
-  void _hold(bool held) {
-    if (!held && _press.value == 0 && !_press.isAnimating) return;
-    _press.animateWith(
-      SpringSimulation(
-        held ? MosixMotion.effectsFastSpring : MosixMotion.fastSpring,
-        _press.value,
-        held ? 1 : 0,
-        _press.velocity,
-        snapToEnd: true,
-      ),
-    );
   }
 
   /// Sends the thumb to the current value's side unless a drag holds it.
@@ -165,68 +127,6 @@ class _MosixSwitchState extends State<_MosixSwitch>
 
   @override
   Widget build(BuildContext context) {
-    // Only a device that draws shader lenses reads the glass settings.
-    final lensPossible =
-        MosixGlass.shaderFiltersSupported &&
-        !MediaQuery.disableAnimationsOf(context);
-    if (!lensPossible) return _build(context, lens: false);
-    return Consumer(
-      builder: (context, ref, _) => _build(
-        context,
-        // Where MosixGlass would draw a lens: liquid level, clarity above
-        // its lens threshold, no contrast request.
-        lens:
-            widget.onChanged != null &&
-            ref.watch(mosixLiquidGlassProvider) &&
-            ref.watch(mosixBlurEnabledProvider) &&
-            MosixTheme.glassClarityOf(context) > 0.2 &&
-            !ref.watch(
-              mosixGlassContrastBlockedProvider(
-                MediaQuery.highContrastOf(context),
-              ),
-            ),
-      ),
-    );
-  }
-
-  /// The thumb as a clear lens, grown around its resting center.
-  Widget _heldThumb(double held) {
-    final height = 24 + _heldHeightGrowth * held;
-    final radius = BorderRadius.circular(height / 2);
-    return SizedBox(
-      width: 37,
-      height: 24,
-      child: OverflowBox(
-        minWidth: 37 + _heldWidthGrowth * held,
-        maxWidth: 37 + _heldWidthGrowth * held,
-        minHeight: height,
-        maxHeight: height,
-        // A held lens lies over the track and reads it, even inside a group.
-        child: GlassBackdropGroup(
-          enabled: false,
-          child: MosixLiquidBackdrop(
-            borderRadius: radius,
-            interaction: true,
-            progress: held,
-            refractiveIndex: 1 + (_heldRefractiveIndex - 1) * held,
-            pinch: 1 - (1 - held) * (1 - held),
-            // The white thumb fills the growing lens and fades as it lifts.
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(
-                  alpha: (1 - held * 1.4).clamp(0.0, 1.0),
-                ),
-                borderRadius: radius,
-              ),
-              child: const SizedBox.expand(),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _build(BuildContext context, {required bool lens}) {
     final value = widget.value;
     final onChanged = widget.onChanged;
     final scheme = Theme.of(context).colorScheme;
@@ -252,18 +152,15 @@ class _MosixSwitchState extends State<_MosixSwitch>
         borderRadius: BorderRadius.circular(14),
       ),
       child: AnimatedBuilder(
-        animation: _thumbChanges,
+        animation: _thumb,
         // The thumb stays inside the track when the spring runs past a side.
-        builder: (context, child) {
-          final held = lens ? _press.value.clamp(0.0, 1.0) : 0.0;
-          return Align(
-            alignment: AlignmentDirectional(
-              -1 + _thumb.value.clamp(0.0, 1.0) * 2,
-              0,
-            ),
-            child: held > 0 ? _heldThumb(held) : child,
-          );
-        },
+        builder: (context, child) => Align(
+          alignment: AlignmentDirectional(
+            -1 + _thumb.value.clamp(0.0, 1.0) * 2,
+            0,
+          ),
+          child: child,
+        ),
         child: Container(
           width: 37,
           height: 24,
@@ -277,11 +174,7 @@ class _MosixSwitchState extends State<_MosixSwitch>
 
     return Listener(
       onPointerDown: (_) => _dragCancelled = false,
-      onPointerUp: (_) => _hold(false),
-      onPointerCancel: (_) {
-        _dragCancelled = true;
-        _hold(false);
-      },
+      onPointerCancel: (_) => _dragCancelled = true,
       child: Semantics(
         label: widget.semanticLabel,
         toggled: value,
@@ -297,11 +190,6 @@ class _MosixSwitchState extends State<_MosixSwitch>
               // thumb uses only paint/layout, even on a page of switches.
               child: ExcludeSemantics(
                 child: GestureDetector(
-                  // The thumb turns to glass as the finger lands, and back
-                  // when a scroll or a tap takes the pointer.
-                  onHorizontalDragDown: enabled && lens
-                      ? (_) => _hold(true)
-                      : null,
                   // A drag picks the thumb up where it is, also mid-move.
                   onHorizontalDragStart: enabled
                       ? (_) =>
@@ -338,15 +226,11 @@ class _MosixSwitchState extends State<_MosixSwitch>
                                 direction /
                                 _travel;
                           });
-                          _hold(false);
                           if (!_dragCancelled && next != value) onChanged(next);
                         }
                       : null,
                   onHorizontalDragCancel: enabled
-                      ? () {
-                          setState(() => _dragPosition = null);
-                          _hold(false);
-                        }
+                      ? () => setState(() => _dragPosition = null)
                       : null,
                   child: SizedBox(
                     width: 71,
@@ -384,13 +268,21 @@ class AppSwitchListTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!context.isMosix && !materialExpressiveEnabled(context)) {
-      return SwitchListTile(
-        value: value,
-        onChanged: onChanged,
-        title: title,
-        subtitle: subtitle,
-        contentPadding: contentPadding,
-      );
+      return adaptive
+          ? SwitchListTile.adaptive(
+              value: value,
+              onChanged: onChanged,
+              title: title,
+              subtitle: subtitle,
+              contentPadding: contentPadding,
+            )
+          : SwitchListTile(
+              value: value,
+              onChanged: onChanged,
+              title: title,
+              subtitle: subtitle,
+              contentPadding: contentPadding,
+            );
     }
     return MergeSemantics(
       child: ListTile(

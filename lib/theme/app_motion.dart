@@ -1,5 +1,4 @@
 import 'package:flutter/physics.dart';
-import 'package:flutter/scheduler.dart' show Ticker, TickerCallback;
 import 'package:flutter/widgets.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/theme/material_expressive.dart';
@@ -18,40 +17,6 @@ class AppMotionSpec {
   /// leaving child in place for most of a spring and drop it at the end;
   /// flipped, the child leaves the way the spec moves, fastest first.
   Curve get leaving => curve.flipped;
-
-  /// This spec at the pace of [MotionPace].
-  AppMotionSpec get paced => MotionPace.timeScale == 1
-      ? this
-      : AppMotionSpec(MotionPace.duration(duration), curve);
-}
-
-/// How fast the app's own motion plays (Settings > Appearance > Animation
-/// speed). The presets of [AppMotion] and [MosixMotion], page pushes, the
-/// player's opening and the tab switch follow it. Motion that keeps time
-/// with a song (lyrics, the seek bar), a finger's own movement and the
-/// framework's built-in component motion do not.
-abstract final class MotionPace {
-  static double _timeScale = 1;
-
-  /// The factor a designed duration is multiplied by: above 1 is slower.
-  static double get timeScale => _timeScale;
-
-  /// Sets the pace from a speed factor, where 2 is twice as fast.
-  static set speed(double speed) {
-    _timeScale = speed.isFinite && speed > 0 ? 1 / speed : 1;
-  }
-
-  static Duration duration(Duration designed) =>
-      _timeScale == 1 ? designed : designed * _timeScale;
-
-  /// [designed] with the same shape, played at the pace.
-  static SpringDescription spring(SpringDescription designed) => _timeScale == 1
-      ? designed
-      : SpringDescription(
-          mass: designed.mass,
-          stiffness: designed.stiffness / (_timeScale * _timeScale),
-          damping: designed.damping / _timeScale,
-        );
 }
 
 /// A [Curve] that follows an [M3ESpring] released from rest at 0 toward 1.
@@ -90,81 +55,6 @@ class SpringCurve extends Curve {
       _simulation.x(t * duration.inMicroseconds / 1e6);
 }
 
-/// The time at which [curve], which must only rise, reaches [value].
-double curveTimeFor(Curve curve, double value) {
-  if (value <= 0) return 0;
-  if (value >= 1) return 1;
-  var low = 0.0;
-  var high = 1.0;
-  for (var i = 0; i < 24; i++) {
-    final middle = (low + high) / 2;
-    if (curve.transform(middle) < value) {
-      low = middle;
-    } else {
-      high = middle;
-    }
-  }
-  return (low + high) / 2;
-}
-
-/// Ticks that leave out the time a transition's first frames took.
-///
-/// A new page's first frames are its heaviest, and a ticker counts the time
-/// they took: the next frame would show the transition already well under
-/// way. Here a late frame among a run's first counts as one frame, so the
-/// transition starts late and plays whole.
-class SteadyStartTicks implements TickerProvider {
-  const SteadyStartTicks(this.vsync);
-
-  final TickerProvider vsync;
-
-  /// A frame is late when it brings more than this many frames at once.
-  static const double _late = 2.5;
-
-  /// Only this many frames of a run can be late. Frames that stay slow
-  /// after them are the device's pace, and waiting for each would drag.
-  static const int _first = 3;
-
-  static Duration get _frame {
-    final views = WidgetsBinding.instance.platformDispatcher.views;
-    final rate = views.isEmpty ? 0.0 : views.first.display.refreshRate;
-    return Duration(microseconds: (1e6 / (rate > 0 ? rate : 60)).round());
-  }
-
-  @override
-  Ticker createTicker(TickerCallback onTick) {
-    var last = Duration.zero;
-    var leftOut = Duration.zero;
-    var frames = 0;
-    return vsync.createTicker((elapsed) {
-      // A run that starts again counts from zero.
-      if (elapsed < last) {
-        last = Duration.zero;
-        leftOut = Duration.zero;
-        frames = 0;
-      }
-      final frame = _frame;
-      final step = elapsed - last;
-      last = elapsed;
-      if (step > Duration.zero) frames++;
-      if (frames <= _first && step > frame * _late) leftOut += step - frame;
-      onTick(elapsed - leftOut);
-    });
-  }
-}
-
-/// A route whose transition waits out its own slow first frames, on
-/// [SteadyStartTicks].
-mixin SteadyStartRoute<T> on TransitionRoute<T> {
-  @override
-  AnimationController createAnimationController() => AnimationController(
-    duration: transitionDuration,
-    reverseDuration: reverseTransitionDuration,
-    debugLabel: debugLabel,
-    vsync: SteadyStartTicks(navigator!),
-  );
-}
-
 /// Apple-style springs for the Mosix theme.
 ///
 /// A spring is named the way SwiftUI's `spring(duration:bounce:)` names it:
@@ -179,72 +69,37 @@ abstract final class MosixMotion {
         bounce: bounce,
       );
 
-  static final SpringDescription _fastSpring = _spring(250);
-  static final SpringDescription _standardSpring = _spring(350);
-  static final SpringDescription _slowSpring = _spring(500);
-  static final SpringDescription _snappySpring = _spring(350, 0.15);
-  static final SpringDescription _glassPressSpring = _spring(300, 0.25);
-  static final SpringDescription _glassMorphSpring = _spring(480, 0.22);
-  static final SpringDescription _effectsFastSpring = _spring(150);
-  static final SpringDescription _effectsSpring = _spring(250);
-
   /// Small controls: a press, a check, a chip, a hover.
-  static SpringDescription get fastSpring => MotionPace.spring(_fastSpring);
+  static final SpringDescription fastSpring = _spring(250);
 
   /// Content that moves or resizes: rows, panels, a selection.
-  static SpringDescription get standardSpring =>
-      MotionPace.spring(_standardSpring);
+  static final SpringDescription standardSpring = _spring(350);
 
   /// Full-screen surfaces, at the pace of the system's default spring.
-  static SpringDescription get slowSpring => MotionPace.spring(_slowSpring);
+  static final SpringDescription slowSpring = _spring(500);
 
   /// A control with a physical feel that lands with a slight bounce, as the
   /// system's `snappy` spring: a selection pill, a switch thumb. Not for a
   /// surface whose size resizes other content.
-  static SpringDescription get snappySpring => MotionPace.spring(_snappySpring);
-
-  /// Tactile Liquid Glass press and release: responsive swell with crisp
-  /// elastic rebound, sitting between Apple's `snappy` and `bouncy` presets.
-  static SpringDescription get glassPressSpring =>
-      MotionPace.spring(_glassPressSpring);
-
-  /// Liquid Glass surface morph: folding bars and pouring menus that expand
-  /// smoothly and settle with a subtle ~2% glass overshoot.
-  static SpringDescription get glassMorphSpring =>
-      MotionPace.spring(_glassMorphSpring);
+  static final SpringDescription snappySpring = _spring(350, 0.15);
 
   /// Opacity and color of small controls.
-  static SpringDescription get effectsFastSpring =>
-      MotionPace.spring(_effectsFastSpring);
+  static final SpringDescription effectsFastSpring = _spring(150);
 
   /// Opacity and color of content.
-  static SpringDescription get effectsSpring =>
-      MotionPace.spring(_effectsSpring);
+  static final SpringDescription effectsSpring = _spring(250);
 
   static AppMotionSpec _spec(SpringDescription spring) {
     final curve = SpringCurve.of(spring);
     return AppMotionSpec(curve.duration, curve);
   }
 
-  static final AppMotionSpec _fast = _spec(_fastSpring);
-  static final Curve _fastLeaving = _fast.leaving;
-  static final AppMotionSpec _standard = _spec(_standardSpring);
-  static final AppMotionSpec _slow = _spec(_slowSpring);
-  static final AppMotionSpec _snappy = _spec(_snappySpring);
-  static final AppMotionSpec _glassPress = _spec(_glassPressSpring);
-  static final AppMotionSpec _glassMorph = _spec(_glassMorphSpring);
-  static final AppMotionSpec _effectsFast = _spec(_effectsFastSpring);
-  static final AppMotionSpec _effects = _spec(_effectsSpring);
-
-  static AppMotionSpec get fast => _fast.paced;
-  static Curve get fastLeaving => _fastLeaving;
-  static AppMotionSpec get standard => _standard.paced;
-  static AppMotionSpec get slow => _slow.paced;
-  static AppMotionSpec get snappy => _snappy.paced;
-  static AppMotionSpec get glassPress => _glassPress.paced;
-  static AppMotionSpec get glassMorph => _glassMorph.paced;
-  static AppMotionSpec get effectsFast => _effectsFast.paced;
-  static AppMotionSpec get effects => _effects.paced;
+  static final AppMotionSpec fast = _spec(fastSpring);
+  static final AppMotionSpec standard = _spec(standardSpring);
+  static final AppMotionSpec slow = _spec(slowSpring);
+  static final AppMotionSpec snappy = _spec(snappySpring);
+  static final AppMotionSpec effectsFast = _spec(effectsFastSpring);
+  static final AppMotionSpec effects = _spec(effectsSpring);
 }
 
 /// The app's motion presets, by theme.
@@ -263,23 +118,18 @@ abstract final class AppMotion {
     M3EMotion.expressiveSpatialDefault,
   );
   static final _spatialSlow = SpringCurve(M3EMotion.expressiveSpatialSlow);
-  static final Curve _spatialSlowLeaving = _spatialSlow.flipped;
   static final _effectsFast = SpringCurve(M3EMotion.effectsFast);
   static final _effectsDefault = SpringCurve(M3EMotion.effectsDefault);
 
   static AppMotionSpec _spec(SpringCurve curve) =>
-      AppMotionSpec(MotionPace.duration(curve.duration), curve);
-
-  static final _spatialStandard = SpringCurve(M3EMotion.spatialDefault);
-  static final AppMotionSpec _materialPage = AppMotionSpec(
-    _spatialStandard.duration,
-    _spatialStandard,
-  );
+      AppMotionSpec(curve.duration, curve);
 
   /// Material's standard spatial spring, for a surface as large as a page:
   /// its overshoot is a thousandth of the travel, where the expressive
   /// springs would push a page past its own bounds.
-  static AppMotionSpec get materialPage => _materialPage.paced;
+  static final AppMotionSpec materialPage = _spec(
+    SpringCurve(M3EMotion.spatialDefault),
+  );
 
   static const _still = AppMotionSpec(Duration.zero, Curves.linear);
 
@@ -343,32 +193,15 @@ abstract final class AppMotion {
   }) =>
       _resolve(context, fallback, _effectsDefault, MosixMotion.effects, mosix);
 
-  /// Entrance and exit for sheets and popup menus. Both styles use their
-  /// critically damped full-screen spring on entrance so surfaces never
-  /// overshoot their bounds, and dismiss fastest-first on their leaving curve.
-  /// Reduced motion removes the transition.
-  static AnimationStyle? surfaceEntrance(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) {
-      return AnimationStyle.noAnimation;
-    }
-    if (context.isMosix) {
-      final enter = MosixMotion.slow;
-      final exit = MosixMotion.fast;
-      return AnimationStyle(
-        duration: enter.duration,
-        curve: enter.curve,
-        reverseDuration: exit.duration,
-        reverseCurve: MosixMotion.fastLeaving,
-      );
-    }
-    if (materialExpressiveEnabled(context)) {
-      return AnimationStyle(
-        duration: MotionPace.duration(_spatialSlow.duration),
-        curve: _spatialSlow,
-        reverseDuration: MotionPace.duration(const Duration(milliseconds: 200)),
-        reverseCurve: _spatialSlowLeaving,
-      );
-    }
-    return null;
-  }
+  /// Entrance for sheets and menus. The slow spatial spring is critically
+  /// damped, so a surface never overshoots its own size and reveals what is
+  /// behind it. Null keeps the platform transition.
+  static AnimationStyle? surfaceEntrance(BuildContext context) =>
+      materialExpressiveEnabled(context)
+      ? AnimationStyle(
+          duration: _spatialSlow.duration,
+          curve: _spatialSlow,
+          reverseDuration: const Duration(milliseconds: 200),
+        )
+      : null;
 }

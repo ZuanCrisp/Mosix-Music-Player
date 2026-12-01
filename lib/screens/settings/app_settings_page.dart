@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoActivityIndicator;
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
@@ -11,7 +12,6 @@ import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
-import 'package:mosix/widgets/app_snack_bar.dart';
 
 class AppSettingsPage extends ConsumerWidget {
   const AppSettingsPage({super.key});
@@ -21,130 +21,126 @@ class AppSettingsPage extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final colorScheme = Theme.of(context).colorScheme;
 
-    return MosixSettingsTheme(
-      child: PopScope(
-        canPop: true,
-        child: Scaffold(
-          body: CustomScrollView(
-            slivers: [
-              AppSliverHeader.page(title: context.l10n.settingsApp),
+    return PopScope(
+      canPop: true,
+      child: Scaffold(
+        body: CustomScrollView(
+          slivers: [
+            AppSliverHeader.page(title: context.l10n.settingsApp),
 
-              ...settingsSectionSlivers(
-                title: context.l10n.sectionApp,
-                connected: true,
-                children: [
-                  SettingsSwitchItem(
-                    icon: Icons.extension,
-                    title: context.l10n.optionsExtensionStore,
-                    subtitle: context.l10n.optionsExtensionStoreSubtitle,
-                    value: settings.showExtensionStore,
-                    onChanged: (v) => ref
-                        .read(settingsProvider.notifier)
-                        .setShowExtensionStore(v),
+            ...settingsSectionSlivers(
+              title: context.l10n.sectionApp,
+              connected: true,
+              children: [
+                SettingsSwitchItem(
+                  icon: Icons.extension,
+                  title: context.l10n.optionsExtensionStore,
+                  subtitle: context.l10n.optionsExtensionStoreSubtitle,
+                  value: settings.showExtensionStore,
+                  onChanged: (v) => ref
+                      .read(settingsProvider.notifier)
+                      .setShowExtensionStore(v),
+                ),
+                SettingsSwitchItem(
+                  icon: Icons.update,
+                  title: context.l10n.optionsAutoUpdateExtensions,
+                  subtitle: context.l10n.optionsAutoUpdateExtensionsSubtitle,
+                  value: settings.autoUpdateExtensions,
+                  onChanged: (v) => ref
+                      .read(settingsProvider.notifier)
+                      .setAutoUpdateExtensions(v),
+                ),
+                _VerificationBrowserModeSelector(
+                  currentMode: settings.extensionVerificationBrowserMode,
+                  onChanged: (mode) => ref
+                      .read(settingsProvider.notifier)
+                      .setExtensionVerificationBrowserMode(mode),
+                ),
+                SettingsSwitchItem(
+                  icon: Icons.system_update,
+                  title: context.l10n.optionsCheckUpdates,
+                  subtitle: context.l10n.optionsCheckUpdatesSubtitle,
+                  value: settings.checkForUpdates,
+                  onChanged: (v) =>
+                      ref.read(settingsProvider.notifier).setCheckForUpdates(v),
+                  showDivider: settings.checkForUpdates,
+                ),
+                if (settings.checkForUpdates)
+                  _UpdateChannelSelector(
+                    currentChannel: settings.updateChannel,
+                    onChanged: (v) =>
+                        ref.read(settingsProvider.notifier).setUpdateChannel(v),
                   ),
-                  SettingsSwitchItem(
-                    icon: Icons.update,
-                    title: context.l10n.optionsAutoUpdateExtensions,
-                    subtitle: context.l10n.optionsAutoUpdateExtensionsSubtitle,
-                    value: settings.autoUpdateExtensions,
-                    onChanged: (v) => ref
-                        .read(settingsProvider.notifier)
-                        .setAutoUpdateExtensions(v),
-                  ),
-                  _VerificationBrowserModeSelector(
-                    currentMode: settings.extensionVerificationBrowserMode,
-                    onChanged: (mode) => ref
-                        .read(settingsProvider.notifier)
-                        .setExtensionVerificationBrowserMode(mode),
-                  ),
-                  SettingsSwitchItem(
-                    icon: Icons.system_update,
-                    title: context.l10n.optionsCheckUpdates,
-                    subtitle: context.l10n.optionsCheckUpdatesSubtitle,
-                    value: settings.checkForUpdates,
-                    onChanged: (v) => ref
-                        .read(settingsProvider.notifier)
-                        .setCheckForUpdates(v),
-                    showDivider: settings.checkForUpdates,
-                  ),
-                  if (settings.checkForUpdates)
-                    _UpdateChannelSelector(
-                      currentChannel: settings.updateChannel,
-                      onChanged: (v) => ref
-                          .read(settingsProvider.notifier)
-                          .setUpdateChannel(v),
-                    ),
-                ],
-              ),
+              ],
+            ),
 
-              ...settingsSectionSlivers(
-                title: context.l10n.sectionData,
-                children: [
-                  SettingsItem(
-                    icon: Icons.cleaning_services_outlined,
-                    title: context.l10n.cleanupOrphanedDownloads,
-                    subtitle: context.l10n.cleanupOrphanedDownloadsSubtitle,
-                    onTap: () => _cleanupOrphanedDownloads(context, ref),
-                  ),
-                  SettingsItem(
-                    icon: Icons.delete_forever,
-                    title: context.l10n.optionsClearHistory,
-                    subtitle: context.l10n.optionsClearHistorySubtitle,
-                    onTap: () =>
-                        _showClearHistoryDialog(context, ref, colorScheme),
-                  ),
-                  SettingsSwitchItem(
-                    icon: Icons.history_toggle_off_outlined,
-                    title: context.l10n.settingsSaveDownloadHistory,
-                    subtitle: context.l10n.settingsSaveDownloadHistorySubtitle,
-                    value: settings.saveDownloadHistory,
-                    onChanged: (enabled) {
-                      if (enabled) {
-                        ref
-                            .read(settingsProvider.notifier)
-                            .setSaveDownloadHistory(true);
-                        return;
-                      }
-
-                      final hasHistory = ref
-                          .read(downloadHistoryProvider)
-                          .items
-                          .isNotEmpty;
-                      if (hasHistory) {
-                        _showDisableHistoryDialog(context, ref, colorScheme);
-                        return;
-                      }
-
+            ...settingsSectionSlivers(
+              title: context.l10n.sectionData,
+              children: [
+                SettingsItem(
+                  icon: Icons.cleaning_services_outlined,
+                  title: context.l10n.cleanupOrphanedDownloads,
+                  subtitle: context.l10n.cleanupOrphanedDownloadsSubtitle,
+                  onTap: () => _cleanupOrphanedDownloads(context, ref),
+                ),
+                SettingsItem(
+                  icon: Icons.delete_forever,
+                  title: context.l10n.optionsClearHistory,
+                  subtitle: context.l10n.optionsClearHistorySubtitle,
+                  onTap: () =>
+                      _showClearHistoryDialog(context, ref, colorScheme),
+                ),
+                SettingsSwitchItem(
+                  icon: Icons.history_toggle_off_outlined,
+                  title: context.l10n.settingsSaveDownloadHistory,
+                  subtitle: context.l10n.settingsSaveDownloadHistorySubtitle,
+                  value: settings.saveDownloadHistory,
+                  onChanged: (enabled) {
+                    if (enabled) {
                       ref
                           .read(settingsProvider.notifier)
-                          .setSaveDownloadHistory(false);
-                    },
-                    showDivider: false,
-                  ),
-                ],
-              ),
+                          .setSaveDownloadHistory(true);
+                      return;
+                    }
 
-              ...settingsSectionSlivers(
-                title: context.l10n.sectionDebug,
-                children: [
-                  SettingsSwitchItem(
-                    icon: Icons.bug_report,
-                    title: context.l10n.optionsDetailedLogging,
-                    subtitle: settings.enableLogging
-                        ? context.l10n.optionsDetailedLoggingOn
-                        : context.l10n.optionsDetailedLoggingOff,
-                    value: settings.enableLogging,
-                    onChanged: (v) =>
-                        ref.read(settingsProvider.notifier).setEnableLogging(v),
-                    showDivider: false,
-                  ),
-                ],
-              ),
+                    final hasHistory = ref
+                        .read(downloadHistoryProvider)
+                        .items
+                        .isNotEmpty;
+                    if (hasHistory) {
+                      _showDisableHistoryDialog(context, ref, colorScheme);
+                      return;
+                    }
 
-              const SliverToBoxAdapter(child: SizedBox(height: 32)),
-              const NavBarSliverSpacer(),
-            ],
-          ),
+                    ref
+                        .read(settingsProvider.notifier)
+                        .setSaveDownloadHistory(false);
+                  },
+                  showDivider: false,
+                ),
+              ],
+            ),
+
+            ...settingsSectionSlivers(
+              title: context.l10n.sectionDebug,
+              children: [
+                SettingsSwitchItem(
+                  icon: Icons.bug_report,
+                  title: context.l10n.optionsDetailedLogging,
+                  subtitle: settings.enableLogging
+                      ? context.l10n.optionsDetailedLoggingOn
+                      : context.l10n.optionsDetailedLoggingOff,
+                  value: settings.enableLogging,
+                  onChanged: (v) =>
+                      ref.read(settingsProvider.notifier).setEnableLogging(v),
+                  showDivider: false,
+                ),
+              ],
+            ),
+
+            const SliverToBoxAdapter(child: SizedBox(height: 32)),
+            const NavBarSliverSpacer(),
+          ],
         ),
       ),
     );
@@ -231,7 +227,10 @@ class AppSettingsPage extends ConsumerWidget {
       builder: (context) => AppAlertDialog(
         content: Row(
           children: [
-            const AppLoadingIndicator(),
+            if (context.isMosix)
+              const CupertinoActivityIndicator()
+            else
+              const AppLoadingIndicator(),
             const SizedBox(width: 16),
             Expanded(child: Text(context.l10n.cleanupOrphanedDownloads)),
           ],
@@ -244,12 +243,13 @@ class AppSettingsPage extends ConsumerWidget {
           .cleanupOrphanedDownloads();
       dialogNavigator.pop();
       if (context.mounted) {
-        showAppSnackBar(
-          context,
-          content: Text(
-            removed > 0
-                ? context.l10n.cleanupOrphanedDownloadsResult(removed)
-                : context.l10n.cleanupOrphanedDownloadsNone,
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              removed > 0
+                  ? context.l10n.cleanupOrphanedDownloadsResult(removed)
+                  : context.l10n.cleanupOrphanedDownloadsNone,
+            ),
           ),
         );
       }

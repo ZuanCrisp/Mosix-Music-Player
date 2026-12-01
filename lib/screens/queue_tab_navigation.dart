@@ -379,7 +379,7 @@ extension _QueueTabNavigation on _QueueTabState {
 
   void _openWishlistFolder() {
     _navigateWithUnfocus(
-      SteadyPageRoute(
+      MaterialPageRoute(
         builder: (_) => const LibraryTracksFolderScreen(
           mode: LibraryTracksFolderMode.wishlist,
         ),
@@ -389,7 +389,7 @@ extension _QueueTabNavigation on _QueueTabState {
 
   void _openLovedFolder() {
     _navigateWithUnfocus(
-      SteadyPageRoute(
+      MaterialPageRoute(
         builder: (_) => const LibraryTracksFolderScreen(
           mode: LibraryTracksFolderMode.loved,
         ),
@@ -399,13 +399,13 @@ extension _QueueTabNavigation on _QueueTabState {
 
   void _openFavoriteArtistsFolder() {
     _navigateWithUnfocus(
-      SteadyPageRoute(builder: (_) => const FavoriteArtistsScreen()),
+      MaterialPageRoute(builder: (_) => const FavoriteArtistsScreen()),
     );
   }
 
   void _openPlaylistById(String playlistId) {
     _navigateWithUnfocus(
-      SteadyPageRoute(
+      MaterialPageRoute(
         builder: (_) => LibraryTracksFolderScreen(
           mode: LibraryTracksFolderMode.playlist,
           playlistId: playlistId,
@@ -445,17 +445,6 @@ extension _QueueTabNavigation on _QueueTabState {
                   .firstOrNull ??
               playlist.previewCover;
 
-    // Offline, a web cover not cached shows the art of a song file instead.
-    Future<String?> findSongFile() async => firstTrackSongFile(
-      playlist.tracks.isNotEmpty
-          ? [for (final entry in playlist.tracks.take(16)) entry.track]
-          : await LibraryCollectionsDatabase.instance
-                .playlistTrackPages(playlist.id, firstPage: 16)
-                .first,
-      library: LibraryDatabase.instance,
-      history: HistoryDatabase.instance,
-    );
-
     Widget image(String? cover) => cover == null
         ? placeholder
         : LocalOrNetworkCoverImage(
@@ -467,11 +456,6 @@ extension _QueueTabNavigation on _QueueTabState {
             networkCacheWidth: cacheExtent,
             fadeInDuration: Duration.zero,
             placeholder: (_) => placeholder,
-            findSongFile:
-                (customCoverPath == null || customCoverPath.isEmpty) &&
-                    playlist.trackCount > 0
-                ? findSongFile
-                : null,
           );
 
     if ((customCoverPath != null && customCoverPath.isNotEmpty) ||

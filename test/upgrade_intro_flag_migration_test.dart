@@ -30,6 +30,6 @@ void main() {
 
     final preferences = await SharedPreferences.getInstance();
     expect(preferences.containsKey('upgrade_intro_mosix_seen'), isFalse);
-    expect(preferences.getInt('settings_migration_version'), 17);
+    expect(preferences.getInt('settings_migration_version'), 15);
   });
 }

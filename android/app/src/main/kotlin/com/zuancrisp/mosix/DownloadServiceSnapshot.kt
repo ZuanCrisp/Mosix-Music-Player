@@ -97,26 +97,30 @@ internal fun DownloadService.writeNativeWorkerSnapshot(
             }
 
             synchronized(DownloadService.NATIVE_WORKER_STATE_FILE_LOCK) {
-                if (!includeItems) {
-                    DownloadService.lastProgressSnapshotJson = snapshot.toString()
-                    latestCommittedProgressSnapshotSerial = snapshotSerial
+                val targetFileName = if (includeItems) {
+                    DownloadService.NATIVE_WORKER_STATE_FILE
                 } else {
-                    val file = AtomicFile(File(filesDir, DownloadService.NATIVE_WORKER_STATE_FILE))
-                    var stream: java.io.FileOutputStream? = null
-                    try {
-                        stream = file.startWrite()
-                        stream.write(snapshot.toString().toByteArray(Charsets.UTF_8))
-                        file.finishWrite(stream)
-                        stream = null
+                    DownloadService.NATIVE_WORKER_PROGRESS_FILE
+                }
+                val file = AtomicFile(File(filesDir, targetFileName))
+                var stream: java.io.FileOutputStream? = null
+                try {
+                    stream = file.startWrite()
+                    stream.write(snapshot.toString().toByteArray(Charsets.UTF_8))
+                    file.finishWrite(stream)
+                    stream = null
+                    if (includeItems) {
                         latestCommittedStateSnapshotSerial = snapshotSerial
                         if (headerCandidate != null) {
                             DownloadService.lastStateHeaderJson = headerCandidate
                             DownloadService.lastStateHeaderSerial = snapshotSerial
                         }
-                    } finally {
-                        if (stream != null) {
-                            file.failWrite(stream)
-                        }
+                    } else {
+                        latestCommittedProgressSnapshotSerial = snapshotSerial
+                    }
+                } finally {
+                    if (stream != null) {
+                        file.failWrite(stream)
                     }
                 }
             }
@@ -211,7 +215,7 @@ internal fun DownloadService.readNativeWorkerRunIdFromSnapshotFile(): String {
 
 internal fun DownloadService.updateNativeWorkerItem(itemId: String, updater: (DownloadService.NativeWorkerItem) -> Unit) {
     synchronized(nativeWorkerItems) {
-        nativeWorkerItemsById[itemId]?.let(updater)
+        nativeWorkerItems.firstOrNull { it.itemId == itemId }?.let(updater)
     }
 }
 
@@ -244,7 +248,7 @@ internal fun DownloadService.startNativeWorkerProgressCoordinator(generation: Lo
                     continue
                 }
                 val signature = synchronized(nativeWorkerItems) {
-                    nativeWorkerItemsById[itemId]?.let {
+                    nativeWorkerItems.firstOrNull { it.itemId == itemId }?.let {
                         "${it.status}:${it.bytesReceived}:${it.bytesTotal}:${it.progress}"
                     }
                 }
@@ -467,7 +471,7 @@ internal fun DownloadService.nativeWorkerCounts(): DownloadService.NativeWorkerC
 internal fun DownloadService.nativeWorkerItemSnapshot(itemId: String, includeStatic: Boolean): JSONObject? {
     if (itemId.isBlank()) return null
     synchronized(nativeWorkerItems) {
-        val item = nativeWorkerItemsById[itemId] ?: return null
+        val item = nativeWorkerItems.firstOrNull { it.itemId == itemId } ?: return null
         return nativeWorkerItemSnapshotLocked(item, includeStatic)
     }
 }
@@ -496,13 +500,13 @@ internal fun DownloadService.nativeWorkerItemsSnapshot(
     itemIds: Collection<String>,
     includeStatic: Boolean,
 ): JSONArray {
+    val requested = itemIds.toSet()
     val array = JSONArray()
-    val seen = HashSet<String>(itemIds.size)
     synchronized(nativeWorkerItems) {
-        for (itemId in itemIds) {
-            if (!seen.add(itemId)) continue
-            val item = nativeWorkerItemsById[itemId] ?: continue
-            array.put(nativeWorkerItemSnapshotLocked(item, includeStatic))
+        for (item in nativeWorkerItems) {
+            if (item.itemId in requested) {
+                array.put(nativeWorkerItemSnapshotLocked(item, includeStatic))
+            }
         }
     }
     return array

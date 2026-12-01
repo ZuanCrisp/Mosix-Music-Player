@@ -7,11 +7,9 @@ import 'package:mosix/services/update_checker.dart';
 import 'package:mosix/services/apk_downloader.dart';
 import 'package:mosix/services/desktop_diagnostics.dart';
 import 'package:mosix/services/desktop_updater.dart';
-import 'package:mosix/services/media_kit_playback_deck.dart';
 import 'package:mosix/services/notification_service.dart';
 import 'package:mosix/services/update_progress_notifications.dart';
 import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_action_button.dart';
@@ -39,9 +37,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
   bool _isDownloading = false;
   double _progress = 0;
   String _statusText = '';
-
-  /// Room for a release's written notes; a bare commit list is cut here.
-  static const int _changelogLimit = 8096;
   static final RegExp _whatsNewPattern = RegExp(
     r"###?\s*What'?s\s*New\s*\n",
     caseSensitive: false,
@@ -54,10 +49,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
   static final RegExp _listPattern = RegExp(r'^[-*]\s+(.+)$');
   static final RegExp _subListPattern = RegExp(r'^\s+[-*]\s+(.+)$');
   static final RegExp _boldPattern = RegExp(r'\*\*([^*]+)\*\*');
-  // *Emphasis*, but not a lone asterisk such as in "2 * 3".
-  static final RegExp _emphasisPattern = RegExp(
-    r'(?<![*\w])\*([^*\s][^*]*)\*(?![*\w])',
-  );
   static final RegExp _codePattern = RegExp(r'`([^`]+)`');
 
   /// Set once a desktop update needs one more step from the user: quitting
@@ -195,7 +186,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
           await updater.startWindowsInstaller(file);
           // The installer waits for this process to close its files. A
           // planned quit, so the next launch reports no crash.
-          await _quitForUpdate();
+          DesktopDiagnostics.instance?.endSession();
+          exit(0);
         case UpdateInstallKind.macosDiskImage:
           await updater.openDiskImage(file);
           if (mounted) {
@@ -233,15 +225,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     if (_desktopFinish == _DesktopFinish.restart) {
       await DesktopUpdater().restartAppImage(widget.updateInfo.appImagePath!);
     }
-    await _quitForUpdate();
-  }
-
-  /// `exit` asks nobody, so the audio device is given back here.
-  Future<Never> _quitForUpdate() async {
-    if (isDesktopPlatform) {
-      await MediaKitPlaybackDeck.releaseOutputs();
-      DesktopDiagnostics.instance?.endSession();
-    }
+    DesktopDiagnostics.instance?.endSession();
     exit(0);
   }
 
@@ -489,6 +473,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           }),
                           style: FilledButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                           ),
                         ),
                       ),
@@ -586,10 +573,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
           (m) => m.group(1) ?? '',
         );
         itemText = itemText.replaceAllMapped(
-          _emphasisPattern,
-          (m) => m.group(1) ?? '',
-        );
-        itemText = itemText.replaceAllMapped(
           _codePattern,
           (m) => m.group(1) ?? '',
         );
@@ -610,8 +593,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
     }
 
     var formatted = formattedLines.join('\n').trim();
-    if (formatted.length > _changelogLimit) {
-      formatted = '${formatted.substring(0, _changelogLimit)}...';
+    if (formatted.length > 2000) {
+      formatted = '${formatted.substring(0, 2000)}...';
     }
 
     return formatted.isEmpty ? emptyFallback : formatted;

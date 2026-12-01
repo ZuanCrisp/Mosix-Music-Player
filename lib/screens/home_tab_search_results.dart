@@ -175,28 +175,83 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
   }
 
   void _showSortOptions(ColorScheme colorScheme) {
-    showAppBottomSheet<void>(
+    var tempSort = _searchSortOption;
+    final mosix = context.isMosix;
+    showAppModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
-      title: context.l10n.searchSortTitle,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: SettingsGroup(
-          children: [
-            for (final option in HomeSearchSortOption.values)
-              SettingsItem(
-                title: _sortOptionLabel(option),
-                selected: _searchSortOption == option,
-                showDivider: option != HomeSearchSortOption.values.last,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  if (_searchSortOption != option) {
-                    setState(() => _searchSortOption = option);
-                  }
-                },
+      isScrollControlled: true,
+      backgroundColor: mosix ? null : colorScheme.surfaceContainerLow,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final content = SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const AppSheetHandle(),
+                  Row(
+                    children: [
+                      Text(
+                        context.l10n.searchSortTitle,
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const Spacer(),
+                      ExpressiveButton(
+                        text: true,
+                        onPressed: () => setSheetState(
+                          () => tempSort = HomeSearchSortOption.defaultOrder,
+                        ),
+                        child: Text(context.l10n.libraryFilterReset),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: HomeSearchSortOption.values.map((option) {
+                      if (context.isMosix) {
+                        return MosixFilterChip(
+                          label: _sortOptionLabel(option),
+                          selected: tempSort == option,
+                          onTap: () => setSheetState(() => tempSort = option),
+                        );
+                      }
+                      return AppChoiceChip(
+                        label: Text(_sortOptionLabel(option)),
+                        selected: tempSort == option,
+                        singleChoice: true,
+                        onSelected: (_) =>
+                            setSheetState(() => tempSort = option),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ExpressiveButton(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        if (_searchSortOption != tempSort) {
+                          setState(() {
+                            _searchSortOption = tempSort;
+                          });
+                        }
+                      },
+                      child: Text(context.l10n.libraryFilterApply),
+                    ),
+                  ),
+                ],
               ),
-          ],
-        ),
+            ),
+          );
+          return content;
+        },
       ),
     );
   }
@@ -453,17 +508,11 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
             if (mosix) {
               return Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Material(
-                  color: colorScheme.surfaceContainer,
-                  borderRadius: BorderRadius.vertical(
-                    top: isFirst
-                        ? Radius.circular(context.tokens.radiusCard)
-                        : Radius.zero,
-                    bottom: isLast
-                        ? Radius.circular(context.tokens.radiusCard)
-                        : Radius.zero,
-                  ),
-                  clipBehavior: Clip.antiAlias,
+                child: MosixGlassPanel.overlay(
+                  blurEnabled: false,
+                  radius: 24,
+                  firstInGroup: isFirst,
+                  lastInGroup: isLast,
                   child: itemBuilder(index, !isLast),
                 ),
               );
@@ -597,8 +646,8 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
                               ),
                         ),
                       ),
-                      AppIcon.adaptive(
-                        Icons.chevron_right,
+                      Icon(
+                        CupertinoIcons.chevron_forward,
                         size: 14,
                         color: colorScheme.onSurfaceVariant,
                       ),
@@ -804,11 +853,15 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
       void select() => _selectSearchFilter(id);
 
       return context.isMosix
-          ? MosixFilterChip(
-              label: label,
-              selected: selectedFilter == id,
-              icon: icon == null ? null : mosixIconFor(icon),
-              onTap: select,
+          ? MosixGlassPanel.overlay(
+              radius: 24,
+              child: MosixFilterChip(
+                label: label,
+                selected: selectedFilter == id,
+                icon: icon == null ? null : mosixIconFor(icon),
+                tonal: selectedFilter == id,
+                onTap: select,
+              ),
             )
           : AppChoiceChip(
               label: Text(label),
@@ -829,7 +882,7 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
         ),
     ];
     // The chips never overlap, so their glass shares one backdrop read.
-    final chipRow = GlassBackdropGroup(
+    final chipRow = LiquidGlassBatch(
       // A mouse cannot swipe a clipped row, so desktop windows wrap every
       // filter onto view.
       child: isDesktopPlatform
@@ -975,9 +1028,12 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
 
   Widget _buildSearchBar() {
     final hasText = _urlController.text.isNotEmpty;
-    // Material keeps the resting field clean; import and paste appear once
-    // it is focused.
-    final showInputActions = context.isMosix || _searchFocusNode.hasFocus;
+    // The Material Home keeps the resting field clean; import and paste
+    // appear once it is focused.
+    final showInputActions =
+        context.isMosix ||
+        widget.mode == HomeTabMode.search ||
+        _searchFocusNode.hasFocus;
 
     final searchingLibrary = _searchingLibrary;
     final compact = _compactSearchField;

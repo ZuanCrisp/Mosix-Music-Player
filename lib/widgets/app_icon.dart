@@ -3,11 +3,11 @@ import 'package:mosix/theme/material_symbols.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 
-/// [widget] as an adaptive [AppIcon] when it is a plain [Icon], so shared
-/// components draw Material Symbols in Material and Cupertino glyphs in Mosix.
+/// [widget] as an [AppIcon] when it is a plain [Icon], so shared components
+/// can adopt Material Symbols without changing every caller.
 Widget symbolIconWidget(Widget widget) {
   if (widget case Icon(:final icon?)) {
-    return AppIcon.adaptive(
+    return AppIcon(
       icon,
       key: widget.key,
       size: widget.size,

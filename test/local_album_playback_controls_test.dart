@@ -16,7 +16,6 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/album_track_tile.dart';
 import 'package:mosix/widgets/song_row_tap.dart';
-import 'package:mosix/widgets/track_card.dart';
 
 import 'support/app_icon_finder.dart';
 import 'support/tooltip_finder.dart';
@@ -158,22 +157,6 @@ Future<void> _pauseAndResume(
       ? find.text('Song $number')
       : find.descendant(of: row(number), matching: find.byType(IconButton));
   final rowGlyph = tapPlays ? findsNothing : findsOneWidget;
-  // Material joins the album's rows as the Library does; Mosix rows stay
-  // flat.
-  TrackCard card(int number) => tester.widget(
-    find.descendant(of: row(number), matching: find.byType(TrackCard)),
-  );
-  TrackCardSegment segment(int number) => tester.widget(
-    find.ancestor(of: row(number), matching: find.byType(TrackCardSegment)),
-  );
-  for (final number in [1, 2]) {
-    expect(
-      card(number).style,
-      mosix ? TrackCardStyle.flat : TrackCardStyle.filled,
-    );
-  }
-  expect((segment(1).first, segment(1).last), (true, false));
-  expect((segment(2).first, segment(2).last), (false, true));
   expect(
     findByTooltip('Show details'),
     tapPlays ? findsNWidgets(2) : findsNothing,

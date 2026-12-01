@@ -20,7 +20,6 @@ import 'package:mosix/widgets/expressive_button_group.dart';
 import 'package:mosix/widgets/expressive_icon_button.dart';
 import 'package:mosix/widgets/expressive_navigation_bar.dart';
 import 'package:mosix/widgets/selection_action_button.dart';
-import 'package:mosix/widgets/reorderable_priority_item.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/track_card.dart';
 
@@ -500,49 +499,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('custom rows among standard ones keep the group connected', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      _host(
-        SettingsGroup(
-          children: [
-            SettingsSwitchItem(title: 'Switch', value: true, onChanged: (_) {}),
-            const Padding(padding: EdgeInsets.all(16), child: Text('Slider')),
-            SettingsItem(title: 'Last', onTap: () {}),
-          ],
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final group = find.byType(SettingsGroup);
-    expect(
-      find.descendant(of: group, matching: find.byType(M3ECard)),
-      findsNothing,
-    );
-    // Each row has its own surface, 2dp from the next.
-    Rect surface(String text) => tester.getRect(
-      find.ancestor(of: find.text(text), matching: find.byType(Material)).first,
-    );
-    expect(surface('Slider').top, surface('Switch').bottom + 2);
-    expect(surface('Last').top, surface('Slider').bottom + 2);
-    expect(tester.takeException(), isNull);
-  });
-
-  test('a group decides from its children whether they are rows', () {
-    const row = SettingsItem(title: 'Row');
-    const custom = Padding(padding: EdgeInsets.zero);
-    expect(settingsGroupHasRows(const []), isFalse);
-    expect(settingsGroupHasRows(const [row]), isTrue);
-    // Single content, such as a chart, keeps its card.
-    expect(settingsGroupHasRows(const [custom]), isFalse);
-    expect(settingsGroupHasRows(const [row, custom]), isTrue);
-    expect(settingsGroupHasRows(const [custom, custom]), isTrue);
-    // A hand-built form.
-    expect(settingsGroupHasRows(const [custom, SizedBox(), custom]), isFalse);
-    expect(settingsGroupHasRows(const [row, Divider(), row]), isFalse);
-  });
-
   testWidgets('button group squishes neighbours and keeps a plain fallback', (
     tester,
   ) async {
@@ -632,36 +588,5 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(radius, isNull);
-  });
-
-  testWidgets('priority rows connect only on the Material theme', (
-    tester,
-  ) async {
-    late BorderRadius radius;
-    late double gap;
-    Widget row({required bool first, required bool last}) => Builder(
-      builder: (context) {
-        radius = priorityRowRadius(context, first: first, last: last);
-        gap = priorityRowGap(context, last: last);
-        return const SizedBox();
-      },
-    );
-    await tester.pumpWidget(_host(row(first: true, last: false)));
-    expect(radius.topLeft, const Radius.circular(20));
-    expect(radius.bottomLeft, const Radius.circular(4));
-    expect(gap, 2);
-    await tester.pumpWidget(_host(row(first: false, last: true)));
-    expect(radius.topLeft, const Radius.circular(4));
-    expect(radius.bottomLeft, const Radius.circular(20));
-    expect(gap, 8);
-    await tester.pumpWidget(
-      _host(
-        row(first: true, last: false),
-        theme: MosixTheme.build(Brightness.dark),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(radius, BorderRadius.circular(16));
-    expect(gap, 8);
   });
 }

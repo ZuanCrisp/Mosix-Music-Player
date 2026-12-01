@@ -118,41 +118,6 @@ AutoplayRankTraining trainAutoplayRanker(List<AutoplayRankOutcome> outcomes) {
   );
 }
 
-/// The outcomes of stored `outcomes` [rows], in their order. A row whose
-/// parts cannot be read drops out.
-List<AutoplayRankOutcome> autoplayRankOutcomesFromRows(
-  List<Map<String, Object?>> rows,
-) => [
-  for (final row in rows)
-    if (_parts(row['parts']) case final parts?)
-      AutoplayRankOutcome(
-        at: DateTime.fromMillisecondsSinceEpoch(row['at'] as int),
-        parts: parts,
-        reward: (row['reward'] as num).toDouble(),
-        weight: (row['weight'] as num).toDouble(),
-      ),
-];
-
-Map<String, double>? _parts(Object? raw) {
-  try {
-    final decoded = raw is String ? jsonDecode(raw) : null;
-    if (decoded is! Map) return null;
-    return {
-      for (final MapEntry(:key, :value) in decoded.entries)
-        if (key is String && value is num && value.isFinite)
-          key: value.toDouble(),
-    };
-  } on FormatException {
-    return null;
-  }
-}
-
-/// [trainAutoplayRanker] on stored rows, read where it runs: on the worker,
-/// each row's parts are decoded off the UI isolate.
-AutoplayRankTraining trainAutoplayRankerOnRows(
-  List<Map<String, Object?>> rows,
-) => trainAutoplayRanker(autoplayRankOutcomesFromRows(rows));
-
 /// Logistic regression of keeping a song on its score parts, each part's
 /// weight a multiplier with a Gaussian prior at 1, fitted by Newton's
 /// method. Parts no outcome has keep their starting weight.
@@ -298,12 +263,10 @@ class AutoplayRanker {
     Future<Database> Function()? open,
     Future<AutoplayRankTraining> Function(List<AutoplayRankOutcome>)? train,
   }) : _open = open ?? _openShared,
-       _trainer = train == null
-           ? _trainOnWorker
-           : ((rows) => train(autoplayRankOutcomesFromRows(rows)));
+       _trainer = train ?? _trainOnWorker;
 
   final Future<Database> Function() _open;
-  final Future<AutoplayRankTraining> Function(List<Map<String, Object?>> rows)
+  final Future<AutoplayRankTraining> Function(List<AutoplayRankOutcome>)
   _trainer;
   // Source to the parts of its score, oldest pick first.
   final _remembered = <String, Map<String, double>>{};
@@ -350,8 +313,8 @@ class AutoplayRanker {
   );
 
   static Future<AutoplayRankTraining> _trainOnWorker(
-    List<Map<String, Object?>> rows,
-  ) => compute(trainAutoplayRankerOnRows, rows, debugLabel: 'autoplay-ranker');
+    List<AutoplayRankOutcome> outcomes,
+  ) => compute(trainAutoplayRanker, outcomes, debugLabel: 'autoplay-ranker');
 
   /// Multipliers of the score parts by name; empty for the starting ones.
   Map<String, double> get weights {
@@ -425,12 +388,33 @@ class AutoplayRanker {
   }
 
   /// The stored outcomes, oldest first.
-  Future<List<AutoplayRankOutcome>> readOutcomes() async =>
-      autoplayRankOutcomesFromRows(await _readRows());
-
-  Future<List<Map<String, Object?>>> _readRows() async {
+  Future<List<AutoplayRankOutcome>> readOutcomes() async {
     await flush();
-    return (await _open()).query('outcomes', orderBy: 'id');
+    final rows = await (await _open()).query('outcomes', orderBy: 'id');
+    return [
+      for (final row in rows)
+        if (_parts(row['parts']) case final parts?)
+          AutoplayRankOutcome(
+            at: DateTime.fromMillisecondsSinceEpoch(row['at'] as int),
+            parts: parts,
+            reward: (row['reward'] as num).toDouble(),
+            weight: (row['weight'] as num).toDouble(),
+          ),
+    ];
+  }
+
+  static Map<String, double>? _parts(Object? raw) {
+    try {
+      final decoded = raw is String ? jsonDecode(raw) : null;
+      if (decoded is! Map) return null;
+      return {
+        for (final MapEntry(:key, :value) in decoded.entries)
+          if (key is String && value is num && value.isFinite)
+            key: value.toDouble(),
+      };
+    } on FormatException {
+      return null;
+    }
   }
 
   Future<void> _ensureLoaded() =>
@@ -459,9 +443,9 @@ class AutoplayRanker {
     final generation = _generation;
     _sinceTraining = 0;
     try {
-      final rows = await _readRows();
+      final outcomes = await readOutcomes();
       if (generation != _generation || _disposed) return;
-      final training = await _trainer(rows);
+      final training = await _trainer(outcomes);
       if (generation != _generation || _disposed) return;
       _weights = training.weights;
       _evaluation.value = training.evaluation;

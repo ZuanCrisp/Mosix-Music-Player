@@ -23,7 +23,6 @@ class UsbDirectFormatsTest {
         val cases = mapOf(
             "No compatible USB format for 1ch 16-bit 44100 Hz; DAC offers 2ch 16-bit" to UsbDirectFormats.DAC_FORMAT,
             "USB clock rate could not be verified" to UsbDirectFormats.DAC_FORMAT,
-            "USB clock does not offer 96000 Hz" to UsbDirectFormats.DAC_FORMAT,
             "Variable USB clock has no rate control" to UsbDirectFormats.DAC_FORMAT,
             "USB error -9" to UsbDirectFormats.DAC_FORMAT,
             "USB error -6" to UsbDirectFormats.DAC_OPEN,
@@ -32,7 +31,7 @@ class UsbDirectFormatsTest {
             "Invalid USB device/configuration" to UsbDirectFormats.DAC_OPEN,
             "Implicit feedback is not supported" to UsbDirectFormats.DAC_UNSUPPORTED,
             "USB bus speed unavailable or unsupported" to UsbDirectFormats.DAC_UNSUPPORTED,
-            "USB endpoint bandwidth too small" to UsbDirectFormats.DAC_FORMAT,
+            "USB endpoint bandwidth too small" to UsbDirectFormats.DAC_UNSUPPORTED,
             "Multiple USB configurations are not supported" to UsbDirectFormats.DAC_UNSUPPORTED,
             "No supported USB endpoint" to UsbDirectFormats.DAC_UNSUPPORTED,
             "USB clock selector 40 reports input 3 of 2" to UsbDirectFormats.DAC_UNSUPPORTED,
@@ -42,38 +41,6 @@ class UsbDirectFormatsTest {
         )
         for ((message, reason) in cases) assertEquals(message, reason, UsbDirectFormats.classifyOutput(message))
         assertEquals(UsbDirectFormats.UNSUPPORTED, UsbDirectFormats.classifyOutput(null))
-    }
-
-    @Test
-    fun opensTheDacAtTheSongRateUnlessALimitOrAnEarlierRefusalSaysOtherwise() {
-        assertEquals(listOf(96000, 48000, 88200), UsbDirectFormats.outputRates(96000).take(3))
-        // The user's limit: nothing above it is ever asked of the DAC.
-        assertEquals(listOf(48000, 44100), UsbDirectFormats.outputRates(96000, limit = 48000))
-        assertEquals(listOf(44100, 48000), UsbDirectFormats.outputRates(88200, limit = 48000))
-        assertEquals(listOf(48000, 44100), UsbDirectFormats.outputRates(48000, limit = 48000))
-        assertEquals(listOf(96000, 48000, 88200, 44100), UsbDirectFormats.outputRates(192000, limit = 96000))
-        // The rate the DAC played this song rate at before comes first.
-        assertEquals(listOf(48000, 96000, 88200), UsbDirectFormats.outputRates(96000, played = 48000).take(3))
-        assertEquals(listOf(96000, 48000), UsbDirectFormats.outputRates(96000, played = 96000).take(2))
-        // One remembered from before the limit was set does not pass it.
-        assertEquals(listOf(48000, 44100), UsbDirectFormats.outputRates(96000, limit = 48000, played = 96000))
-        // A limit below every rate leaves the list as it was.
-        assertEquals(UsbDirectFormats.outputRates(96000), UsbDirectFormats.outputRates(96000, limit = 8000))
-    }
-
-    @Test
-    fun convertsARefusedRateToTheNearestLowerRateOfItsFamilyFirst() {
-        assertEquals(
-            listOf(48000, 88200, 44100, 176400, 192000, 352800, 384000),
-            UsbDirectFormats.resampleRates(96000),
-        )
-        assertEquals(listOf(44100, 48000), UsbDirectFormats.resampleRates(88200).take(2))
-        assertEquals(listOf(96000, 48000, 176400), UsbDirectFormats.resampleRates(192000).take(3))
-        // A DAC without 44.1 kHz nearly always has 48 kHz.
-        assertEquals(listOf(48000, 88200), UsbDirectFormats.resampleRates(44100).take(2))
-        assertEquals(listOf(44100, 88200), UsbDirectFormats.resampleRates(48000).take(2))
-        assertEquals(listOf(44100, 48000), UsbDirectFormats.resampleRates(22050).take(2))
-        assertEquals(listOf(44100, 48000), UsbDirectFormats.resampleRates(32000).take(2))
     }
 
     @Test
@@ -243,15 +210,5 @@ class UsbDirectFormatsTest {
         assertEquals(-52.0, UsbDirectFormats.restoredVolumeDb(-18.0, -52.0, -5), 0.0)
         // A DAC that connects louder still gets the remembered level.
         assertEquals(-18.0, UsbDirectFormats.restoredVolumeDb(-18.0, 0.0, null), 0.0)
-    }
-
-    @Test
-    fun handsADacBackAtTheLevelItConnectedWith() {
-        // The app lowered it to play; other apps get the level they had.
-        assertEquals(0.0, UsbDirectFormats.levelToHandBack(0.0, -40.0)!!, 0.0)
-        // Never lower than it plays now, and nothing without a known level.
-        assertNull(UsbDirectFormats.levelToHandBack(-52.0, -40.0))
-        assertNull(UsbDirectFormats.levelToHandBack(-40.0, -40.0))
-        assertNull(UsbDirectFormats.levelToHandBack(null, -40.0))
     }
 }

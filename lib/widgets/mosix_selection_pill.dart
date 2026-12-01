@@ -5,8 +5,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassBackdropGroup;
+import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/mosix_liquid_backdrop.dart';
@@ -67,14 +66,14 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
   bool _dragCancelled = false;
   bool _pressed = false;
   int? _pressedIndex;
-  bool _dragging = false;
+  double? _dragAlignment;
   int? _activePointer;
   final _foregroundKey = GlobalKey();
 
   /// How far the held lens has swollen, on the fast spring.
   late final AnimationController _press = AnimationController.unbounded(
     vsync: this,
-  );
+  )..addListener(() => setState(() {}));
 
   /// Where the pill stands, as a directional alignment. A drag places it
   /// under the finger; otherwise the snappy spring carries it to its slot,
@@ -84,7 +83,6 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
     vsync: this,
     value: _slotAlignment(widget.selectedIndex),
   );
-  late final Listenable _visualChanges = Listenable.merge([_slide, _press]);
 
   /// The slot the pill is moving to, or null after a drag placed it.
   double? _slideTarget;
@@ -127,7 +125,7 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
   /// build, after the parent has applied a new selection, so a released pill
   /// never heads for the old slot first.
   void _followSelection(int selected, int count) {
-    if (_dragging) return;
+    if (_dragAlignment != null) return;
     final shown = selected >= 0 && selected < count;
     final target = _slotAlignment(selected);
     final velocity = _releaseVelocity;
@@ -192,7 +190,7 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
     if (oldWidget.labels.length != widget.labels.length ||
         oldWidget.selectedIndex != widget.selectedIndex) {
       _dragIndex = null;
-      _dragging = false;
+      _dragAlignment = null;
       _pressedIndex = null;
     }
   }
@@ -216,12 +214,12 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
     final alignment = Directionality.of(context) == TextDirection.rtl
         ? -position
         : position;
-    final needsRebuild = _dragIndex != logical || !_dragging;
-    _dragIndex = logical;
-    _dragging = true;
+    setState(() {
+      _dragIndex = logical;
+      _dragAlignment = alignment;
+    });
     _slideTarget = null;
     _slide.value = alignment;
-    if (needsRebuild) setState(() {});
   }
 
   /// The pill's velocity for a horizontal finger [velocity] in pixels a
@@ -246,8 +244,8 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
         ui.ImageFilter.isShaderFilterSupported &&
         !MediaQuery.disableAnimationsOf(context) &&
         !(widget.contrastBlocked ?? MediaQuery.highContrastOf(context));
-    final outlines = MosixTheme.glassOutlinesOf(context);
-    final isDark = scheme.brightness == Brightness.dark;
+    final pressProgress = lensEnabled ? _press.value.clamp(0.0, 1.0) : 0.0;
+    final restingOpacity = 1 - pressProgress;
     final content = Listener(
       // An accepted drag can end with a PointerCancelEvent. Do not navigate
       // when the OS interrupts the gesture (e.g. opening system controls).
@@ -278,7 +276,7 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
         setState(() {
           _pressed = false;
           _pressedIndex = null;
-          _dragging = false;
+          _dragAlignment = null;
         });
       },
       onPointerCancel: (event) {
@@ -289,7 +287,7 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
           _dragCancelled = true;
           _pressed = false;
           _pressedIndex = null;
-          _dragging = false;
+          _dragAlignment = null;
         });
       },
       child: Padding(
@@ -305,7 +303,7 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
               final index = _dragIndex;
               setState(() {
                 _dragIndex = null;
-                _dragging = false;
+                _dragAlignment = null;
                 // The pill leaves the finger at the finger's speed.
                 _releaseVelocity = _alignmentVelocity(
                   details.velocity.pixelsPerSecond.dx,
@@ -316,7 +314,7 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
             },
             onHorizontalDragCancel: () => setState(() {
               _dragIndex = null;
-              _dragging = false;
+              _dragAlignment = null;
             }),
             child: Stack(
               fit: StackFit.passthrough,
@@ -326,86 +324,74 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
                   Positioned.fill(
                     child: IgnorePointer(
                       child: AnimatedBuilder(
-                        animation: _visualChanges,
-                        builder: (context, _) {
-                          final pressProgress = lensEnabled
-                              ? _press.value.clamp(0.0, 1.0)
-                              : 0.0;
-                          final restingOpacity = 1 - pressProgress;
-                          return Align(
-                            alignment: AlignmentDirectional(_shownAlignment, 0),
-                            child: FractionallySizedBox(
-                              widthFactor: 1 / count,
-                              heightFactor: 1,
-                              // Share the lens outline while fading into it. A
-                              // fixed resting pill leaves a second capsule
-                              // inside the held glass, especially on release.
-                              child: Transform.scale(
-                                scaleX: 1 + _heldWidthGrowth * pressProgress,
-                                scaleY: 1 + _heldHeightGrowth * pressProgress,
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: scheme.onSurface.withValues(
-                                      alpha:
-                                          restingOpacity *
-                                          (isDark ? 0.12 : 0.08),
-                                    ),
-                                    borderRadius: BorderRadius.circular(
-                                      _pillRadius,
-                                    ),
-                                    border: outlines
-                                        ? Border.all(
-                                            color: scheme.onSurface.withValues(
-                                              alpha: 0.05 * restingOpacity,
-                                            ),
-                                            width: 0.5,
-                                          )
-                                        : null,
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.08 * restingOpacity,
-                                        ),
-                                        blurRadius: 1,
-                                        offset: const Offset(0, 0.5),
-                                      ),
-                                    ],
-                                  ),
+                        animation: _slide,
+                        builder: (context, child) => Align(
+                          alignment: AlignmentDirectional(_shownAlignment, 0),
+                          child: child,
+                        ),
+                        child: FractionallySizedBox(
+                          widthFactor: 1 / count,
+                          heightFactor: 1,
+                          // Share the lens outline while fading into it. A
+                          // fixed resting pill leaves a second capsule inside
+                          // the held glass, especially during release.
+                          child: Transform.scale(
+                            scaleX: 1 + _heldWidthGrowth * pressProgress,
+                            scaleY: 1 + _heldHeightGrowth * pressProgress,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: scheme.onSurface.withValues(
+                                  alpha:
+                                      restingOpacity *
+                                      (scheme.brightness == Brightness.dark
+                                          ? 0.12
+                                          : 0.08),
                                 ),
+                                borderRadius: BorderRadius.circular(
+                                  _pillRadius,
+                                ),
+                                border: MosixTheme.glassOutlinesOf(context)
+                                    ? Border.all(
+                                        color: scheme.onSurface.withValues(
+                                          alpha: 0.05 * restingOpacity,
+                                        ),
+                                        width: 0.5,
+                                      )
+                                    : null,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(
+                                      alpha: 0.08 * restingOpacity,
+                                    ),
+                                    blurRadius: 1,
+                                    offset: const Offset(0, 0.5),
+                                  ),
+                                ],
                               ),
                             ),
-                          );
-                        },
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 _foreground(
                   selected,
                   count,
-                  lensEnabled,
+                  pressProgress,
                   _buildItems(selected),
                 ),
                 // The lens must sample the foreground as well as the page.
                 // Below the icons it would look like a rim on a flat backdrop.
                 if (lensEnabled && selected >= 0 && selected < count)
-                  _interactionLens(count),
+                  _interactionLens(selected, count, pressProgress),
               ],
             ),
           ),
         ),
       ),
     );
-    final interactionBuilder = widget.interactionBuilder;
-    if (interactionBuilder == null) return content;
-    return AnimatedBuilder(
-      animation: _press,
-      child: content,
-      builder: (context, child) => interactionBuilder(
-        context,
-        lensEnabled ? _press.value.clamp(0.0, 1.0) : 0.0,
-        child!,
-      ),
-    );
+    return widget.interactionBuilder?.call(context, pressProgress, content) ??
+        content;
   }
 
   Widget _buildItems(int selected) {
@@ -458,57 +444,91 @@ class _MosixSelectionPillState extends State<MosixSelectionPill>
         : child;
   }
 
-  Widget _foreground(int selected, int count, bool lensEnabled, Widget child) {
+  Widget _foreground(
+    int selected,
+    int count,
+    double pressProgress,
+    Widget child,
+  ) {
     final color = widget.selectionColor;
     if (color == null) return child;
-    return _SelectionForegroundScope(
-      rowKey: _foregroundKey,
-      repaint: _visualChanges,
-      rtl: Directionality.of(context) == TextDirection.rtl,
-      lensEnabled: lensEnabled,
-      readAlignment: () => _shownAlignment,
-      readPress: () => _press.value,
-      count: count,
-      program: _maskProgram,
-      color: selected >= 0 && selected < count
-          ? color
-          : color.withValues(alpha: 0),
+    return AnimatedBuilder(
+      animation: _slide,
+      builder: (context, child) => _SelectionForegroundScope(
+        rowKey: _foregroundKey,
+        alignment: Directionality.of(context) == TextDirection.rtl
+            ? -_shownAlignment
+            : _shownAlignment,
+        count: count,
+        scaleX: 1 + _heldWidthGrowth * pressProgress,
+        scaleY: 1 + _heldHeightGrowth * pressProgress,
+        program: _maskProgram,
+        color: selected >= 0 && selected < count
+            ? color
+            : color.withValues(alpha: 0),
+        child: child!,
+      ),
       child: child,
     );
   }
 
-  Widget _interactionLens(int count) => Positioned.fill(
+  Widget _interactionLens(
+    int selected,
+    int count,
+    double progress,
+  ) => Positioned.fill(
     child: IgnorePointer(
       child: AnimatedBuilder(
-        animation: _visualChanges,
-        builder: (context, _) {
-          final progress = _press.value.clamp(0.0, 1.0);
-          if (progress <= 0) return const SizedBox.shrink();
-          return Align(
-            alignment: AlignmentDirectional(_shownAlignment, 0),
-            child: FractionallySizedBox(
-              widthFactor: 1 / count,
-              heightFactor: 1,
-              child: Transform.scale(
-                scaleX: 1 + _heldWidthGrowth * progress,
-                scaleY: 1 + _heldHeightGrowth * progress,
-                child: ClipRRect(
+        animation: _slide,
+        builder: (context, child) => Align(
+          alignment: AlignmentDirectional(_shownAlignment, 0),
+          child: child,
+        ),
+        child: FractionallySizedBox(
+          widthFactor: 1 / count,
+          heightFactor: 1,
+          child: Transform.scale(
+            scaleX: 1 + _heldWidthGrowth * progress,
+            scaleY: 1 + _heldHeightGrowth * progress,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(_pillRadius),
+              child: LiquidGlassBatch.exclude(
+                child: MosixLiquidBackdrop(
                   borderRadius: BorderRadius.circular(_pillRadius),
-                  // The held lens lies over its bar's glass and reads it.
-                  child: GlassBackdropGroup(
-                    enabled: false,
-                    child: MosixLiquidBackdrop(
+                  clarity: 1,
+                  interaction: true,
+                  progress: progress,
+                  blurSigma: 0,
+                  // A broader bevel makes the held lens visible as it crosses
+                  // the icons, while leaving its center undistorted.
+                  refractionDepth: 0.18,
+                  refractionWidth: 18,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(_pillRadius),
-                      interaction: true,
-                      progress: progress,
-                      child: const SizedBox.expand(),
+                      color: Colors.white.withValues(
+                        alpha:
+                            progress *
+                            (Theme.of(context).brightness == Brightness.light
+                                ? 0.24
+                                : 0.08),
+                      ),
+                      border: MosixTheme.glassOutlinesOf(context)
+                          ? Border.all(
+                              color: Colors.white.withValues(
+                                alpha: 0.6 * progress,
+                              ),
+                              width: 0.75,
+                            )
+                          : null,
                     ),
+                    child: const SizedBox.expand(),
                   ),
                 ),
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     ),
   );
@@ -550,28 +570,19 @@ class _MosixSelectionForegroundState extends State<MosixSelectionForeground> {
     late double width;
     late double rowHeight;
     return _SelectionShaderMask(
-      repaint: scope.repaint,
-      maskIntersects: (box, bounds) {
+      maskIntersects: (bounds) {
         // A transparent srcATop source leaves the foreground unchanged.
         if (scope.color.a == 0) return false;
         final row =
-            scope.rowKey.currentContext?.findRenderObject() as RenderBox?;
-        if (row == null || !row.hasSize) return false;
+            scope.rowKey.currentContext!.findRenderObject()! as RenderBox;
+        final box = context.findRenderObject()! as RenderBox;
         width = row.size.width / scope.count;
         rowHeight = row.size.height;
-        final alignment = scope.rtl
-            ? -scope.readAlignment()
-            : scope.readAlignment();
-        final pressProgress = scope.lensEnabled
-            ? scope.readPress().clamp(0.0, 1.0)
-            : 0.0;
-        final scaleX = 1 + _heldWidthGrowth * pressProgress;
-        final scaleY = 1 + _heldHeightGrowth * pressProgress;
-        final left = (alignment + 1) * (row.size.width - width) / 2;
+        final left = (scope.alignment + 1) * (row.size.width - width) / 2;
         final lens = Rect.fromCenter(
           center: Offset(left + width / 2, rowHeight / 2),
-          width: width * scaleX,
-          height: rowHeight * scaleY,
+          width: width * scope.scaleX,
+          height: rowHeight * scope.scaleY,
         );
         local = Rect.fromPoints(
           box.globalToLocal(row.localToGlobal(lens.topLeft)),
@@ -622,19 +633,16 @@ class _MosixSelectionForegroundState extends State<MosixSelectionForeground> {
 
 class _SelectionShaderMask extends ShaderMask {
   const _SelectionShaderMask({
-    required this.repaint,
     required this.maskIntersects,
     required super.shaderCallback,
     required super.child,
   }) : super(blendMode: BlendMode.srcATop);
 
-  final Listenable repaint;
-  final bool Function(RenderBox box, Rect bounds) maskIntersects;
+  final bool Function(Rect) maskIntersects;
 
   @override
   RenderShaderMask createRenderObject(BuildContext context) =>
       _SelectionRenderShaderMask(
-        repaint: repaint,
         maskIntersects: maskIntersects,
         shaderCallback: shaderCallback,
       );
@@ -642,46 +650,23 @@ class _SelectionShaderMask extends ShaderMask {
   @override
   void updateRenderObject(BuildContext context, RenderShaderMask renderObject) {
     super.updateRenderObject(context, renderObject);
-    (renderObject as _SelectionRenderShaderMask)
-      ..repaint = repaint
-      ..maskIntersects = maskIntersects;
+    (renderObject as _SelectionRenderShaderMask).maskIntersects =
+        maskIntersects;
   }
 }
 
 class _SelectionRenderShaderMask extends RenderShaderMask {
   _SelectionRenderShaderMask({
-    required Listenable repaint,
     required this.maskIntersects,
     required super.shaderCallback,
-  }) : _repaint = repaint,
-       super(blendMode: BlendMode.srcATop);
+  }) : super(blendMode: BlendMode.srcATop);
 
-  Listenable _repaint;
-  set repaint(Listenable value) {
-    if (identical(_repaint, value)) return;
-    if (attached) _repaint.removeListener(markNeedsPaint);
-    _repaint = value;
-    if (attached) _repaint.addListener(markNeedsPaint);
-  }
-
-  bool Function(RenderBox box, Rect bounds) maskIntersects;
-
-  @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    _repaint.addListener(markNeedsPaint);
-  }
-
-  @override
-  void detach() {
-    _repaint.removeListener(markNeedsPaint);
-    super.detach();
-  }
+  bool Function(Rect) maskIntersects;
 
   @override
   void paint(PaintingContext context, Offset offset) {
     final foreground = child;
-    if (foreground != null && !maskIntersects(this, foreground.paintBounds)) {
+    if (foreground != null && !maskIntersects(foreground.paintBounds)) {
       // Drop any layer retained from a previous intersecting frame.
       layer = null;
       context.paintChild(foreground, offset);
@@ -695,33 +680,29 @@ class _SelectionRenderShaderMask extends RenderShaderMask {
 class _SelectionForegroundScope extends InheritedWidget {
   const _SelectionForegroundScope({
     required this.rowKey,
-    required this.repaint,
-    required this.rtl,
-    required this.lensEnabled,
-    required this.readAlignment,
-    required this.readPress,
+    required this.alignment,
     required this.count,
+    required this.scaleX,
+    required this.scaleY,
     required this.program,
     required this.color,
     required super.child,
   });
 
   final GlobalKey rowKey;
-  final Listenable repaint;
-  final bool rtl;
-  final bool lensEnabled;
-  final double Function() readAlignment;
-  final double Function() readPress;
+  final double alignment;
   final int count;
+  final double scaleX;
+  final double scaleY;
   final ui.FragmentProgram? program;
   final Color color;
 
   @override
   bool updateShouldNotify(_SelectionForegroundScope oldWidget) =>
-      repaint != oldWidget.repaint ||
-      rtl != oldWidget.rtl ||
-      lensEnabled != oldWidget.lensEnabled ||
+      alignment != oldWidget.alignment ||
       count != oldWidget.count ||
+      scaleX != oldWidget.scaleX ||
+      scaleY != oldWidget.scaleY ||
       program != oldWidget.program ||
       color != oldWidget.color ||
       rowKey != oldWidget.rowKey;

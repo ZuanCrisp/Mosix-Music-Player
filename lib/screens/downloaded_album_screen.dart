@@ -52,12 +52,10 @@ import 'package:mosix/widgets/network_offline_actions.dart';
 import 'package:mosix/widgets/network_upload_actions.dart';
 import 'package:mosix/widgets/disc_separator_chip.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
-import 'package:mosix/widgets/header_toolbar_actions.dart';
 import 'package:mosix/widgets/mosix_artist_header.dart';
 import 'package:mosix/widgets/motion_header_banner.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
-import 'package:mosix/widgets/track_card.dart';
 
 class DownloadedAlbumScreen extends ConsumerStatefulWidget {
   final String albumName;
@@ -295,8 +293,7 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
     }
 
     final tracks = order.tracks;
-    slideSelectIds = [for (final track in tracks) track.id];
-    pruneSelection(slideSelectIds.toSet());
+    pruneSelection(tracks.map((t) => t.id).toSet());
 
     if (context.isMosix) {
       return MosixArtistSurface(
@@ -394,34 +391,32 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
     final expandedHeight = calculateExpandedHeight(context);
     final embeddedCoverPath = _resolveAlbumEmbeddedCoverPath(tracks);
     final commonQuality = _getCommonQuality(tracks, qualityLabelMode);
-    // Only a found cover changes the header, not the lookup finishing.
     final motion = context.isMosix && !MediaQuery.disableAnimationsOf(context)
-        ? ref.watch(
-            songMotionArtworkProvider((
-              album: widget.albumName,
-              artist: tracks.isEmpty
-                  ? widget.artistName
-                  : tracks.first.artistName,
-              source: tracks.firstOrNull?.filePath ?? '',
-            )).select((lookup) => lookup.value),
-          )
+        ? ref
+              .watch(
+                songMotionArtworkProvider((
+                  album: widget.albumName,
+                  artist: tracks.isEmpty
+                      ? widget.artistName
+                      : tracks.first.artistName,
+                  source: tracks.firstOrNull?.filePath ?? '',
+                )),
+              )
+              .value
         : null;
 
-    final cacheWidth = detailHeaderCoverCacheWidth(context);
-    final bgCacheWidth = !context.isMosix
-        ? metadataBackdropCacheExtent(context)
-        : cacheWidth;
+    final cacheWidth = coverCacheWidthForViewport(context);
     final Widget background = embeddedCoverPath != null
         ? LocalOrNetworkCoverImage(
             url: embeddedCoverPath,
-            localCacheWidth: bgCacheWidth,
+            localCacheWidth: cacheWidth,
             placeholder: (_) => Container(color: colorScheme.surface),
           )
         : widget.coverUrl != null
         ? CachedNetworkImage(
             imageUrl: highResCoverUrl(widget.coverUrl) ?? widget.coverUrl!,
             fit: BoxFit.cover,
-            memCacheWidth: bgCacheWidth,
+            memCacheWidth: cacheWidth,
             cacheManager: CoverCacheManager.instance,
             placeholder: (_, _) => Container(color: colorScheme.surface),
             errorWidget: (_, _, _) => Container(color: colorScheme.surface),
@@ -479,25 +474,30 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
           ? _buildDownloadedHeaderMeta(context, tracks, commonQuality)
           : null,
       appBarActions: [
-        HeaderToolbarActions(
-          sort: tracks.isNotEmpty
-              ? AlbumTrackSortButton(
-                  albumKey: _sortKey,
-                  songs: [for (final track in tracks) track.trackName],
-                )
-              : null,
-          actions: (context, ref) {
-            final items = [
+        if (tracks.isNotEmpty)
+          AlbumTrackSortButton(
+            albumKey: _sortKey,
+            songs: [for (final track in tracks) track.trackName],
+          ),
+        NetworkOfflineButton(
+          items: [
+            for (final track in tracks)
+              UnifiedLibraryItem.fromDownloadHistory(track),
+          ],
+        ),
+        NetworkUploadButton(
+          items: [
+            for (final track in tracks)
+              UnifiedLibraryItem.fromDownloadHistory(track),
+          ],
+        ),
+        if (ref.watch(linkPhoneClientProvider) != null)
+          LinkTransferButtons(
+            items: [
               for (final track in tracks)
                 UnifiedLibraryItem.fromDownloadHistory(track),
-            ];
-            return [
-              ?networkOfflineItemsAction(context, ref, items),
-              ?networkUploadAction(context, ref, items),
-              ...linkTransferActions(context, ref, items),
-            ];
-          },
-        ),
+            ],
+          ),
       ],
       actions: tracks.isNotEmpty
           ? AlbumPlayActions(
@@ -505,7 +505,6 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
               shuffleTooltip: context.l10n.actionShuffle,
               onPlay: () => _playAll(tracks),
               onShuffle: () => _shuffleAll(tracks),
-              showShuffle: ref.watch(playerUiEnabledProvider),
               onAddToPlaylist: () => showAddTracksToPlaylistSheet(
                 Navigator.of(context, rootNavigator: true).context,
                 ref,
@@ -664,17 +663,12 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
     if (isDesktopPlatform) return _buildDesktopTable(context, tracks);
     if (discMap.length <= 1) {
       return SliverPadding(
-        padding: EdgeInsets.symmetric(
-          horizontal: wideListInset(context),
-        ).copyWith(top: collectionRunTopGap(context)),
+        padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
         sliver: SliverList(
           delegate: SliverChildBuilderDelegate((context, index) {
             final track = tracks[index];
-            // Material joins the rows into one connected list.
-            return TrackCardSegment.at(
+            return KeyedSubtree(
               key: ValueKey(track.id),
-              index: index,
-              count: tracks.length,
               child: StaggeredListItem(
                 index: index,
                 child: _buildTrackItem(context, track, tracks, index),
@@ -706,10 +700,8 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
         SliverList(
           delegate: SliverChildBuilderDelegate((context, index) {
             final track = discTracks[index];
-            return TrackCardSegment.at(
+            return KeyedSubtree(
               key: ValueKey(track.id),
-              index: index,
-              count: discTracks.length,
               child: StaggeredListItem(
                 index: discRevealStart + index,
                 child: _buildTrackItem(
@@ -771,7 +763,7 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
               playback: mediaItemPlaybackUiProvider(_playbackKey(track)),
               trailing: _TrackPlaybackBuilder(
                 playbackKey: _playbackKey(track),
-                builder: (context, _, playback, toggle) => AlbumTrackPlayButton(
+                builder: (context, playback, toggle) => AlbumTrackPlayButton(
                   isPlaying: playback.isPlaying,
                   onPlay: playback.isCurrent
                       ? toggle
@@ -842,32 +834,29 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
-    return slideSelectRow(
-      track.id,
-      _TrackPlaybackBuilder(
-        playbackKey: _playbackKey(track),
-        builder: (context, rowRef, playback, toggle) => AlbumTrackTile(
-          trackNumber: track.trackNumber,
-          trackName: track.trackName,
-          subtitle: subtitle,
-          isSelectionMode: isSelectionMode,
-          isSelected: selectedIds.contains(track.id),
-          isCurrent: playback.isCurrent,
-          isPlaying: playback.isPlaying,
-          onToggleSelection: () => toggleSelection(track.id),
-          onOpen: () => _navigateToMetadataScreen(
-            track,
-            navigationItems: navigationItems,
-            navigationIndex: navigationIndex,
-          ),
-          onEnterSelectionMode: () => holdToSelect(track.id),
-          onPlay: playback.isCurrent
-              ? toggle
-              : () => _openFile(track, queueItems: navigationItems),
-          queueSwipe: libraryItemQueueSwipe(
-            rowRef,
-            UnifiedLibraryItem.fromDownloadHistory(track),
-          ),
+    return _TrackPlaybackBuilder(
+      playbackKey: _playbackKey(track),
+      builder: (context, playback, toggle) => AlbumTrackTile(
+        trackNumber: track.trackNumber,
+        trackName: track.trackName,
+        subtitle: subtitle,
+        isSelectionMode: isSelectionMode,
+        isSelected: selectedIds.contains(track.id),
+        isCurrent: playback.isCurrent,
+        isPlaying: playback.isPlaying,
+        onToggleSelection: () => toggleSelection(track.id),
+        onOpen: () => _navigateToMetadataScreen(
+          track,
+          navigationItems: navigationItems,
+          navigationIndex: navigationIndex,
+        ),
+        onEnterSelectionMode: () => enterSelectionMode(track.id),
+        onPlay: playback.isCurrent
+            ? toggle
+            : () => _openFile(track, queueItems: navigationItems),
+        queueSwipe: libraryItemQueueSwipe(
+          ref,
+          UnifiedLibraryItem.fromDownloadHistory(track),
         ),
       ),
     );
@@ -951,7 +940,6 @@ class _TrackPlaybackBuilder extends ConsumerWidget {
   final PlaybackRowKey playbackKey;
   final Widget Function(
     BuildContext context,
-    WidgetRef ref,
     MediaPlaybackUi playback,
     VoidCallback toggle,
   )
@@ -962,7 +950,6 @@ class _TrackPlaybackBuilder extends ConsumerWidget {
     final playback = ref.watch(mediaItemPlaybackUiProvider(playbackKey));
     return builder(
       context,
-      ref,
       playback,
       () => ref
           .read(musicPlayerControllerProvider)

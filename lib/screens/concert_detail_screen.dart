@@ -90,17 +90,27 @@ class _ConcertDetailScreenState extends State<ConcertDetailScreen> {
   Widget build(BuildContext context) {
     final source = _detail.coverUrl ?? widget.coverUrl;
     if (!context.isMosix) {
-      // Material keeps the page on the app scheme; only the header takes the
-      // cover-derived palette.
-      return _materialPage(context, source);
+      // Material follows the app brightness with a cover-seeded scheme.
+      return CoverPaletteBuilder(
+        imageSource: source,
+        builder: (context, palette) => Theme(
+          data: Theme.of(context).copyWith(colorScheme: palette),
+          child: Builder(builder: (context) => _materialPage(context, source)),
+        ),
+      );
     }
     final base = MosixTheme.fromContext(context, brightness: Brightness.dark);
     return Theme(
       data: base,
-      child: CoverSourceColorBuilder(
+      child: CoverPaletteBuilder(
         imageSource: source,
-        builder: (context, sourceColor) {
-          final color = HSLColor.fromColor(sourceColor ?? Colors.grey);
+        builder: (context, palette) {
+          final color = HSLColor.fromColor(
+            source == null
+                ? Colors.grey
+                : CoverPalette.sourceColor(source, Brightness.dark) ??
+                      Colors.grey,
+          );
           final top = color
               .withSaturation((color.saturation * 1.2).clamp(0, 0.65))
               .withLightness(0.27)
@@ -198,15 +208,12 @@ class _ConcertDetailScreenState extends State<ConcertDetailScreen> {
                           child: SizedBox.square(
                             dimension: photoSize,
                             child: source == null
-                                ? const AppIcon.adaptive(Icons.person, size: 96)
+                                ? const Icon(Icons.person, size: 96)
                                 : CachedCoverImage(
                                     imageUrl: source,
                                     fit: BoxFit.cover,
                                     errorWidget: (_, _, _) =>
-                                        const AppIcon.adaptive(
-                                          Icons.person,
-                                          size: 96,
-                                        ),
+                                        const Icon(Icons.person, size: 96),
                                   ),
                           ),
                         ),
@@ -217,9 +224,7 @@ class _ConcertDetailScreenState extends State<ConcertDetailScreen> {
                             width: 64,
                             padding: const EdgeInsets.symmetric(vertical: 4),
                             decoration: BoxDecoration(
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.surfaceContainer,
+                              color: const Color(0xff202023),
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: Colors.white24),
                             ),
@@ -227,9 +232,9 @@ class _ConcertDetailScreenState extends State<ConcertDetailScreen> {
                               children: [
                                 Text(
                                   DateFormat.MMM(locale).format(date),
-                                  style: TextStyle(
+                                  style: const TextStyle(
                                     fontSize: 13,
-                                    color: CupertinoColors.systemRed.darkColor,
+                                    color: Color(0xffff646b),
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
@@ -401,9 +406,7 @@ class _ConcertDetailScreenState extends State<ConcertDetailScreen> {
                                   child: SizedBox.square(
                                     dimension: 88,
                                     child: _detail.setListCover == null
-                                        ? const AppIcon.adaptive(
-                                            Icons.queue_music,
-                                          )
+                                        ? const Icon(Icons.queue_music)
                                         : CachedCoverImage(
                                             imageUrl: _detail.setListCover!,
                                             fit: BoxFit.cover,
@@ -478,142 +481,124 @@ class _ConcertDetailScreenState extends State<ConcertDetailScreen> {
             ],
           ),
           SliverToBoxAdapter(
-            child: CoverPaletteBuilder(
-              imageSource: source,
-              builder: (context, palette) => Theme(
-                data: Theme.of(context).copyWith(colorScheme: palette),
-                child: Builder(
-                  builder: (context) {
-                    final headerScheme = Theme.of(context).colorScheme;
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                      child: Column(
-                        children: [
-                          Stack(
-                            clipBehavior: Clip.none,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: Column(
+                children: [
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      AppShapeClip(
+                        kind: AppShapes.artist,
+                        child: SizedBox.square(
+                          dimension: photoSize,
+                          child: source == null
+                              ? ColoredBox(
+                                  color: scheme.surfaceContainerHigh,
+                                  child: placeholder,
+                                )
+                              : CachedCoverImage(
+                                  imageUrl: source,
+                                  fit: BoxFit.cover,
+                                  errorWidget: (_, _, _) => placeholder,
+                                ),
+                        ),
+                      ),
+                      PositionedDirectional(
+                        end: -4,
+                        bottom: -4,
+                        child: Container(
+                          width: 64,
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          decoration: BoxDecoration(
+                            color: scheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Column(
                             children: [
-                              AppShapeClip(
-                                kind: AppShapes.artist,
-                                child: SizedBox.square(
-                                  dimension: photoSize,
-                                  child: source == null
-                                      ? ColoredBox(
-                                          color:
-                                              headerScheme.surfaceContainerHigh,
-                                          child: placeholder,
-                                        )
-                                      : CachedCoverImage(
-                                          imageUrl: source,
-                                          fit: BoxFit.cover,
-                                          errorWidget: (_, _, _) => placeholder,
-                                        ),
+                              Text(
+                                DateFormat.MMM(locale).format(date),
+                                style: textTheme.labelLarge?.copyWith(
+                                  color: scheme.onPrimaryContainer,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              PositionedDirectional(
-                                end: -4,
-                                bottom: -4,
-                                child: Container(
-                                  width: 64,
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 6,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: headerScheme.primaryContainer,
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      Text(
-                                        DateFormat.MMM(locale).format(date),
-                                        style: textTheme.labelLarge?.copyWith(
-                                          color:
-                                              headerScheme.onPrimaryContainer,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      Text(
-                                        DateFormat.d(locale).format(date),
-                                        style: textTheme.headlineMedium
-                                            ?.copyWith(
-                                              color: headerScheme
-                                                  .onPrimaryContainer,
-                                              height: 1.1,
-                                            ),
-                                      ),
-                                    ],
-                                  ),
+                              Text(
+                                DateFormat.d(locale).format(date),
+                                style: textTheme.headlineMedium?.copyWith(
+                                  color: scheme.onPrimaryContainer,
+                                  height: 1.1,
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 24),
-                          Text(
-                            artist,
-                            textAlign: TextAlign.center,
-                            style: textTheme.headlineMedium?.copyWith(
-                              fontWeight: FontWeight.bold,
-                              color: headerScheme.onSurface,
-                            ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  Text(
+                    artist,
+                    textAlign: TextAlign.center,
+                    style: textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  if (_loading) ...[
+                    const SizedBox(height: 24),
+                    const ShimmerLoading(
+                      child: Column(
+                        children: [
+                          SkeletonBox(
+                            width: double.infinity,
+                            height: 48,
+                            borderRadius: 24,
                           ),
-                          if (_loading) ...[
-                            const SizedBox(height: 24),
-                            const ShimmerLoading(
-                              child: Column(
-                                children: [
-                                  SkeletonBox(
-                                    width: double.infinity,
-                                    height: 48,
-                                    borderRadius: 24,
-                                  ),
-                                  SizedBox(height: 16),
-                                  SkeletonBox(
-                                    width: double.infinity,
-                                    height: 144,
-                                    borderRadius: 20,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ] else if (hasTicket || hasSetList) ...[
-                            const SizedBox(height: 24),
-                            // Tickets are the one filled action; the set list is tonal.
-                            Row(
-                              spacing: 12,
-                              children: [
-                                if (hasTicket)
-                                  Expanded(
-                                    child: ExpressiveButton(
-                                      onPressed: () =>
-                                          _openLink(_detail.ticketUrl!),
-                                      icon: const Icon(
-                                        Icons.confirmation_number_outlined,
-                                      ),
-                                      child: Text(
-                                        context.l10n.concertGetTickets,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                                  ),
-                                if (hasSetList)
-                                  Expanded(
-                                    child: ExpressiveButton(
-                                      tonal: true,
-                                      onPressed: _openSetList,
-                                      icon: const Icon(Icons.queue_music),
-                                      child: Text(
-                                        context.l10n.concertSetListButton,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
+                          SizedBox(height: 16),
+                          SkeletonBox(
+                            width: double.infinity,
+                            height: 144,
+                            borderRadius: 20,
+                          ),
                         ],
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  ] else if (hasTicket || hasSetList) ...[
+                    const SizedBox(height: 24),
+                    // Tickets are the one filled action; the set list is tonal.
+                    Row(
+                      spacing: 12,
+                      children: [
+                        if (hasTicket)
+                          Expanded(
+                            child: ExpressiveButton(
+                              onPressed: () => _openLink(_detail.ticketUrl!),
+                              icon: const Icon(
+                                Icons.confirmation_number_outlined,
+                              ),
+                              child: Text(
+                                context.l10n.concertGetTickets,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                        if (hasSetList)
+                          Expanded(
+                            child: ExpressiveButton(
+                              tonal: true,
+                              onPressed: _openSetList,
+                              icon: const Icon(Icons.queue_music),
+                              child: Text(
+                                context.l10n.concertSetListButton,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
               ),
             ),
           ),

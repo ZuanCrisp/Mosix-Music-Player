@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
@@ -10,7 +10,6 @@ import 'package:share_plus/share_plus.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/equalizer_settings.dart';
 import 'package:mosix/providers/equalizer_provider.dart';
-import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/playback_equalizer.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
@@ -27,7 +26,6 @@ import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:mosix/widgets/app_text_field.dart';
 import 'package:mosix/widgets/beta_badge.dart';
-import 'package:mosix/widgets/desktop/desktop_scroll_arrows.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/expressive_icon_button.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
@@ -37,7 +35,6 @@ import 'package:mosix/widgets/slider_value_header.dart';
 
 part 'equalizer_widgets.dart';
 part 'equalizer_curve.dart';
-part 'equalizer_filters.dart';
 
 class EqualizerScreen extends ConsumerStatefulWidget {
   const EqualizerScreen({super.key});
@@ -46,7 +43,7 @@ class EqualizerScreen extends ConsumerStatefulWidget {
   ConsumerState<EqualizerScreen> createState() => _EqualizerScreenState();
 }
 
-enum _PresetAction { manage, import, export, exportFilters }
+enum _PresetAction { manage, import, export }
 
 final _selectedEqualizerPresetProvider = Provider<EqualizerPreset?>(
   (ref) => _matchingPreset(ref.watch(equalizerProvider)),
@@ -78,18 +75,14 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
     try {
       final file = await FilePicker.pickFile(
         type: FileType.custom,
-        allowedExtensions: ['json', 'txt'],
+        allowedExtensions: ['json'],
       );
       if (file == null) return;
       if ((await file.length() ?? 65537) > 65536) throw const FormatException();
       final source = utf8.decode(await file.readAsBytes());
       if (!mounted) return;
-      final skipped = ref.read(equalizerProvider.notifier).importFile(source);
-      _message(
-        skipped == 0
-            ? context.l10n.equalizerSaved
-            : context.l10n.equalizerImportSkipped(skipped),
-      );
+      ref.read(equalizerProvider.notifier).importPreset(source);
+      _message(context.l10n.equalizerSaved);
     } catch (_) {
       if (mounted) _message(context.l10n.equalizerImportInvalid);
     } finally {
@@ -97,13 +90,10 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
     }
   }
 
-  /// Shares the app's own preset file, or with [filters] the plain text
-  /// list of the parametric filters that other tools read.
-  Future<void> _export({bool filters = false}) async {
-    final notifier = ref.read(equalizerProvider.notifier);
-    final source = filters
-        ? notifier.exportFilters()
-        : notifier.exportPreset('Custom EQ');
+  Future<void> _export() async {
+    final source = ref
+        .read(equalizerProvider.notifier)
+        .exportPreset('Custom EQ');
     final box = context.findRenderObject() as RenderBox?;
     try {
       await SharePlus.instance.share(
@@ -111,12 +101,10 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
           files: [
             XFile.fromData(
               Uint8List.fromList(utf8.encode(source)),
-              mimeType: filters ? 'text/plain' : 'application/json',
+              mimeType: 'application/json',
             ),
           ],
-          fileNameOverrides: [
-            filters ? 'mosix-filters.txt' : 'mosix-equalizer.json',
-          ],
+          fileNameOverrides: ['mosix-equalizer.json'],
           sharePositionOrigin: box == null
               ? null
               : box.localToGlobal(Offset.zero) & box.size,
@@ -141,55 +129,46 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              AppSheetOptions(
-                children: [
-                  for (final preset in [
-                    ...EqualizerPreset.builtIn,
-                    ...state.presets,
-                  ])
-                    AppSheetOption(
-                      title: Text(preset.name),
-                      selected: preset == selected,
-                      // iOS lists mark the choice with a trailing checkmark.
-                      leading: mosix
-                          ? null
-                          : preset == selected
-                          ? const AppIcon(Icons.check)
-                          : const AppIcon(Icons.graphic_eq),
-                      trailing:
-                          (mosix && preset == selected) ||
-                              state.presets.contains(preset)
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (mosix && preset == selected)
-                                  AppIcon(
-                                    Icons.check,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
-                                  ),
-                                if (state.presets.contains(preset))
-                                  IconButton(
-                                    tooltip: context.l10n.equalizerDeletePreset,
-                                    icon: const AppIcon(Icons.delete_outline),
-                                    onPressed: () => ref
-                                        .read(equalizerProvider.notifier)
-                                        .deletePreset(preset.name),
-                                  ),
-                              ],
-                            )
-                          : null,
-                      onTap: () {
-                        ref
-                            .read(equalizerProvider.notifier)
-                            .applyPreset(preset);
-                        Navigator.pop(sheetContext);
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 16),
+              for (final preset in [
+                ...EqualizerPreset.builtIn,
+                ...state.presets,
+              ])
+                AppSheetOption(
+                  title: Text(preset.name),
+                  selected: preset == selected,
+                  // iOS lists mark the choice with a trailing checkmark.
+                  leading: mosix
+                      ? null
+                      : preset == selected
+                      ? const AppIcon(Icons.check)
+                      : const AppIcon(Icons.graphic_eq),
+                  trailing:
+                      (mosix && preset == selected) ||
+                          state.presets.contains(preset)
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (mosix && preset == selected)
+                              AppIcon(
+                                Icons.check,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                            if (state.presets.contains(preset))
+                              IconButton(
+                                tooltip: context.l10n.equalizerDeletePreset,
+                                icon: const AppIcon(Icons.delete_outline),
+                                onPressed: () => ref
+                                    .read(equalizerProvider.notifier)
+                                    .deletePreset(preset.name),
+                              ),
+                          ],
+                        )
+                      : null,
+                  onTap: () {
+                    ref.read(equalizerProvider.notifier).applyPreset(preset);
+                    Navigator.pop(sheetContext);
+                  },
+                ),
             ],
           ),
         );
@@ -216,15 +195,10 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
       ),
     );
     if (mounted && accepted == true) {
-      final current = ref.read(equalizerProvider).settings;
+      final enabled = ref.read(equalizerProvider).settings.enabled;
       ref
           .read(equalizerProvider.notifier)
-          .update(
-            EqualizerSettings(
-              enabled: current.enabled,
-              parametric: current.parametric,
-            ),
-          );
+          .update(EqualizerSettings(enabled: enabled));
     }
   }
 
@@ -240,7 +214,6 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
       equalizerProvider.select(
         (state) => (
           enabled: state.settings.enabled,
-          parametric: state.settings.parametric,
           autoHeadroom: state.settings.autoHeadroom,
           limiter: state.settings.limiter,
           compressor: state.settings.compressor,
@@ -266,6 +239,7 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                   message: message,
                   icon: Icons.error_outline,
                   tone: SettingsInfoTone.error,
+                  glass: true,
                 );
         },
       ),
@@ -319,14 +293,8 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                   _ActionRow(
                     label: l10n.equalizerExport,
                     onTap: _export,
-                    last: !settings.parametric,
+                    last: true,
                   ),
-                  if (settings.parametric)
-                    _ActionRow(
-                      label: l10n.equalizerExportFilters,
-                      onTap: () => _export(filters: true),
-                      last: true,
-                    ),
                 ],
               ),
             ),
@@ -354,35 +322,12 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                   _PresetAction.manage => _presets(),
                   _PresetAction.import => _import(),
                   _PresetAction.export => _export(),
-                  _PresetAction.exportFilters => _export(filters: true),
                 },
               ),
             ),
           ],
-          section(
-            SettingsSectionHeader(
-              title: settings.parametric
-                  ? l10n.equalizerFilters
-                  : l10n.equalizerBands,
-            ),
-          ),
-          section(
-            SettingsGroup(
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const _ModePicker(),
-                    if (settings.parametric)
-                      const _FilterList()
-                    else
-                      const _BandEditor(),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          section(const _EngineNotice()),
+          section(SettingsSectionHeader(title: l10n.equalizerBands)),
+          section(SettingsGroup(children: [const _BandEditor()])),
           section(SettingsSectionHeader(title: l10n.equalizerTone)),
           section(
             SettingsGroup(
@@ -397,30 +342,26 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                   step: 0.5,
                   unit: 'dB',
                 ),
-                // Bass and treble belong to the bands; a shelf filter is
-                // the parametric way to the same.
-                if (!settings.parametric) ...[
-                  _SliderTile(
-                    icon: Icons.speaker_outlined,
-                    title: l10n.equalizerBass,
-                    control: _ToneControl.bass,
-                    min: -12,
-                    max: 12,
-                    step: 0.5,
-                    unit: 'dB',
-                    centered: true,
-                  ),
-                  _SliderTile(
-                    icon: Icons.music_note_outlined,
-                    title: l10n.equalizerTreble,
-                    control: _ToneControl.treble,
-                    min: -12,
-                    max: 12,
-                    step: 0.5,
-                    unit: 'dB',
-                    centered: true,
-                  ),
-                ],
+                _SliderTile(
+                  icon: Icons.speaker_outlined,
+                  title: l10n.equalizerBass,
+                  control: _ToneControl.bass,
+                  min: -12,
+                  max: 12,
+                  step: 0.5,
+                  unit: 'dB',
+                  centered: true,
+                ),
+                _SliderTile(
+                  icon: Icons.music_note_outlined,
+                  title: l10n.equalizerTreble,
+                  control: _ToneControl.treble,
+                  min: -12,
+                  max: 12,
+                  step: 0.5,
+                  unit: 'dB',
+                  centered: true,
+                ),
                 _SliderTile(
                   icon: Icons.surround_sound_outlined,
                   title: l10n.equalizerBalance,
@@ -550,14 +491,6 @@ EqualizerPreset? _matchingPreset(EqualizerState state) {
   final current = state.settings;
   for (final preset in [...EqualizerPreset.builtIn, ...state.presets]) {
     final tone = preset.settings;
-    if (current.parametric != tone.parametric) continue;
-    if (current.parametric) {
-      if (same(current.preamp, tone.preamp) &&
-          listEquals(current.filters, tone.filters)) {
-        return preset;
-      }
-      continue;
-    }
     if (same(current.preamp, tone.preamp) &&
         same(current.bass, tone.bass) &&
         same(current.treble, tone.treble) &&

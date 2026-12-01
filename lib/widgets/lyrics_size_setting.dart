@@ -6,6 +6,7 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/providers/song_lyrics_offset_provider.dart';
 import 'package:mosix/providers/theme_provider.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_slider.dart';
@@ -33,11 +34,25 @@ class LyricsSizeSetting extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SliderValueHeader(
-            title: context.l10n.lyricsTextSize,
-            value: percent,
-            trailing: reset,
-          ),
+          if (context.isMosix)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    context.l10n.lyricsTextSize,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Text(percent),
+                reset,
+              ],
+            )
+          else
+            SliderValueHeader(
+              title: context.l10n.lyricsTextSize,
+              value: percent,
+              trailing: reset,
+            ),
           LyricsTextScale(
             child: Text(
               context.l10n.lyricsTextPreview,
@@ -166,7 +181,21 @@ class _LyricsOffsetSlider extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SliderValueHeader(title: title, value: value, trailing: reset),
+          if (context.isMosix)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Text(value),
+                reset,
+              ],
+            )
+          else
+            SliderValueHeader(title: title, value: value, trailing: reset),
           if (subtitle != null)
             Text(
               subtitle!,
@@ -178,14 +207,12 @@ class _LyricsOffsetSlider extends StatelessWidget {
             value: offsetMs.toDouble(),
             min: -kMaxLyricsOffsetMs.toDouble(),
             max: kMaxLyricsOffsetMs.toDouble(),
-            centered: true,
+            divisions: kMaxLyricsOffsetMs * 2 ~/ 100,
             label: value,
             semanticLabel: semanticLabel,
             semanticFormatterCallback: format,
-            onChanged: (value) =>
-                onChanged((value / 100).round() * 100, persist: false),
-            onChangeEnd: (value) =>
-                onChanged((value / 100).round() * 100, persist: true),
+            onChanged: (value) => onChanged(value.round(), persist: false),
+            onChangeEnd: (value) => onChanged(value.round(), persist: true),
           ),
         ],
       ),
@@ -247,14 +274,23 @@ class LyricsBlurSetting extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SliderValueHeader(
-            title: context.l10n.lyricsBlur,
-            value: format(strength),
-            trailing: AppIconButton(
-              tooltip: context.l10n.libraryFilterReset,
-              onPressed: strength == 1 ? null : () => notifier.setLyricsBlur(1),
-              icon: const Icon(Icons.restart_alt),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  context.l10n.lyricsBlur,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              Text(format(strength)),
+              AppIconButton(
+                tooltip: context.l10n.libraryFilterReset,
+                onPressed: strength == 1
+                    ? null
+                    : () => notifier.setLyricsBlur(1),
+                icon: const Icon(Icons.restart_alt),
+              ),
+            ],
           ),
           Text(
             context.l10n.lyricsBlurSubtitle,

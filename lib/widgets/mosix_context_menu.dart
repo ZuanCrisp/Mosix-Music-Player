@@ -4,8 +4,6 @@ import 'dart:ui' show lerpDouble;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
-import 'package:mosix/theme/app_motion.dart';
-import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 
@@ -28,22 +26,20 @@ Future<T?> showMosixContextMenu<T>({
   final navigator = Navigator.of(context, rootNavigator: true);
   final themes = InheritedTheme.capture(from: context, to: navigator.context);
   final target = anchor ?? mosixMenuAnchor(context);
-  final reduce = MediaQuery.disableAnimationsOf(context);
   return navigator.push<T>(
     _MenuRoute<T>(
       barrierColor: Colors.black.withValues(alpha: 0.12),
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      transitionDuration: reduce
+      transitionDuration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
-          : MosixMotion.glassMorph.duration,
-      closeDuration: reduce
+          : _openDuration,
+      closeDuration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
-          : MotionPace.duration(const Duration(milliseconds: 240)),
+          : const Duration(milliseconds: 240),
       // Opacity layers isolate a BackdropFilter from the underlying artwork.
       transitionBuilder: (_, _, _, child) => child,
       pageBuilder: (context, animation, _) {
-        final padding = MediaQuery.paddingOf(context);
-        final viewInsets = MediaQuery.viewInsetsOf(context);
+        final media = MediaQuery.of(context);
         return Semantics(
           scopesRoute: true,
           namesRoute: true,
@@ -54,9 +50,8 @@ Future<T?> showMosixContextMenu<T>({
               anchor: target,
               preferAbove: preferAbove,
               maxWidth: maxWidth,
-              textDirection: Directionality.of(context),
-              padding: padding.copyWith(
-                bottom: math.max(padding.bottom, viewInsets.bottom),
+              padding: media.padding.copyWith(
+                bottom: math.max(media.padding.bottom, media.viewInsets.bottom),
               ),
             ),
             child: _MenuFlight(
@@ -71,9 +66,8 @@ Future<T?> showMosixContextMenu<T>({
   );
 }
 
-/// Fraction of the opening flight that width trails height, so the drop
-/// elongates vertically before spreading to the menu's width.
-const double _widthDelay = 0.08;
+/// Long enough for the spring in [_MenuFlight] to settle.
+const _openDuration = Duration(milliseconds: 640);
 
 /// A dialog route that closes faster than it opens.
 class _MenuRoute<T> extends RawDialogRoute<T> {
@@ -116,13 +110,26 @@ class _MenuFlight extends InheritedWidget {
       animation != oldWidget.animation || anchor != oldWidget.anchor;
 }
 
-/// One axis of the Liquid Glass opening on [MosixMotion.glassMorph],
-/// delayed by [delay] (a fraction of the flight).
-double _pour(double progress, double delay) {
-  final t = delay <= 0
-      ? progress.clamp(0.0, 1.0)
-      : ((progress - delay) / (1 - delay)).clamp(0.0, 1.0);
-  return MosixMotion.glassMorph.curve.transform(t);
+/// One axis of the opening: an underdamped spring, [delay] seconds late.
+double _pour(double seconds, double delay) {
+  const damping = 0.62;
+  const frequency = 15.0;
+  final damped = frequency * math.sqrt(1 - damping * damping);
+  double position(double time) {
+    final decay = math.exp(-damping * frequency * time);
+    return 1 -
+        decay *
+            (math.cos(damped * time) +
+                damping * frequency / damped * math.sin(damped * time));
+  }
+
+  final time = math.max(seconds - delay, 0.0);
+  final length = _openDuration.inMicroseconds / 1e6 - delay;
+  // The spring is still a pixel or two short when the route ends: spread that
+  // remainder over the flight so the menu lands on its exact size.
+  final spring = position(time) + (1 - position(length)) * (time / length);
+  // The size runs just past its target, not by the spring's whole overshoot.
+  return spring <= 1 ? spring : 1 + (spring - 1) * 0.35;
 }
 
 /// Sizes shared by the two render objects of a morphing menu.
@@ -137,9 +144,8 @@ class _MenuGeometry {
 
 /// Pours the glass out of its control like water: a drop at the control runs
 /// down into a tall oval, then spreads to the menu's width and settles with a
-/// subtle Liquid Glass spring overshoot. The panel really changes size, so its
-/// lens, rim and corners stay true on every frame, while the rows wait in place
-/// and fade up inside.
+/// small wobble. The panel really changes size, so its lens, rim and corners
+/// stay true on every frame, while the rows wait in place and fade up inside.
 class _LiquidMenuGlass extends StatefulWidget {
   const _LiquidMenuGlass({
     required this.flight,
@@ -163,6 +169,9 @@ class _LiquidMenuGlassState extends State<_LiquidMenuGlass> {
   double? _closingFrom;
   double _closingWidth = 1;
   double _closingHeight = 1;
+
+  double get _seconds =>
+      widget.flight.animation.value * _openDuration.inMilliseconds / 1000;
 
   @override
   void initState() {
@@ -188,20 +197,17 @@ class _LiquidMenuGlassState extends State<_LiquidMenuGlass> {
   void _onStatus(AnimationStatus status) {
     if (status != AnimationStatus.reverse) return;
     // Closes from wherever the opening had reached.
-    final progress = widget.flight.animation.value;
-    _closingFrom = progress;
-    _closingHeight = _pour(progress, 0);
-    _closingWidth = _pour(progress, _widthDelay);
+    _closingFrom = widget.flight.animation.value;
+    _closingHeight = _pour(_seconds, 0);
+    _closingWidth = _pour(_seconds, 0.05);
   }
 
   @override
   Widget build(BuildContext context) {
     final animation = widget.flight.animation;
-    final closeCurve = MosixMotion.fast.curve;
-    final fadeCurve = MosixMotion.effectsFast.curve;
     return AnimatedBuilder(
       animation: animation,
-      child: RepaintBoundary(child: widget.child),
+      child: widget.child,
       builder: (context, content) {
         final from = _closingFrom;
         final double width;
@@ -209,17 +215,23 @@ class _LiquidMenuGlassState extends State<_LiquidMenuGlass> {
         final double fade;
         if (from != null && from > 0) {
           final closing = 1 - (animation.value / from).clamp(0.0, 1.0);
-          // Drawn back into the control on Apple's fast spring, width first.
+          // Drawn back into the control, width first.
           width =
               _closingWidth *
-              (1 - closeCurve.transform((closing * 1.15).clamp(0.0, 1.0)));
-          height = _closingHeight * (1 - closeCurve.transform(closing));
+              (1 -
+                  Curves.easeInCubic.transform(
+                    (closing * 1.2).clamp(0.0, 1.0),
+                  ));
+          height = _closingHeight * (1 - Curves.easeInCubic.transform(closing));
           fade = 1 - const Interval(0, 0.45).transform(closing);
         } else {
-          final progress = animation.value;
-          width = _pour(progress, _widthDelay);
-          height = _pour(progress, 0);
-          fade = Interval(0.14, 0.46, curve: fadeCurve).transform(progress);
+          width = _pour(_seconds, 0.05);
+          height = _pour(_seconds, 0);
+          fade = const Interval(
+            0.14,
+            0.46,
+            curve: Curves.easeOut,
+          ).transform(animation.value);
         }
         final resting = _geometry.resting;
         final shortest = math.min(
@@ -290,12 +302,6 @@ class _MenuFrame extends SingleChildRenderObjectWidget {
 
   @override
   void updateRenderObject(BuildContext context, _RenderMenuFrame renderObject) {
-    if (renderObject.anchor == anchor &&
-        renderObject.widthProgress == width &&
-        renderObject.heightProgress == height &&
-        renderObject.dropSize == dropSize) {
-      return;
-    }
     renderObject
       ..anchor = anchor
       ..widthProgress = width
@@ -391,11 +397,6 @@ class _MenuContent extends SingleChildRenderObjectWidget {
     BuildContext context,
     _RenderMenuContent renderObject,
   ) {
-    if (renderObject.widthProgress == width &&
-        renderObject.heightProgress == height &&
-        renderObject.dropSize == dropSize) {
-      return;
-    }
     renderObject
       ..widthProgress = width
       ..heightProgress = height
@@ -460,14 +461,12 @@ class _MenuLayout extends SingleChildLayoutDelegate {
     required this.padding,
     required this.preferAbove,
     required this.maxWidth,
-    required this.textDirection,
   });
 
   final Rect? anchor;
   final EdgeInsets padding;
   final bool preferAbove;
   final double maxWidth;
-  final TextDirection textDirection;
   static const double _margin = 16;
 
   @override
@@ -499,8 +498,6 @@ class _MenuLayout extends SingleChildLayoutDelegate {
     );
     final x = anchor == null
         ? (size.width - childSize.width) / 2
-        : textDirection == TextDirection.rtl
-        ? anchor!.left
         : anchor!.right - childSize.width;
     var y = size.height * 0.18;
     if (anchor != null) {
@@ -528,8 +525,7 @@ class _MenuLayout extends SingleChildLayoutDelegate {
       anchor != oldDelegate.anchor ||
       padding != oldDelegate.padding ||
       maxWidth != oldDelegate.maxWidth ||
-      preferAbove != oldDelegate.preferAbove ||
-      textDirection != oldDelegate.textDirection;
+      preferAbove != oldDelegate.preferAbove;
 }
 
 /// The material and rows stay mounted while the route moves the menu.
@@ -685,23 +681,14 @@ class MosixContextMenu extends StatelessWidget {
     MosixMenuAction action, {
     bool compact = false,
   }) {
-    final destructiveColor = theme.brightness == Brightness.dark
-        ? CupertinoColors.systemRed.darkColor
-        : CupertinoColors.systemRed.highContrastColor;
     final color = action.onPressed == null
         ? theme.colorScheme.onSurfaceVariant
-        : action.destructive
-        ? destructiveColor
-        : action.selected
+        : action.destructive || action.selected
         ? theme.colorScheme.primary
         : theme.colorScheme.onSurface;
     final icon = action.icon == null
         ? null
-        : Icon(
-            mosixIconFor(action.icon!),
-            size: compact ? 24 : 22,
-            color: color,
-          );
+        : Icon(action.icon, size: compact ? 24 : 22, color: color);
     final label = Text(
       action.label,
       textAlign: compact ? TextAlign.center : TextAlign.start,

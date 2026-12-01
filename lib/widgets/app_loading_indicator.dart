@@ -1,4 +1,3 @@
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoActivityIndicator;
 import 'package:material_ui/material_ui.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/theme/material_expressive.dart';
@@ -18,7 +17,7 @@ class AppLoadingIndicator extends StatelessWidget {
   final Color? color;
   final String? semanticLabel;
 
-  /// Stroke of the fallback circular indicator.
+  /// Stroke of the Mosix circular indicator.
   final double strokeWidth;
 
   @override
@@ -39,12 +38,12 @@ class AppLoadingIndicator extends StatelessWidget {
                 ),
               ),
             )
-          : Semantics(
-              label: semanticLabel,
-              child: CupertinoActivityIndicator(
-                radius: (size / 2).clamp(5.0, 20.0),
+          : TickerMode(
+              enabled: animate,
+              child: CircularProgressIndicator(
                 color: color,
-                animating: animate,
+                strokeWidth: strokeWidth,
+                semanticsLabel: semanticLabel,
               ),
             ),
     );

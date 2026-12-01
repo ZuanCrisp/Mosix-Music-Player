@@ -4,9 +4,7 @@ import Flutter
 /// Renders one music pulse at a time; Dart owns timing against playback.
 final class MusicHapticsBridge {
     private let channel: FlutterMethodChannel
-    private let queue = DispatchQueue(label: "com.zuancrisp.mosix.haptics", qos: .userInteractive)
     private var engine: CHHapticEngine?
-    private var isEngineRunning = false
     private let supported = CHHapticEngine.capabilitiesForHardware().supportsHaptics
 
     init(messenger: FlutterBinaryMessenger) {
@@ -19,25 +17,18 @@ final class MusicHapticsBridge {
             let arguments = call.arguments as? [String: Any]
             let intensity = (arguments?["intensity"] as? Double) ?? 0
             let sharpness = (arguments?["sharpness"] as? Double) ?? 0
-            let clampedIntensity = Float(min(max(intensity, 0), 1))
-            let clampedSharpness = Float(min(max(sharpness, 0), 1))
-            self?.queue.async { [weak self] in
-                self?.pulse(intensity: clampedIntensity, sharpness: clampedSharpness)
-            }
+            self?.pulse(intensity: Float(min(max(intensity, 0), 1)), sharpness: Float(min(max(sharpness, 0), 1)))
             result(nil)
         }
     }
 
-    private func pulse(intensity: Float, sharpness: Float, retry: Bool = true) {
+    private func pulse(intensity: Float, sharpness: Float) {
         guard supported, intensity > 0 else { return }
         do {
             let engine = try self.engine ?? start()
-            if !isEngineRunning {
-                // Auto-shutdown leaves the engine reusable but stopped. Restart
-                // only when stopped rather than on every beat.
-                try engine.start()
-                isEngineRunning = true
-            }
+            // Auto-shutdown leaves the engine reusable but stopped. Restart
+            // before the first beat, rather than losing that beat to an error.
+            try engine.start()
             let event = CHHapticEvent(
                 eventType: .hapticTransient,
                 parameters: [
@@ -49,15 +40,8 @@ final class MusicHapticsBridge {
             let player = try engine.makePlayer(with: CHHapticPattern(events: [event], parameters: []))
             try player.start(atTime: CHHapticTimeImmediate)
         } catch {
-            if retry && isEngineRunning {
-                // The engine may have idled out before its stop was seen: restart once.
-                isEngineRunning = false
-                pulse(intensity: intensity, sharpness: sharpness, retry: false)
-                return
-            }
             // A stopped or interrupted engine is recreated on the next beat.
             engine = nil
-            isEngineRunning = false
         }
     }
 
@@ -67,24 +51,20 @@ final class MusicHapticsBridge {
         engine.playsHapticsOnly = true
         engine.isAutoShutdownEnabled = true
         engine.stoppedHandler = { [weak self, weak engine] reason in
-            self?.queue.async {
+            guard reason != .idleTimeout else { return }
+            DispatchQueue.main.async {
                 guard let self, self.engine === engine else { return }
-                self.isEngineRunning = false
-                if reason != .idleTimeout {
-                    self.engine = nil
-                }
+                self.engine = nil
             }
         }
         engine.resetHandler = { [weak self, weak engine] in
-            self?.queue.async {
+            DispatchQueue.main.async {
                 guard let self, self.engine === engine else { return }
-                self.isEngineRunning = false
                 self.engine = nil
             }
         }
         try engine.start()
         self.engine = engine
-        self.isEngineRunning = true
         return engine
     }
 }

@@ -10,6 +10,7 @@ import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 
@@ -17,14 +18,17 @@ import 'package:mosix/utils/adaptive_layout.dart';
 Color settingsGroupColor(BuildContext context) {
   final colorScheme = Theme.of(context).colorScheme;
   if (context.isMosix) return colorScheme.surfaceContainer;
-  return Color.alphaBlend(settingsGroupOverlay(context), colorScheme.surface);
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  return isDark
+      ? Color.alphaBlend(
+          Colors.white.withValues(alpha: 0.08),
+          colorScheme.surface,
+        )
+      : Color.alphaBlend(
+          Colors.black.withValues(alpha: 0.04),
+          colorScheme.surface,
+        );
 }
-
-/// The tint the Material [settingsGroupColor] lays over the page surface.
-Color settingsGroupOverlay(BuildContext context) =>
-    Theme.of(context).brightness == Brightness.dark
-    ? Colors.white.withValues(alpha: 0.08)
-    : Colors.black.withValues(alpha: 0.04);
 
 /// Carries a Settings search result into its destination page.
 ///
@@ -224,20 +228,6 @@ BorderRadius connectedRowRadius(
   );
 }
 
-/// Whether a group's [children] are rows, each drawn as its own connected
-/// surface: several children are, custom ones included, unless a spacer or
-/// divider shows a hand-built form. One child alone is when it is a standard
-/// row; other single content keeps its card.
-bool settingsGroupHasRows(List<Widget> children) {
-  bool standard(Widget child) =>
-      child is SettingsItem || child is SettingsSwitchItem || child is ListTile;
-  return switch (children) {
-    [] => false,
-    [final only] => standard(only),
-    _ => !children.any((child) => child is SizedBox || child is Divider),
-  };
-}
-
 class _ConnectedRowsScope extends InheritedWidget {
   const _ConnectedRowsScope({required super.child});
 
@@ -250,16 +240,17 @@ class SettingsGroup extends StatelessWidget {
   final EdgeInsetsGeometry? margin;
   final bool glass;
 
-  /// Whether each of [children] is one complete row with its own connected
-  /// surface. Null decides from the children, see [settingsGroupHasRows].
-  final bool? connected;
+  /// Connects custom [children] that are each one complete row, such as
+  /// extension rows. Groups of [SettingsItem], [SettingsSwitchItem] and [ListTile]
+  /// connect without it.
+  final bool connected;
 
   const SettingsGroup({
     super.key,
     required this.children,
     this.margin,
     this.glass = false,
-    this.connected,
+    this.connected = false,
   });
 
   @override
@@ -307,9 +298,19 @@ class SettingsGroup extends StatelessWidget {
     }
 
     final expressive = materialExpressiveEnabled(context);
-    final rows = connected ?? settingsGroupHasRows(children);
+    // Only groups of standard rows split into connected tiles. Forms and
+    // custom content keep one card, so spacers never become empty tiles.
+    final standardRows =
+        children.isNotEmpty &&
+        (connected ||
+            children.every(
+              (child) =>
+                  child is SettingsItem ||
+                  child is SettingsSwitchItem ||
+                  child is ListTile,
+            ));
     // Connected surfaces are static layout, so reduced motion keeps the gaps.
-    if (!context.isMosix && rows) {
+    if (!context.isMosix && standardRows) {
       // Expressive connected list: every row is its own surface separated by
       // a 2dp gap. The group's ends keep the card radius, inner corners stay
       // tight, and the gaps replace row dividers.
@@ -364,48 +365,11 @@ class SettingsGroup extends StatelessWidget {
   }
 }
 
-/// One row of a connected run that a list builds as it scrolls: its own
-/// surface, 2dp under the row before it. Mosix shows [child] as it is.
-class ConnectedGroupRow extends StatelessWidget {
-  const ConnectedGroupRow({
-    super.key,
-    required this.index,
-    required this.count,
-    required this.child,
-  });
-
-  final int index;
-  final int count;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (context.isMosix) return child;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, index == 0 ? 4 : 2, 16, 0),
-      child: _ConnectedRowsScope(
-        child: Material(
-          color: settingsGroupColor(context),
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: connectedRowRadius(
-              context,
-              first: index == 0,
-              last: index == count - 1,
-            ),
-          ),
-          child: child,
-        ),
-      ),
-    );
-  }
-}
-
 /// A [SettingsSectionHeader] sliver followed by its [SettingsGroup] sliver.
 List<Widget> settingsSectionSlivers({
   required String title,
   required List<Widget> children,
-  bool? connected,
+  bool connected = false,
   bool glass = false,
 }) => [
   SliverToBoxAdapter(child: SettingsSectionHeader(title: title)),
@@ -470,9 +434,6 @@ class SettingsItem extends StatelessWidget {
   /// Show category icons in Mosix's top-level settings and search results.
   final bool showIconInMosix;
   final String title;
-
-  /// Overrides the title's colour, for a destructive action.
-  final Color? titleColor;
   final Widget? titleTrailing;
   final String? subtitle;
   final Widget? footer;
@@ -490,7 +451,6 @@ class SettingsItem extends StatelessWidget {
     this.iconColor,
     this.showIconInMosix = false,
     required this.title,
-    this.titleColor,
     this.titleTrailing,
     this.subtitle,
     this.footer,
@@ -514,9 +474,7 @@ class SettingsItem extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             splashColor: colorScheme.primary.withValues(alpha: 0.12),
-            highlightColor: context.isMosix
-                ? MosixTheme.controlFill(context)
-                : Colors.transparent,
+            highlightColor: Colors.transparent,
             child: Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: context.tokens.rowPaddingH,
@@ -546,8 +504,7 @@ class SettingsItem extends StatelessWidget {
                               Flexible(
                                 child: Text(
                                   title,
-                                  style: Theme.of(context).textTheme.bodyLarge
-                                      ?.copyWith(color: titleColor),
+                                  style: Theme.of(context).textTheme.bodyLarge,
                                 ),
                               ),
                               if (titleTrailing != null) ...[
@@ -654,9 +611,7 @@ class SettingsSwitchItem extends StatelessWidget {
             child: InkWell(
               onTap: isDisabled ? null : () => onChanged!(!value),
               splashColor: colorScheme.primary.withValues(alpha: 0.12),
-              highlightColor: context.isMosix
-                  ? MosixTheme.controlFill(context)
-                  : Colors.transparent,
+              highlightColor: Colors.transparent,
               child: Padding(
                 padding: EdgeInsets.symmetric(
                   horizontal: context.tokens.rowPaddingH,
@@ -1103,8 +1058,8 @@ class SettingsInfoCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (icon != null) ...[
-            AppIcon.adaptive(
-              icon!,
+            AppIcon(
+              useGlass ? mosixIconFor(icon!) : icon,
               size: 20,
               color: useGlass ? colorScheme.primary : foreground,
             ),

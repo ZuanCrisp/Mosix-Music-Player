@@ -24,28 +24,17 @@ class MaterialPlayerBackdrop extends StatelessWidget {
     required this.mediaItem,
     required this.colorScheme,
     required this.showArtwork,
-    this.fadeStart = mediumFadeStart,
-    this.wholeCover = false,
     this.playsMotionArtwork = false,
     this.videoUrl,
     this.resolvingVideo = false,
     this.onVideoError,
   });
 
-  /// Where the cover starts to fade at the medium Cover fade setting.
-  static const mediumFadeStart = 0.72;
-
   final MediaItem mediaItem;
   final ColorScheme colorScheme;
 
   /// False behind lyrics, where only the blurred surface remains.
   final bool showArtwork;
-
-  /// The share of the cover's height where it starts to fade into the blur.
-  final double fadeStart;
-
-  /// Keeps the cover square, with its sides, so it ends above the title.
-  final bool wholeCover;
 
   /// Plays [videoUrl] in place of the sharp cover, which shows until the
   /// video is ready. The phone player sets it; desktop keeps a still cover.
@@ -89,8 +78,8 @@ class MaterialPlayerBackdrop extends StatelessWidget {
           left: 0,
           right: 0,
           // Taller than wide on phones: the sides are cropped so the cover
-          // reaches down to the title, unless the whole cover is asked for.
-          height: !wholeCover && size.width < size.height * 0.56
+          // reaches down to the title instead of leaving an empty band.
+          height: size.width < size.height * 0.56
               ? size.height * 0.56
               : size.width.clamp(0.0, size.height * 0.62),
           child: AnimatedOpacity(
@@ -99,13 +88,8 @@ class MaterialPlayerBackdrop extends StatelessWidget {
             curve: motion.curve,
             child: Hero(
               tag: kNowPlayingArtworkHeroTag,
-              createRectTween: NowPlayingRoute.coverFlightOf(context),
-              // On the route's own time, as the surface moves.
-              curve: Curves.linear,
-              transitionOnUserGestures: true,
               // The flying cover must keep its fade in the route overlay.
               child: _FadedArtwork(
-                fadeStart: fadeStart,
                 child: !playsMotionArtwork
                     ? PlayerArtwork(
                         artUri: artUri,
@@ -162,19 +146,20 @@ class MaterialPlayerBackdrop extends StatelessWidget {
   }
 }
 
-/// The cover whole down to [fadeStart] of its height, then fading out.
-LinearGradient _fade(double fadeStart) => LinearGradient(
+const _fadeStart = 0.72;
+
+const _fade = LinearGradient(
   begin: Alignment.topCenter,
   end: Alignment.bottomCenter,
-  stops: [0, fadeStart, 1],
-  colors: const [Colors.white, Colors.white, Colors.transparent],
+  stops: [0, _fadeStart, 1],
+  colors: [Colors.white, Colors.white, Colors.transparent],
 );
 
 /// Top of the band [_fade] changes: a whole device pixel at least one pixel
 /// above the first faded row, so a row the edge crosses is unfaded on
 /// either side of it.
-double _fadeTop(double height, double fadeStart, double devicePixelRatio) {
-  final row = (height * fadeStart * devicePixelRatio).floorToDouble() - 1;
+double _fadeTop(double height, double devicePixelRatio) {
+  final row = (height * _fadeStart * devicePixelRatio).floorToDouble() - 1;
   return math.max(0.0, row) / devicePixelRatio;
 }
 
@@ -182,9 +167,8 @@ double _fadeTop(double height, double fadeStart, double devicePixelRatio) {
 /// offscreen mask; a second copy of the same artwork, sharing its decode,
 /// draws the rows above it directly.
 class _FadedArtwork extends StatelessWidget {
-  const _FadedArtwork({required this.fadeStart, required this.child});
+  const _FadedArtwork({required this.child});
 
-  final double fadeStart;
   final Widget child;
 
   @override
@@ -193,16 +177,9 @@ class _FadedArtwork extends StatelessWidget {
     return Stack(
       fit: StackFit.passthrough,
       children: [
-        ClipRect(
-          clipper: _AboveFade(fadeStart, devicePixelRatio),
-          child: child,
-        ),
+        ClipRect(clipper: _AboveFade(devicePixelRatio), child: child),
         ExcludeSemantics(
-          child: _FadeBand(
-            fadeStart: fadeStart,
-            devicePixelRatio: devicePixelRatio,
-            child: child,
-          ),
+          child: _FadeBand(devicePixelRatio: devicePixelRatio, child: child),
         ),
       ],
     );
@@ -210,57 +187,37 @@ class _FadedArtwork extends StatelessWidget {
 }
 
 class _AboveFade extends CustomClipper<Rect> {
-  const _AboveFade(this.fadeStart, this.devicePixelRatio);
+  const _AboveFade(this.devicePixelRatio);
 
-  final double fadeStart;
   final double devicePixelRatio;
 
   @override
-  Rect getClip(Size size) => Rect.fromLTRB(
-    0,
-    0,
-    size.width,
-    _fadeTop(size.height, fadeStart, devicePixelRatio),
-  );
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(0, 0, size.width, _fadeTop(size.height, devicePixelRatio));
 
   @override
   bool shouldReclip(_AboveFade oldClipper) =>
-      oldClipper.fadeStart != fadeStart ||
       oldClipper.devicePixelRatio != devicePixelRatio;
 }
 
 class _FadeBand extends SingleChildRenderObjectWidget {
-  const _FadeBand({
-    required this.fadeStart,
-    required this.devicePixelRatio,
-    required super.child,
-  });
+  const _FadeBand({required this.devicePixelRatio, required super.child});
 
-  final double fadeStart;
   final double devicePixelRatio;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderFadeBand(fadeStart, devicePixelRatio);
+      _RenderFadeBand(devicePixelRatio);
 
   @override
   void updateRenderObject(BuildContext context, _RenderFadeBand renderObject) =>
-      renderObject
-        ..fadeStart = fadeStart
-        ..devicePixelRatio = devicePixelRatio;
+      renderObject.devicePixelRatio = devicePixelRatio;
 }
 
 /// Paints its child from [_fadeTop] down, masked by [_fade] laid over the
 /// whole box, so the mask's offscreen layer spans only that band.
 class _RenderFadeBand extends RenderProxyBox {
-  _RenderFadeBand(this._fadeStart, this._devicePixelRatio);
-
-  double _fadeStart;
-  set fadeStart(double value) {
-    if (value == _fadeStart) return;
-    _fadeStart = value;
-    markNeedsPaint();
-  }
+  _RenderFadeBand(this._devicePixelRatio);
 
   double _devicePixelRatio;
   set devicePixelRatio(double value) {
@@ -285,14 +242,14 @@ class _RenderFadeBand extends RenderProxyBox {
       _clip.layer = null;
       return;
     }
-    final top = _fadeTop(size.height, _fadeStart, _devicePixelRatio);
+    final top = _fadeTop(size.height, _devicePixelRatio);
     final band = Rect.fromLTRB(0, top, size.width, size.height);
     // The layer draws the shader from the band's corner, so the gradient's
     // box starts above it, where the cover's box starts.
     layer = (layer ?? ShaderMaskLayer())
-      ..shader = _fade(
-        _fadeStart,
-      ).createShader(Rect.fromLTWH(0, -top, size.width, size.height))
+      ..shader = _fade.createShader(
+        Rect.fromLTWH(0, -top, size.width, size.height),
+      )
       ..maskRect = band.shift(offset)
       ..blendMode = BlendMode.dstIn;
     context.pushLayer(layer!, (context, offset) {
@@ -471,8 +428,6 @@ class _BlurredCoverState extends State<_BlurredCover>
     if (mounted) setState(() => _blurSize = null);
   }
 
-  static final _liveBlur = ui.ImageFilter.blur(sigmaX: _sigma, sigmaY: _sigma);
-
   static Widget _image(ui.Image? image) => RawImage(
     image: image,
     fit: BoxFit.fill,
@@ -486,21 +441,15 @@ class _BlurredCoverState extends State<_BlurredCover>
     final art = _art?.image;
     final Widget blurred;
     if (art == null) {
-      if (coverImageProvider(widget.artUri, cacheWidth: _artWidth) == null) {
-        // Track has no artwork: skip live full-screen Gaussian blur over a
-        // flat placeholder icon.
-        blurred = PlayerArtworkSurface(surface: surface);
-      } else {
-        // Blur live briefly while the cover decodes.
-        blurred = ImageFiltered(
-          imageFilter: _liveBlur,
-          child: PlayerArtwork(
-            artUri: widget.artUri,
-            colorScheme: widget.colorScheme,
-            cacheWidth: _artWidth,
-          ),
-        );
-      }
+      // Blur live while the cover decodes and for the placeholder.
+      blurred = ImageFiltered(
+        imageFilter: ui.ImageFilter.blur(sigmaX: _sigma, sigmaY: _sigma),
+        child: PlayerArtwork(
+          artUri: widget.artUri,
+          colorScheme: widget.colorScheme,
+          cacheWidth: _artWidth,
+        ),
+      );
     } else {
       final dpr = MediaQuery.devicePixelRatioOf(context);
       blurred = LayoutBuilder(

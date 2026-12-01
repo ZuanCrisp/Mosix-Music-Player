@@ -149,7 +149,7 @@ Future<PlayableMedia?> readLinkPlaybackDetails({
             final key =
                 'network://${client.server.connectionId}/link-player/'
                 '${sha256.convert(bytes)}';
-            var cached = await covers.cachedFileAsync(key);
+            var cached = covers.cachedFile(key);
             if (cached == null) {
               final temp = await Directory.systemTemp.createTemp(
                 'mosix-link-cover-',

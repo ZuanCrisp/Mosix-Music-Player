@@ -685,22 +685,16 @@ class NetworkStorageService {
       return virtual.resolve(host, path);
     }
     final c = await _readyConnection(host, path);
-    final pending = _server ??= _bindProxy();
-    HttpServer server;
+    _server ??= HttpServer.bind(InternetAddress.loopbackIPv4, 0).then((server) {
+      server.listen((request) => unawaited(_serve(request)));
+      return server;
+    });
+    final HttpServer server;
     try {
-      server = await pending;
-    } catch (_) {
-      if (identical(_server, pending)) _server = null;
-      rethrow;
-    }
-    // iOS closes a suspended app's listening socket without telling Dart.
-    if (!await _accepts(server)) {
-      if (identical(_server, pending)) {
-        _log.w('Loopback proxy stopped accepting; binding it again');
-        unawaited(server.close().catchError((Object _) {}));
-        _server = _bindProxy();
-      }
       server = await _server!;
+    } catch (_) {
+      _server = null;
+      rethrow;
     }
     final name = _networkFileName(c, path);
     final dot = name.lastIndexOf('.');
@@ -715,26 +709,6 @@ class NetworkStorageService {
     }
     _routes[token] = (id: host, path: path);
     return 'http://127.0.0.1:${server.port}/$token';
-  }
-
-  Future<HttpServer> _bindProxy() =>
-      HttpServer.bind(InternetAddress.loopbackIPv4, 0).then((server) {
-        server.listen((request) => unawaited(_serve(request)));
-        return server;
-      });
-
-  static Future<bool> _accepts(HttpServer server) async {
-    try {
-      final socket = await Socket.connect(
-        InternetAddress.loopbackIPv4,
-        server.port,
-        timeout: const Duration(seconds: 1),
-      );
-      socket.destroy();
-      return true;
-    } on IOException {
-      return false;
-    }
   }
 
   /// Marks connection [id] out of reach, as a paired Mosix Link desktop
@@ -1628,14 +1602,6 @@ class NetworkStorageService {
     upload: upload,
     checkpoint: checkpoint,
   );
-
-  /// Closes the playback proxy's listener but keeps it as the proxy, as iOS
-  /// does to a suspended app.
-  @visibleForTesting
-  Future<void> debugCloseProxyListener() async {
-    final server = _server;
-    if (server != null) await (await server).close(force: true);
-  }
 
   Future<void> dispose() async {
     final server = _server;

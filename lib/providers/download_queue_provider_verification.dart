@@ -134,20 +134,13 @@ extension _DownloadQueueVerificationGate on DownloadQueueNotifier {
     updateItemStatus(
       item.id,
       DownloadStatus.downloading,
-      // The queue row names the extension from the id after the colon.
-      error: 'Waiting for verification: $targetService',
+      error: 'Waiting for verification',
       errorType: DownloadErrorType.verificationRequired,
     );
 
     try {
       await _notificationService.showVerificationRequired(
         extensionId: targetService,
-        extensionName: ref
-            .read(extensionProvider)
-            .extensions
-            .where((extension) => extension.id == targetService)
-            .firstOrNull
-            ?.displayName,
         itemId: item.id,
       );
     } catch (error) {

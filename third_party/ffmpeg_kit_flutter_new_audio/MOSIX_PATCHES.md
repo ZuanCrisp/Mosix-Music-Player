@@ -1,20 +1,17 @@
 # Local FFmpegKit patch
 
-Based on ffmpeg_kit_flutter_new_audio 3.0.0 (license retained in LICENSE).
-The upstream `example` app, `test` folder and maintainer `scripts` folder
-are not copied.
+Based on ffmpeg_kit_flutter_new_audio 2.5.8 (license retained in LICENSE).
+The upstream `example` app and `test` folder are not copied.
 
 The root `pubspec.yaml` overrides the package with this copy
 (`dependency_overrides: ffmpeg_kit_flutter_new_audio: path:
 third_party/ffmpeg_kit_flutter_new_audio`), next to the pinned
-`ffmpeg_kit_flutter_new_audio: 3.0.0`. The version is the one in this
-folder's `pubspec.yaml` (3.0.0, unchanged). The app's
-`android/app/build.gradle.kts` compiles against the same
-`com.antonkarpenko:ffmpeg-kit-audio` version as `android/build.gradle` here.
+`ffmpeg_kit_flutter_new_audio: 2.5.8`. The version is the one in this
+folder's `pubspec.yaml` (2.5.8, unchanged).
 
 ## Patches
 
-### Desktop (Windows, macOS, Linux): omit the unused in-process plugins
+### Windows: omit the unused in-process plugin
 
 The Windows plugin loads `libffmpegkit.dll` at engine registration, even
 when Dart never calls it. The native library starts a callback thread,
@@ -24,19 +21,13 @@ its MinGW runtime while those threads are alive is unsafe. A reported
 5.3.0 crash names `libwinpthread-1.dll_unloaded` with an access violation;
 without a crash dump, that report cannot establish which caller unloaded it.
 
-On macOS and Linux, the native plugins similarly linked and bundled
-`ffmpegkit.xcframework` / `libffmpegkit.so` (along with duplicate FFmpeg
-codec libraries) even though desktop builds never invoke the FFmpegKit
-method channel.
-
-This fork no longer declares Windows, macOS, or Linux native plugins in
-`pubspec.yaml`. Flutter therefore does not register, link, or bundle any
-desktop FFmpegKit native libraries. Mosix already routes desktop conversion,
-probing, analysis, and cancellation through `FFmpegExecution` to the
-standalone `ffmpeg` and `ffprobe` processes. The package's pure Dart argument
-parser and media information models remain available. Mobile plugins
-(Android and iOS) and desktop libmpv playback are unchanged. Upstream desktop
-plugin sources are retained for reference.
+This fork no longer declares a Windows native plugin. Flutter therefore
+does not register, link or bundle it and its FFmpegKit DLL dependencies.
+Mosix already routes desktop conversion, probing, analysis and cancellation
+through `FFmpegExecution` to the standalone `ffmpeg.exe` and `ffprobe.exe`
+processes. The package's pure Dart argument parser and media information
+models remain available. Mobile plugins and Windows libmpv playback are
+unchanged. The Windows upstream source is retained for reference.
 
 Validation: regenerate plugins with `flutter pub get --offline`, then run
 `flutter test --no-pub test/ffmpeg_desktop_test.dart --timeout 120s`.

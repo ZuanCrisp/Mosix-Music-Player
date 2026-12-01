@@ -166,13 +166,12 @@ class _ExpressivePlaybackTransportState
             onPressed: widget.onNext,
           ),
         ];
-        final motion = pressMotion;
         // Spring only the press proportions. Resizing follows the parent
         // directly instead of restarting a width spring on every frame.
         return TweenAnimationBuilder<_SlotWidths>(
           tween: _SlotWidthsTween(end: (factors[0], factors[1], factors[2])),
-          duration: motion.duration,
-          curve: motion.curve,
+          duration: pressSpring.duration,
+          curve: pressSpring,
           builder: (context, slots, _) {
             var previous = widths[0] * slots.$1;
             var play = widths[1] * slots.$2;
@@ -186,7 +185,6 @@ class _ExpressivePlaybackTransportState
               next *= scale;
             }
             return Row(
-              textDirection: TextDirection.ltr,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 if (widget.leading case final leading?) ...[

@@ -918,8 +918,8 @@ void main() {
     final coverSource = File(
       'lib/screens/track_metadata_screen_cover.dart',
     ).readAsStringSync();
-    final headerSource = File(
-      'lib/screens/track_metadata_header.dart',
+    final cardsSource = File(
+      'lib/screens/track_metadata_cards.dart',
     ).readAsStringSync();
 
     expect(
@@ -932,15 +932,15 @@ void main() {
     );
     expect(coverSource, isNot(contains('PlatformBridge.extractCoverToFile')));
     expect(
-      headerSource,
+      cardsSource,
       contains('Downloaded-item entry points must await resolveOrExtract'),
     );
     expect(
-      headerSource,
+      cardsSource,
       contains(
-        'child: artworkImage(cacheWidth: coverCacheWidth, iconSize: 48)',
+        'Widget coverImage() => artworkImage(cacheWidth: coverCacheWidth)',
       ),
     );
-    expect(headerSource, contains('cacheHeight: backdropCacheWidth'));
+    expect(cardsSource, contains('cacheHeight: backdropCacheWidth'));
   });
 }

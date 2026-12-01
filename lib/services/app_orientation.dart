@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/android_tv.dart';
-import 'package:mosix/utils/view_display.dart';
 
 const fullPlayerRouteName = '/full-player';
 final _log = AppLogger('Orientation');
@@ -23,8 +22,8 @@ bool get isTabletDevice {
   final dispatcher = WidgetsBinding.instance.platformDispatcher;
   final view = dispatcher.implicitView ?? dispatcher.views.firstOrNull;
   if (view == null) return false;
-  final display = displayOf(view);
-  var size = display != null && display.devicePixelRatio > 0
+  final display = view.display;
+  var size = display.devicePixelRatio > 0
       ? display.size / display.devicePixelRatio
       : Size.zero;
   if (size.isEmpty && view.devicePixelRatio > 0) {

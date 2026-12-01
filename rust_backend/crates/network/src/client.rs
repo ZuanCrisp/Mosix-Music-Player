@@ -108,9 +108,9 @@ impl NetworkService {
                 tokio::pin!(operation);
                 let timeout = tokio::time::sleep(timeout);
                 tokio::pin!(timeout);
-                // The first check runs below. Some cancellations wake the
-                // request at once; the rest are seen at the next tick.
-                let period = Duration::from_millis(50);
+                // The first check runs below; an immediate first tick would
+                // only repeat it before the operation is polled.
+                let period = Duration::from_millis(10);
                 let mut heartbeat =
                     tokio::time::interval_at(tokio::time::Instant::now() + period, period);
                 loop {
@@ -143,11 +143,8 @@ impl NetworkService {
     }
 
     pub fn with_options(options: NetworkOptions) -> io::Result<Arc<Self>> {
-        use rustls::pki_types::CertificateDer;
-        use rustls::pki_types::pem::PemObject;
-        let roots = CertificateDer::pem_slice_iter(&options.extra_root_pem)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(io::Error::other)?;
+        let roots = rustls_pemfile::certs(&mut options.extra_root_pem.as_slice())
+            .collect::<Result<Vec<_>, _>>()?;
         if !options.extra_root_pem.is_empty() && roots.is_empty() {
             return Err(io::Error::other("no certificates in extra root PEM"));
         }

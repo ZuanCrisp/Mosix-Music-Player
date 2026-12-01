@@ -35,9 +35,7 @@ Future<int> _framesInOneSecond(WidgetTester tester) async {
 final _wave = find.ancestor(
   of: find.byWidgetPredicate(
     (widget) =>
-        widget is CustomPaint &&
-        (widget.painter is M3ELinearProgressPainter ||
-            widget.painter is MiniPlayerPhasePainter),
+        widget is CustomPaint && widget.painter is M3ELinearProgressPainter,
   ),
   matching: find.byType(RepaintBoundary),
 );

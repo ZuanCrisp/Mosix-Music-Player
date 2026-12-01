@@ -267,9 +267,7 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
           primaryContainer: grouped,
           onPrimaryContainer: accent,
           secondary: accent,
-          onSecondary: accent.computeLuminance() < 0.179
-              ? Colors.white
-              : Colors.black,
+          onSecondary: Colors.white,
           secondaryContainer: grouped,
           onSecondaryContainer: foreground,
           surface: surface,

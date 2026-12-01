@@ -13,14 +13,11 @@ import 'package:mosix/services/link/client/link_client_controller.dart';
 import 'package:mosix/services/link/client/link_client_pairing.dart';
 import 'package:mosix/services/link/client/link_client_store.dart';
 import 'package:mosix/services/link/desktop/link_desktop_backend.dart';
-import 'package:mosix/services/link/features/link_metadata_update.dart';
-import 'package:mosix/services/link/features/link_phone_features.dart';
 import 'package:mosix/services/link/features/link_phone_options.dart';
 import 'package:mosix/services/link/link_client_api.dart';
 import 'package:mosix/services/link/link_transfers.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
-import 'package:mosix/widgets/link/link_metadata_update_page.dart';
 import 'package:mosix/widgets/link/link_transfer_tile.dart';
 import 'package:mosix/widgets/link/link_transfers_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -312,12 +309,6 @@ void main() {
           expect(harness.sessions, [session]);
           expect(session.server.address, 'https://192.168.18.5:47710');
           expect(session.server.connectionId, record.connectionId);
-          // Typed, so the computer seen elsewhere does not take it back.
-          expect(record.typedAddress, isFalse);
-          expect(session.server.typedAddress, isTrue);
-          harness.browser.resolve('a', '10.0.0.2');
-          await _settle(tester);
-          expect(session.server.address, 'https://192.168.18.5:47710');
           await tester.pumpWidget(const SizedBox());
           await tester.pump();
         },
@@ -337,22 +328,21 @@ void main() {
         await _settle(tester);
         expect(find.text('Desktop b'), findsOneWidget);
 
-        await tester.tap(find.text('Desktop b'));
-        await _settle(tester);
-        expect(
-          harness.pairing.probes.single.expectedFingerprint,
-          linkTestFingerprint('b'),
-        );
-        await tester.enterText(find.byKey(LinkPinDialog.fieldKey), '123456');
-        await tester.pump();
-        await tester.tap(find.text(_l10n.linkPair));
-        await _settle(tester);
-        expect(harness.pairing.pins, ['123456']);
-        expect(find.byType(LinkPinDialog), findsNothing);
-        expect(find.text(_l10n.linkPaired('Desktop b')), findsOneWidget);
-        expect(find.text(_l10n.linkPairedSection), findsOneWidget);
-        expect(harness.sessions.single.server.serverId, 'b');
-        expect(harness.sessions.single.server.typedAddress, isFalse);
+          await tester.tap(find.text('Desktop b'));
+          await _settle(tester);
+          expect(
+            harness.pairing.probes.single.expectedFingerprint,
+            linkTestFingerprint('b'),
+          );
+          await tester.enterText(find.byKey(LinkPinDialog.fieldKey), '123456');
+          await tester.pump();
+          await tester.tap(find.text(_l10n.linkPair));
+          await _settle(tester);
+          expect(harness.pairing.pins, ['123456']);
+          expect(find.byType(LinkPinDialog), findsNothing);
+          expect(find.text(_l10n.linkPaired('Desktop b')), findsOneWidget);
+          expect(find.text(_l10n.linkPairedSection), findsOneWidget);
+          expect(harness.sessions.single.server.serverId, 'b');
 
         // What this phone does with the computer shows once paired.
         expect(find.text(_l10n.linkPhoneSection), findsOneWidget);
@@ -672,80 +662,6 @@ void main() {
           expect(find.byType(LinkTransfersPage), findsOneWidget);
           expect(find.text('Song 0 to Studio'), findsNWidgets(2));
 
-          await tester.pumpWidget(const SizedBox());
-          await tester.pump();
-        },
-      );
-
-      testWidgets(
-        '${mosix ? 'Mosix' : 'Material'}: Update metadata shows while the host is connected',
-        (tester) async {
-          const server = LinkServerRecord(
-            serverId: 'a',
-            name: 'Desktop a',
-            connectionId: 'connection-a',
-            address: 'https://10.0.0.2:47710',
-            fingerprint: 'ab',
-          );
-          tester.view.physicalSize = const Size(800, 2400);
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.reset);
-          final harness = LinkClientHarness();
-          final updater = LinkMetadataUpdater(
-            name: 'Desktop a',
-            collector: LinkMetadataCollector(
-              server: server,
-              copies: () async => const [],
-              computerSongs: () => const Stream.empty(),
-            ),
-            applier: LinkMetadataApplier(
-              artistTagMode: () => 'joined',
-              record: (_) async {},
-            ),
-          );
-          await tester.pumpWidget(
-            ProviderScope(
-              overrides: [
-                ...harness.overrides,
-                linkMetadataUpdaterProvider.overrideWithValue(updater),
-              ],
-              child: _app(const LinkSettingsPage(), mosix: mosix),
-            ),
-          );
-          await _settle(tester);
-          await ProviderScope.containerOf(
-                tester.element(find.byType(LinkSettingsPage)),
-              )
-              .read(linkClientControllerProvider.notifier)
-              .pair(linkTestTarget('a'), '123456');
-          await _settle(tester);
-          final row = find.byKey(const ValueKey('link-metadata-update-row'));
-          expect(find.text('Desktop a'), findsOneWidget);
-          expect(row, findsNothing);
-
-          harness.sessions.single.emit(LinkConnectionState.connected);
-          await _settle(tester);
-          expect(row, findsOneWidget);
-          expect(
-            find.descendant(
-              of: row,
-              matching: find.text(
-                _l10n.linkMetadataUpdateSubtitle('Desktop a'),
-              ),
-            ),
-            findsOneWidget,
-          );
-          await tester.tap(row);
-          await _settle(tester);
-          expect(find.byType(LinkMetadataUpdatePage), findsOneWidget);
-          expect(find.text(_l10n.linkMetadataUpdateNoneTitle), findsOneWidget);
-          // The page under it has a back button too.
-          tester.state<NavigatorState>(find.byType(Navigator).first).pop();
-          await _settle(tester);
-
-          harness.sessions.single.emit(LinkConnectionState.disconnected);
-          await _settle(tester);
-          expect(row, findsNothing);
           await tester.pumpWidget(const SizedBox());
           await tester.pump();
         },

@@ -55,7 +55,6 @@ class _ScrollEdgeFadeState extends State<ScrollEdgeFade> {
       ),
     );
     if (widget.fadeContent) {
-      final textDirection = Directionality.of(context);
       return TweenAnimationBuilder<double>(
         tween: Tween(end: _hasMore ? 1 : 0),
         duration: fade.duration,
@@ -69,10 +68,14 @@ class _ScrollEdgeFadeState extends State<ScrollEdgeFade> {
                 : (1 - widget.size / extent).clamp(0.0, 1.0);
             return LinearGradient(
               begin: horizontal
-                  ? AlignmentDirectional.centerStart.resolve(textDirection)
+                  ? AlignmentDirectional.centerStart.resolve(
+                      Directionality.of(context),
+                    )
                   : Alignment.topCenter,
               end: horizontal
-                  ? AlignmentDirectional.centerEnd.resolve(textDirection)
+                  ? AlignmentDirectional.centerEnd.resolve(
+                      Directionality.of(context),
+                    )
                   : Alignment.bottomCenter,
               stops: [start, 1],
               colors: [

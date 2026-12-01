@@ -77,7 +77,7 @@ class _LogEntryTile extends StatelessWidget {
                         child: Text(
                           entry.level,
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 10,
                             fontWeight: FontWeight.bold,
                             color: levelColor,
                           ),
@@ -97,7 +97,7 @@ class _LogEntryTile extends StatelessWidget {
                           child: Text(
                             'Native',
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 9,
                               fontWeight: FontWeight.bold,
                               color: colorScheme.onSecondaryContainer,
                             ),
@@ -392,6 +392,7 @@ class _IssueBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

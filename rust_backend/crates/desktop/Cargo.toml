@@ -12,7 +12,7 @@ name = "mosix_desktop"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-mosix-mobile = { path = "../mobile", default-features = false }
+mosix-mobile = { path = "../mobile" }
 mosix-link.workspace = true
 mosix-cast.workspace = true
 chrono.workspace = true

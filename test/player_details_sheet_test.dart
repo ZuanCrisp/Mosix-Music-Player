@@ -9,7 +9,6 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
-import 'package:mosix/widgets/mosix_metadata_row.dart';
 import 'package:mosix/widgets/mosix_player_details_sheet.dart';
 import 'package:mosix/widgets/player_details_sheet.dart';
 
@@ -110,40 +109,6 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
-  }
-
-  testWidgets('the Material sheet ends at its last row', (tester) async {
-    await open(tester, mosix: false);
-    final list = find.byType(ListView);
-    final viewport = tester.state<ScrollableState>(
-      find.descendant(of: list, matching: find.byType(Scrollable)),
-    );
-    final screen =
-        tester.view.physicalSize.height / tester.view.devicePixelRatio;
-    // Three rows fill their list, and the sheet is no taller than them.
-    expect(viewport.position.maxScrollExtent, 0);
-    expect(tester.getSize(list).height, lessThan(screen * 0.4));
-    expect(
-      tester.getBottomLeft(list).dy -
-          tester.getBottomLeft(find.text('An album')).dy,
-      lessThan(48),
-    );
-  });
-
-  for (final desktop in [false, true]) {
-    testWidgets('the Mosix ${desktop ? 'dialog' : 'sheet'} ends at its '
-        'last row', (tester) async {
-      debugDesktopPlatformOverride = desktop;
-      await open(tester, mosix: true);
-      final list = find.byType(CustomScrollView);
-      final rows = find.byType(MosixMetadataRow);
-      // Only the list's own padding follows the last row.
-      expect(
-        tester.getBottomLeft(list).dy - tester.getBottomLeft(rows.last).dy,
-        moreOrLessEquals(24),
-      );
-      expect(tester.takeException(), isNull);
-    });
   }
 
   testWidgets('Mosix decodes the cover at its thumbnail size', (tester) async {

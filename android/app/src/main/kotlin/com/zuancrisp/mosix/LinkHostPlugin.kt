@@ -39,9 +39,6 @@ internal class LinkHostPlugin : FlutterPlugin, EventChannel.StreamHandler {
         workers.execute {
             val reply = runCatching { bridge.value.call(call.method, arguments) }
             mainThread.post {
-                if (sink != null && pump == null && bridge.isInitialized()) {
-                    startPump()
-                }
                 reply.fold(
                     { result.success(it) },
                     { result.error("LINK_HOST", it.message, null) },
@@ -50,8 +47,10 @@ internal class LinkHostPlugin : FlutterPlugin, EventChannel.StreamHandler {
         }
     }
 
-    private fun startPump() {
-        if (pump != null || !bridge.isInitialized()) return
+    /** Each event is the JSON text `{"method","arguments"}`. */
+    override fun onListen(arguments: Any?, sink: EventChannel.EventSink) {
+        this.sink = sink
+        if (pump != null) return
         pump = Thread({
             val current = Thread.currentThread()
             while (pump === current) {
@@ -66,14 +65,6 @@ internal class LinkHostPlugin : FlutterPlugin, EventChannel.StreamHandler {
         }, "MosixLinkEvents").apply {
             isDaemon = true
             start()
-        }
-    }
-
-    /** Each event is the JSON text `{"method","arguments"}`. */
-    override fun onListen(arguments: Any?, sink: EventChannel.EventSink) {
-        this.sink = sink
-        if (bridge.isInitialized()) {
-            startPump()
         }
     }
 

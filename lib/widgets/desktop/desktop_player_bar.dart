@@ -15,7 +15,6 @@ import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/player_artwork_theme.dart';
 import 'package:mosix/services/cast_output.dart';
-import 'package:mosix/services/link/desktop/link_desktop_host.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
 import 'package:mosix/utils/lyrics_timeline.dart';
 import 'package:mosix/utils/string_utils.dart';
@@ -33,7 +32,6 @@ import 'package:mosix/widgets/desktop/desktop_link_devices_button.dart';
 import 'package:mosix/widgets/desktop/desktop_row_ink.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart';
 import 'package:mosix/widgets/desktop/desktop_volume_scroll.dart';
-import 'package:mosix/widgets/connected_icon_buttons.dart';
 import 'package:mosix/widgets/expressive_playback_transport.dart';
 import 'package:mosix/widgets/link/link_devices_sheet.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
@@ -42,7 +40,6 @@ import 'package:mosix/widgets/mosix_player_background.dart';
 import 'package:mosix/widgets/overflow_marquee.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/player_lyrics.dart';
-import 'package:mosix/widgets/player_playback_controls.dart';
 import 'package:mosix/widgets/player_track_crossfade.dart';
 import 'package:mosix/widgets/player_volume_control.dart';
 import 'package:mosix/widgets/playback_seek_slider.dart';
@@ -95,12 +92,9 @@ class DesktopPlayerBar extends ConsumerWidget {
     return context.isMosix
         ? _MosixPlayerBar(mediaItem: mediaItem)
         // The bar takes the track's artwork scheme; the downloads popover
-        // it hosts keeps the app scheme. Only the fill fades: moving the
-        // whole scheme rebuilt the bar on every frame of a song change.
+        // it hosts keeps the app scheme.
         : PlayerArtworkTheme(
             artUri: mediaItem?.artUri?.toString(),
-            fadesSurfaceOnly: true,
-            background: _barFill,
             child: _MaterialPlayerBar(
               mediaItem: mediaItem,
               appTheme: Theme.of(context),
@@ -108,10 +102,6 @@ class DesktopPlayerBar extends ConsumerWidget {
           );
   }
 }
-
-/// The fill of the bar and of the mini player, which fades on a song change
-/// while the scheme swaps.
-Color _barFill(ColorScheme scheme) => scheme.surfaceContainer;
 
 /// Shows Now Playing in the content pane, or returns to the content when it
 /// is already showing.
@@ -134,103 +124,57 @@ class _MaterialPlayerBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final loaded = mediaItem != null;
-    // Made outside the LayoutBuilder, so a resize frame only lays them out.
-    final summary = _TrackSummary(mediaItem: mediaItem);
-    final center = Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        _MaterialTransportRow(enabled: loaded),
-        SizedBox(height: 24, child: _SeekRow(mediaItem: mediaItem)),
-      ],
-    );
-    final trailing = _TrailingControls(enabled: loaded, appTheme: appTheme);
-    return PlayerArtworkSurface(
-      surface: colorScheme.surfaceContainer,
-      child: Material(
-        type: MaterialType.transparency,
-        child: SafeArea(
-          top: false,
-          child: SizedBox(
-            height: DesktopPlayerBar.materialHeight,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final sideWidth = math.max(
-                    _sideControlsMinWidth,
-                    (constraints.maxWidth - 32) * 0.3,
-                  );
-                  return Row(
-                    children: [
-                      SizedBox(
-                        width: sideWidth,
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: summary,
-                        ),
+    return Material(
+      color: colorScheme.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: DesktopPlayerBar.materialHeight,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final sideWidth = math.max(
+                  _sideControlsMinWidth,
+                  (constraints.maxWidth - 32) * 0.3,
+                );
+                return Row(
+                  children: [
+                    SizedBox(
+                      width: sideWidth,
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: _TrackSummary(mediaItem: mediaItem),
                       ),
-                      const SizedBox(width: 16),
-                      Expanded(child: center),
-                      const SizedBox(width: 16),
-                      SizedBox(width: sideWidth, child: trailing),
-                    ],
-                  );
-                },
-              ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          _Transport(enabled: loaded),
+                          SizedBox(
+                            height: 24,
+                            child: _SeekRow(mediaItem: mediaItem),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    SizedBox(
+                      width: sideWidth,
+                      child: _TrailingControls(
+                        enabled: loaded,
+                        appTheme: appTheme,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Shuffle and repeat as M3E toggle buttons around the transport, which
-/// fill and turn square while on. A narrow center keeps the transport alone.
-class _MaterialTransportRow extends StatelessWidget {
-  const _MaterialTransportRow({required this.enabled});
-
-  static const double _transportWidth = 192;
-  static const double _modeSize = 40;
-  static const double _gap = 8;
-
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    // Made outside the LayoutBuilder, so a resize frame only lays them out.
-    final transport = _Transport(enabled: enabled);
-    final colorScheme = Theme.of(context).colorScheme;
-    Widget mode(PlayerPlaybackMode mode) => PlayerPlaybackModeButton(
-      key: ValueKey('desktop-player-${mode.name}'),
-      mode: mode,
-      colorScheme: colorScheme,
-      secondary: true,
-      size: _modeSize,
-      iconSize: 20,
-      enabled: enabled,
-    );
-    final shuffle = mode(PlayerPlaybackMode.shuffle);
-    final repeat = mode(PlayerPlaybackMode.repeat);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth < _transportWidth + 2 * (_modeSize + _gap)) {
-          return transport;
-        }
-        return Directionality(
-          textDirection: TextDirection.ltr,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              shuffle,
-              const SizedBox(width: _gap),
-              transport,
-              const SizedBox(width: _gap),
-              repeat,
-            ],
-          ),
-        );
-      },
     );
   }
 }
@@ -613,11 +557,9 @@ class _SeekRow extends ConsumerWidget {
 
   // Time runs left to right in right-to-left layouts too.
   @override
-  Widget build(BuildContext context, WidgetRef ref) => RepaintBoundary(
-    child: Directionality(
-      textDirection: TextDirection.ltr,
-      child: _buildRow(context, ref),
-    ),
+  Widget build(BuildContext context, WidgetRef ref) => Directionality(
+    textDirection: TextDirection.ltr,
+    child: _buildRow(context, ref),
   );
 
   Widget _buildRow(BuildContext context, WidgetRef ref) {
@@ -625,19 +567,12 @@ class _SeekRow extends ConsumerWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final mosix = context.isMosix;
     final duration = item?.duration ?? Duration.zero;
-    final visible = TickerMode.valuesOf(context).enabled;
     final position = item == null
         ? Duration.zero
-        : (visible
-              ? ref.watch(playbackPositionProvider)
-              : ref.read(playbackPositionProvider));
+        : ref.watch(playbackPositionProvider);
     final playing =
-        (visible
-            ? ref.watch(playbackPlayingProvider)
-            : ref.read(playbackPlayingProvider)) &&
-        !(visible
-            ? ref.watch(playbackLoadingProvider)
-            : ref.read(playbackLoadingProvider));
+        ref.watch(playbackPlayingProvider) &&
+        !ref.watch(playbackLoadingProvider);
     final timeStyle = Theme.of(context).textTheme.labelSmall?.copyWith(
       color: colorScheme.onSurfaceVariant,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -711,8 +646,6 @@ class _MosixLcd extends StatelessWidget {
         ),
       );
     }
-    // Made outside the LayoutBuilder, so a resize frame only lays them out.
-    final lines = _MosixLcdLines(mediaItem: item);
     // Artwork and left-aligned lines, with a hairline progress
     // track along the bottom from the artwork's edge.
     return Column(
@@ -742,7 +675,7 @@ class _MosixLcd extends StatelessWidget {
                         alignment: AlignmentDirectional.centerStart,
                         child: SizedBox(
                           width: constraints.maxWidth,
-                          child: lines,
+                          child: _MosixLcdLines(mediaItem: item),
                         ),
                       ),
                     ),
@@ -841,7 +774,6 @@ class _MosixLcdLines extends ConsumerWidget {
       mediaItem.artist,
       mediaItem.album,
     ].where((part) => part != null && part.trim().isNotEmpty).join(' · ');
-    final playing = ref.watch(playbackPlayingProvider);
     final style = textTheme.bodyMedium?.copyWith(fontSize: 13, height: 1.25);
     return PlayerTrackCrossfade(
       trackKey: mediaItem.id,
@@ -851,7 +783,6 @@ class _MosixLcdLines extends ConsumerWidget {
         children: [
           OverflowMarquee(
             resetKey: (mediaItem.id, mediaItem.title),
-            playing: playing,
             maxCycles: 2,
             child: ExplicitTrackTitle(
               title: mediaItem.title,
@@ -878,7 +809,6 @@ class _MosixLcdLines extends ConsumerWidget {
           else if (subtitle.isNotEmpty)
             OverflowMarquee(
               resetKey: (mediaItem.id, subtitle),
-              playing: playing,
               maxCycles: 2,
               child: Text(
                 subtitle,
@@ -909,8 +839,8 @@ class _TrailingControls extends ConsumerWidget {
   /// Narrowest room in which the Material bar keeps its volume slider.
   static const double _materialVolumeMinWidth = 140;
 
-  /// Space between the Material bar's button groups.
-  static const double _groupGap = 8;
+  /// The Material bar's Cast button, a standard 48 dp icon button.
+  static const double _castWidth = 48;
 
   final bool enabled;
 
@@ -920,160 +850,129 @@ class _TrailingControls extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mosix = context.isMosix;
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     final canDismiss =
         enabled &&
         !ref.watch(playbackPlayingProvider) &&
         !ref.watch(playbackLoadingProvider) &&
         ref.watch(activeRemotePlaybackProvider) == null;
-    if (!mosix) return _buildMaterial(context, ref, canDismiss);
     return Row(
-      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.end,
+      mainAxisSize: mosix ? MainAxisSize.min : MainAxisSize.max,
       children: [
-        const DesktopLinkDevicesButton(),
-        const DesktopDownloadsButton(),
+        if (mosix) ...[
+          const DesktopLinkDevicesButton(),
+          const DesktopDownloadsButton(),
+        ],
         ValueListenableBuilder<DesktopInspectorPanel?>(
           valueListenable: desktopInspectorPanel,
           builder: (context, panel, _) => Row(
             mainAxisSize: MainAxisSize.min,
-            children: _inspectorToggles(context, panel),
+            children: [
+              _InspectorToggle(
+                key: const ValueKey('desktop-player-lyrics'),
+                panel: DesktopInspectorPanel.lyrics,
+                selected: panel == DesktopInspectorPanel.lyrics,
+                enabled: enabled,
+                tooltip: desktopTooltip(
+                  context,
+                  l10n.nowPlayingTabLyrics,
+                  DesktopCommand.lyrics,
+                ),
+                icon: mosix
+                    ? CupertinoIcons.quote_bubble
+                    : Icons.lyrics_outlined,
+              ),
+              _InspectorToggle(
+                key: const ValueKey('desktop-player-up-next'),
+                panel: DesktopInspectorPanel.upNext,
+                selected: panel == DesktopInspectorPanel.upNext,
+                enabled: enabled,
+                tooltip: desktopTooltip(
+                  context,
+                  l10n.nowPlayingUpNext,
+                  DesktopCommand.upNext,
+                ),
+                icon: mosix ? CupertinoIcons.list_bullet : Icons.queue_music,
+              ),
+            ],
           ),
         ),
-        if (desktopMiniPlayerSupported) _miniPlayerButton(context),
-        const _MosixVolumeButton(),
-        if (canDismiss) _dismissButton(context, ref),
+        if (desktopMiniPlayerSupported)
+          AppIconButton(
+            key: const ValueKey('desktop-player-mini'),
+            tooltip: desktopTooltip(
+              context,
+              l10n.desktopMenuMiniPlayer,
+              DesktopCommand.miniPlayer,
+            ),
+            color: mosix ? colorScheme.onSurface : null,
+            icon: AppIcon(
+              mosix
+                  ? CupertinoIcons.rectangle_on_rectangle
+                  : Icons.picture_in_picture_alt_outlined,
+            ),
+            onPressed: toggleDesktopMiniPlayer,
+          ),
+        if (mosix)
+          const _MosixVolumeButton()
+        else ...[
+          Theme(
+            data: appTheme ?? Theme.of(context),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [DesktopLinkDevicesButton(), DesktopDownloadsButton()],
+            ),
+          ),
+          // A narrow window leaves too little room for a usable slider, then
+          // for Cast; the volume shortcuts still work there.
+          Flexible(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final cast = constraints.maxWidth >= _castWidth;
+                final slider =
+                    constraints.maxWidth - (cast ? _castWidth : 0) >=
+                    _materialVolumeMinWidth;
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (cast)
+                      Theme(
+                        data: appTheme ?? Theme.of(context),
+                        child: const DesktopCastButton(),
+                      ),
+                    if (slider)
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 220),
+                          child: PlayerVolumeControl(
+                            foreground: colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+        if (canDismiss)
+          AppIconButton(
+            key: const ValueKey('desktop-player-dismiss'),
+            tooltip: l10n.actionDismiss,
+            color: mosix ? colorScheme.onSurface : null,
+            icon: const AppIcon.adaptive(Icons.close),
+            onPressed: () async {
+              await ref.read(musicPlayerControllerProvider).dismiss();
+              desktopPlayerDismissed.value = true;
+              desktopInspectorPanel.value = null;
+              closeDesktopNowPlaying();
+            },
+          ),
       ],
     );
   }
-
-  /// Material joins the controls into one connected M3E button group, then
-  /// the volume slider and dismiss on its own. A narrow window drops the
-  /// slider first, then Cast; the volume shortcuts still work.
-  Widget _buildMaterial(BuildContext context, WidgetRef ref, bool canDismiss) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final appTheme = this.appTheme ?? Theme.of(context);
-    final link = ref.watch(linkDevicesAvailableProvider);
-    final buttons = 3 + (desktopMiniPlayerSupported ? 1 : 0) + (link ? 1 : 0);
-    Widget group(bool cast) => ValueListenableBuilder<DesktopInspectorPanel?>(
-      valueListenable: desktopInspectorPanel,
-      builder: (context, panel, _) => ConnectedIconButtons(
-        colorScheme: colorScheme,
-        children: [
-          ..._inspectorToggles(context, panel),
-          if (desktopMiniPlayerSupported) _miniPlayerButton(context),
-          // The menus and sheets these open keep the app scheme.
-          if (link)
-            Theme(data: appTheme, child: const DesktopLinkDevicesButton()),
-          Theme(data: appTheme, child: const DesktopDownloadsButton()),
-          if (cast) Theme(data: appTheme, child: const DesktopCastButton()),
-        ],
-      ),
-    );
-    // Kept across resize frames, which only build the row around them again.
-    Widget? withCast;
-    Widget? withoutCast;
-    Widget? volume;
-    final dismiss = canDismiss
-        ? ConnectedIconButtons(
-            colorScheme: colorScheme,
-            children: [_dismissButton(context, ref)],
-          )
-        : null;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        double width(int count) => ConnectedIconButtons.widthOf(context, count);
-        final fixed = width(buttons) + (canDismiss ? _groupGap + width(1) : 0);
-        final castCost = width(buttons + 1) - width(buttons);
-        final cast = constraints.maxWidth - fixed >= castCost;
-        final slider =
-            constraints.maxWidth - fixed - (cast ? castCost : 0) >=
-            _groupGap + _materialVolumeMinWidth;
-        return Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            cast ? withCast ??= group(true) : withoutCast ??= group(false),
-            if (slider) ...[
-              const SizedBox(width: _groupGap),
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 220),
-                  child: volume ??= PlayerVolumeControl(
-                    foreground: colorScheme.onSurface,
-                  ),
-                ),
-              ),
-            ],
-            if (dismiss != null) ...[const SizedBox(width: _groupGap), dismiss],
-          ],
-        );
-      },
-    );
-  }
-
-  List<Widget> _inspectorToggles(
-    BuildContext context,
-    DesktopInspectorPanel? panel,
-  ) {
-    final mosix = context.isMosix;
-    final l10n = context.l10n;
-    return [
-      _InspectorToggle(
-        key: const ValueKey('desktop-player-lyrics'),
-        panel: DesktopInspectorPanel.lyrics,
-        selected: panel == DesktopInspectorPanel.lyrics,
-        enabled: enabled,
-        tooltip: desktopTooltip(
-          context,
-          l10n.nowPlayingTabLyrics,
-          DesktopCommand.lyrics,
-        ),
-        icon: mosix ? CupertinoIcons.quote_bubble : Icons.lyrics_outlined,
-      ),
-      _InspectorToggle(
-        key: const ValueKey('desktop-player-up-next'),
-        panel: DesktopInspectorPanel.upNext,
-        selected: panel == DesktopInspectorPanel.upNext,
-        enabled: enabled,
-        tooltip: desktopTooltip(
-          context,
-          l10n.nowPlayingUpNext,
-          DesktopCommand.upNext,
-        ),
-        icon: mosix ? CupertinoIcons.list_bullet : Icons.queue_music,
-      ),
-    ];
-  }
-
-  Widget _miniPlayerButton(BuildContext context) {
-    final mosix = context.isMosix;
-    return AppIconButton(
-      key: const ValueKey('desktop-player-mini'),
-      tooltip: desktopTooltip(
-        context,
-        context.l10n.desktopMenuMiniPlayer,
-        DesktopCommand.miniPlayer,
-      ),
-      color: mosix ? Theme.of(context).colorScheme.onSurface : null,
-      icon: AppIcon(
-        mosix
-            ? CupertinoIcons.rectangle_on_rectangle
-            : Icons.picture_in_picture_alt_outlined,
-      ),
-      onPressed: toggleDesktopMiniPlayer,
-    );
-  }
-
-  Widget _dismissButton(BuildContext context, WidgetRef ref) => AppIconButton(
-    key: const ValueKey('desktop-player-dismiss'),
-    tooltip: context.l10n.actionDismiss,
-    color: context.isMosix ? Theme.of(context).colorScheme.onSurface : null,
-    icon: const AppIcon.adaptive(Icons.close),
-    onPressed: () async {
-      await ref.read(musicPlayerControllerProvider).dismiss();
-      desktopPlayerDismissed.value = true;
-      desktopInspectorPanel.value = null;
-      closeDesktopNowPlaying();
-    },
-  );
 }
 
 /// The Mosix capsule's volume button. Its glyph follows the level, and a
@@ -1108,22 +1007,18 @@ class _MosixVolumeButtonState extends ConsumerState<_MosixVolumeButton> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final icon = ref.watch(
-      systemVolumeProvider.select(
-        (state) => switch (state.value) {
-          null => CupertinoIcons.speaker_2_fill,
-          <= 0 => CupertinoIcons.speaker_slash_fill,
-          < 0.34 => CupertinoIcons.speaker_1_fill,
-          < 0.67 => CupertinoIcons.speaker_2_fill,
-          _ => CupertinoIcons.speaker_3_fill,
-        },
-      ),
-    );
+    final volume = ref.watch(systemVolumeProvider).value;
     final cast = _cast;
+    final icon = switch (volume) {
+      null => CupertinoIcons.speaker_2_fill,
+      <= 0 => CupertinoIcons.speaker_slash_fill,
+      < 0.34 => CupertinoIcons.speaker_1_fill,
+      < 0.67 => CupertinoIcons.speaker_2_fill,
+      _ => CupertinoIcons.speaker_3_fill,
+    };
     return MenuAnchor(
       controller: _menu,
       consumeOutsideTap: true,
-      // The directional default alignment already mirrors dx in RTL.
       alignmentOffset: const Offset(-96, 8),
       style: const MenuStyle(
         padding: WidgetStatePropertyAll(EdgeInsets.zero),
@@ -1152,7 +1047,7 @@ class _MosixVolumeButtonState extends ConsumerState<_MosixVolumeButton> {
                   width: 240,
                   child: MenuItemButton(
                     key: const ValueKey('desktop-player-cast'),
-                    leadingIcon: AppIcon.adaptive(
+                    leadingIcon: AppIcon(
                       cast.connected ? Icons.cast_connected : Icons.cast,
                       size: 18,
                     ),
@@ -1178,7 +1073,7 @@ class _MosixVolumeButtonState extends ConsumerState<_MosixVolumeButton> {
           key: const ValueKey('desktop-player-volume'),
           tooltip: context.l10n.nowPlayingVolume,
           color: cast.connected ? colorScheme.primary : colorScheme.onSurface,
-          icon: AppIcon.adaptive(cast.connected ? Icons.cast_connected : icon),
+          icon: AppIcon(cast.connected ? Icons.cast_connected : icon),
           onPressed: () => _menu.isOpen ? _menu.close() : _menu.open(),
         ),
       ),
@@ -1186,8 +1081,8 @@ class _MosixVolumeButtonState extends ConsumerState<_MosixVolumeButton> {
   }
 }
 
-/// The popover entrance: a subtle scale and rise on the effects spring without
-/// an opacity layer that would isolate the glass backdrop during entrance.
+/// The popover entrance: a fade with a short rise on the effects spring,
+/// which never overshoots, so the rise lands without a bounce.
 class _MosixPopoverEntrance extends StatelessWidget {
   const _MosixPopoverEntrance({required this.child});
 
@@ -1200,11 +1095,10 @@ class _MosixPopoverEntrance extends StatelessWidget {
       tween: Tween(begin: 0, end: 1),
       duration: reduceMotion ? Duration.zero : MosixMotion.effects.duration,
       curve: MosixMotion.effects.curve,
-      builder: (context, progress, child) => Transform.translate(
-        offset: Offset(0, 6 * (1 - progress)),
-        child: Transform.scale(
-          scale: 0.96 + 0.04 * progress,
-          alignment: Alignment.bottomCenter,
+      builder: (context, progress, child) => Opacity(
+        opacity: progress,
+        child: Transform.translate(
+          offset: Offset(0, 6 * (1 - progress)),
           child: child,
         ),
       ),
@@ -1236,12 +1130,6 @@ class _InspectorToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     final mosix = context.isMosix;
     final colorScheme = Theme.of(context).colorScheme;
-    // An open panel can always close, even after playback stops.
-    final onPressed = enabled || selected
-        ? () => toggleDesktopInspector(panel)
-        : null;
-    // In Material the button is a group segment that fills and rounds
-    // fully while its panel is open.
     return AppIconButton(
       tooltip: tooltip,
       isSelected: selected,
@@ -1254,7 +1142,10 @@ class _InspectorToggle extends StatelessWidget {
             )
           : null,
       icon: AppIcon(icon),
-      onPressed: onPressed,
+      // An open panel can always close, even after playback stops.
+      onPressed: enabled || selected
+          ? () => toggleDesktopInspector(panel)
+          : null,
     );
   }
 }

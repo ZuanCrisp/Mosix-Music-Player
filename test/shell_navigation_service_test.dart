@@ -5,33 +5,51 @@ import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/widgets/view_queue_snackbar_action.dart';
 
 void main() {
-  for (final showRepo in [false, true]) {
-    testWidgets('first search request reaches the lazy page (repo=$showRepo)', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        MaterialApp(home: _SearchShell(showRepo: showRepo)),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(TextField), findsNothing);
-
-      await tester.tap(find.text('Search'));
-      await tester.pumpAndSettle();
-      final field = tester.widget<TextField>(find.byType(TextField));
-      expect(field.focusNode!.hasFocus, isTrue);
-      expect(tester.testTextInput.isVisible, isTrue);
-    });
-
+  for (final (separateSearch, showRepo) in [
+    (false, false),
+    (true, false),
+    (true, true),
+  ]) {
     testWidgets(
-      'search returns from an album to its own tab (repo=$showRepo)',
+      'first search request reaches the lazy page (separate=$separateSearch, repo=$showRepo)',
       (tester) async {
         await tester.pumpWidget(
-          MaterialApp(home: _SearchShell(showRepo: showRepo)),
+          MaterialApp(
+            home: _SearchShell(
+              separateSearch: separateSearch,
+              showRepo: showRepo,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(TextField), findsNothing);
+
+        await tester.tap(find.text('Search'));
+        await tester.pumpAndSettle();
+        final field = tester.widget<TextField>(find.byType(TextField));
+        expect(field.focusNode!.hasFocus, isTrue);
+        expect(tester.testTextInput.isVisible, isTrue);
+      },
+    );
+
+    testWidgets(
+      'search returns from an album to its own tab (separate=$separateSearch, repo=$showRepo)',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: _SearchShell(
+              separateSearch: separateSearch,
+              showRepo: showRepo,
+            ),
+          ),
         );
         await tester.tap(find.text('Search'));
         await tester.pumpAndSettle();
         final navigator =
-            ShellNavigationService.searchTabNavigatorKey.currentState!;
+            (separateSearch
+                    ? ShellNavigationService.searchTabNavigatorKey
+                    : ShellNavigationService.homeTabNavigatorKey)
+                .currentState!;
         expect(ShellNavigationService.activeTabNavigator(), same(navigator));
         navigator.push(
           MaterialPageRoute<void>(
@@ -68,13 +86,7 @@ void main() {
       });
       ShellNavigationService.registerTabSelectionHandler(
         owner: owner,
-        handler: (tab) {
-          selectedSearch = tab == ShellTab.search;
-          ShellNavigationService.syncState(
-            currentTabIndex: 2,
-            showRepoTab: false,
-          );
-        },
+        handler: (tab) => selectedSearch = tab == ShellTab.search,
       );
       ShellNavigationService.requestSearch();
       expect(focusRequests, 0);
@@ -171,8 +183,9 @@ void main() {
 }
 
 class _SearchShell extends StatefulWidget {
-  const _SearchShell({required this.showRepo});
+  const _SearchShell({required this.separateSearch, required this.showRepo});
 
+  final bool separateSearch;
   final bool showRepo;
 
   @override
@@ -181,9 +194,10 @@ class _SearchShell extends StatefulWidget {
 
 class _SearchShellState extends State<_SearchShell> {
   final _pages = PageController(initialPage: 1);
-  GlobalKey<NavigatorState> get _navigatorKey =>
-      ShellNavigationService.searchTabNavigatorKey;
-  int get _searchIndex => widget.showRepo ? 3 : 2;
+  GlobalKey<NavigatorState> get _navigatorKey => widget.separateSearch
+      ? ShellNavigationService.searchTabNavigatorKey
+      : ShellNavigationService.homeTabNavigatorKey;
+  int get _searchIndex => widget.separateSearch ? (widget.showRepo ? 3 : 2) : 0;
   late final _observer = ShellChromeObserver(_navigatorKey);
 
   @override
@@ -192,6 +206,7 @@ class _SearchShellState extends State<_SearchShell> {
     ShellNavigationService.syncState(
       currentTabIndex: 1,
       showRepoTab: widget.showRepo,
+      showSearchTab: widget.separateSearch,
     );
     ShellNavigationService.registerTabSelectionHandler(
       owner: this,
@@ -199,6 +214,7 @@ class _SearchShellState extends State<_SearchShell> {
         ShellNavigationService.syncState(
           currentTabIndex: _searchIndex,
           showRepoTab: widget.showRepo,
+          showSearchTab: widget.separateSearch,
         );
         _pages.jumpToPage(_searchIndex);
       },
@@ -224,7 +240,7 @@ class _SearchShellState extends State<_SearchShell> {
         Expanded(
           child: PageView.builder(
             controller: _pages,
-            itemCount: _searchIndex + 1,
+            itemCount: widget.separateSearch ? _searchIndex + 1 : 2,
             itemBuilder: (_, index) => index != _searchIndex
                 ? const Text('Library')
                 : Navigator(

@@ -9,8 +9,6 @@ import 'package:mosix/services/playback_metadata.dart';
 import 'package:mosix/services/player_lyrics_persistence.dart';
 import 'package:mosix/services/saf_siblings.dart';
 import 'package:mosix/services/source_metadata_events.dart';
-import 'package:mosix/utils/audio_format_utils.dart';
-import 'package:mosix/utils/audio_quality_badge_policy.dart';
 import 'package:mosix/utils/int_utils.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/lyrics_draft.dart';
@@ -323,15 +321,10 @@ class PlayerMetadataController extends ChangeNotifier {
   /// set or those cannot carry them (TTML, lyrics without timing, none at
   /// all); then into a `.mlrc` file next to the song. An existing `.mlrc`
   /// file is kept in step with the song's file.
-  /// With [clearMissingTranslations], a translation [shown] no longer
-  /// carries is removed from the song's file and its `.mlrc` file, instead
-  /// of being kept: the translation editor sets this when the user cleared
-  /// a line.
   /// Throws [LyricsSaveUnsupported] when neither can be written.
   Future<LyricsSaveTarget> saveShownLyrics(
     ParsedLyrics shown, {
     required bool preferSidecar,
-    bool clearMissingTranslations = false,
   }) async {
     final source = this.source;
     if (_disposed || _item == null || source == null || source.isEmpty) {
@@ -341,11 +334,7 @@ class PlayerMetadataController extends ChangeNotifier {
     final raw = _lyricsRaw;
     final inLrcFile = _lyricsInLrcFile;
     final embedded = _songFileTakesTranslations
-        ? lyricsWithTranslations(
-            raw,
-            shown,
-            clearMissingTranslations: clearMissingTranslations,
-          )
+        ? lyricsWithTranslations(raw, shown)
         : null;
     final sidecarWritable = _sidecar.canWrite(source);
     final LyricsSaveTarget target;
@@ -363,19 +352,11 @@ class PlayerMetadataController extends ChangeNotifier {
         await _saveSongLyrics(source, embedded!, inLrcFile: inLrcFile);
         // An older .mlrc file would bring back what the song now replaces.
         if (_saved != null && sidecarWritable) {
-          mlrc = buildMlrc(
-            raw: embedded,
-            shown: shown,
-            clearMissingTranslations: clearMissingTranslations,
-          );
+          mlrc = buildMlrc(raw: embedded, shown: shown);
           await _sidecar.write(source, mlrc);
         }
       } else {
-        mlrc = buildMlrc(
-          raw: raw,
-          shown: shown,
-          clearMissingTranslations: clearMissingTranslations,
-        );
+        mlrc = buildMlrc(raw: raw, shown: shown);
         await _sidecar.write(source, mlrc);
       }
       await _metadataEvents.publish(source);
@@ -689,18 +670,6 @@ class PlayerMetadataController extends ChangeNotifier {
     final bitrate = readPositiveInt(meta['bitrate']) ?? 0;
     if (bitDepth == 0 && bitrate > 0) parts.add('$bitrate kbps');
     return parts.isEmpty ? null : parts.join('  ·  ');
-  }
-
-  /// [qualityLabel] as one short word, for the Simple quality label mode.
-  String? get simpleQualityLabel {
-    final meta = metadata;
-    if (meta == null) return null;
-    return simpleAudioQualityLabel(
-      format:
-          detectedAudioFormatFromMetadata(meta) ??
-          (meta['format'] ?? meta['audio_codec'])?.toString(),
-      bitDepth: readPositiveInt(meta['bit_depth']),
-    );
   }
 
   @override

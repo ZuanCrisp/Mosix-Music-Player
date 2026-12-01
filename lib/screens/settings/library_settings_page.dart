@@ -10,22 +10,21 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:mosix/controllers/library_re_enrich_all.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/library_scan_failure.dart';
+import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/models/settings.dart';
-import 'package:mosix/models/track.dart';
 import 'package:mosix/models/unified_library_item.dart';
-import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/models/track.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/download_history_provider.dart';
-import 'package:mosix/providers/library_album_artwork_provider.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
+import 'package:mosix/providers/library_album_artwork_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/services/link/link_source_names.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
-import 'package:mosix/utils/desktop_folders.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/duplicate_review_sheet.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
@@ -186,11 +185,7 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
       }
       String? result;
       try {
-        result = Platform.isAndroid
-            // Android 9 and older scan by path; pickDirectory gives a tree URI.
-            // ignore: deprecated_member_use
-            ? await FilePicker.getDirectoryPath()
-            : await pickDesktopDirectoryPath();
+        result = await FilePicker.getDirectoryPath();
       } catch (e) {
         // Linux reaches the picker through the desktop portal, which a
         // session may not run.
@@ -244,7 +239,6 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
         if (Platform.isAndroid && !_hasStoragePermission) {
           if (!await _requestStoragePermission()) return;
         }
-        // ignore: deprecated_member_use
         folderPath = await FilePicker.getDirectoryPath();
         if (folderPath == null) return;
         displayName = p.basename(folderPath);
@@ -266,16 +260,7 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
       final folderPrefix = folderPath
           .replaceAll('\\', '/')
           .replaceAll(RegExp(r'/+$'), '');
-      final rows = <Map<String, dynamic>>[];
-      for (var offset = 0; ; offset += 500) {
-        final page = await LibraryDatabase.instance.getPage(
-          limit: 500,
-          offset: offset,
-        );
-        rows.addAll(page);
-        if (page.length < 500) break;
-      }
-      if (!mounted) return;
+      final rows = await LibraryDatabase.instance.getAll();
       final tracks = <Track>[];
       for (final row in rows) {
         final item = LocalLibraryItem.fromJson(row);
@@ -615,9 +600,6 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
     if (mode == AppSettings.libraryQualityLabelFileFormat) {
       return context.l10n.libraryQualityLabelFileFormat;
     }
-    if (mode == AppSettings.libraryQualityLabelSimple) {
-      return context.l10n.libraryQualityLabelSimple;
-    }
     if (mode == AppSettings.libraryQualityLabelBitDepthOnly) {
       return context.l10n.audioAnalysisBitDepth;
     }
@@ -651,12 +633,6 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
         (AppSettings.libraryQualityLabelFileFormat, Icons.audio_file_rounded),
       ])
         AppChoice(value, icon, _getQualityLabelModeLabel(context, value)),
-      AppChoice(
-        AppSettings.libraryQualityLabelSimple,
-        Icons.short_text_rounded,
-        context.l10n.libraryQualityLabelSimple,
-        subtitle: context.l10n.libraryQualityLabelSimpleSubtitle,
-      ),
     ],
     onSelected: (mode) =>
         ref.read(settingsProvider.notifier).setLibraryQualityLabelMode(mode),
@@ -726,7 +702,7 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
                     settings.libraryQualityLabelMode,
                   ),
                 ),
-                if (queueSwipeOffered && settings.usesBuiltInPlayer)
+                if (queueSwipeOffered)
                   SettingsSwitchItem(
                     icon: Icons.queue_music,
                     title: context.l10n.swipeToQueue,
@@ -972,14 +948,7 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
             SliverToBoxAdapter(
               child: Consumer(
                 builder: (context, ref, _) {
-                  final (:isScanning, :hasLibraryItems) = ref.watch(
-                    localLibraryProvider.select(
-                      (s) => (
-                        isScanning: s.isScanning,
-                        hasLibraryItems: s.totalCount > 0,
-                      ),
-                    ),
-                  );
+                  final libraryState = ref.watch(localLibraryProvider);
                   final hasDownloads = ref.watch(
                     downloadHistoryProvider.select(
                       (state) => state.totalCount > 0,
@@ -992,51 +961,30 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
                   final canCleanup =
                       !_isCleaningMissingFiles &&
                       !_isFindingMovedDownloads &&
-                      !isScanning &&
-                      (hasLibraryItems ||
+                      !libraryState.isScanning &&
+                      (libraryState.totalCount > 0 ||
                           hasDownloads ||
                           librarySources.isNotEmpty);
                   final canReEnrich =
-                      !_isLoadingReEnrich && (hasLibraryItems || hasDownloads);
-                  final (:artworkRunning, :bulkArtworkRunning) = ref.watch(
-                    libraryAlbumArtworkProvider.select(
-                      (s) => (
-                        artworkRunning: s.running,
-                        bulkArtworkRunning: s.running && s.albumKey == null,
-                      ),
-                    ),
-                  );
-                  final canFindArtwork = !artworkRunning && hasLibraryItems;
+                      !_isLoadingReEnrich &&
+                      (libraryState.totalCount > 0 || hasDownloads);
+                  final artwork = ref.watch(libraryAlbumArtworkProvider);
+                  final canFindArtwork =
+                      !artwork.running && libraryState.totalCount > 0;
                   return SettingsGroup(
                     connected: true,
                     children: [
-                      if (isScanning)
-                        Consumer(
-                          builder: (context, ref, _) {
-                            final scan = ref.watch(
-                              localLibraryProvider.select(
-                                (s) => (
-                                  isFinalizing: s.scanIsFinalizing,
-                                  isPaused: s.scanIsPaused,
-                                  progress: s.scanProgress,
-                                  currentFile: s.scanCurrentFile,
-                                  scannedFiles: s.scannedFiles,
-                                  totalFiles: s.scanTotalFiles,
-                                ),
-                              ),
-                            );
-                            return _ScanProgressTile(
-                              isFinalizing: scan.isFinalizing,
-                              isPaused: scan.isPaused,
-                              progress: scan.progress,
-                              currentFile: scan.currentFile,
-                              scannedFiles: scan.scannedFiles,
-                              totalFiles: scan.totalFiles,
-                              onPause: _pauseScan,
-                              onResume: _resumeScan,
-                              onCancel: _cancelScan,
-                            );
-                          },
+                      if (libraryState.isScanning)
+                        _ScanProgressTile(
+                          isFinalizing: libraryState.scanIsFinalizing,
+                          isPaused: libraryState.scanIsPaused,
+                          progress: libraryState.scanProgress,
+                          currentFile: libraryState.scanCurrentFile,
+                          scannedFiles: libraryState.scannedFiles,
+                          totalFiles: libraryState.scanTotalFiles,
+                          onPause: _pauseScan,
+                          onResume: _resumeScan,
+                          onCancel: _cancelScan,
                         )
                       else ...[
                         Opacity(
@@ -1080,27 +1028,14 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
                             onTap: canReEnrich ? _reEnrichAll : null,
                           ),
                         ),
-                        if (bulkArtworkRunning)
-                          Consumer(
-                            builder: (context, ref, _) {
-                              final artwork = ref.watch(
-                                libraryAlbumArtworkProvider.select(
-                                  (s) => (
-                                    done: s.done,
-                                    total: s.total,
-                                    cancelling: s.cancelling,
-                                  ),
-                                ),
-                              );
-                              return _ArtworkProgressTile(
-                                done: artwork.done,
-                                total: artwork.total,
-                                stopping: artwork.cancelling,
-                                onStop: ref
-                                    .read(libraryAlbumArtworkProvider.notifier)
-                                    .cancel,
-                              );
-                            },
+                        if (artwork.running && artwork.albumKey == null)
+                          _ArtworkProgressTile(
+                            done: artwork.done,
+                            total: artwork.total,
+                            stopping: artwork.cancelling,
+                            onStop: ref
+                                .read(libraryAlbumArtworkProvider.notifier)
+                                .cancel,
                           )
                         else
                           Opacity(
@@ -1109,7 +1044,7 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
                               icon: Icons.image_search_outlined,
                               title: context.l10n.libraryFindArtwork,
                               subtitle: context.l10n.libraryFindArtworkSubtitle,
-                              trailing: artworkRunning
+                              trailing: artwork.running
                                   ? const AppLoadingIndicator(
                                       size: 20,
                                       strokeWidth: 2,
@@ -1156,12 +1091,14 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
                         ),
                       ),
                       Opacity(
-                        opacity: hasLibraryItems ? 1.0 : 0.5,
+                        opacity: libraryState.totalCount > 0 ? 1.0 : 0.5,
                         child: SettingsItem(
                           icon: Icons.delete_outline,
                           title: context.l10n.libraryClear,
                           subtitle: context.l10n.libraryClearSubtitle,
-                          onTap: hasLibraryItems ? _clearLibrary : null,
+                          onTap: libraryState.totalCount > 0
+                              ? _clearLibrary
+                              : null,
                           showDivider: false,
                         ),
                       ),

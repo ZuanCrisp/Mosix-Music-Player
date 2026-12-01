@@ -152,12 +152,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        // On a phone the row is below the part of the list that is built.
-        await tester.scrollUntilVisible(
-          find.text('Custom Folder Structure'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
+        await tester.ensureVisible(find.text('Custom Folder Structure'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Custom Folder Structure'));
         await tester.pumpAndSettle();

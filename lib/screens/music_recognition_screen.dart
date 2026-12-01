@@ -116,74 +116,69 @@ class _MusicRecognitionScreenState
       ),
     };
 
-    return MosixSettingsTheme(
-      child: Scaffold(
-        body: CustomScrollView(
-          slivers: [
-            AppSliverHeader.page(
-              title: l10n.recognizeTitle,
-              actions: history.isEmpty || state.isBusy
-                  ? null
-                  : [
-                      AppIconButton(
-                        tooltip: l10n.recognizeClearHistory,
-                        icon: const AppIcon.adaptive(
-                          Icons.delete_sweep_outlined,
-                        ),
-                        onPressed: _clearHistory,
-                      ),
-                    ],
-            ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(inset, 8, inset, 16),
-                child: AnimatedSwitcher(
-                  duration: motion.duration,
-                  switchInCurve: motion.curve,
-                  switchOutCurve: motion.leaving,
-                  // Listening turns into searching in place.
-                  child: KeyedSubtree(
-                    key: ValueKey((
-                      state.phase == RecognitionPhase.processing
-                          ? RecognitionPhase.listening
-                          : state.phase,
-                      state.song?.historyKey,
-                    )),
-                    child: stage,
-                  ),
+    return Scaffold(
+      body: CustomScrollView(
+        slivers: [
+          AppSliverHeader.page(
+            title: l10n.recognizeTitle,
+            actions: history.isEmpty || state.isBusy
+                ? null
+                : [
+                    AppIconButton(
+                      tooltip: l10n.recognizeClearHistory,
+                      icon: const AppIcon.adaptive(Icons.delete_sweep_outlined),
+                      onPressed: _clearHistory,
+                    ),
+                  ],
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(inset, 8, inset, 16),
+              child: AnimatedSwitcher(
+                duration: motion.duration,
+                switchInCurve: motion.curve,
+                // Listening turns into searching in place.
+                child: KeyedSubtree(
+                  key: ValueKey((
+                    state.phase == RecognitionPhase.processing
+                        ? RecognitionPhase.listening
+                        : state.phase,
+                    state.song?.historyKey,
+                  )),
+                  child: stage,
                 ),
               ),
             ),
-            if (history.isNotEmpty) ...[
-              SliverToBoxAdapter(
-                child: SettingsSectionHeader(title: l10n.recognizeHistory),
-              ),
-              SliverSettingsGroup(
-                margin: EdgeInsets.symmetric(horizontal: inset),
-                itemCount: history.length,
-                itemBuilder: (context, index) {
-                  final song = history[index];
-                  return ListTile(
-                    leading: _Cover(url: song.coverUrl, size: 48, thumb: true),
-                    title: Text(
-                      song.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      song.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    enabled: !state.isBusy,
-                    onTap: () => controller.show(song),
-                  );
-                },
-              ),
-            ],
-            const NavBarSliverSpacer(),
+          ),
+          if (history.isNotEmpty) ...[
+            SliverToBoxAdapter(
+              child: SettingsSectionHeader(title: l10n.recognizeHistory),
+            ),
+            SliverSettingsGroup(
+              margin: EdgeInsets.symmetric(horizontal: inset),
+              itemCount: history.length,
+              itemBuilder: (context, index) {
+                final song = history[index];
+                return ListTile(
+                  leading: _Cover(url: song.coverUrl, size: 48, thumb: true),
+                  title: Text(
+                    song.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    song.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  enabled: !state.isBusy,
+                  onTap: () => controller.show(song),
+                );
+              },
+            ),
           ],
-        ),
+          const NavBarSliverSpacer(),
+        ],
       ),
     );
   }
@@ -566,8 +561,7 @@ class _ResultStageState extends ConsumerState<_ResultStage> {
       if (webUrl != null)
         AppActionButton(
           tonal: true,
-          // Mosix fills every non-outlined button with the accent.
-          outlined: context.isMosix,
+          outlined: true,
           onPressed: () => _openInShazam(webUrl),
           icon: const Icon(Icons.open_in_new),
           label: Text(l10n.recognizeOpenInShazam),

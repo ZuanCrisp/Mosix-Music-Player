@@ -105,8 +105,7 @@ class _MusicCast {
   }
 
   void _showVolume() {
-    // A receiver that reports no level would show as muted and step from 0.
-    if (_closed || !active || output?.hasVolume != true) return;
+    if (_closed || !active) return;
     final index = ((output?.volume ?? 0) * 100).round();
     if (index == _volumeIndex) return;
     _volumeIndex = index;
@@ -120,7 +119,7 @@ class _MusicCast {
   }
 
   Future<void> setVolume(int value) async {
-    if (active && output?.hasVolume == true) {
+    if (active) {
       await output?.command('volume', {'volume': value.clamp(0, 100) / 100});
     }
   }

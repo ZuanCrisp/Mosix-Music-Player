@@ -9,7 +9,6 @@ import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/discard_changes_dialog.dart';
 import 'package:mosix/widgets/priority_settings_scaffold.dart';
-import 'package:mosix/widgets/scaled_drag_proxy.dart';
 import 'package:mosix/widgets/track_card.dart';
 
 /// Reorders one playlist. Rows drag by their handle or after a long press,
@@ -52,7 +51,6 @@ class _PlaylistReorderPageState extends ConsumerState<PlaylistReorderPage> {
         SliverPadding(
           padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
           sliver: SliverReorderableList(
-            proxyDecorator: ScaledDragProxy.plain,
             itemCount: _entries.length,
             itemBuilder: (context, index) {
               final entry = _entries[index];

@@ -9,13 +9,9 @@
 # The FFmpeg plugin ships its JNI keep rules in its AAR.
 
 # UniFFI/JNA resolves FFI methods and structure fields by their generated names.
-# Preserve JNA runtime internals and the generated Rust FFI bridge surface.
+# Preserve the generated Rust bindings used by JNA.
 -keep class com.sun.jna.** { *; }
--keep class com.mosix.backend.UniffiLib { *; }
--keep class com.mosix.backend.UniffiLib$* { *; }
--keep class com.mosix.backend.* implements com.sun.jna.Structure$ByValue { *; }
--keep class com.mosix.backend.* extends com.sun.jna.Structure { *; }
--keep class com.mosix.backend.* implements com.sun.jna.Callback { *; }
+-keep class com.mosix.backend.** { *; }
 # JNA's desktop AWT helpers are unavailable and unused on Android.
 # https://github.com/java-native-access/jna/blob/master/www/FrequentlyAskedQuestions.md#jna-on-android
 -dontwarn java.awt.Component
@@ -60,6 +56,7 @@
     public <init>();
 }
 
+-keepattributes *Annotation*
 -keepattributes SourceFile,LineNumberTable
 -keepattributes Signature
 -keepattributes Exceptions

@@ -10,7 +10,6 @@ import 'package:mosix/services/link/features/link_save_offline.dart';
 import 'package:mosix/services/network_library_upload.dart';
 import 'package:mosix/services/network_storage_service.dart';
 import 'package:mosix/theme/mosix_theme.dart';
-import 'package:mosix/widgets/header_toolbar_actions.dart';
 import 'package:mosix/widgets/library_selection_playback_actions.dart';
 import 'package:mosix/widgets/network_upload_actions.dart';
 
@@ -68,11 +67,7 @@ void main() {
             body: Column(
               children: [
                 LibrarySelectionPlaybackActions(items: items, onClose: () {}),
-                HeaderToolbarActions(
-                  actions: (context, ref) => [
-                    ?networkUploadAction(context, ref, items),
-                  ],
-                ),
+                NetworkUploadButton(items: items),
               ],
             ),
           ),

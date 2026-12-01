@@ -127,11 +127,7 @@ class EmptyState extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (context.isMosix)
-              AppIcon.adaptive(
-                icon,
-                size: 64,
-                color: colorScheme.onSurfaceVariant,
-              )
+              Icon(icon, size: 64, color: colorScheme.onSurfaceVariant)
             else
               AppShapeBadge(
                 kind: AppShapes.badge,

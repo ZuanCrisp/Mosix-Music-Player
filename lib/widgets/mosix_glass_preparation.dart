@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassAccessibilityScope, LiquidGlassWidgets;
 import 'package:mosix/controllers/mosix_glass_warmup.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -17,24 +15,16 @@ class MosixGlassPreparation extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final contrastBlocked = ref.watch(
-      mosixGlassContrastBlockedProvider(MediaQuery.highContrastOf(context)),
-    );
-    if (!MosixGlassWarmup.isReady &&
-        context.isMosix &&
+    if (context.isMosix &&
         ref.watch(mosixGlassLevelProvider) == MosixGlassLevel.liquid &&
         MosixTheme.glassClarityOf(context) > 0.2 &&
-        !contrastBlocked) {
+        !ref.watch(
+          mosixGlassContrastBlockedProvider(
+            MediaQuery.highContrastOf(context),
+          ),
+        )) {
       unawaited(MosixGlassWarmup.prepare(View.of(context)));
     }
-    // The glass package follows the app's theme rather than the system's,
-    // and the app's own rule for when contrast turns glass off.
-    return LiquidGlassWidgets.wrap(
-      brightnessResolver: Theme.maybeBrightnessOf,
-      child: GlassAccessibilityScope(
-        reduceTransparency: contrastBlocked,
-        child: child,
-      ),
-    );
+    return child;
   }
 }

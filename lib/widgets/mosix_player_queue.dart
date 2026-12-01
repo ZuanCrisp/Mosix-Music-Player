@@ -7,12 +7,9 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/utils/desktop_platform.dart';
-import 'package:mosix/widgets/mosix_squircle_border.dart';
 import 'package:mosix/widgets/player_queue_artwork.dart';
 import 'package:mosix/widgets/player_queue_dismissible.dart';
-import 'package:mosix/widgets/queue_save_playlist.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
-import 'package:mosix/widgets/scaled_drag_proxy.dart';
 
 /// Upcoming tracks share the player's artwork backdrop and transport controls.
 class MosixPlayerQueue extends ConsumerStatefulWidget {
@@ -207,6 +204,17 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                   Row(
                     children: [
                       modeButton(
+                        icon: CupertinoIcons.arrow_merge,
+                        label: autoMix
+                            ? context.l10n.autoMixOn
+                            : context.l10n.autoMixOff,
+                        selected: autoMix,
+                        onPressed: () => ref
+                            .read(settingsProvider.notifier)
+                            .setAutoMix(!autoMix),
+                      ),
+                      const SizedBox(width: 12),
+                      modeButton(
                         icon: CupertinoIcons.shuffle,
                         label: playback.shuffle
                             ? context.l10n.nowPlayingShuffleOn
@@ -243,17 +251,6 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                             .read(settingsProvider.notifier)
                             .setAutoplay(!autoplay),
                       ),
-                      const SizedBox(width: 12),
-                      modeButton(
-                        icon: CupertinoIcons.arrow_merge,
-                        label: autoMix
-                            ? context.l10n.autoMixOn
-                            : context.l10n.autoMixOff,
-                        selected: autoMix,
-                        onPressed: () => ref
-                            .read(settingsProvider.notifier)
-                            .setAutoMix(!autoMix),
-                      ),
                     ],
                   ),
                 Padding(
@@ -280,21 +277,6 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                               ),
                           ],
                         ),
-                      ),
-                      IconButton(
-                        tooltip: context.l10n.queueSaveAsPlaylist,
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size.square(44),
-                          foregroundColor: Colors.white,
-                          disabledForegroundColor: Colors.white38,
-                        ),
-                        icon: const Icon(
-                          CupertinoIcons.text_badge_plus,
-                          size: 20,
-                        ),
-                        onPressed: queue.isEmpty
-                            ? null
-                            : () => saveQueueAsPlaylist(context, ref),
                       ),
                       // A toggle: a fill marks it on, as on the mode buttons.
                       Semantics(
@@ -350,13 +332,10 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                   controller.moveQueueItem(start + oldIndex, start + newIndex);
                 }
               },
-              proxyDecorator: (child, index, animation) => ScaledDragProxy(
-                animation: animation,
-                child: Material(
-                  color: colorScheme.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(12),
-                  child: child,
-                ),
+              proxyDecorator: (child, index, animation) => Material(
+                color: colorScheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(12),
+                child: child,
               ),
               itemBuilder: (context, index) {
                 final item = queue[start + index];
@@ -375,12 +354,9 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                       : null,
                   child: ListTile(
                     contentPadding: const EdgeInsetsDirectional.only(start: 12),
-                    minTileHeight: 55,
                     minVerticalPadding: 6,
-                    leading: ClipPath(
-                      clipper: const ShapeBorderClipper(
-                        shape: MosixSquircleBorder(6),
-                      ),
+                    leading: ClipRRect(
+                      borderRadius: BorderRadius.circular(5),
                       child: SizedBox.square(
                         dimension: 40,
                         child: PlayerQueueArtwork(

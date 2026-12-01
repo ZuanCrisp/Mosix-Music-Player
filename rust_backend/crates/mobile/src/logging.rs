@@ -1,9 +1,8 @@
 use mosix_extensions::logging::{LogBuffer as CoreLogBuffer, LogClosed};
 use std::sync::Arc;
 
-#[derive(Debug, thiserror::Error)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Error))]
-#[cfg_attr(feature = "uniffi", uniffi(flat_error))]
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
 pub enum LogError {
     #[error("log buffer closed")]
     Closed,
@@ -15,14 +14,14 @@ impl From<LogClosed> for LogError {
     }
 }
 
-#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+#[derive(uniffi::Object)]
 pub struct LogBuffer {
     pub(crate) inner: Arc<CoreLogBuffer>,
 }
 
-#[cfg_attr(feature = "uniffi", uniffi::export)]
+#[uniffi::export]
 impl LogBuffer {
-    #[cfg_attr(feature = "uniffi", uniffi::constructor)]
+    #[uniffi::constructor]
     pub fn new() -> Self {
         Self {
             inner: Arc::new(CoreLogBuffer::default()),

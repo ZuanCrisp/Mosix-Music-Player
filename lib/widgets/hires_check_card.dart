@@ -130,7 +130,10 @@ class _HiResCheckCardState extends State<HiResCheckCard> {
     return AppContentCard(
       elevation: 0,
       color: settingsGroupColor(context),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5)),
+      ),
       child: Padding(
         padding: EdgeInsets.all(mosix ? 20 : 16),
         child: Column(
@@ -141,17 +144,20 @@ class _HiResCheckCardState extends State<HiResCheckCard> {
                 Expanded(
                   child: Text(
                     l10n.hiResCheckTitle,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    style: TextStyle(
                       color: cs.onSurface,
                       fontWeight: FontWeight.w600,
+                      fontSize: 17,
                     ),
                   ),
                 ),
                 if (_checking)
-                  const SizedBox(
+                  SizedBox(
                     width: 20,
                     height: 20,
-                    child: AppLoadingIndicator(size: 20, strokeWidth: 2.5),
+                    child: mosix
+                        ? const CupertinoActivityIndicator()
+                        : const AppLoadingIndicator(size: 20, strokeWidth: 2.5),
                   )
                 else if (mosix && (result != null || _error != null)) ...[
                   if (onShare != null)

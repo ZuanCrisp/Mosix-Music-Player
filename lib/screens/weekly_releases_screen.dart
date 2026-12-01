@@ -4,10 +4,8 @@ import 'package:intl/intl.dart';
 import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/weekly_releases_provider.dart';
-import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
-import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_refresh_indicator.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
@@ -115,27 +113,20 @@ class _WeeklyReleasesScreenState extends ConsumerState<WeeklyReleasesScreen> {
                           ),
                         if (releases.isEmpty)
                           SliverToBoxAdapter(
-                            child: EmptyState(
-                              icon: Icons.new_releases_outlined,
-                              title: context.l10n.weeklyReleasesEmpty,
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(context.l10n.weeklyReleasesEmpty),
                             ),
                           ),
-                        if (releases.isNotEmpty)
-                          SliverList.separated(
-                            itemCount: releases.length,
-                            separatorBuilder: (_, _) => context.isMosix
-                                ? const Divider(height: 1, indent: 88)
-                                : const SizedBox(height: 2),
-                            itemBuilder: (context, index) {
-                              final release = releases[index];
-                              final tile = ListTile(
+                        SliverList.list(
+                          children: [
+                            for (final release in releases)
+                              ListTile(
                                 leading: release.coverUrl == null
                                     ? const SizedBox(
                                         width: 56,
                                         height: 56,
-                                        child: AppIcon.adaptive(
-                                          Icons.album_outlined,
-                                        ),
+                                        child: Icon(Icons.album_outlined),
                                       )
                                     : CachedCoverImage(
                                         imageUrl: release.coverUrl!,
@@ -155,32 +146,18 @@ class _WeeklyReleasesScreenState extends ConsumerState<WeeklyReleasesScreen> {
                                   coverUrl: release.coverUrl,
                                   extensionId: release.providerId,
                                 ),
-                              );
-                              if (context.isMosix) return tile;
-                              return Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                ),
-                                child: Material(
-                                  color: settingsGroupColor(context),
-                                  clipBehavior: Clip.antiAlias,
-                                  borderRadius: connectedRowRadius(
-                                    context,
-                                    first: index == 0,
-                                    last: index == releases.length - 1,
-                                  ),
-                                  child: tile,
-                                ),
-                              );
-                            },
-                          ),
+                              ),
+                          ],
+                        ),
                       ];
                     },
                   ),
                 ],
               ),
             ),
-            const NavBarSliverSpacer(),
+            SliverToBoxAdapter(
+              child: SizedBox(height: context.navBarBottomInset),
+            ),
           ],
         ),
       ),

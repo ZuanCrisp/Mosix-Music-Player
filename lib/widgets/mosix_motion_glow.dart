@@ -16,8 +16,7 @@ import 'package:video_player/video_player.dart';
 /// It goes over [MosixPlayerBackground] with the same artwork geometry and
 /// under [MosixControlsDim]. Without a playing video, and where the device
 /// does not draw continuously filtered effects ([mosixLiquidGlassProvider]),
-/// it draws nothing and the page keeps its cover-coloured fade. A still cover
-/// has the same look from `MosixCoverGlow`.
+/// it draws nothing and the page keeps its cover-coloured fade.
 class MosixMotionGlow extends ConsumerStatefulWidget {
   const MosixMotionGlow({
     super.key,
@@ -53,48 +52,19 @@ class MosixMotionGlow extends ConsumerStatefulWidget {
   /// of [MosixControlsDim].
   static const colourShade = 0.12;
 
-  /// How far into the fade the one colour starts: under the part of the soft
-  /// copy that hides the artwork, so its upper edge is never seen.
-  static const colourStart = 0.47;
-
-  /// The soft copy over the fade: it comes in over the sharp artwork and
-  /// leaves again over the one colour.
-  static const softMask = LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    stops: [0, 0.4, 0.55, 1],
-    colors: [
-      Color(0x00000000),
-      Color(0xff000000),
-      Color(0xff000000),
-      Color(0x00000000),
-    ],
-  );
-
   @override
   ConsumerState<MosixMotionGlow> createState() => _MosixMotionGlowState();
 }
 
 class _MosixMotionGlowState extends ConsumerState<MosixMotionGlow> {
   final _video = ShownArtworkVideo();
-  bool _keepVideoMounted = true;
-
-  @override
-  void didUpdateWidget(MosixMotionGlow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.visible && !_keepVideoMounted) {
-      _keepVideoMounted = true;
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
-    final allowed =
-        !reducedMotion &&
-        ref.watch(mosixLiquidGlassProvider) &&
-        ref.watch(settingsProvider.select((s) => s.motionArtworkEnabled));
-    if (!allowed || (!widget.visible && !_keepVideoMounted)) {
+    if (reducedMotion ||
+        !ref.watch(mosixLiquidGlassProvider) ||
+        !ref.watch(settingsProvider.select((s) => s.motionArtworkEnabled))) {
       _video.clear();
     } else {
       _video.watch(ref, widget.videoUrl, resolving: widget.resolvingVideo);
@@ -116,21 +86,18 @@ class _MosixMotionGlowState extends ConsumerState<MosixMotionGlow> {
         opacity: shows && widget.visible ? 1 : 0,
         duration: motion.duration,
         curve: motion.curve,
-        onEnd: () {
-          if (mounted && !widget.visible && _keepVideoMounted) {
-            setState(() => _keepVideoMounted = false);
-          }
-        },
-        child: !shows || (!widget.visible && !_keepVideoMounted)
+        child: !shows
             ? const SizedBox.expand()
             : RepaintBoundary(
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
+                    // Starts under the part of the soft copy that hides
+                    // the video, so its upper edge is never seen.
                     Positioned(
                       left: 0,
                       right: 0,
-                      top: fadeTop + fade * MosixMotionGlow.colourStart,
+                      top: fadeTop + fade * 0.47,
                       bottom: 0,
                       child: _OneColour(controller: controller),
                     ),
@@ -239,20 +206,30 @@ class _SoftVideo extends StatelessWidget {
   final Size videoSize;
   final double artworkHeight;
 
-  static final _softBlur = ui.ImageFilter.blur(
-    sigmaX: MosixMotionGlow.softSigma,
-    sigmaY: MosixMotionGlow.softSigma,
-    tileMode: TileMode.clamp,
+  static const _mask = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    stops: [0, 0.4, 0.55, 1],
+    colors: [
+      Color(0x00000000),
+      Color(0xff000000),
+      Color(0xff000000),
+      Color(0x00000000),
+    ],
   );
 
   @override
   Widget build(BuildContext context) => ShaderMask(
     blendMode: BlendMode.dstIn,
-    shaderCallback: MosixMotionGlow.softMask.createShader,
+    shaderCallback: _mask.createShader,
     // The blur spreads past its box, where the mask would not reach it.
     child: ClipRect(
       child: ImageFiltered(
-        imageFilter: _softBlur,
+        imageFilter: ui.ImageFilter.blur(
+          sigmaX: MosixMotionGlow.softSigma,
+          sigmaY: MosixMotionGlow.softSigma,
+          tileMode: TileMode.clamp,
+        ),
         child: ClipRect(
           child: LayoutBuilder(
             builder: (context, constraints) => OverflowBox(

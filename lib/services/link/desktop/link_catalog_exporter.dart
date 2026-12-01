@@ -45,7 +45,6 @@ class LinkCatalogPage {
     required this.songs,
     required this.covers,
     this.webCoverSongs = const [],
-    this.looseKeys = const [],
   });
 
   /// UTF-8 NDJSON, one line per song.
@@ -63,10 +62,6 @@ class LinkCatalogPage {
 
   /// The songs in [songs] without a local cover file but with a web cover.
   final List<LinkWebCoverSong> webCoverSongs;
-
-  /// [linkLooseKey] of each song in [songs], made off the UI isolate; empty
-  /// when the mapper left them to the index.
-  final List<String> looseKeys;
 }
 
 /// A finished export.
@@ -198,7 +193,6 @@ LinkCatalogPage mapLinkCatalogRows(
   final digests = BytesBuilder(copy: false);
   final songs = <LinkCatalogSong>[];
   final covers = <String?>[];
-  final looseKeys = <String>[];
   final webCoverSongs = <LinkWebCoverSong>[];
   final coverChecks = <String, bool>{};
   final webCoverPaths = <String, String?>{};
@@ -320,7 +314,6 @@ LinkCatalogPage mapLinkCatalogRows(
     songs.add(song);
     // The desktop player shows the web cover itself, not the Link copy.
     covers.add(coverPath ?? _webUrl(item['coverUrl']));
-    looseKeys.add(linkLooseKey(title, artist));
   }
   return LinkCatalogPage(
     bytes: bytes.takeBytes(),
@@ -328,7 +321,6 @@ LinkCatalogPage mapLinkCatalogRows(
     songs: songs,
     covers: covers,
     webCoverSongs: webCoverSongs,
-    looseKeys: looseKeys,
   );
 }
 
@@ -400,16 +392,6 @@ class LinkCatalogExporter {
     final generatedMs = _nowMs();
     final webCovers = await _webCovers();
     final pictures = await _pictures();
-    // Pre-index pictures by file path once so each page isolate receives only
-    // its slice instead of re-serializing the entire library map per page.
-    final picturesByPath = <String, List<MapEntry<String, bool>>>{};
-    if (pictures.isNotEmpty) {
-      for (final entry in pictures.entries) {
-        final sep = entry.key.indexOf('\n');
-        final pathKey = sep < 0 ? entry.key : entry.key.substring(0, sep);
-        (picturesByPath[pathKey] ??= []).add(entry);
-      }
-    }
     final webCoverSongs = <LinkWebCoverSong>[];
     late final Digest digest;
     final hash = sha256.startChunkedConversion(
@@ -432,43 +414,11 @@ class LinkCatalogExporter {
           ),
         );
         if (page.rows.isNotEmpty) {
-          final pageWebCovers = <String, String>{};
-          final pagePictures = <String, bool>{};
-          if (webCovers.isNotEmpty || picturesByPath.isNotEmpty) {
-            for (final row in page.rows) {
-              final item = row['item'];
-              if (item is! Map) continue;
-              if (webCovers.isNotEmpty) {
-                final url = _webCoverUrl(item['coverUrl']);
-                if (url != null) {
-                  final id = linkCoverUrlId(url);
-                  final held = webCovers[id];
-                  if (held != null) pageWebCovers[id] = held;
-                }
-              }
-              if (picturesByPath.isNotEmpty) {
-                final path = linkLocalFilePath(item['filePath']);
-                if (path != null) {
-                  final entries = picturesByPath[path];
-                  if (entries != null) {
-                    for (final entry in entries) {
-                      pagePictures[entry.key] = entry.value;
-                    }
-                  }
-                }
-              }
-            }
-          }
-          final mapped = await _mapPage(page.rows, pageWebCovers, pagePictures);
+          final mapped = await _mapPage(page.rows, webCovers, pictures);
           if (mapped.bytes.isNotEmpty) await file.writeFrom(mapped.bytes);
           hash.add(mapped.digests);
-          final keyed = mapped.looseKeys.length == mapped.songs.length;
           for (var i = 0; i < mapped.songs.length; i++) {
-            builder.add(
-              mapped.songs[i],
-              cover: mapped.covers[i],
-              looseKey: keyed ? mapped.looseKeys[i] : null,
-            );
+            builder.add(mapped.songs[i], cover: mapped.covers[i]);
           }
           webCoverSongs.addAll(mapped.webCoverSongs);
         }

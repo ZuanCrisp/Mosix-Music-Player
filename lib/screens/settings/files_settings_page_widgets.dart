@@ -18,11 +18,7 @@ class _FolderOption extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return AppSheetOption(
-      // In line with the other rows of the connected group.
-      contentPadding: EdgeInsets.symmetric(
-        horizontal: context.isMosix ? 24 : context.tokens.rowPaddingH,
-        vertical: 4,
-      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
       title: Text(title),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -200,7 +196,19 @@ class _FilenameFormatEditorSheetState
         ),
       );
     }
-    return ActionChip(label: Text(tag), onPressed: () => _insertTag(tag));
+    return ActionChip(
+      label: Text(tag),
+      onPressed: () => _insertTag(tag),
+      backgroundColor: colorScheme.surfaceContainerHighest.withValues(
+        alpha: 0.5,
+      ),
+      side: BorderSide.none,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      labelStyle: TextStyle(
+        color: colorScheme.onSurface,
+        fontWeight: FontWeight.w500,
+      ),
+    );
   }
 
   @override

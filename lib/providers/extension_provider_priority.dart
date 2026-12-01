@@ -309,10 +309,7 @@ extension ExtensionNotifierProviderPriority on ExtensionNotifier {
       priority = sanitizeBackend(await fetchBackend());
       _log.d('Using default $label: $priority');
     }
-    final encoded = jsonEncode(priority);
-    if (encoded != savedJson) {
-      await prefs.setString(prefsKey, encoded);
-    }
+    await prefs.setString(prefsKey, jsonEncode(priority));
     await pushBackend(priority);
     return priority;
   }

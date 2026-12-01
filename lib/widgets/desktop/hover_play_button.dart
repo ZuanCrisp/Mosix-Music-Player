@@ -184,14 +184,11 @@ class _DesktopCoverHoverState extends State<DesktopCoverHover> {
   Widget _playButton(BuildContext context, bool visible) {
     final colorScheme = Theme.of(context).colorScheme;
     final mosix = context.isMosix;
-    // Mosix emphasizes primary actions with accent color; Material uses its
-    // primary container.
+    // Mosix uses a light disc; Material uses its primary FAB colors.
     final background = mosix
-        ? colorScheme.primary
+        ? Colors.white.withValues(alpha: 0.92)
         : colorScheme.primaryContainer;
-    final foreground = mosix
-        ? colorScheme.onPrimary
-        : colorScheme.onPrimaryContainer;
+    final foreground = mosix ? Colors.black : colorScheme.onPrimaryContainer;
     final diameter = mosix
         ? DesktopCoverHover._mosixDiameter
         : DesktopCoverHover._diameter;

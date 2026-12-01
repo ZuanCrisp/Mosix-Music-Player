@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Icons;
-import 'package:mosix_symbols/symbols.dart';
+import 'package:material_symbols_icons/symbols.dart';
 
 /// Material Symbols Rounded counterpart of a legacy Material icon.
 ///

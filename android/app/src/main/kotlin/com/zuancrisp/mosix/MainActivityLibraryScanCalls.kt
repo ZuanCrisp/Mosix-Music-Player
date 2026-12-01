@@ -64,15 +64,14 @@ internal suspend fun MainActivity.handleScanSafTreeIncremental(call: MethodCall,
 }
 
 internal suspend fun MainActivity.handleGetLibraryScanProgress(call: MethodCall, result: MethodChannel.Result) {
-    val parsed = withContext(Dispatchers.IO) {
-        val response = if (safScanActive) {
+    val response = withContext(Dispatchers.IO) {
+        if (safScanActive) {
             safProgressToJson()
         } else {
             coreBackend.getLibraryScanProgress()
         }
-        parseJsonPayload(response)
     }
-    result.success(parsed)
+    result.success(parseJsonPayload(response))
 }
 
 internal suspend fun MainActivity.handleGetLibraryScanExitInfo(call: MethodCall, result: MethodChannel.Result) {

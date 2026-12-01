@@ -17,9 +17,7 @@ import 'package:mosix/services/link/link_source_presence.dart';
 import 'package:mosix/services/link/sync/link_sound_sync_runner.dart';
 import 'package:mosix/services/link/sync/link_sync_runner.dart';
 import 'package:mosix/theme/app_motion.dart';
-import 'package:mosix/theme/app_scroll_physics.dart';
 import 'package:mosix/theme/dynamic_color_wrapper.dart';
-import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/l10n/supported_locales.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
@@ -77,22 +75,14 @@ final _routerProvider = Provider<GoRouter>((ref) {
 });
 
 /// iOS-style fluid scroll on mobile and macOS: momentum glide + bounce instead
-/// of the Android clamping stop. With [androidGlide] the bounce stays and the
-/// glide between the ends is Android's. Widgets that set explicit physics
-/// (queue filter PageView, bottom sheets) are unaffected.
+/// of the Android clamping stop. Widgets that set explicit physics (queue filter
+/// PageView, bottom sheets) are unaffected.
 class _FluidScrollBehavior extends _VerticalScrollbarBehavior {
-  const _FluidScrollBehavior({this.androidGlide = false});
-
-  final bool androidGlide;
+  const _FluidScrollBehavior();
 
   @override
-  ScrollPhysics getScrollPhysics(BuildContext context) => androidGlide
-      ? const AndroidGlideScrollPhysics(parent: AlwaysScrollableScrollPhysics())
-      : const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
-
-  @override
-  bool shouldNotify(_FluidScrollBehavior oldDelegate) =>
-      androidGlide != oldDelegate.androidGlide;
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
 }
 
 /// Desktop scrollbars mark long vertical content only. Rows that scroll
@@ -112,24 +102,16 @@ class _VerticalScrollbarBehavior extends MaterialScrollBehavior {
 }
 
 /// Mobile and macOS use the fluid bounce. Windows and Linux keep Material's
-/// desktop behavior: clamping physics with scrollbars. The Material style on
-/// Android ([materialStyle]) bounces too, but a flick carries a list as far
-/// as it does in Android's own lists.
+/// desktop behavior: clamping physics with scrollbars.
 @visibleForTesting
-ScrollBehavior appScrollBehavior({
-  required bool disableOverscrollEffects,
-  bool materialStyle = false,
-}) {
+ScrollBehavior appScrollBehavior({required bool disableOverscrollEffects}) {
   if (disableOverscrollEffects) {
     return const _VerticalScrollbarBehavior().copyWith(overscroll: false);
   }
   if (isDesktopPlatform && defaultTargetPlatform != TargetPlatform.macOS) {
     return const _VerticalScrollbarBehavior();
   }
-  return _FluidScrollBehavior(
-    androidGlide:
-        materialStyle && defaultTargetPlatform == TargetPlatform.android,
-  );
+  return const _FluidScrollBehavior();
 }
 
 /// Fades the app content in on phones and tablets after an orientation change
@@ -299,37 +281,23 @@ class MosixApp extends ConsumerWidget {
     final heroAnimationsEnabled = ref.watch(
       settingsProvider.select((s) => s.heroAnimationsEnabled),
     );
-    // The motion presets read the pace as each animation starts.
-    MotionPace.speed = ref.watch(
-      settingsProvider.select((s) => s.animationSpeed),
+    final scrollBehavior = appScrollBehavior(
+      disableOverscrollEffects: disableOverscrollEffects,
     );
+
     final locale = localeFromSetting(localeString);
 
     return DynamicColorWrapper(
       builder: (lightTheme, darkTheme, themeMode) {
-        final isMosix = lightTheme.extension<MosixTheme>() != null;
-        final reduceMotion =
-            MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-        final themeMotion = isMosix
-            ? MosixMotion.effects
-            : AppMotionSpec(
-                MotionPace.duration(const Duration(milliseconds: 250)),
-                Easing.standard,
-              );
         return MaterialApp.router(
           title: AppInfo.appName,
           debugShowCheckedModeBanner: false,
           theme: lightTheme,
           darkTheme: darkTheme,
           themeMode: themeMode,
-          scrollBehavior: appScrollBehavior(
-            disableOverscrollEffects: disableOverscrollEffects,
-            materialStyle: !isMosix,
-          ),
-          themeAnimationDuration: reduceMotion
-              ? Duration.zero
-              : themeMotion.duration,
-          themeAnimationCurve: themeMotion.curve,
+          scrollBehavior: scrollBehavior,
+          themeAnimationDuration: const Duration(milliseconds: 300),
+          themeAnimationCurve: Curves.easeInOut,
           builder: (context, child) => buildAppContent(
             context,
             child,

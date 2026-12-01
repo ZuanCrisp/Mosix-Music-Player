@@ -15,10 +15,7 @@ import 'package:mosix/providers/recent_access_provider.dart'
     show RecentAccessItem, RecentAccessType;
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/app_state_database.dart';
-import 'package:mosix/services/autoplay_personalization.dart'
-    show AutoplayPreferenceModel;
 import 'package:mosix/services/autoplay_signal.dart';
-import 'package:mosix/services/autoplay_taste.dart';
 import 'package:mosix/services/history_database.dart';
 import 'package:mosix/services/library_collections_database.dart';
 import 'package:mosix/services/library_database.dart';
@@ -35,14 +32,12 @@ final _log = AppLogger('LibraryMixes');
 
 // Versioned so new kinds of mixes replace a cache made before them the
 // same day.
-const _cacheKey = 'home_library_mixes_v3';
-
-final _releaseYearPattern = RegExp(r'^\s*(\d{4})');
+const _cacheKey = 'home_library_mixes_v2';
 
 /// The year a release date such as `2019-05-10` or `2019` names, or null.
 int? libraryMixReleaseYear(Object? releaseDate) {
   if (releaseDate is! String) return null;
-  final match = _releaseYearPattern.firstMatch(releaseDate);
+  final match = RegExp(r'^\s*(\d{4})').firstMatch(releaseDate);
   final year = match == null ? null : int.parse(match.group(1)!);
   return year != null && year > 0 ? year : null;
 }
@@ -333,43 +328,42 @@ class _LibraryMixes {
     MusicPlayerRuntime runtime,
   ) async {
     final (:songs, :years, :added) = await _songs(includeLocal);
-    final (recent, past) = await _listening(now);
+    final (plays, pastPlays) = await _plays(songs, now);
+    if (plays.length < libraryMixFavoritesMinPlayed) {
+      // Statistics are off or new: what else the app keeps of the
+      // listener's taste stands in, so favorites still have a mix.
+      final hinted = libraryMixHintPlays(songs, await _hints(runtime), now);
+      for (final MapEntry(:key, :value) in hinted.entries) {
+        plays[key] = (plays[key] ?? 0) + value;
+      }
+    }
+    // The most played songs stand for the listener's session, as the
+    // songs before a refill do for Autoplay.
+    final favorites = songs.where((song) => (plays[song.id] ?? 0) > 0).toList()
+      ..sort((a, b) => plays[b.id]!.compareTo(plays[a.id]!));
+    final session = favorites.take(16).toList();
     final learning = runtime.personalization.enabled;
-    // The session songs are Library songs too, so the sound signal reads
-    // the same files without them.
     final (sound, taste) = await (
-      runtime.songAnalysis.loadSignal(session: const [], candidates: songs),
-      learning
-          ? runtime.taste.signalModel()
-          : Future<AutoplayTasteModel?>.value(),
+      runtime.songAnalysis.loadSignal(session: session, candidates: songs),
+      learning && session.isNotEmpty
+          ? runtime.taste.signal(session, songs)
+          : Future<AutoplaySignal?>.value(),
     ).wait;
-    LibraryMixInputs inputs(LibraryMixHints? hints) => LibraryMixInputs(
-      songs: songs,
-      at: now,
-      years: years,
-      added: added,
-      recent: recent,
-      past: past,
-      hints: hints,
-      sound: sound,
-      taste: taste,
-      preference: runtime.personalization.rankingSnapshot,
-      weights: learning ? runtime.ranker.weights : const {},
-    );
-    final mixes = await compute(
-      buildLibraryMixesFrom,
-      inputs(null),
+    return compute(
+      buildLibraryMixes,
+      LibraryMixRequest(
+        songs: songs,
+        at: now,
+        plays: plays,
+        pastPlays: pastPlays,
+        years: years,
+        added: added,
+        signals: [?sound, ?taste],
+        preference: runtime.personalization.rankingSnapshot,
+        weights: learning ? runtime.ranker.weights : const {},
+      ),
       debugLabel: 'library-mixes',
     );
-    if (mixes != null) return mixes;
-    // Statistics are off or new: what else the app keeps of the listener's
-    // taste stands in, so favorites still have a mix.
-    final hinted = await compute(
-      buildLibraryMixesFrom,
-      inputs(await _hints(runtime)),
-      debugLabel: 'library-mixes',
-    );
-    return hinted!;
   }
 
   /// Every downloaded and scanned song, by its Library id, with release
@@ -489,9 +483,12 @@ class _LibraryMixes {
     }
   }
 
-  /// Songs heard in the last 90 days, then again those of the last 14, and
-  /// songs heard in the year before those 90 days.
-  static Future<(List<List<ListeningTotal>>, List<ListeningTotal>)> _listening(
+  /// Plays of the last 90 days by song id, those of the last 14 counting
+  /// twice, and plays of the year before those 90 days. A song matches its
+  /// played file, or its title and artist when it was played from another
+  /// copy.
+  static Future<(Map<String, double>, Map<String, double>)> _plays(
+    List<PlayableMedia> songs,
     DateTime now,
   ) async {
     await listeningRecorder.flush();
@@ -503,112 +500,29 @@ class _LibraryMixes {
       store.load(DateTime(now.year, now.month, now.day - 13), end),
       store.load(DateTime(now.year, now.month, now.day - 364), seasonStart),
     ).wait;
-    return ([season.tracks, recent.tracks], past.tracks);
-  }
-}
-
-/// What the mix worker makes the day's mixes from.
-@visibleForTesting
-class LibraryMixInputs {
-  const LibraryMixInputs({
-    required this.songs,
-    required this.at,
-    this.years = const {},
-    this.added = const {},
-    this.recent = const [],
-    this.past = const [],
-    this.hints,
-    this.sound,
-    this.taste,
-    this.preference,
-    this.weights = const {},
-    this.exists,
-  });
-
-  final List<PlayableMedia> songs;
-  final DateTime at;
-  final Map<String, int> years;
-  final Map<String, DateTime> added;
-
-  /// Songs heard lately, period by period, and in the year before.
-  final List<List<ListeningTotal>> recent;
-  final List<ListeningTotal> past;
-
-  /// Null until read: with too few plays the worker then returns null.
-  final LibraryMixHints? hints;
-  final AutoplaySignal? sound;
-
-  /// Autoplay's taste model while learning is on and it knows enough.
-  final AutoplayTasteModel? taste;
-  final AutoplayPreferenceModel? preference;
-  final Map<String, double> weights;
-  final bool Function(String source)? exists;
-}
-
-/// The day's mixes from [inputs], on the mix worker; null when the plays
-/// are too few and the hints that would stand in are not read yet.
-@visibleForTesting
-List<LibraryMix>? buildLibraryMixesFrom(LibraryMixInputs inputs) {
-  final songs = inputs.songs;
-  final plays = libraryMixPlays(songs, inputs.recent);
-  final pastPlays = libraryMixPlays(songs, [inputs.past]);
-  if (plays.length < libraryMixFavoritesMinPlayed) {
-    final hints = inputs.hints;
-    if (hints == null) return null;
-    final hinted = libraryMixHintPlays(songs, hints, inputs.at);
-    for (final MapEntry(:key, :value) in hinted.entries) {
-      plays[key] = (plays[key] ?? 0) + value;
+    String songKey(String artist, String title) =>
+        '${normalizeLookupText(artist)}|${normalizeLookupText(title)}';
+    Map<String, double> byId(List<ListeningSummary> summaries) {
+      final bySource = <String, double>{}, bySong = <String, double>{};
+      for (final summary in summaries) {
+        for (final total in summary.tracks) {
+          if (total.plays <= 0) continue;
+          final track = total.track;
+          bySource[track.key] = (bySource[track.key] ?? 0) + total.plays;
+          final key = songKey(track.artist, track.title);
+          bySong[key] = (bySong[key] ?? 0) + total.plays;
+        }
+      }
+      return {
+        for (final song in songs)
+          song.id:
+              ?(bySource[song.source] ??
+              bySong[songKey(song.artist, song.title)]),
+      };
     }
-  }
-  // The most played songs stand for the listener's session, as the songs
-  // before a refill do for Autoplay.
-  final favorites = songs.where((song) => (plays[song.id] ?? 0) > 0).toList()
-    ..sort((a, b) => plays[b.id]!.compareTo(plays[a.id]!));
-  final session = favorites.take(16).toList();
-  final model = inputs.taste;
-  final taste = model != null && session.isNotEmpty
-      ? autoplayTasteSignal(model, session, songs)
-      : null;
-  return buildLibraryMixes(
-    LibraryMixRequest(
-      songs: songs,
-      at: inputs.at,
-      plays: plays,
-      pastPlays: pastPlays,
-      years: inputs.years,
-      added: inputs.added,
-      signals: [?inputs.sound, ?taste],
-      preference: inputs.preference,
-      weights: inputs.weights,
-      exists: inputs.exists,
-    ),
-  );
-}
 
-/// Plays by song id in [periods]. A song matches its played file, or its
-/// title and artist when it was played from another copy.
-@visibleForTesting
-Map<String, double> libraryMixPlays(
-  List<PlayableMedia> songs,
-  List<List<ListeningTotal>> periods,
-) {
-  String songKey(String artist, String title) =>
-      '${normalizeLookupText(artist)}|${normalizeLookupText(title)}';
-  final bySource = <String, double>{}, bySong = <String, double>{};
-  for (final tracks in periods) {
-    for (final total in tracks) {
-      if (total.plays <= 0) continue;
-      final track = total.track;
-      bySource[track.key] = (bySource[track.key] ?? 0) + total.plays;
-      final key = songKey(track.artist, track.title);
-      bySong[key] = (bySong[key] ?? 0) + total.plays;
-    }
+    return (byId([season, recent]), byId([past]));
   }
-  return {
-    for (final song in songs)
-      song.id:
-          ?(bySource[song.source] ?? bySong[songKey(song.artist, song.title)]),
-  };
 }
 
 /// The mixes' songs as their current Library entries. Songs deleted since

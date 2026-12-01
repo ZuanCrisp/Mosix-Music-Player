@@ -9,15 +9,12 @@ enum AudioBitPerfectStatus {
   processed,
   unverified,
   lossySource,
-  resampled,
 }
 
 /// Exclusive access bypasses mixing but does not verify unchanged PCM samples.
 /// Only an active verified direct path proves that. Applied software gain or
 /// tempo changes rule it out even when the output is exclusive. A direct path
-/// fed by a decoded lossy source has no lossless original to preserve, and
-/// one [resampled] for a DAC that refused the song's rate changed every
-/// sample.
+/// fed by a decoded lossy source has no lossless original to preserve.
 AudioBitPerfectStatus audioBitPerfectStatus({
   required bool directActive,
   required bool exclusiveActive,
@@ -25,12 +22,10 @@ AudioBitPerfectStatus audioBitPerfectStatus({
   double tempo = 1,
   double softwareVolume = 1,
   bool lossySource = false,
-  bool resampled = false,
 }) {
   if (directActive) {
-    if (lossySource) return AudioBitPerfectStatus.lossySource;
-    return resampled
-        ? AudioBitPerfectStatus.resampled
+    return lossySource
+        ? AudioBitPerfectStatus.lossySource
         : AudioBitPerfectStatus.verified;
   }
   if (!exclusiveActive) return AudioBitPerfectStatus.systemMixed;

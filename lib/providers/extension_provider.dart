@@ -10,7 +10,6 @@ import 'package:mosix/models/settings.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/services/extension_storage_service.dart';
 import 'package:mosix/utils/desktop_platform.dart';
-import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
@@ -74,7 +73,7 @@ class ExtensionNotifier extends Notifier<ExtensionState> {
           final path =
               settings.storageMode == 'app' &&
                   settings.downloadDirectoryBookmark.isEmpty &&
-                  isAbsoluteLocalPath(candidate) &&
+                  candidate.startsWith('/') &&
                   await Directory(candidate).exists()
               ? candidate
               : '';
@@ -127,14 +126,8 @@ class ExtensionNotifier extends Notifier<ExtensionState> {
       await pending;
     } else {
       try {
-        final storageFuture = ExtensionStorageService.prepare();
-        try {
-          await ref.read(settingsProvider.notifier).ensureLoaded();
-        } catch (_) {
-          storageFuture.ignore();
-          rethrow;
-        }
-        final storage = await storageFuture;
+        await ref.read(settingsProvider.notifier).ensureLoaded();
+        final storage = await ExtensionStorageService.prepare();
         await initialize(
           storage.extensionsDir,
           storage.dataDir,
@@ -189,7 +182,7 @@ class ExtensionNotifier extends Notifier<ExtensionState> {
       // output folders are resolved by the queue and must not prevent startup.
       if (snapshot.storageMode == 'app' &&
           snapshot.downloadDirectoryBookmark.isEmpty &&
-          isAbsoluteLocalPath(outputDirectory)) {
+          outputDirectory.startsWith('/')) {
         final directory = Directory(outputDirectory);
         if (await directory.exists()) {
           allowedDirectories.add(directory.path);
@@ -215,10 +208,8 @@ class ExtensionNotifier extends Notifier<ExtensionState> {
       if (!loaded) {
         throw StateError(loadError ?? 'Failed to load installed extensions');
       }
-      await Future.wait([
-        loadProviderPriority(),
-        loadMetadataProviderPriority(),
-      ]);
+      await loadProviderPriority();
+      await loadMetadataProviderPriority();
       if (Platform.isAndroid || isDesktopPlatform) {
         // Exchange a cold-start browser callback before restored downloads can
         // bootstrap a replacement challenge and invalidate its original state.

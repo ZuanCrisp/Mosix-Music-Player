@@ -4,7 +4,6 @@ import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/services/batch_metadata_re_enrich.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
-import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/metadata_candidate_tile.dart';
 import 'package:mosix/widgets/metadata_editor_fields.dart';
 import 'package:mosix/widgets/settings_group.dart';
@@ -122,8 +121,6 @@ class _CandidateListState extends State<_CandidateList> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return ListView(
-      // The sheet is as tall as its results, up to its cap.
-      shrinkWrap: true,
       padding: const EdgeInsets.only(bottom: 16),
       children: [
         if (_likely.isNotEmpty) ...[
@@ -142,7 +139,7 @@ class _CandidateListState extends State<_CandidateList> {
             MetadataEditorOptions(
               children: [
                 ListTile(
-                  leading: const AppIcon.adaptive(Icons.expand_more),
+                  leading: const Icon(Icons.expand_more),
                   title: Text(l10n.reEnrichShowOtherResults(_others.length)),
                   onTap: () => setState(() => _showOthers = true),
                 ),

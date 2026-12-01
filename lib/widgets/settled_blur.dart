@@ -103,10 +103,8 @@ class RenderSettledBlur extends RenderProxyBox with WidgetsBindingObserver {
   @visibleForTesting
   ui.Image? get debugImage => _image;
 
-  bool get _canSnapshot {
-    final state = WidgetsBinding.instance.lifecycleState;
-    return state == null || state == AppLifecycleState.resumed;
-  }
+  bool get _canSnapshot =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
   // Keeps the blur on its own layer, so moving it reuses that layer.
   @override

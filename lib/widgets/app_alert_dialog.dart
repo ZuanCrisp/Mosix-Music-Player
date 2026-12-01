@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
@@ -28,15 +29,23 @@ Future<T?> showAppDialog<T>({
       ),
     );
   }
-  final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
-  final themes = InheritedTheme.capture(from: context, to: navigator.context);
-  return navigator.push<T>(
-    _MaterialDialogRoute<T>(
-      context: context,
-      builder: (context) =>
-          themes.wrap(SafeArea(child: Builder(builder: builder))),
-      barrierDismissible: barrierDismissible,
-    ),
+  if (materialExpressiveEnabled(context)) {
+    final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
+    final themes = InheritedTheme.capture(from: context, to: navigator.context);
+    return navigator.push<T>(
+      _MaterialDialogRoute<T>(
+        context: context,
+        builder: (context) =>
+            themes.wrap(SafeArea(child: Builder(builder: builder))),
+        barrierDismissible: barrierDismissible,
+      ),
+    );
+  }
+  return showDialog<T>(
+    context: context,
+    builder: builder,
+    barrierDismissible: barrierDismissible,
+    useRootNavigator: useRootNavigator,
   );
 }
 
@@ -83,7 +92,6 @@ Future<bool> showAppConfirmDialog(
               : filled
               ? FilledButton.styleFrom(
                   backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError,
                 )
               : TextButton.styleFrom(
                   foregroundColor: Theme.of(context).colorScheme.error,
@@ -166,12 +174,10 @@ class _MaterialDialogRoute<T> extends RawDialogRoute<T> {
   static final Animatable<double> _exitFade = Tween<double>(
     begin: 1,
     end: 0,
-  ).chain(CurveTween(curve: Easing.standardAccelerate));
+  ).chain(CurveTween(curve: Curves.easeIn));
 
   @override
-  Duration get reverseTransitionDuration => _scale.duration == Duration.zero
-      ? Duration.zero
-      : MotionPace.duration(const Duration(milliseconds: 150));
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 150);
 
   @override
   Widget buildTransitions(
@@ -179,37 +185,24 @@ class _MaterialDialogRoute<T> extends RawDialogRoute<T> {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) {
-    if (_scale.duration == Duration.zero ||
-        MediaQuery.disableAnimationsOf(context)) {
-      return child;
-    }
-    final fadeShare =
-        (_fade.duration.inMicroseconds / _scale.duration.inMicroseconds).clamp(
-          0.0,
-          1.0,
-        );
-    return DualTransitionBuilder(
-      animation: animation,
-      forwardBuilder: (context, animation, child) => FadeTransition(
-        opacity: animation.drive(
-          CurveTween(curve: Interval(0, fadeShare, curve: _fade.curve)),
+  ) => DualTransitionBuilder(
+    animation: animation,
+    forwardBuilder: (context, animation, child) => FadeTransition(
+      opacity: animation.drive(CurveTween(curve: _fade.curve)),
+      child: ScaleTransition(
+        scale: animation.drive(
+          Tween<double>(
+            begin: 0.85,
+            end: 1,
+          ).chain(CurveTween(curve: _scale.curve)),
         ),
-        child: ScaleTransition(
-          scale: animation.drive(
-            Tween<double>(
-              begin: 0.85,
-              end: 1,
-            ).chain(CurveTween(curve: _scale.curve)),
-          ),
-          child: child,
-        ),
+        child: child,
       ),
-      reverseBuilder: (context, animation, child) =>
-          FadeTransition(opacity: _exitFade.animate(animation), child: child),
-      child: child,
-    );
-  }
+    ),
+    reverseBuilder: (context, animation, child) =>
+        FadeTransition(opacity: _exitFade.animate(animation), child: child),
+    child: child,
+  );
 }
 
 class _MosixDialogRoute<T> extends RawDialogRoute<T> {
@@ -236,10 +229,9 @@ class _MosixDialogRoute<T> extends RawDialogRoute<T> {
   @override
   Duration get reverseTransitionDuration => transitionDuration == Duration.zero
       ? Duration.zero
-      : MotionPace.duration(const Duration(milliseconds: 160));
+      : const Duration(milliseconds: 160);
 
   CurvedAnimation? _scaleAnimation;
-  Animation<double>? _mosixScale;
 
   @override
   Widget buildTransitions(
@@ -251,22 +243,21 @@ class _MosixDialogRoute<T> extends RawDialogRoute<T> {
     if (MediaQuery.disableAnimationsOf(context)) return child;
     // Keep the backdrop in the page's compositing context. A fading dialog
     // creates an opacity layer that hides the page from its BackdropFilter.
-    // It grows on the fast spring and retreats fastest-first on the same
-    // spring's leaving curve.
+    // It grows on the fast spring. A dismissal during the entrance keeps
+    // that curve and plays it back from where the dialog is.
     final scaleAnimation = _scaleAnimation ??= CurvedAnimation(
       parent: animation,
       curve: MosixMotion.fast.curve,
-      reverseCurve: MosixMotion.fast.leaving,
+      reverseCurve: Curves.easeInCubic,
     );
-    final scale = _mosixScale ??= scaleAnimation.drive(
-      Tween<double>(begin: 0.96, end: 1),
+    return ScaleTransition(
+      scale: scaleAnimation.drive(Tween<double>(begin: 0.96, end: 1)),
+      child: child,
     );
-    return ScaleTransition(scale: scale, child: child);
   }
 
   @override
   void dispose() {
-    _mosixScale = null;
     _scaleAnimation?.dispose();
     super.dispose();
   }
@@ -411,20 +402,14 @@ class AppDialogAction extends StatelessWidget {
     if (context.isMosix) {
       final theme = Theme.of(context);
       final scheme = theme.colorScheme;
-      final destructiveColor = theme.brightness == Brightness.dark
-          ? CupertinoColors.systemRed.darkColor
-          : CupertinoColors.systemRed.highContrastColor;
-      final emphasized = filled && !isDestructive && onPressed != null;
       final color = onPressed == null
           ? scheme.onSurfaceVariant
           : isDestructive
-          ? destructiveColor
-          : emphasized
-          ? scheme.onPrimary
+          ? scheme.primary
           : scheme.onSurface;
       return CupertinoButton(
         onPressed: onPressed,
-        color: emphasized ? scheme.primary : MosixTheme.controlFill(context),
+        color: MosixTheme.controlFill(context),
         disabledColor: MosixTheme.controlFill(context, enabled: false),
         borderRadius: BorderRadius.circular(28),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -444,25 +429,9 @@ class AppDialogAction extends StatelessWidget {
         ),
       );
     }
-    final scheme = Theme.of(context).colorScheme;
-    final resolvedStyle =
-        style ??
-        (!isDestructive
-            ? null
-            : filled
-            ? FilledButton.styleFrom(
-                backgroundColor: scheme.error,
-                foregroundColor: scheme.onError,
-              )
-            : outlined
-            ? OutlinedButton.styleFrom(
-                foregroundColor: scheme.error,
-                side: BorderSide(color: scheme.error),
-              )
-            : TextButton.styleFrom(foregroundColor: scheme.error));
     return ExpressiveButton(
       onPressed: onPressed,
-      style: resolvedStyle,
+      style: style,
       outlined: !filled && outlined,
       text: !filled && !outlined,
       child: child,

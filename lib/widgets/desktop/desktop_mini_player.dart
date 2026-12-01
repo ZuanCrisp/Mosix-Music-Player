@@ -116,12 +116,8 @@ class _DesktopMiniPlayerState extends ConsumerState<DesktopMiniPlayer> {
   Widget build(BuildContext context) {
     final mediaItem = ref.watch(currentMediaItemProvider).value;
     if (context.isMosix) return _buildPanel(context, mediaItem);
-    // Only the fill fades; moving the whole scheme rebuilt the panel on
-    // every frame of a song change.
     return PlayerArtworkTheme(
       artUri: mediaItem?.artUri?.toString(),
-      fadesSurfaceOnly: true,
-      background: _barFill,
       child: Builder(builder: (context) => _buildPanel(context, mediaItem)),
     );
   }
@@ -142,7 +138,7 @@ class _DesktopMiniPlayerState extends ConsumerState<DesktopMiniPlayer> {
             if (mosix)
               MosixPlayerBackground(artUri: mediaItem?.artUri)
             else
-              PlayerArtworkSurface(surface: colorScheme.surfaceContainer),
+              ColoredBox(color: colorScheme.surfaceContainer),
             // Behind the content, so empty space and text drag the window
             // while the controls keep their clicks.
             const Positioned.fill(
@@ -339,39 +335,15 @@ class _MiniPlayerLyricsState extends ConsumerState<_MiniPlayerLyrics>
     super.dispose();
   }
 
-  static bool _shouldRebuildForPlayback(
-    PlaybackState? previous,
-    PlaybackState? next,
-  ) {
-    if (previous == null || next == null) return previous != next;
-    if (previous.playing != next.playing ||
-        previous.processingState != next.processingState ||
-        previous.speed != next.speed ||
-        previous.queueIndex != next.queueIndex) {
-      return true;
-    }
-    if (!next.playing) {
-      return previous.updatePosition != next.updatePosition;
-    }
-    return (next.position - previous.position).abs() >
-        const Duration(milliseconds: 350);
-  }
-
   /// The lead line playing now. Playback reports its position only when its
   /// state changes, so a timer rebuilds the view when the next line starts.
   int _followPlayback(WidgetRef ref, List<LyricLine> lines) {
     _nextLine?.cancel();
-    if (_visible) {
-      ref.listen<AsyncValue<PlaybackState>>(playbackStateProvider, (
-        previous,
-        next,
-      ) {
-        if (_shouldRebuildForPlayback(previous?.value, next.value) && mounted) {
-          setState(() {});
-        }
-      });
-    }
-    final state = ref.read(playbackStateProvider).value;
+    final state =
+        (_visible
+                ? ref.watch(playbackStateProvider)
+                : ref.read(playbackStateProvider))
+            .value;
     final position = state?.position ?? Duration.zero;
     final current = _sungLineAt(lines, position);
     final next = _leadLineAfter(lines, current);

@@ -9,7 +9,6 @@ import 'package:mosix/services/audio_file_open_service.dart';
 import 'package:mosix/services/playable_media.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/audio_format_utils.dart';
-import 'package:mosix/utils/desktop_folders.dart';
 import 'package:path/path.dart' as p;
 
 final openAudioControllerProvider = NotifierProvider<OpenAudioController, bool>(
@@ -88,7 +87,7 @@ class OpenAudioController extends Notifier<bool> {
       await open([OpenAudioFile(access.path)], access: access);
       return;
     }
-    final path = await pickDesktopDirectoryPath();
+    final path = await FilePicker.getDirectoryPath();
     if (ref.mounted && path != null) await open([OpenAudioFile(path)]);
   }
 

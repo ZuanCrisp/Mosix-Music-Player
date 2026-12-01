@@ -36,7 +36,6 @@ import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/utils/artist_album_sort.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
-import 'package:mosix/utils/image_cache_utils.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/utils/provider_resource_ids.dart';
 import 'package:mosix/utils/ttl_cache.dart';
@@ -56,15 +55,12 @@ import 'package:mosix/controllers/track_history_snapshot.dart';
 import 'package:mosix/widgets/download_service_picker.dart';
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/selection_bottom_bar.dart';
-import 'package:mosix/widgets/settings_group.dart';
-import 'package:mosix/widgets/track_card.dart';
 import 'package:mosix/widgets/in_library_badge.dart';
 import 'package:mosix/widgets/track_collection_quick_actions.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
 import 'package:mosix/widgets/motion_header_banner.dart';
-import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 import 'package:mosix/widgets/cross_extension_share_sheet.dart';
 import 'package:mosix/widgets/view_queue_snackbar_action.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
@@ -584,13 +580,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen>
   }
 
   void _requestMoreAlbums() {
-    if (_isLoadingDiscography ||
-        _isLoadingMoreAlbums ||
-        _albumsNext == null ||
-        _albumsNext!.isEmpty ||
-        _directMetadataProviderId() == null) {
-      return;
-    }
+    if (_isLoadingDiscography) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadMoreAlbums();
     });

@@ -77,21 +77,16 @@ class _RegionPickerSheetState extends State<_RegionPickerSheet> {
               : ListView.builder(
                   controller: widget.scrollController,
                   shrinkWrap: true,
-                  padding: const EdgeInsets.only(bottom: 16),
                   itemCount: matches.length,
                   itemBuilder: (context, index) {
                     final code = matches[index];
                     final isSelected = code == widget.selected;
                     final countryName = widget.countryNameOf(context, code);
-                    return ConnectedGroupRow(
-                      index: index,
-                      count: matches.length,
-                      child: AppSheetOption.choice(
-                        title: Text(countryName != code ? countryName : code),
-                        subtitle: countryName != code ? Text(code) : null,
-                        selected: isSelected,
-                        onTap: () => widget.onSelected(code),
-                      ),
+                    return AppSheetOption.choice(
+                      title: Text(countryName != code ? countryName : code),
+                      subtitle: countryName != code ? Text(code) : null,
+                      selected: isSelected,
+                      onTap: () => widget.onSelected(code),
                     );
                   },
                 ),
@@ -372,5 +367,95 @@ class _DefaultSearchTabSelector extends ConsumerWidget {
       label: context.l10n.optionsDefaultSearchTab,
       child: content,
     );
+  }
+}
+
+/// Which TPDF Smart Dither adds: plain or high-pass, a two-way choice under
+/// its title and the current choice's description.
+class _SmartDitherTypeChoice extends StatelessWidget {
+  const _SmartDitherTypeChoice({
+    required this.highPass,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final bool highPass;
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final title = l10n.trackConvertDitherSmartType;
+    final showIcon = !context.isMosix;
+    final content = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: context.tokens.rowPaddingH,
+        vertical: context.tokens.rowPaddingVCompact,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (showIcon) ...[
+                AppIcon(
+                  Icons.waves,
+                  color: enabled
+                      ? colorScheme.onSurfaceVariant
+                      : colorScheme.outline,
+                  size: 24,
+                ),
+                SizedBox(width: context.tokens.rowIconGap),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: textTheme.bodyLarge?.copyWith(
+                        color: enabled ? null : colorScheme.outline,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      highPass
+                          ? l10n.trackConvertDitherHighPassDescription
+                          : l10n.trackConvertDitherPlainDescription,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: enabled
+                            ? colorScheme.onSurfaceVariant
+                            : colorScheme.outline,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SettingsSegmentedChoice<bool>(
+            selected: highPass,
+            enabled: enabled,
+            onChanged: onChanged,
+            semanticLabel: title,
+            options: [
+              SettingsSegmentOption(
+                value: false,
+                label: l10n.trackConvertDitherTriangular,
+              ),
+              SettingsSegmentOption(
+                value: true,
+                label: l10n.trackConvertDitherTriangularHp,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    return SettingsSearchTarget(label: title, child: content);
   }
 }

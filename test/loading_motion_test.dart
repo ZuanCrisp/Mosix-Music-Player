@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/theme/app_theme.dart';
-import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/decorative_phase.dart';
 import 'package:mosix/widgets/loaded_sliver_fade_in.dart';
@@ -160,21 +159,6 @@ void main() {
         ),
       );
       expect(itemOpacities(tester), isEmpty);
-    });
-
-    testWidgets('Mosix skips list stagger and shows rows at once', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: MosixTheme.build(Brightness.light),
-          home: const Scaffold(
-            body: StaggeredListItem(index: 2, child: Text('row')),
-          ),
-        ),
-      );
-      expect(itemOpacities(tester), isEmpty);
-      expect(find.text('row'), findsOneWidget);
     });
   });
 

@@ -4,12 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/constants/language_choices.dart';
-import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/theme_provider.dart';
-import 'package:mosix/screens/settings/home_layout_page.dart';
 import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -194,7 +192,6 @@ class AppearanceSettingsPage extends ConsumerWidget {
                         .read(settingsProvider.notifier)
                         .setHeroAnimationsEnabled(value),
                   ),
-                  const _AnimationSpeedSlider(),
                   const CustomFontSetting(),
                   SettingsSwitchItem(
                     icon: Icons.blur_on,
@@ -233,35 +230,15 @@ class AppearanceSettingsPage extends ConsumerWidget {
                       .read(settingsProvider.notifier)
                       .setHistoryViewMode(mode),
                 ),
-                if (settings.usesBuiltInPlayer)
-                  SettingsSwitchItem(
-                    key: const ValueKey('home-continue-listening'),
-                    icon: Icons.play_circle_outline,
-                    title: context.l10n.homeContinueListening,
-                    subtitle: context.l10n.appearanceContinueListeningSubtitle,
-                    value: settings.homeContinueListening,
-                    onChanged: ref
-                        .read(settingsProvider.notifier)
-                        .setHomeContinueListening,
-                  ),
                 SettingsSwitchItem(
-                  key: const ValueKey('home-recommendations'),
-                  icon: Icons.auto_awesome_outlined,
-                  title: context.l10n.homeRecommendedForYou,
-                  subtitle: context.l10n.appearanceRecommendationsSubtitle,
-                  value: settings.homeRecommendations,
+                  key: const ValueKey('home-continue-listening'),
+                  icon: Icons.play_circle_outline,
+                  title: context.l10n.homeContinueListening,
+                  subtitle: context.l10n.appearanceContinueListeningSubtitle,
+                  value: settings.homeContinueListening,
                   onChanged: ref
                       .read(settingsProvider.notifier)
-                      .setHomeRecommendations,
-                ),
-                SettingsItem(
-                  key: const ValueKey('home-edit'),
-                  icon: Icons.tune,
-                  title: context.l10n.homeEdit,
-                  subtitle: context.l10n.homeEditSubtitle,
-                  onTap: () =>
-                      pushPage<void>(context, (_) => const HomeLayoutPage()),
-                  showDivider: false,
+                      .setHomeContinueListening,
                 ),
               ],
             ),

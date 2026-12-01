@@ -18,12 +18,10 @@ import 'package:mosix/screens/settings/metadata_provider_priority_page.dart';
 import 'package:mosix/screens/settings/provider_priority_page.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
-import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
-import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/home_feed_region_setting.dart';
@@ -72,163 +70,182 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
       glass: false,
       style: FilledButton.styleFrom(
         padding: const EdgeInsets.symmetric(vertical: 16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
     );
 
-    return MosixSettingsTheme(
-      child: PopScope(
-        canPop: true,
-        child: Scaffold(
-          body: CustomScrollView(
-            slivers: [
-              AppSliverHeader.page(title: context.l10n.extensionsTitle),
+    return PopScope(
+      canPop: true,
+      child: Scaffold(
+        body: CustomScrollView(
+          slivers: [
+            AppSliverHeader.page(title: context.l10n.extensionsTitle),
 
-              const SliverToBoxAdapter(child: ExtensionStorageRecoveryNotice()),
-              const SliverToBoxAdapter(child: ExtensionStorageSetting()),
+            const SliverToBoxAdapter(child: ExtensionStorageRecoveryNotice()),
+            const SliverToBoxAdapter(child: ExtensionStorageSetting()),
 
-              if (extState.isLoading)
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Center(child: AppLoadingIndicator()),
-                  ),
+            if (extState.isLoading)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(child: AppLoadingIndicator()),
                 ),
+              ),
 
-              if (extState.error != null)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: colorScheme.errorContainer,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        children: [
-                          AppIcon(
-                            Icons.error_outline,
-                            color: colorScheme.onErrorContainer,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              context.friendlyError(extState.error),
-                              style: TextStyle(
-                                color: colorScheme.onErrorContainer,
-                              ),
+            if (extState.error != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        AppIcon(
+                          Icons.error_outline,
+                          color: colorScheme.onErrorContainer,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            context.friendlyError(extState.error),
+                            style: TextStyle(
+                              color: colorScheme.onErrorContainer,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
+              ),
 
+            SliverToBoxAdapter(
+              child: SettingsSectionHeader(
+                title: context.l10n.extensionsProviderPrioritySection,
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: SettingsGroup(
+                connected: true,
+                children: [
+                  _ExtensionPriorityLink(_PriorityLink.download),
+                  _ExtensionPriorityLink(_PriorityLink.fallback),
+                  _ExtensionPriorityLink(_PriorityLink.metadata),
+                  _SearchProviderSelector(),
+                  _HomeFeedProviderSelector(),
+                  HomeFeedRegionSetting(),
+                ],
+              ),
+            ),
+
+            SliverToBoxAdapter(
+              child: SettingsSectionHeader(
+                title: context.l10n.extensionsInstalledSection,
+              ),
+            ),
+
+            if (extState.extensions.isEmpty && !extState.isLoading)
               SliverToBoxAdapter(
-                child: SettingsSectionHeader(
-                  title: context.l10n.extensionsProviderPrioritySection,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 16 + wideListInset(context),
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surfaceContainerHighest.withValues(
+                        alpha: 0.3,
+                      ),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      children: [
+                        AppIcon(
+                          Icons.extension_outlined,
+                          size: 48,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          context.l10n.extensionsNoExtensions,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(color: colorScheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          context.l10n.extensionsNoExtensionsSubtitle,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colorScheme.onSurfaceVariant),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
+
+            if (extState.extensions.isNotEmpty)
               SliverToBoxAdapter(
                 child: SettingsGroup(
                   connected: true,
-                  children: [
-                    _ExtensionPriorityLink(_PriorityLink.download),
-                    _ExtensionPriorityLink(_PriorityLink.fallback),
-                    _ExtensionPriorityLink(_PriorityLink.metadata),
-                    _SearchProviderSelector(),
-                    _HomeFeedProviderSelector(),
-                    HomeFeedRegionSetting(),
-                  ],
-                ),
-              ),
-
-              SliverToBoxAdapter(
-                child: SettingsSectionHeader(
-                  title: context.l10n.extensionsInstalledSection,
-                ),
-              ),
-
-              if (extState.extensions.isEmpty && !extState.isLoading)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: 16 + wideListInset(context),
-                    ),
-                    child: EmptyState(
-                      icon: Icons.extension_outlined,
-                      title: context.l10n.extensionsNoExtensions,
-                      message: context.l10n.extensionsNoExtensionsSubtitle,
-                    ),
-                  ),
-                ),
-
-              if (extState.extensions.isNotEmpty)
-                SliverToBoxAdapter(
-                  child: SettingsGroup(
-                    connected: true,
-                    children: extState.extensions.asMap().entries.map((entry) {
-                      final index = entry.key;
-                      final ext = entry.value;
-                      return _ExtensionItem(
-                        extension: ext,
-                        healthStatus: extState.healthStatuses[ext.id],
-                        showDivider: index < extState.extensions.length - 1,
-                        onTap: () => pushPage<void>(
-                          context,
-                          (_) => ExtensionDetailPage(extensionId: ext.id),
-                        ),
-                        onToggle: (enabled) => ref
-                            .read(extensionProvider.notifier)
-                            .setExtensionEnabled(ext.id, enabled),
-                      );
-                    }).toList(),
-                  ),
-                ),
-
-              SliverToBoxAdapter(
-                child: SettingsSearchTarget(
-                  label: context.l10n.extensionsInstallButton,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      // Same edges as the extension group above.
-                      final inset = settingsHorizontalInset(
+                  children: extState.extensions.asMap().entries.map((entry) {
+                    final index = entry.key;
+                    final ext = entry.value;
+                    return _ExtensionItem(
+                      extension: ext,
+                      healthStatus: extState.healthStatuses[ext.id],
+                      showDivider: index < extState.extensions.length - 1,
+                      onTap: () => pushPage<void>(
                         context,
-                        constraints.maxWidth,
-                      );
-                      return Padding(
-                        padding: EdgeInsets.fromLTRB(inset, 16, inset, 16),
-                        child: context.isMosix
-                            ? MosixGlassPanel.overlay(
-                                radius: 28,
-                                samplesBackdrop: false,
-                                child: SizedBox(
-                                  width: double.infinity,
-                                  child: installButton,
-                                ),
-                              )
-                            : SizedBox(
-                                width: double.infinity,
-                                child: installButton,
-                              ),
-                      );
-                    },
-                  ),
+                        (_) => ExtensionDetailPage(extensionId: ext.id),
+                      ),
+                      onToggle: (enabled) => ref
+                          .read(extensionProvider.notifier)
+                          .setExtensionEnabled(ext.id, enabled),
+                    );
+                  }).toList(),
                 ),
               ),
 
-              SliverToBoxAdapter(
-                child: SettingsInfoCard(
-                  icon: Icons.info_outline,
-                  tone: SettingsInfoTone.warning,
-                  message: context.l10n.extensionsInfoTip,
-                  margin: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            SliverToBoxAdapter(
+              child: SettingsSearchTarget(
+                label: context.l10n.extensionsInstallButton,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    // Same edges as the extension group above.
+                    final inset = settingsHorizontalInset(
+                      context,
+                      constraints.maxWidth,
+                    );
+                    return Padding(
+                      padding: EdgeInsets.fromLTRB(inset, 16, inset, 16),
+                      child: context.isMosix
+                          ? MosixGlassPanel.overlay(
+                              radius: 28,
+                              samplesBackdrop: false,
+                              child: installButton,
+                            )
+                          : installButton,
+                    );
+                  },
                 ),
               ),
-              const NavBarSliverSpacer(),
-            ],
-          ),
+            ),
+
+            SliverToBoxAdapter(
+              child: SettingsInfoCard(
+                glass: true,
+                icon: Icons.info_outline,
+                tone: SettingsInfoTone.warning,
+                message: context.l10n.extensionsInfoTip,
+                margin: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+              ),
+            ),
+          ],
         ),
       ),
     );

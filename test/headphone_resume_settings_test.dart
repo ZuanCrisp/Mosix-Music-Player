@@ -93,14 +93,10 @@ void main() {
     ) async {
       final container = await _pumpPage(tester, mosix: mosix);
       await _scrollToChoice(tester);
-      // The page has other choices of this kind: this is the one with Always.
       expect(
-        find.ancestor(
-          of: _option('Always'),
-          matching: mosix
-              ? find.byType(MosixSegmentedControl)
-              : find.byType(SettingsSegmentedChoice<String>),
-        ),
+        mosix
+            ? find.byType(MosixSegmentedControl)
+            : find.byType(SettingsSegmentedChoice<String>),
         findsOneWidget,
       );
       expect(find.text(_title), findsOneWidget);
@@ -148,15 +144,18 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the external player hides the choice ($mosix)', (
+    testWidgets('the external player disables the choice ($mosix)', (
       tester,
     ) async {
-      await _pumpPage(
+      final container = await _pumpPage(
         tester,
         mosix: mosix,
         settings: const AppSettings(playerMode: 'external'),
       );
-      expect(find.text(_title), findsNothing);
+      await _scrollToChoice(tester);
+      await tester.tap(_option('Always'), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).headphoneResume, 'off');
     });
   }
 

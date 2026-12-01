@@ -20,7 +20,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -35,7 +34,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -215,14 +213,11 @@ class DownloadService : Service() {
 
         // Header of the last written state snapshot (all fields except the
         // per-item payload). Lets steady-state polls skip re-reading and
-        // re-parsing the full state file (which grows with every completed
-        // item because results embed history rows and lyrics) once the caller
-        // has already consumed that items payload.
+        // re-parsing the full state file — which grows with every completed
+        // item (results embed history rows and lyrics) — once the caller has
+        // already consumed that items payload.
         @Volatile internal var lastStateHeaderJson: String? = null
         @Volatile internal var lastStateHeaderSerial = 0L
-        // Transient progress ticks live in memory instead of forcing an
-        // AtomicFile fsync every second while downloads are active.
-        @Volatile internal var lastProgressSnapshotJson: String? = null
 
         fun getNativeWorkerSnapshot(context: Context, sinceStateSerial: Long = 0L): String {
             synchronized(NATIVE_WORKER_STATE_FILE_LOCK) {
@@ -265,21 +260,12 @@ class DownloadService : Service() {
                     }
                 }
 
-                val progressText = lastProgressSnapshotJson ?: File(
-                    context.filesDir,
-                    NATIVE_WORKER_PROGRESS_FILE,
-                ).takeIf { it.exists() }?.let { progressFile ->
+                val progressFile = File(context.filesDir, NATIVE_WORKER_PROGRESS_FILE)
+                if (progressFile.exists()) {
                     try {
-                        AtomicFile(progressFile).openRead().bufferedReader(Charsets.UTF_8).use {
+                        val progress = AtomicFile(progressFile).openRead().bufferedReader(Charsets.UTF_8).use {
                             it.readText()
-                        }
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                if (progressText != null) {
-                    try {
-                        val progress = JSONObject(progressText)
+                        }.let { JSONObject(it) }
                         if (progress.optString("run_id", "") == state.optString("run_id", "") &&
                             progress.optLong("snapshot_serial", 0L) > state.optLong("snapshot_serial", 0L)
                         ) {
@@ -349,16 +335,9 @@ class DownloadService : Service() {
     )
 
     internal val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    // Runs every native queue command in arrival order, off the main thread,
-    // so a pause or cancel never overtakes the start it follows.
-    private val queueCommandExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "DownloadQueueCmd").apply { isDaemon = true }
-    }
-    private val queueCommandDispatcher = queueCommandExecutor.asCoroutineDispatcher()
-    internal var cachedReplayGainJournal: JSONObject? = null
-    @Volatile internal var nativeWorkerJob: Job? = null
+    internal var nativeWorkerJob: Job? = null
     @Volatile internal var pendingNativeItemsSnapshotJob: Job? = null
-    @Volatile private var nativeWorkerRequestChannel: Channel<NativeDownloadRequest>? = null
+    private var nativeWorkerRequestChannel: Channel<NativeDownloadRequest>? = null
     @Volatile private var nativeWorkerPreparationComplete = true
     private val wakeLock = ForegroundWorkLock(this, WAKELOCK_TAG, "DownloadService")
     private var wifiReturnWakeLock: PowerManager.WakeLock? = null
@@ -377,10 +356,9 @@ class DownloadService : Service() {
     private var lastNotificationSignature: String? = null
     internal var lastProgress = 0L
     internal var lastTotal = 0L
-    @Volatile internal var nativeWorkerRunId = ""
+    internal var nativeWorkerRunId = ""
     @Volatile private var nativeWorkerCurrentItemId = ""
     internal val nativeWorkerItems = mutableListOf<NativeWorkerItem>()
-    internal val nativeWorkerItemsById = HashMap<String, NativeWorkerItem>()
     internal val nativeWorkerTerminalStatuses = mutableMapOf<String, String>()
     internal val nativeReplayGainEntries = mutableListOf<JSONObject>()
     internal val nativeReplayGainRequestAlbumKeys = mutableMapOf<String, String>()
@@ -427,17 +405,15 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
-            serviceScope.launch(queueCommandDispatcher) {
-                flushNativeAlbumReplayGainJournalIfComplete()
-                writeNativeWorkerSnapshot(
-                    isRunning = false,
-                    isPaused = false,
-                    currentItemId = "",
-                    message = "Service restart ignored",
-                    includeItems = true
-                )
-                stopForegroundService(cancelNativeWorker = false)
-            }
+            flushNativeAlbumReplayGainJournalIfComplete()
+            writeNativeWorkerSnapshot(
+                isRunning = false,
+                isPaused = false,
+                currentItemId = "",
+                message = "Service restart ignored",
+                includeItems = true
+            )
+            stopForegroundService(cancelNativeWorker = false)
             return START_NOT_STICKY
         }
 
@@ -456,50 +432,47 @@ class DownloadService : Service() {
             }
             ACTION_START_NATIVE_QUEUE -> {
                 // Satisfy Android's foreground deadline before file I/O,
-                // queue parsing or ReplayGain recovery runs off the main thread.
+                // queue parsing or ReplayGain recovery can block startup.
+                // Invalid payloads must also enter foreground before stopping.
                 startForegroundService()
-                serviceScope.launch(queueCommandDispatcher) {
-                    val requestsJson = readNativeQueuePayload(
-                        intent,
-                        EXTRA_REQUESTS_JSON,
-                        EXTRA_REQUESTS_PATH,
-                        "[]"
-                    )
-                    val settingsJson = readNativeQueuePayload(
-                        intent,
-                        EXTRA_SETTINGS_JSON,
-                        EXTRA_SETTINGS_PATH,
-                        "{}"
-                    )
-                    startNativeWorker(requestsJson, settingsJson)
-                }
+                val requestsJson = readNativeQueuePayload(
+                    intent,
+                    EXTRA_REQUESTS_JSON,
+                    EXTRA_REQUESTS_PATH,
+                    "[]"
+                )
+                val settingsJson = readNativeQueuePayload(
+                    intent,
+                    EXTRA_SETTINGS_JSON,
+                    EXTRA_SETTINGS_PATH,
+                    "{}"
+                )
+                startNativeWorker(requestsJson, settingsJson)
             }
             ACTION_APPEND_NATIVE_QUEUE -> {
-                val runId = intent.getStringExtra(EXTRA_RUN_ID).orEmpty()
-                serviceScope.launch(queueCommandDispatcher) {
-                    val requestsJson = readNativeQueuePayload(
-                        intent,
-                        EXTRA_REQUESTS_JSON,
-                        EXTRA_REQUESTS_PATH,
-                        "[]"
-                    )
-                    appendNativeWorkerRequests(requestsJson, runId)
-                }
+                val requestsJson = readNativeQueuePayload(
+                    intent,
+                    EXTRA_REQUESTS_JSON,
+                    EXTRA_REQUESTS_PATH,
+                    "[]"
+                )
+                appendNativeWorkerRequests(
+                    requestsJson,
+                    intent.getStringExtra(EXTRA_RUN_ID).orEmpty(),
+                )
             }
             ACTION_FINISH_NATIVE_QUEUE_PREPARATION -> {
-                val runId = intent.getStringExtra(EXTRA_RUN_ID).orEmpty()
-                serviceScope.launch(queueCommandDispatcher) {
-                    finishNativeWorkerPreparation(runId)
-                }
+                finishNativeWorkerPreparation(
+                    intent.getStringExtra(EXTRA_RUN_ID).orEmpty(),
+                )
             }
             ACTION_ACKNOWLEDGE_NATIVE_QUEUE_ITEMS -> {
-                val runId = intent.getStringExtra(EXTRA_RUN_ID).orEmpty()
-                val itemIdsJson = intent.getStringExtra(EXTRA_ITEM_IDS_JSON).orEmpty()
-                serviceScope.launch(queueCommandDispatcher) {
-                    acknowledgeNativeWorkerItems(runId, itemIdsJson)
-                }
+                acknowledgeNativeWorkerItems(
+                    intent.getStringExtra(EXTRA_RUN_ID).orEmpty(),
+                    intent.getStringExtra(EXTRA_ITEM_IDS_JSON).orEmpty(),
+                )
             }
-            ACTION_PAUSE_NATIVE_QUEUE -> serviceScope.launch(queueCommandDispatcher) {
+            ACTION_PAUSE_NATIVE_QUEUE -> {
                 synchronized(nativeWorkerItems) {
                     nativeWorkerResumePending = false
                     nativeWorkerPaused = true
@@ -514,7 +487,7 @@ class DownloadService : Service() {
                     includeItems = true
                 )
             }
-            ACTION_RESUME_NATIVE_QUEUE -> serviceScope.launch(queueCommandDispatcher) {
+            ACTION_RESUME_NATIVE_QUEUE -> {
                 synchronized(nativeWorkerItems) {
                     nativeWorkerResumePending = nativeWorkerPausePendingIds.isNotEmpty()
                     nativeWorkerPaused = nativeWorkerResumePending
@@ -530,7 +503,7 @@ class DownloadService : Service() {
                     includeItems = true
                 )
             }
-            ACTION_CANCEL_NATIVE_QUEUE -> serviceScope.launch(queueCommandDispatcher) {
+            ACTION_CANCEL_NATIVE_QUEUE -> {
                 nativeWorkerCancelRequested = true
                 synchronized(nativeWorkerItems) {
                     nativeWorkerResumePending = false
@@ -801,19 +774,17 @@ class DownloadService : Service() {
         }
         synchronized(nativeWorkerItems) {
             nativeWorkerItems.clear()
-            nativeWorkerItemsById.clear()
             nativeWorkerTerminalStatuses.clear()
-            for (request in requests) {
-                val item = NativeWorkerItem(
-                    itemId = request.itemId,
-                    trackName = request.trackName,
-                    artistName = request.artistName,
-                )
-                nativeWorkerItems.add(item)
-                nativeWorkerItemsById[item.itemId] = item
-            }
+            nativeWorkerItems.addAll(
+                requests.map {
+                    NativeWorkerItem(
+                        itemId = it.itemId,
+                        trackName = it.trackName,
+                        artistName = it.artistName,
+                    )
+                }
+            )
         }
-        lastProgressSnapshotJson = null
         configureNativeWorkerNetworkPolicy(settingsJson)
         writeNativeReplayGainJournal()
         currentStatus = "preparing"
@@ -868,14 +839,12 @@ class DownloadService : Service() {
         }
         if (requests.isEmpty()) return
 
-        val additions = synchronized(nativeWorkerItems) {
-            val seen = HashSet<String>(requests.size)
-            requests.filter { request ->
-                !nativeWorkerItemsById.containsKey(request.itemId) &&
-                    !nativeWorkerTerminalStatuses.containsKey(request.itemId) &&
-                    seen.add(request.itemId)
+        val knownIds = synchronized(nativeWorkerItems) {
+            nativeWorkerItems.mapTo(mutableSetOf()) { it.itemId }.apply {
+                addAll(nativeWorkerTerminalStatuses.keys)
             }
         }
+        val additions = requests.filter { knownIds.add(it.itemId) }
         if (additions.isEmpty()) return
 
         synchronized(nativeReplayGainRequestAlbumKeys) {
@@ -893,15 +862,15 @@ class DownloadService : Service() {
             }
         }
         synchronized(nativeWorkerItems) {
-            for (request in additions) {
-                val item = NativeWorkerItem(
-                    itemId = request.itemId,
-                    trackName = request.trackName,
-                    artistName = request.artistName,
-                )
-                nativeWorkerItems.add(item)
-                nativeWorkerItemsById[item.itemId] = item
-            }
+            nativeWorkerItems.addAll(
+                additions.map {
+                    NativeWorkerItem(
+                        itemId = it.itemId,
+                        trackName = it.trackName,
+                        artistName = it.artistName,
+                    )
+                },
+            )
             queueCount = maxOf(queueCount, nativeWorkerItems.size)
         }
         for (request in additions) {
@@ -956,7 +925,6 @@ class DownloadService : Service() {
                     continue
                 }
                 nativeWorkerTerminalStatuses[item.itemId] = item.status
-                nativeWorkerItemsById.remove(item.itemId)
                 iterator.remove()
                 releasedAny = true
             }
@@ -1874,8 +1842,6 @@ class DownloadService : Service() {
             )
         }
         serviceScope.cancel()
-        queueCommandDispatcher.close()
-        queueCommandExecutor.shutdownNow()
         isRunning = false
         releaseWakeLock()
         releaseWifiReturnGraceWakeLock()

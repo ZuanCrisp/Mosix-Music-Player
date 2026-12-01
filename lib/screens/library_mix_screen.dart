@@ -6,7 +6,6 @@ import 'package:mosix/controllers/collapsing_header_scroll_mixin.dart';
 import 'package:mosix/controllers/local_track_batch_actions.dart';
 import 'package:mosix/controllers/selection_mode_mixin.dart';
 import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/models/home_pin.dart';
 import 'package:mosix/models/library_database_models.dart'
     show LocalLibraryItem;
 import 'package:mosix/models/unified_library_item.dart';
@@ -34,7 +33,6 @@ import 'package:mosix/widgets/desktop/detail_header.dart';
 import 'package:mosix/widgets/desktop/library_track_menu.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/expressive_button.dart';
-import 'package:mosix/widgets/home_pin_action.dart';
 import 'package:mosix/widgets/library_mix_cover.dart';
 import 'package:mosix/widgets/library_selection_playback_actions.dart';
 import 'package:mosix/widgets/library_track_selection_bar.dart';
@@ -55,8 +53,6 @@ String libraryMixTitle(AppLocalizations l10n, LibraryMix mix) =>
       LibraryMixKind.fresh => l10n.homeMixFreshTitle,
       LibraryMixKind.rediscover => l10n.homeMixRediscoverTitle,
       LibraryMixKind.discover => l10n.homeMixDiscoverTitle,
-      LibraryMixKind.year => l10n.homeMixYearTitle(mix.label),
-      LibraryMixKind.deepCuts => l10n.homeMixDeepCutsTitle,
     };
 
 /// The translated name of a genre family; null for a tag outside the
@@ -199,7 +195,6 @@ class _LibraryMixScreenState extends ConsumerState<LibraryMixScreen>
 
   Widget _buildPage(BuildContext context) {
     final ids = [for (final item in _items) item.id];
-    slideSelectIds = ids;
     pruneSelection(ids.toSet());
     return DesktopListScope(
       onSelectAll: ids.isEmpty ? null : () => selectAll(ids),
@@ -424,93 +419,69 @@ class _LibraryMixScreenState extends ConsumerState<LibraryMixScreen>
                       .togglePlayPause(isPlaying)
                 : () => _play(0),
             onShuffle: _shuffle,
-            showShuffle: ref.watch(playerUiEnabledProvider),
             onAddToPlaylist: () => _saveAsPlaylist(context),
           );
         },
       ),
-      moreMenu: () {
-        final groups = libraryTrackMenuGroups(
-          context,
-          ref,
-          items: _items,
-          onPlay: () => _play(0),
-        );
-        final pin = switch (widget) {
-          LibraryMixScreen(:final genre?) => homePinOfBrowseEntry(
-            genre,
-            HomePinKind.genre,
-          ),
-          LibraryMixScreen(:final artist?) => HomePin.artist(
-            name: artist,
-            cover: _paletteSource,
-          ),
-          _ => null,
-        };
-        if (pin != null && groups.isNotEmpty) {
-          groups.first.add(homePinMenuAction(context, ref, pin));
-        }
-        return groups;
-      },
+      moreMenu: () => libraryTrackMenuGroups(
+        context,
+        ref,
+        items: _items,
+        onPlay: () => _play(0),
+      ),
     );
   }
 
   Widget _buildTrackList(BuildContext context) {
     final tokens = context.tokens;
     return SliverPadding(
-      padding: EdgeInsets.symmetric(
-        horizontal: wideListInset(context),
-      ).copyWith(top: collectionRunTopGap(context)),
+      padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
       sliver: SliverList.builder(
         itemCount: _items.length,
         itemBuilder: (context, index) {
           final item = _items[index];
-          // Material joins the filled rows into one connected list.
-          return TrackCardSegment.at(
+          return Consumer(
             key: ValueKey(item.id),
-            index: index,
-            count: _items.length,
-            child: slideSelectRow(
-              item.id,
-              Consumer(
-                builder: (context, ref, _) {
-                  final playback = ref.watch(
-                    mediaItemPlaybackUiProvider(_rowKey(item)),
-                  );
-                  return TrackCard(
-                    style: collectionTrackCardStyle(context),
-                    leadingArtwork: true,
-                    leading: ClipRRect(
-                      borderRadius: BorderRadius.circular(tokens.radiusThumb),
-                      child: LibraryItemArtwork(
-                        item: item,
-                        size: tokens.coverCompact,
-                      ),
-                    ),
-                    title: item.trackName,
-                    subtitle: Text(
-                      item.artistName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    isCurrent: playback.isCurrent,
-                    isPlaying: playback.isPlaying,
-                    isSelectionMode: isSelectionMode,
-                    isSelected: selectedIds.contains(item.id),
-                    // A long press selects, as on the album pages.
-                    onTap: isSelectionMode
-                        ? () => toggleSelection(item.id)
-                        : playback.isCurrent
-                        ? () => ref
-                              .read(musicPlayerControllerProvider)
-                              .togglePlayPause(playback.isPlaying)
-                        : () => _play(index),
-                    onLongPress: () => holdToSelect(item.id),
-                    queueSwipe: libraryItemQueueSwipe(ref, item),
-                  );
-                },
-              ),
-            ),
+            builder: (context, ref, _) {
+              final playback = ref.watch(
+                mediaItemPlaybackUiProvider(_rowKey(item)),
+              );
+              return TrackCard(
+                style: context.isMosix
+                    ? TrackCardStyle.flat
+                    : TrackCardStyle.filled,
+                leadingArtwork: true,
+                leading: ClipRRect(
+                  borderRadius: BorderRadius.circular(tokens.radiusThumb),
+                  child: LibraryItemArtwork(
+                    item: item,
+                    size: tokens.coverCompact,
+                  ),
+                ),
+                title: item.trackName,
+                subtitle: Text(
+                  item.artistName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                isCurrent: playback.isCurrent,
+                isPlaying: playback.isPlaying,
+                isSelectionMode: isSelectionMode,
+                isSelected: selectedIds.contains(item.id),
+                // A long press selects, as on the album pages.
+                onTap: isSelectionMode
+                    ? () => toggleSelection(item.id)
+                    : playback.isCurrent
+                    ? () => ref
+                          .read(musicPlayerControllerProvider)
+                          .togglePlayPause(playback.isPlaying)
+                    : () => _play(index),
+                onLongPress: isSelectionMode
+                    ? null
+                    : () => enterSelectionMode(item.id),
+                queueSwipe: libraryItemQueueSwipe(ref, item),
+              );
+            },
           );
         },
       ),
@@ -610,30 +581,19 @@ class _LibraryMixScreenState extends ConsumerState<LibraryMixScreen>
     final start = songs.indexWhere((song) => song.$1 >= index);
     final controller = ref.read(musicPlayerControllerProvider);
     await controller.setShuffle(false);
-    await _queue([for (final song in songs) song.$2], max(0, start));
+    await controller.playAll([
+      for (final song in songs) song.$2,
+    ], initialIndex: max(0, start));
   }
 
   Future<void> _shuffle() async {
     final songs = await _playable();
     if (songs.isEmpty || !mounted) return;
     final controller = ref.read(musicPlayerControllerProvider);
-    await _queue([
+    await controller.playAll([
       for (final song in songs) song.$2,
-    ], Random().nextInt(songs.length));
+    ], initialIndex: Random().nextInt(songs.length));
     await controller.setShuffle(true);
-  }
-
-  /// Plays [songs] as the queue; a mix's queue counts how its songs go.
-  Future<void> _queue(List<PlayableMedia> songs, int initialIndex) {
-    final controller = ref.read(musicPlayerControllerProvider);
-    return switch (widget.view?.mix) {
-      final mix? => controller.playMix(
-        mix.kind,
-        songs,
-        initialIndex: initialIndex,
-      ),
-      null => controller.playAll(songs, initialIndex: initialIndex),
-    };
   }
 
   Future<void> _saveAsPlaylist(BuildContext context) =>

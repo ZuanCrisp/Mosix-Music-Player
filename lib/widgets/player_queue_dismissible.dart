@@ -3,7 +3,6 @@ import 'package:cupertino_ui/cupertino_ui.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
@@ -21,15 +20,10 @@ class PlayerQueueDismissible extends StatefulWidget {
     required this.child,
     this.enabled = true,
     this.playNext,
-    this.materialRadius = const BorderRadius.all(Radius.circular(16)),
   });
 
   final VoidCallback onRemove;
   final Widget child;
-
-  /// Corners of the row in the Material style, which the strips under a
-  /// swipe follow.
-  final BorderRadius materialRadius;
 
   /// False (the current song, a locked queue) turns both swipes off.
   final bool enabled;
@@ -48,20 +42,18 @@ class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible>
   final _haptic = SwipeCommitHaptic();
 
   // Closes the row's gap before the song leaves, so the rows below follow
-  // instead of jumping. Configured per style and pace when removal runs.
+  // instead of jumping. An exit, so it is short and accelerates.
   late final _collapse = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 200),
   );
-  late final _heightCurve = CurvedAnimation(
-    parent: _collapse,
-    curve: Easing.standardAccelerate,
-  );
-  late final _height = Tween<double>(begin: 1, end: 0).animate(_heightCurve);
+  late final _height = Tween<double>(
+    begin: 1,
+    end: 0,
+  ).animate(CurvedAnimation(parent: _collapse, curve: Curves.easeIn));
 
   @override
   void dispose() {
-    _heightCurve.dispose();
     _collapse.dispose();
     _progress.dispose();
     super.dispose();
@@ -74,16 +66,6 @@ class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible>
   // disposed before it can remove anything.
   Future<bool> _confirmRemove() async {
     if (!MediaQuery.disableAnimationsOf(context)) {
-      if (context.isMosix) {
-        final motion = MosixMotion.fast;
-        _collapse.duration = motion.duration;
-        _heightCurve.curve = motion.curve;
-      } else {
-        _collapse.duration = MotionPace.duration(
-          const Duration(milliseconds: 200),
-        );
-        _heightCurve.curve = Easing.standardAccelerate;
-      }
       try {
         await _collapse.forward().orCancel;
       } on TickerCanceled {
@@ -133,7 +115,8 @@ class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible>
             padding: const EdgeInsets.symmetric(horizontal: 20),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.error,
-              borderRadius: widget.materialRadius,
+              // Matches the queue sheet's row corners.
+              borderRadius: BorderRadius.circular(16),
             ),
             child: AppIcon(
               Icons.delete_outline,
@@ -154,10 +137,8 @@ class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible>
     return QueueSwipe(
       actions: actions,
       enabled: widget.enabled,
-      // Matches the row's corners, as the removal strip does.
-      borderRadius: context.isMosix
-          ? BorderRadius.circular(12)
-          : widget.materialRadius,
+      // Matches the queue sheet's row corners, as the removal strip does.
+      borderRadius: BorderRadius.circular(context.isMosix ? 12 : 16),
       // One node, so screen readers find Play next on the row itself.
       child: MergeSemantics(
         child: Stack(

@@ -12,7 +12,6 @@ import 'package:mosix/screens/album_screen.dart';
 import 'package:mosix/screens/extension_collection_screens.dart'
     show ExtensionArtistScreen, ExtensionAlbumScreen;
 import 'package:mosix/services/shell_navigation_service.dart';
-import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/utils/artist_utils.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/string_utils.dart';
@@ -79,26 +78,9 @@ List<String> _metadataSearchProviderCandidates(
   String? sourceProviderId,
 }) {
   final container = ProviderScope.containerOf(context, listen: false);
-  return metadataLookupOrder(
-    extensionState: container.read(extensionProvider),
-    allMetadataProviders: container
-        .read(extensionProvider.notifier)
-        .getAllMetadataProviders(),
-    sourceProviderId: sourceProviderId,
-    searchProvider: container.read(settingsProvider).searchProvider,
-  );
-}
-
-/// The extensions a lookup by name asks, in order: the item's own provider,
-/// then the Metadata Priority list from the top, then the search provider
-/// and every other extension that can search.
-@visibleForTesting
-List<String> metadataLookupOrder({
-  required ExtensionState extensionState,
-  required List<String> allMetadataProviders,
-  String? sourceProviderId,
-  String? searchProvider,
-}) {
+  final extensionState = container.read(extensionProvider);
+  final settings = container.read(settingsProvider);
+  final extensionNotifier = container.read(extensionProvider.notifier);
   final candidates = <String>[];
 
   void addProvider(String? providerId) {
@@ -113,11 +95,12 @@ List<String> metadataLookupOrder({
   }
 
   addProvider(sourceProviderId);
+  addProvider(settings.searchProvider);
+
   for (final providerId in extensionState.metadataProviderPriority) {
     addProvider(providerId);
   }
-  addProvider(searchProvider);
-  for (final providerId in allMetadataProviders) {
+  for (final providerId in extensionNotifier.getAllMetadataProviders()) {
     addProvider(providerId);
   }
 
@@ -164,18 +147,13 @@ Future<void> navigateToArtistCredits(
           maxHeightFactor: 0.6,
           builder: (context) => ListView(
             shrinkWrap: true,
-            padding: const EdgeInsets.only(bottom: 16),
             children: [
-              AppSheetOptions(
-                children: [
-                  for (final artist in artists)
-                    AppSheetOption(
-                      leading: const Icon(Icons.person_outline),
-                      title: Text(artist.name),
-                      onTap: () => Navigator.pop(context, artist),
-                    ),
-                ],
-              ),
+              for (final artist in artists)
+                AppSheetOption(
+                  leading: const Icon(Icons.person_outline),
+                  title: Text(artist.name),
+                  onTap: () => Navigator.pop(context, artist),
+                ),
             ],
           ),
         );
@@ -573,7 +551,7 @@ void pushViaPreferredNavigator(
 
   void push(NavigatorState navigator) {
     if (page != null && DetailPage._isOnTop(navigator, page)) return;
-    navigator.push(SteadyPageRoute<void>(builder: builder));
+    navigator.push(MaterialPageRoute<void>(builder: builder));
   }
 
   final shouldRouteToTabNavigator =
@@ -601,7 +579,7 @@ void pushViaPreferredNavigator(
 }
 
 Future<T?> pushPage<T>(BuildContext context, WidgetBuilder builder) =>
-    Navigator.push(context, SteadyPageRoute<T>(builder: builder));
+    Navigator.push(context, MaterialPageRoute<T>(builder: builder));
 
 void _showLoadingSnackBar(BuildContext context, String message) {
   ScaffoldMessenger.of(context).showSnackBar(

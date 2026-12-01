@@ -53,21 +53,20 @@ String _paintFingerprint(WidgetTester tester) {
 /// before search results gained cover grids and shelves on wide screens, with
 /// the Material values re-recorded when sort and view became a grouped
 /// toolbar, the Material desktop value when Home took M3's 24dp window
-/// margin, the Mosix values when blue became the default accent, and all
-/// values after Search became its own tab and Mosix search rows and filter
-/// chips dropped content-layer Liquid Glass. A narrow layout must paint
+/// margin, and the Mosix values when blue became the default accent and the
+/// filter chips gained their glass press layer. A narrow layout must paint
 /// exactly these.
 /// A deliberate change to
 /// the phone rows records new values; the failure prints the fingerprint.
 const _baseFingerprints = {
-  'phone Material': '626980f9bd20df8bab6ea9801af4a443382b677c',
-  'phone Mosix': 'fdb2d883c823fea4b10c4ade453b512d3385744c',
-  'landscape phone Material': '6a53108ff9ab5781284800bf5cc095f8d65002a3',
-  'landscape phone Mosix': 'ffec92612a26d821ef911e986f69f34cea681f58',
-  'portrait tablet Material': '8ca861072d7c1d1c2de404e16f2fc753c9f44a52',
-  'portrait tablet Mosix': 'be37a142b11cdf205b5d632d6480df54ce644bcd',
-  'narrow desktop window Material': 'f9a1688de56a7c829a9f11857f2590e2d70b31b7',
-  'narrow desktop window Mosix': '6cf92825a5fdbc0849fc8c99db2bcf8e3a837abb',
+  'phone Material': 'c975d61edc1fef90079a8ac06bf1a8c5307ac43b',
+  'phone Mosix': 'd72fe45a3f9638e3ebe47b549dee17232cd13e4f',
+  'landscape phone Material': '88fd46463538cd4b3d728743a1174612da7a9731',
+  'landscape phone Mosix': 'ad2081a7237deca37d087111c28546cdec9f1781',
+  'portrait tablet Material': '94d41e2ff5146d50d53d7b50f33ec371b88fc11f',
+  'portrait tablet Mosix': 'c4d77afbdcda7e4fbd3b90b586068aa134b1b30b',
+  'narrow desktop window Material': '74198bcea5c9b07d7e5a90075abcb974b99f876e',
+  'narrow desktop window Mosix': '481b5d5c69fc3a5b171e0124a6244c306b9489c0',
 };
 
 void main() {

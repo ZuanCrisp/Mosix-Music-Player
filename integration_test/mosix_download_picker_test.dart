@@ -5,8 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show LiquidGlassWidgets;
+import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:mosix/controllers/mosix_glass_warmup.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -186,10 +185,7 @@ void main() {
           ),
         );
         if (preloadGlass) {
-          await tester.runAsync(
-            () =>
-                LiquidGlassWidgets.initialize(enablePerformanceMonitor: false),
-          );
+          await tester.runAsync(() => LiquidGlassShaders.ensureLoaded());
         }
         if (traceFirstOpen) {
           await tester.runAsync(() => binding.enableTimeline());
@@ -210,10 +206,7 @@ void main() {
             reason: 'Multiple callers must share one preparation',
           );
         }
-        // The package has no loaded flag. Either path awaits its shader
-        // precache, so true means loaded; false means not known.
-        final shadersLoadedBeforeOpen =
-            preloadGlass || MosixGlassWarmup.isReady;
+        final shadersLoadedBeforeOpen = LiquidGlassShaders.isLoaded;
         Future<void> open() async {
           await tester.tap(find.text('Open download'));
           await probe.wait(const Duration(milliseconds: 500));

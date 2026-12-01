@@ -358,7 +358,7 @@ class PlaybackTempoBadge extends ConsumerWidget {
       decoration: mosix
           ? null
           : BoxDecoration(
-              color: colorScheme.surfaceContainerHigh,
+              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
               borderRadius: radius,
             ),
       child: Row(
@@ -366,7 +366,7 @@ class PlaybackTempoBadge extends ConsumerWidget {
         children: [
           AppIcon.adaptive(
             Icons.speed,
-            size: mosix ? 12 : 14,
+            size: mosix ? 11 : 14,
             color: colorScheme.onSurfaceVariant,
           ),
           SizedBox(width: mosix ? 5 : 6),
@@ -376,7 +376,7 @@ class PlaybackTempoBadge extends ConsumerWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontSize: mosix ? 11 : 12,
+                fontSize: mosix ? 10.5 : 12,
                 color: colorScheme.onSurfaceVariant,
                 letterSpacing: 0.2,
               ),
@@ -399,13 +399,7 @@ class PlaybackTempoBadge extends ConsumerWidget {
             child: InkWell(
               borderRadius: radius,
               onTap: () => showPlaybackTempoSheet(context),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: mosix ? 44 : 48,
-                  minWidth: mosix ? 44 : 48,
-                ),
-                child: Center(widthFactor: 1, child: pill),
-              ),
+              child: pill,
             ),
           ),
         ),

@@ -9,10 +9,11 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/screens/settings/download_fallback_extensions_page.dart';
 import 'package:mosix/services/local_network_access.dart';
+import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/audio_format_utils.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
-import 'package:mosix/widgets/dither_type_choice.dart';
 import 'package:mosix/widgets/download_service_picker.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_icon.dart';
@@ -180,12 +181,7 @@ class _DownloadSettingsPageState extends ConsumerState<DownloadSettingsPage> {
                           .read(settingsProvider.notifier)
                           .setAutoConvertSmartDither(value),
                     ),
-                    DitherTypeChoice(
-                      title: context.l10n.trackConvertDitherSmartType,
-                      plainDescription:
-                          context.l10n.trackConvertDitherPlainDescription,
-                      highPassDescription:
-                          context.l10n.trackConvertDitherHighPassDescription,
+                    _SmartDitherTypeChoice(
                       highPass: settings.autoConvertSmartDitherHighPass,
                       enabled: settings.autoConvertSmartDither,
                       onChanged: (value) => ref

@@ -6,7 +6,6 @@ import 'package:mosix/providers/collection_suggestions_provider.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/services/collection_suggestions.dart';
 import 'package:mosix/theme/app_tokens.dart';
-import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_icon.dart';
@@ -192,17 +191,13 @@ class _CollectionSuggestionsSliverState
       sliver: SliverList.list(
         children: [
           header,
-          for (final (index, track) in tracks.indexed)
-            TrackCardSegment.at(
+          for (final track in tracks)
+            _SuggestionRow(
               key: ValueKey('suggestion:${track.source}:${track.id}'),
-              index: index,
-              count: tracks.length,
-              child: _SuggestionRow(
-                track: track,
-                addTooltip: addTooltip,
-                onAdd: () => _add(track),
-                onDownload: () => _download(track),
-              ),
+              track: track,
+              addTooltip: addTooltip,
+              onAdd: () => _add(track),
+              onDownload: () => _download(track),
             ),
         ],
       ),
@@ -221,13 +216,7 @@ class _SuggestionsHeader extends StatelessWidget {
     final l10n = context.l10n;
     final textTheme = Theme.of(context).textTheme;
     return Padding(
-      // Lines up with the covers of flat rows; a step inside a filled run.
-      padding: EdgeInsetsDirectional.fromSTEB(
-        connectedRunTitleInset,
-        0,
-        context.isMosix ? 4 : connectedRunTrailingInset,
-        8,
-      ),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 4, 4),
       child: Row(
         children: [
           Expanded(
@@ -265,6 +254,7 @@ class _SuggestionsHeader extends StatelessWidget {
 
 class _SuggestionRow extends ConsumerWidget {
   const _SuggestionRow({
+    super.key,
     required this.track,
     required this.addTooltip,
     required this.onAdd,
@@ -281,7 +271,7 @@ class _SuggestionRow extends ConsumerWidget {
     final size = context.tokens.coverCompact;
     final cover = track.coverUrl?.trim() ?? '';
     return TrackCard(
-      style: collectionTrackCardStyle(context),
+      style: TrackCardStyle.flat,
       leadingArtwork: true,
       leading: ClipRRect(
         borderRadius: context.tokens.borderRadiusThumb,

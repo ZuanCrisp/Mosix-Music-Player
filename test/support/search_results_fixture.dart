@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/models/settings.dart';
@@ -170,9 +169,6 @@ Future<void> pumpSearchFixture(
     hasSearchedBefore: true,
   ),
   TextDirection textDirection = TextDirection.ltr,
-  DownloadHistoryNotifier Function()? history,
-  Set<String> downloadedIds = const {},
-  List<Override> overrides = const [],
 }) async {
   SharedPreferences.setMockInitialValues({});
   debugDesktopPlatformOverride = desktop;
@@ -188,12 +184,9 @@ Future<void> pumpSearchFixture(
         settingsProvider.overrideWith(() => FixedSettingsNotifier(settings)),
         extensionProvider.overrideWith(() => SearchFixtureExtensions(filters)),
         exploreProvider.overrideWith(_Explore.new),
-        downloadHistoryProvider.overrideWith(history ?? _History.new),
+        downloadHistoryProvider.overrideWith(_History.new),
         downloadHistoryBatchExistsProvider.overrideWith(
-          (ref, request) async => <String>{
-            for (final track in request.tracks)
-              if (downloadedIds.contains(track.spotifyId)) track.lookupKey,
-          },
+          (ref, request) async => <String>{},
         ),
         downloadQueueLookupProvider.overrideWith(
           (ref) => DownloadQueueState().lookup,
@@ -203,7 +196,6 @@ Future<void> pumpSearchFixture(
         ),
         recentAccessProvider.overrideWith(_Recent.new),
         trackProvider.overrideWith(() => results ?? SearchFixtureResults()),
-        ...overrides,
       ],
       child: MaterialApp(
         theme: mosix

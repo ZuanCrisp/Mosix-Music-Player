@@ -101,7 +101,6 @@ void main() {
       ThemeData theme, {
       bool reduceMotion = false,
       bool fadesSurfaceOnly = false,
-      bool hidden = false,
       Widget child = const SizedBox(key: probe),
     }) => MaterialApp(
       theme: theme,
@@ -109,13 +108,10 @@ void main() {
         data: MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
         child: child!,
       ),
-      home: TickerMode(
-        enabled: !hidden,
-        child: PlayerArtworkTheme(
-          artUri: artUri,
-          fadesSurfaceOnly: fadesSurfaceOnly,
-          child: child,
-        ),
+      home: PlayerArtworkTheme(
+        artUri: artUri,
+        fadesSurfaceOnly: fadesSurfaceOnly,
+        child: child,
       ),
     );
 
@@ -209,41 +205,6 @@ void main() {
       palette.complete(_coverB, null);
       await tester.pumpAndSettle();
       expect(shown(tester), theme.colorScheme);
-    });
-
-    testWidgets('a cover that changed while hidden swaps as the scope shows', (
-      tester,
-    ) async {
-      final theme = AppTheme.light();
-      palette.cached[_coverA] = red;
-      palette.cached[_coverB] = green;
-      await tester.pumpWidget(host(_coverA, theme));
-      await tester.pumpWidget(host(_coverA, theme, hidden: true));
-      // A paused consumer hands over the next cover in the frame it shows.
-      await tester.pumpWidget(host(_coverB, theme));
-      expect(shown(tester), green);
-      expect(tester.hasRunningAnimations, isFalse);
-
-      await tester.pumpWidget(host(_coverA, theme));
-      await tester.pump(const Duration(milliseconds: 40));
-      expect(shown(tester).primary, isNot(green.primary));
-      expect(shown(tester).primary, isNot(red.primary));
-      await tester.pumpAndSettle();
-      expect(shown(tester), red);
-    });
-
-    testWidgets('a scheme that resolves while hidden swaps in one step', (
-      tester,
-    ) async {
-      final theme = AppTheme.light();
-      palette.cached[_coverA] = red;
-      await tester.pumpWidget(host(_coverA, theme));
-      await tester.pumpWidget(host(_coverB, theme, hidden: true));
-      palette.complete(_coverB, green);
-      await tester.pump();
-      await tester.pump();
-      expect(shown(tester), green);
-      expect(tester.hasRunningAnimations, isFalse);
     });
 
     testWidgets('reduced motion swaps the scheme in one step', (tester) async {
@@ -373,23 +334,6 @@ void main() {
         await tester.pumpWidget(host(_coverA, AppTheme.light(), child: page));
         expect(background(tester), Colors.pink);
       });
-
-      testWidgets('a whole-scheme scope inside it paints its own background', (
-        tester,
-      ) async {
-        palette.cached[_coverA] = red;
-        palette.cached[_coverB] = green;
-        await tester.pumpWidget(
-          host(
-            _coverA,
-            AppTheme.light(),
-            fadesSurfaceOnly: true,
-            child: PlayerArtworkTheme(artUri: _coverB, child: page),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(background(tester), Colors.pink);
-      });
     });
 
     testWidgets('AMOLED keeps the page background pure black', (tester) async {
@@ -421,57 +365,31 @@ void main() {
     );
     final cover = _seeded(Colors.teal);
 
-    /// The fill the Material desktop player bar paints behind its controls.
-    Color barFill(WidgetTester tester) => tester
-        .widget<ColoredBox>(
-          find
-              .descendant(
-                of: find
-                    .descendant(
-                      of: find.byType(DesktopPlayerBar),
-                      matching: find.byType(PlayerArtworkSurface),
-                    )
-                    .first,
-                matching: find.byType(ColoredBox),
-              )
-              .first,
-        )
-        .color;
-
-    Widget app(Widget home, {required bool mosix, Stream<MediaItem?>? items}) =>
-        ProviderScope(
-          overrides: [
-            currentMediaItemProvider.overrideWithBuild(
-              (ref, notifier) => items ?? Stream.value(track),
-            ),
-            playbackStateProvider.overrideWith(
-              (ref) => Stream.value(PlaybackState()),
-            ),
-            musicPlayerControllerProvider.overrideWithValue(_Controller()),
-            mosixLiquidGlassProvider.overrideWithValue(false),
-            backdropBlurEnabledProvider.overrideWithValue(false),
-            systemVolumeProvider.overrideWith((ref) => Stream.value(0.5)),
-            systemVolumeWriterProvider.overrideWithValue((value) async {}),
-            playerCollectionTrackProvider.overrideWith(
-              (ref, item) async => Track(
-                id: item.id,
-                name: item.title,
-                artistName: item.artist ?? '',
-                albumName: item.album ?? '',
-                duration: item.duration?.inSeconds ?? 0,
-                source: 'local',
-              ),
-            ),
-            libraryCollectionsProvider.overrideWith(_Collections.new),
-            playQueueProvider.overrideWith((ref) => Stream.value(const [])),
-          ],
-          child: MaterialApp(
-            theme: mosix
-                ? MosixTheme.build(Brightness.light)
-                : AppTheme.light(),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: home,
+    Widget app(
+      Widget home, {
+      required bool mosix,
+      Stream<MediaItem?>? items,
+    }) => ProviderScope(
+      overrides: [
+        currentMediaItemProvider.overrideWithBuild(
+          (ref, notifier) => items ?? Stream.value(track),
+        ),
+        playbackStateProvider.overrideWith(
+          (ref) => Stream.value(PlaybackState()),
+        ),
+        musicPlayerControllerProvider.overrideWithValue(_Controller()),
+        mosixLiquidGlassProvider.overrideWithValue(false),
+        backdropBlurEnabledProvider.overrideWithValue(false),
+        systemVolumeProvider.overrideWith((ref) => Stream.value(0.5)),
+        systemVolumeWriterProvider.overrideWithValue((value) async {}),
+        playerCollectionTrackProvider.overrideWith(
+          (ref, item) async => Track(
+            id: item.id,
+            name: item.title,
+            artistName: item.artist ?? '',
+            albumName: item.album ?? '',
+            duration: item.duration?.inSeconds ?? 0,
+            source: 'local',
           ),
         );
 
@@ -489,7 +407,10 @@ void main() {
 
       final bar = find.byType(DesktopPlayerBar);
       // Resting chrome keeps its container tier, now from the cover.
-      expect(barFill(tester), cover.surfaceContainer);
+      final surface = tester.widget<Material>(
+        find.descendant(of: bar, matching: find.byType(Material)).first,
+      );
+      expect(surface.color, cover.surfaceContainer);
       expect(Theme.of(tester.element(find.text('Song'))).colorScheme, cover);
       final transport = tester.widget<ExpressivePlaybackTransport>(
         find.descendant(
@@ -508,42 +429,6 @@ void main() {
       );
     });
 
-    testWidgets('a song change swaps the Material player bar scheme at once '
-        'and fades only its fill', (tester) async {
-      final items = StreamController<MediaItem?>.broadcast();
-      addTearDown(items.close);
-      final red = _seeded(Colors.red);
-      palette.cached[_coverA] = cover;
-      palette.cached[_coverB] = red;
-      await tester.pumpWidget(
-        app(
-          const Scaffold(bottomNavigationBar: DesktopPlayerBar()),
-          mosix: false,
-          items: items.stream,
-        ),
-      );
-      items.add(track);
-      await tester.pumpAndSettle();
-      // The transport stays put while the title crossfades.
-      ColorScheme scheme() => Theme.of(
-        tester.element(find.byType(ExpressivePlaybackTransport)),
-      ).colorScheme;
-      expect(scheme(), cover);
-      expect(barFill(tester), cover.surfaceContainer);
-
-      items.add(track.copyWith(id: 'b', artUri: Uri.file(_coverB)));
-      await tester.pump();
-      await tester.pump();
-      expect(scheme(), red);
-      await tester.pump(const Duration(milliseconds: 48));
-      expect(scheme(), red);
-      final moving = barFill(tester);
-      expect(moving, isNot(cover.surfaceContainer));
-      expect(moving, isNot(red.surfaceContainer));
-      await tester.pumpAndSettle();
-      expect(barFill(tester), red.surfaceContainer);
-    });
-
     testWidgets('the Material mini player takes the cover scheme', (
       tester,
     ) async {
@@ -555,50 +440,54 @@ void main() {
       expect(Theme.of(tester.element(find.text('Song'))).colorScheme, cover);
     });
 
-    for (final fadesSurfaceOnly in [false, true]) {
-      testWidgets('the Material mini player uses the shell scope for its cover '
-          '(${fadesSurfaceOnly ? 'surface only' : 'whole scheme'})', (
-        tester,
-      ) async {
-        palette.cached[_coverA] = cover;
-        await tester.pumpWidget(
-          app(
-            Scaffold(
-              bottomNavigationBar: PlayerArtworkTheme(
-                artUri: track.artUri.toString(),
-                fadesSurfaceOnly: fadesSurfaceOnly,
-                child: const MiniPlayer(),
-              ),
-            ),
-            mosix: false,
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.byType(PlayerArtworkTheme), findsOneWidget);
-        expect(palette.requests, [_coverA]);
-        expect(Theme.of(tester.element(find.text('Song'))).colorScheme, cover);
-      });
-    }
-
-    testWidgets('the Material mini player keeps its own scope under another '
-        'cover', (tester) async {
+    testWidgets('the Material mini player uses the shell scope for its cover', (
+      tester,
+    ) async {
       palette.cached[_coverA] = cover;
-      palette.cached[_coverB] = _seeded(Colors.purple);
       await tester.pumpWidget(
         app(
-          const Scaffold(
+          Scaffold(
             bottomNavigationBar: PlayerArtworkTheme(
-              artUri: _coverB,
-              child: MiniPlayer(),
+              artUri: track.artUri.toString(),
+              child: const MiniPlayer(),
             ),
           ),
           mosix: false,
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(PlayerArtworkTheme), findsNWidgets(2));
+      expect(find.byType(PlayerArtworkTheme), findsOneWidget);
+      expect(palette.requests, [_coverA]);
       expect(Theme.of(tester.element(find.text('Song'))).colorScheme, cover);
     });
+
+    for (final (name, outer) in [
+      (
+        'another cover',
+        const PlayerArtworkTheme(artUri: _coverB, child: MiniPlayer()),
+      ),
+      (
+        'a surface-only scope',
+        PlayerArtworkTheme(
+          artUri: Uri.file(_coverA).toString(),
+          fadesSurfaceOnly: true,
+          child: const MiniPlayer(),
+        ),
+      ),
+    ]) {
+      testWidgets('the Material mini player keeps its own scope under $name', (
+        tester,
+      ) async {
+        palette.cached[_coverA] = cover;
+        palette.cached[_coverB] = _seeded(Colors.purple);
+        await tester.pumpWidget(
+          app(Scaffold(bottomNavigationBar: outer), mosix: false),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(PlayerArtworkTheme), findsNWidgets(2));
+        expect(Theme.of(tester.element(find.text('Song'))).colorScheme, cover);
+      });
+    }
 
     testWidgets('under the shell scope the mini player moves with the bar '
         'on every frame of a skip', (tester) async {

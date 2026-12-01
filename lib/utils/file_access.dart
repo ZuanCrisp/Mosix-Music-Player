@@ -12,15 +12,6 @@ import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/ios_container_paths.dart';
 import 'package:mosix/utils/mime_utils.dart';
 
-/// Returns whether [path] is an absolute local filesystem path (POSIX `/...`
-/// or Windows drive/UNC path, excluding root-relative `\...` paths).
-bool isAbsoluteLocalPath(String path) {
-  final trimmed = path.trim();
-  if (trimmed.isEmpty) return false;
-  if (trimmed.startsWith('/')) return true;
-  return p.windows.isAbsolute(trimmed) && !p.windows.isRootRelative(trimmed);
-}
-
 /// Whether the queue should run its iOS output-directory path-shape check
 /// (which can replace [outputDir] with the default Documents folder when the
 /// path looks like iCloud Drive or an invalid container path).

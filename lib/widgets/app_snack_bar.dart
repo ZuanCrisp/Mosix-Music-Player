@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
@@ -20,18 +19,13 @@ class AppScaffoldMessenger extends ScaffoldMessenger {
 }
 
 class _AppScaffoldMessengerState extends ScaffoldMessengerState {
-  AnimationStyle _animationStyle({required bool reduced}) {
-    if (reduced) {
-      return const AnimationStyle(
-        duration: Duration.zero,
-        reverseDuration: Duration.zero,
-      );
-    }
-    return AnimationStyle(
-      duration: MotionPace.duration(const Duration(milliseconds: 250)),
-      reverseDuration: MotionPace.duration(const Duration(milliseconds: 150)),
-    );
-  }
+  /// Flutter's entrance with a shorter exit. The messenger rebuilds its
+  /// controller whenever the style differs, so the default entrance length
+  /// is spelled out to keep the style stable.
+  static const _animationStyle = AnimationStyle(
+    duration: Duration(milliseconds: 250),
+    reverseDuration: Duration(milliseconds: 150),
+  );
 
   /// The message on screen (entering, shown or leaving) and the one queued
   /// behind its exit. Both follow the controllers' `closed` futures, which
@@ -55,8 +49,7 @@ class _AppScaffoldMessengerState extends ScaffoldMessengerState {
     }
     final controller = super.showSnackBar(
       _TransientSnackBar(snackBar),
-      snackBarAnimationStyle:
-          snackBarAnimationStyle ?? _animationStyle(reduced: reduced),
+      snackBarAnimationStyle: snackBarAnimationStyle ?? _animationStyle,
     );
     if (queue) {
       _waiting = controller;
@@ -168,12 +161,13 @@ class _TransientSnackBar extends SnackBar {
   }
 }
 
-/// Reports a failure to open a local file using the active theme's snackbar.
+/// Reports a failure to open a local file with a plain Material snackbar.
 void showCannotOpenFileSnackBar(BuildContext context, Object error) {
-  showAppSnackBar(
-    context,
-    content: Text(
-      context.l10n.snackbarCannotOpenFile(context.friendlyError(error)),
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(
+        context.l10n.snackbarCannotOpenFile(context.friendlyError(error)),
+      ),
     ),
   );
 }
@@ -232,7 +226,7 @@ ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showAppSnackBar(
                       ).closeButtonTooltip,
                       color: theme.colorScheme.onSurface,
                       onPressed: messenger.hideCurrentSnackBar,
-                      icon: const AppIcon.adaptive(Icons.close, size: 20),
+                      icon: const AppIcon(Icons.close, size: 20),
                     ),
                   ],
                 );
@@ -304,9 +298,7 @@ class _MosixSnackBar extends SnackBar {
             0,
             reduceMotion
                 ? 0
-                : 8 *
-                      (1 -
-                          MosixMotion.fast.curve.transform(newAnimation.value)),
+                : 8 * (1 - Curves.easeOutCubic.transform(newAnimation.value)),
           ),
           child: child,
         ),

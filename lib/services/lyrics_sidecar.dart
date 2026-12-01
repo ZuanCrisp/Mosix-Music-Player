@@ -7,7 +7,6 @@ import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/services/saf_siblings.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/file_access.dart';
-import 'package:mosix/utils/lyric_supplement_tags.dart';
 import 'package:mosix/utils/lyrics_draft.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
 
@@ -16,25 +15,29 @@ import 'package:mosix/utils/lyrics_parser.dart';
 /// TTML and lyrics without timing alike, and leaves the song's own file as
 /// it is.
 ///
-/// Version 2 is UTF-8 LRC:
-/// - The first line is `[x-mlrc:2]`.
+/// Version 1 is UTF-8 LRC:
+/// - The first line is `[x-mlrc:1]`.
 /// - The lyrics follow as LRC, with word timing as enhanced LRC, a singer as
 ///   a `v1:` prefix and backing vocals as `[bg:...]` rows.
-/// - A line's `[x-romanized-words:<key>:...]`, `[x-romanized:<key>:...]`,
-///   `[x-translated-words:<key>:...]` and `[x-translated:<key>:...]` tags
-///   follow it, in the readable form lyric_supplement_tags.dart describes.
-///   The key is the line's time in milliseconds, so the file also reads as
-///   ordinary LRC; in lyrics without timing it is the line's index, counted
-///   from 0, and there is no word timing.
-///
-/// Version 1 wrote the same tags with base64 values; it is still read.
+/// - A line's `[x-romaji-words:<key>:<base64 JSON>]`,
+///   `[x-romaji:<key>:<base64>]`, `[x-translation-words:<key>:<base64 JSON>]`
+///   and `[x-translation:<key>:<base64>]` tags follow it. The key is the
+///   line's time in milliseconds, so the file also reads as ordinary LRC; in
+///   lyrics without timing it is the line's index, counted from 0, and there
+///   is no word timing.
+/// - Word timing JSON is `[{"text", "startTimeMs", "endTimeMs"}]` in absolute
+///   milliseconds; the texts spell the line's pronunciation or translation.
 const mlrcExtension = 'mlrc';
 
 /// `.lrc`, the plain lyrics file other players also read next to a song.
 const lrcExtension = 'lrc';
-const _mlrcHeader = '[x-mlrc:2]';
+const _mlrcHeader = '[x-mlrc:1]';
 const _maxSidecarBytes = 8 * 1024 * 1024;
 
+final _supplementRow = RegExp(
+  r'^\[x-(romaji-words|romaji|translation-words|translation):(\d+):([^\]]*)\]$',
+  caseSensitive: false,
+);
 // The LRC ID tags the lyrics parsers drop.
 final _tagRow = RegExp(
   r'^\[(ti|ar|al|by|offset|length|re|ve|tool|au|la|encoder|instrumental|x-[a-z0-9_-]+):.*\]$',
@@ -54,23 +57,12 @@ String sidecarPathFor(String path, String extension) {
 /// The `.mlrc` text for [shown], the song's lyrics as the player displays
 /// them. Synced LRC [raw] lyrics are kept as written, with tags for what
 /// [shown] adds; TTML and lyrics without timing are written from [shown].
-/// [clearMissingTranslations] is passed on to [lyricsWithTranslations]:
-/// a translation [shown] no longer carries is removed from the file too.
-String buildMlrc({
-  required String raw,
-  required ParsedLyrics shown,
-  bool clearMissingTranslations = false,
-}) {
+String buildMlrc({required String raw, required ParsedLyrics shown}) {
   final lrc = LyricsDraft.canEdit(raw) && raw.trim().isNotEmpty
       ? LyricsDraft.parse(raw)
       : null;
   final body = lrc != null && lrc.synced
-      ? lyricsWithTranslations(
-              raw,
-              shown,
-              clearMissingTranslations: clearMissingTranslations,
-            ) ??
-            lrc.toLrc()
+      ? lyricsWithTranslations(raw, shown) ?? lrc.toLrc()
       : _lrcOf(shown);
   return '$_mlrcHeader\n$body\n';
 }
@@ -82,7 +74,7 @@ String _lrcOf(ParsedLyrics lyrics) {
     for (final (index, line) in lines.indexed) {
       out.add(line.text);
       for (final (kind, payload) in lyricLineSupplements(line)) {
-        out.add(lyricSupplementRow(kind, index, payload));
+        out.add('[x-$kind:$index:$payload]');
       }
     }
     return out.join('\n');
@@ -97,7 +89,7 @@ String _lrcOf(ParsedLyrics lyrics) {
     final voice = line.voice == null ? '' : 'v${line.voice!.index + 1}: ';
     out.add('[${formatLyricsTime(line.time)}]$voice$content');
     for (final (kind, payload) in lyricLineSupplements(line)) {
-      out.add(lyricSupplementRow(kind, line.time.inMilliseconds, payload));
+      out.add('[x-$kind:${line.time.inMilliseconds}:$payload]');
     }
   }
   return out.join('\n');
@@ -141,11 +133,17 @@ Future<ParsedLyrics> readMlrc(
   for (final source in raw.split(RegExp(r'\r\n|\r|\n'))) {
     final row = source.trim();
     if (row.isEmpty) continue;
-    final supplement = readLyricSupplementTag(row);
+    final supplement = _supplementRow.firstMatch(row);
     if (supplement != null) {
-      final (:kind, key: index, :text, words: _) = supplement;
-      if (index != null && text != null && text.isNotEmpty) {
-        (supplements[index] ??= {}).putIfAbsent(kind, () => text);
+      try {
+        final value = utf8.decode(base64.decode(supplement.group(3)!)).trim();
+        final kind = supplement.group(1)!.toLowerCase();
+        final index = int.parse(supplement.group(2)!);
+        if (value.isNotEmpty && !kind.endsWith('-words')) {
+          (supplements[index] ??= {}).putIfAbsent(kind, () => value);
+        }
+      } on FormatException {
+        // A damaged tag must not hide the lyrics.
       }
       continue;
     }
@@ -271,9 +269,9 @@ class LyricsSidecarStore {
     final path = _localPath(source);
     if (path != null) {
       final file = File(sidecarPathFor(path, extension));
-      final stat = await file.stat();
-      if (stat.type != FileSystemEntityType.file ||
-          stat.size > _maxSidecarBytes) {
+      // Most songs have no sidecar. A synchronous check answers that at
+      // once, so the player's lyrics never wait on file I/O for a miss.
+      if (!file.existsSync() || await file.length() > _maxSidecarBytes) {
         return null;
       }
       return utf8.decode(await file.readAsBytes(), allowMalformed: true);

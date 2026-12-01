@@ -21,8 +21,7 @@ import 'package:mosix/utils/lyrics_parser.dart';
 
 final _log = AppLogger('LyricsRomanization');
 
-// Not `.gz`: the Android build unpacks and renames assets with that ending.
-const pinyinDataAsset = 'assets/romanization/pinyin.bin';
+const pinyinDataAsset = 'assets/romanization/pinyin.txt.gz';
 
 /// Loads the Chinese reading data once, off the UI thread, the first time
 /// Chinese lyrics need it.

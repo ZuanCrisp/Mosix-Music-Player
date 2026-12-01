@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/music_player_provider.dart';
@@ -8,7 +7,6 @@ import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_link_transfer_actions.dart';
 import 'package:mosix/widgets/hires_batch_check_sheet.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
-import 'package:mosix/widgets/track_collection_quick_actions.dart';
 import 'package:mosix/services/network_offline_saver.dart';
 import 'package:mosix/widgets/network_offline_actions.dart';
 import 'package:mosix/providers/network_upload_provider.dart';
@@ -21,9 +19,8 @@ import 'package:mosix/widgets/network_upload_actions.dart';
 /// the screen passes its own selection-bar callbacks for the rest, and omits
 /// those it does not offer. Mosix Link adds "Send to (phone)" and "Save to
 /// this computer" while a phone is connected. Actions that finish with the
-/// menu (play, queue, playlist, transfers, album, copy, details) call
-/// [onDone] to end the selection; the bulk actions keep it and end it
-/// themselves.
+/// menu (play, queue, playlist, transfers, details) call [onDone] to end the
+/// selection; the bulk actions keep it and end it themselves.
 List<List<ContextMenuAction>> libraryTrackMenuGroups(
   BuildContext context,
   WidgetRef ref, {
@@ -107,27 +104,6 @@ List<List<ContextMenuAction>> libraryTrackMenuGroups(
           },
         ),
     ],
-    // One song row (rows end a selection; collection headers pass no onDone).
-    if (count == 1 && onDone != null)
-      [
-        // The service's album, like the song details' Go to album.
-        ContextMenuAction(
-          icon: Icons.album_outlined,
-          label: l10n.homeGoToAlbum,
-          onSelected: () {
-            onDone();
-            navigateToTrackAlbum(root, items.single.toTrack());
-          },
-        ),
-        ContextMenuAction(
-          icon: Icons.copy_all_rounded,
-          label: l10n.trackOptionCopyTrackAndArtist,
-          onSelected: () {
-            onDone();
-            copyTrackText(root, trackAndArtistText(items.single.toTrack()));
-          },
-        ),
-      ],
     [
       if (onOpenDetails != null && count == 1)
         ContextMenuAction(

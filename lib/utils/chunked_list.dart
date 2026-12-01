@@ -7,9 +7,8 @@ class ChunkedList<T> extends ListBase<T> {
   static const _chunkSize = 64;
   final List<List<T>> _chunks;
   final int _length;
-  final int _headOffset;
 
-  ChunkedList._(this._chunks, this._length, [this._headOffset = 0]);
+  ChunkedList._(this._chunks, this._length);
 
   factory ChunkedList.from(List<T> items) {
     if (items is ChunkedList<T>) return items;
@@ -27,52 +26,11 @@ class ChunkedList<T> extends ListBase<T> {
     final copied = <int>{};
     for (final entry in changes.entries) {
       RangeError.checkValidIndex(entry.key, this);
-      final shifted = entry.key + _headOffset;
-      final chunk = shifted ~/ _chunkSize;
-      final local = chunk == 0 ? entry.key : shifted % _chunkSize;
+      final chunk = entry.key ~/ _chunkSize;
       if (copied.add(chunk)) chunks[chunk] = List<T>.of(chunks[chunk]);
-      chunks[chunk][local] = entry.value;
+      chunks[chunk][entry.key % _chunkSize] = entry.value;
     }
-    return ChunkedList._(chunks, _length, _headOffset);
-  }
-
-  ChunkedList<T> withoutAt(int index) {
-    RangeError.checkValidIndex(index, this);
-    if (_length == 1) return ChunkedList._(const [], 0, 0);
-    final shifted = index + _headOffset;
-    final chunk = shifted ~/ _chunkSize;
-    final chunks = List<List<T>>.of(_chunks);
-    if (chunk == 0) {
-      final first = List<T>.of(chunks[0])..removeAt(index);
-      if (chunks.length == 1) {
-        return ChunkedList._([first], _length - 1, 0);
-      }
-      if (first.isEmpty) {
-        chunks.removeAt(0);
-        return ChunkedList._(chunks, _length - 1, 0);
-      }
-      chunks[0] = first;
-      return ChunkedList._(chunks, _length - 1, _headOffset + 1);
-    }
-    final local = shifted % _chunkSize;
-    if (chunk == chunks.length - 1) {
-      final last = List<T>.of(chunks[chunk])..removeAt(local);
-      if (last.isEmpty) {
-        chunks.removeLast();
-      } else {
-        chunks[chunk] = last;
-      }
-      return ChunkedList._(chunks, _length - 1, _headOffset);
-    }
-    for (var c = chunk; c < chunks.length; c++) {
-      chunks[c] = List<T>.of(chunks[c]);
-    }
-    chunks[chunk].removeAt(local);
-    for (var c = chunk; c < chunks.length - 1; c++) {
-      chunks[c].add(chunks[c + 1].removeAt(0));
-    }
-    if (chunks.last.isEmpty) chunks.removeLast();
-    return ChunkedList._(chunks, _length - 1, _headOffset);
+    return ChunkedList._(chunks, length);
   }
 
   @override
@@ -84,9 +42,7 @@ class ChunkedList<T> extends ListBase<T> {
   @override
   T operator [](int index) {
     RangeError.checkValidIndex(index, this);
-    final shifted = index + _headOffset;
-    final chunk = shifted ~/ _chunkSize;
-    return _chunks[chunk][chunk == 0 ? index : shifted % _chunkSize];
+    return _chunks[index ~/ _chunkSize][index % _chunkSize];
   }
 
   @override

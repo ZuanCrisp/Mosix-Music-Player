@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart' hide TextDirection;
+import 'package:intl/intl.dart';
 import 'package:material_3_expressive/material_3_expressive.dart'
     show M3EShapeKind;
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus, XFile;
@@ -17,7 +17,6 @@ import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
-import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/utils/widget_capture.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
@@ -89,7 +88,7 @@ Future<void> openListeningRewind(
   BuildContext context,
   ListeningRewindPeriod period,
 ) => Navigator.of(context, rootNavigator: true).push(
-  SteadyPageRoute<void>(
+  MaterialPageRoute<void>(
     fullscreenDialog: true,
     builder: (_) => ListeningRewindScreen(period: period),
   ),

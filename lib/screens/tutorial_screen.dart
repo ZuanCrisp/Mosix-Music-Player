@@ -10,7 +10,6 @@ import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/scroll_edge_fade.dart';
-import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
@@ -348,11 +347,7 @@ class _TutorialScreenState extends ConsumerState<TutorialScreen> {
                     color: colorScheme.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(16),
                   ),
-                  child: AppIcon.adaptive(
-                    feature.$1,
-                    size: 24,
-                    color: colorScheme.primary,
-                  ),
+                  child: Icon(feature.$1, size: 24, color: colorScheme.primary),
                 ),
                 const SizedBox(width: 20),
                 Expanded(
@@ -388,7 +383,7 @@ class _AnimatedReadyCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          AppIcon.adaptive(
+          Icon(
             Icons.lightbulb_rounded,
             color: colorScheme.onPrimaryContainer,
             size: 28,
@@ -454,7 +449,6 @@ class _InteractiveSearchExampleState extends State<_InteractiveSearchExample> {
             controller: _controller,
             hintText: context.l10n.tutorialSearchHint,
             clearTooltip: context.l10n.dialogClear,
-            samplesBackdrop: false,
             onClear: () => setState(() => _showResult = false),
             onChanged: (value) {
               setState(() {
@@ -804,7 +798,7 @@ class _TutorialPage extends StatelessWidget {
                         color: colorScheme.primary.withValues(alpha: 0.15),
                         shape: BoxShape.circle,
                       ),
-                      child: AppIcon.adaptive(
+                      child: Icon(
                         icon,
                         size: iconSize,
                         color: colorScheme.primary,

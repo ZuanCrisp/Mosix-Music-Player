@@ -6,7 +6,6 @@ import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/controllers/local_track_batch_actions.dart';
 import 'package:mosix/controllers/selection_mode_mixin.dart';
 import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/models/home_pin.dart';
 import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/library_directory_provider.dart';
@@ -42,7 +41,6 @@ import 'package:mosix/widgets/desktop/library_track_menu.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/expressive_button.dart';
-import 'package:mosix/widgets/home_pin_action.dart';
 import 'package:mosix/widgets/library_selection_playback_actions.dart';
 import 'package:mosix/widgets/network_offline_actions.dart';
 import 'package:mosix/widgets/library_track_selection_bar.dart';
@@ -367,17 +365,6 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
             label: l10n.desktopMenuOpen,
             onSelected: () => _openFolder(folder),
           ),
-          homePinMenuAction(
-            context,
-            ref,
-            HomePin.folder(
-              key: folder.key,
-              name: folder.name,
-              path: folder.path,
-              cover: folder.cover,
-              coverFile: folder.coverFile,
-            ),
-          ),
         ],
         ...groups,
       ],
@@ -416,7 +403,6 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
 
   @override
   Widget build(BuildContext context) {
-    _showShuffle = ref.watch(playerUiEnabledProvider);
     final indexValue = ref.watch(libraryDirectoryIndexProvider);
     final index = indexValue.value;
     final key = widget.folderKey;
@@ -533,9 +519,6 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
     );
   }
 
-  /// Read in build: the header builds its actions in a layout callback.
-  bool _showShuffle = true;
-
   /// Play, Shuffle and, on desktop, Add to Playlist over every song under
   /// [folder].
   Widget _playActions(LibraryDirectory folder) => AlbumPlayActions(
@@ -543,7 +526,6 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
     shuffleTooltip: context.l10n.actionShuffle,
     onPlay: () => _playFolder(folder),
     onShuffle: () => _playFolder(folder, shuffle: true),
-    showShuffle: _showShuffle,
     onAddToPlaylist: () => _addFolderToPlaylist(folder),
     onDownload: !folder.key.startsWith('network://')
         ? null
@@ -609,7 +591,6 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
     final items = songsValue?.value ?? const <UnifiedLibraryItem>[];
     if (songsValue == null || songsValue.hasValue) {
       _items = items;
-      slideSelectIds = [for (final item in items) item.id];
       pruneSelection(_idsOf(items));
     }
     final details = Column(
@@ -720,10 +701,7 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
         )
       else if (!songsValue.hasValue)
         SliverToBoxAdapter(
-          child: TrackListSkeleton(
-            itemCount: min(folder.tracks.length, 8),
-            underHeader: false,
-          ),
+          child: TrackListSkeleton(itemCount: min(folder.tracks.length, 8)),
         )
       else if (isDesktopPlatform)
         _songTable(context, items)
@@ -736,10 +714,7 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
               key: ValueKey(items[index].id),
               index: index,
               count: items.length,
-              child: slideSelectRow(
-                items[index].id,
-                _songRow(context, items, items[index]),
-              ),
+              child: _songRow(context, items, items[index]),
             ),
           ),
         ),
@@ -785,7 +760,6 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
     return Semantics(
       button: true,
       child: DesktopContextMenuRegion(
-        touch: true,
         onContextMenu: (position) => _showFolderMenu(folder, position),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -843,7 +817,7 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
 
   Widget _folderRow(LibraryDirectory parent, LibraryDirectory folder) {
     return TrackCard(
-      style: collectionTrackCardStyle(context),
+      style: context.isMosix ? TrackCardStyle.flat : TrackCardStyle.filled,
       leading: _FolderArtwork(folder: folder),
       leadingArtwork: folder.cover != null,
       // Top-level entries of several volumes read as their paths.
@@ -864,12 +838,12 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
     List<UnifiedLibraryItem> items,
     UnifiedLibraryItem item,
   ) {
+    final qualityMode = ref.watch(
+      settingsProvider.select((s) => s.libraryQualityLabelMode),
+    );
+    final quality = item.qualityForMode(qualityMode);
     return Consumer(
       builder: (context, ref, _) {
-        final qualityMode = ref.watch(
-          settingsProvider.select((s) => s.libraryQualityLabelMode),
-        );
-        final quality = item.qualityForMode(qualityMode);
         final playback = ref.watch(
           mediaItemPlaybackUiProvider(_playbackKey(item)),
         );
@@ -880,7 +854,7 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
             : () => _play(items, start: item);
         void openDetails() => _openDetails(item);
         return TrackCard(
-          style: collectionTrackCardStyle(context),
+          style: context.isMosix ? TrackCardStyle.flat : TrackCardStyle.filled,
           leading: _SongArtwork(item: item, size: context.tokens.coverList),
           leadingArtwork: true,
           title: item.trackName,
@@ -916,7 +890,9 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
                   openDetails: openDetails,
                   play: play,
                 ),
-          onLongPress: () => holdToSelect(item.id),
+          onLongPress: isSelectionMode
+              ? () => toggleSelection(item.id)
+              : () => enterSelectionMode(item.id),
           onContextMenu: (position) =>
               showSelectionMenu(item.id, () => _showSongMenu(item, position)),
           queueSwipe: libraryItemQueueSwipe(ref, item),
@@ -1035,15 +1011,14 @@ class _FolderArtwork extends StatelessWidget {
                 localCacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
                     .round(),
                 placeholder: glyph,
-                songFile: folder.coverFile,
               ),
       ),
     );
   }
 }
 
-/// A song's artwork: the download's cover, or the scanned file's thumbnail,
-/// with its embedded artwork recovered when either cannot load.
+/// A song's artwork: the download's cover, or the scanned file's thumbnail
+/// with its embedded artwork recovered when the thumbnail is gone.
 class _SongArtwork extends StatelessWidget {
   const _SongArtwork({required this.item, required this.size});
 
@@ -1063,15 +1038,13 @@ class _SongArtwork extends StatelessWidget {
         ),
       ),
     );
-    Widget image(String? cover, {String? songFile}) =>
-        cover == null || cover.isEmpty
+    Widget image(String? cover) => cover == null || cover.isEmpty
         ? placeholder(context)
         : LocalOrNetworkCoverImage(
             url: cover,
             localCacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
                 .round(),
             placeholder: placeholder,
-            songFile: songFile,
           );
     final local = item.localItem;
     return ClipRRect(
@@ -1079,7 +1052,7 @@ class _SongArtwork extends StatelessWidget {
       child: SizedBox.square(
         dimension: size,
         child: local == null
-            ? image(item.coverUrl, songFile: item.filePath)
+            ? image(item.coverUrl)
             : LocalLibraryArtworkBuilder(
                 coverPath: local.coverPath,
                 filePath: local.filePath,

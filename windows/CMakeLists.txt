@@ -37,8 +37,6 @@ function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_features(${TARGET} PUBLIC cxx_std_17)
   target_compile_options(${TARGET} PRIVATE /W4 /WX /wd"4100")
   target_compile_options(${TARGET} PRIVATE /EHsc)
-  target_compile_options(${TARGET} PRIVATE "$<$<CONFIG:Release>:/O1;/Gy;/Gw>")
-  target_link_options(${TARGET} PRIVATE "$<$<CONFIG:Release>:/OPT:REF;/OPT:ICF>")
   target_compile_definitions(${TARGET} PRIVATE "_HAS_EXCEPTIONS=0")
   target_compile_definitions(${TARGET} PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
 endfunction()
@@ -150,11 +148,6 @@ set(MOSIX_FFMPEG_DIR
 if(EXISTS "${MOSIX_FFMPEG_DIR}/ffmpeg.exe" AND EXISTS "${MOSIX_FFMPEG_DIR}/ffprobe.exe")
   install(PROGRAMS "${MOSIX_FFMPEG_DIR}/ffmpeg.exe" "${MOSIX_FFMPEG_DIR}/ffprobe.exe"
     DESTINATION "${CMAKE_INSTALL_PREFIX}/ffmpeg" COMPONENT Runtime)
-  file(GLOB MOSIX_FFMPEG_DLLS "${MOSIX_FFMPEG_DIR}/*.dll")
-  if(MOSIX_FFMPEG_DLLS)
-    install(FILES ${MOSIX_FFMPEG_DLLS}
-      DESTINATION "${CMAKE_INSTALL_PREFIX}/ffmpeg" COMPONENT Runtime)
-  endif()
   install(FILES "${MOSIX_FFMPEG_DIR}/LICENSE.txt" "${MOSIX_FFMPEG_DIR}/SOURCE.txt"
     DESTINATION "${CMAKE_INSTALL_PREFIX}/ffmpeg" COMPONENT Runtime)
 else()
@@ -176,14 +169,7 @@ install(CODE "
   file(REMOVE_RECURSE \"${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}\")
   " COMPONENT Runtime)
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
-  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime
-  PATTERN "packages/media_kit/assets/web/*" EXCLUDE
-  PATTERN "packages/record_web/*" EXCLUDE
-  PATTERN "packages/flutter_local_notifications_web/*" EXCLUDE
-  PATTERN "assets/licenses/usb.txt" EXCLUDE
-  PATTERN "assets/licenses/oboe.txt" EXCLUDE
-  PATTERN "assets/licenses/wavpack.txt" EXCLUDE
-  PATTERN "assets/licenses/flac.txt" EXCLUDE)
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
 
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release

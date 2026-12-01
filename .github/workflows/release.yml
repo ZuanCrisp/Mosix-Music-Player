@@ -1137,11 +1137,12 @@ jobs:
           prerelease: ${{ needs.get-version.outputs.is_prerelease == 'true' }}
 
   update-altstore:
+    # The AltStore source follows the newest release, which is built from main.
+    if: false
     runs-on: ubuntu-latest
     needs: [get-version, build-ios, create-release]
     # !cancelled() keeps an optional build-windows failure upstream of
     # create-release from skipping this job.
-    if: ${{ !cancelled() && needs.create-release.result == 'success' && needs.get-version.outputs.is_prerelease != 'true' }}
     permissions:
       contents: write
 

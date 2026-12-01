@@ -276,10 +276,9 @@ and the [code of conduct](CODE_OF_CONDUCT.md). Translations live in
 
 ## Credits
 
-Mosix is built on the open-source Mornye player and its extension store by
-[zarzet](https://github.com/zarzet) and contributors, which in turn descend
-from SpotiFLAC Mobile. Their copyright and license notices are kept in
-[NOTICE](NOTICE). Third-party components retain their own licenses and notices.
+Mosix builds on open-source work by [zarzet](https://github.com/zarzet) and
+contributors, which descends from SpotiFLAC Mobile. Their copyright and
+license notices are kept in [NOTICE](NOTICE). Third-party components retain their own licenses and notices.
 
 ## License
 

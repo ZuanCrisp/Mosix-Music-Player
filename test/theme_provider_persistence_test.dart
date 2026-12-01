@@ -30,7 +30,7 @@ void main() {
   });
 
   test(
-    'legacy Mornye appearance preferences migrate to Mosix fields',
+    'legacy appearance preferences migrate to Mosix fields',
     () async {
       SharedPreferences.setMockInitialValues({
         kThemeStyleKey: 'mornye',

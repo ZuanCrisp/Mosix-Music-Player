@@ -16,7 +16,7 @@ final _log = AppLogger('PreviewPlayer');
 /// The extension's `resolvePreview({id})` returns the URL.
 const deferredPreviewScheme = 'mosix-preview';
 
-/// Extensions written for Mornye hosts use this scheme; both resolve alike.
+/// Extensions written for earlier hosts use this scheme; both resolve alike.
 const _legacyDeferredPreviewScheme = 'mornye-preview';
 
 bool _isDeferredPreview(String? scheme) =>

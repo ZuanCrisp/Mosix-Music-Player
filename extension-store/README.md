@@ -134,7 +134,7 @@ All submissions are reviewed before being added to the store.
 
 ## License
 
-Copyright 2026 zarzet (original Mornye Extension work); Mosix changes Copyright 2026 ZuanCrisp
+Copyright 2026 zarzet (original extension store work); Mosix changes Copyright 2026 ZuanCrisp
 
 This project is licensed under the [GNU Lesser General Public License v3.0 only (LGPL-3.0-only)](LICENSE), together with the incorporated [GNU GPL v3.0 terms](COPYING).
 

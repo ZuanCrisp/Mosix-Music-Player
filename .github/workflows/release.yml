@@ -993,10 +993,24 @@ jobs:
           echo "Release body:"
           cat /tmp/release_body.txt
 
+      # Building a version again replaces its release and moves its tag to the
+      # commit that was built.
+      - name: Replace an earlier build of this version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.get-version.outputs.version }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          elif git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            git push origin ":refs/tags/$TAG"
+          fi
+
       - name: Create Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ needs.get-version.outputs.version }}
+          target_commitish: ${{ github.sha }}
           name: Mosix ${{ needs.get-version.outputs.version }}
           body_path: /tmp/release_body.txt
           files: ./release/*
@@ -1121,6 +1135,15 @@ jobs:
 
           echo "Release body:"
           cat /tmp/release_body.txt
+
+      - name: Replace an earlier build of this version
+        env:
+          GH_TOKEN: ${{ secrets.MOSIX_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.get-version.outputs.version }}-desktop
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          fi
 
       - name: Create desktop release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3

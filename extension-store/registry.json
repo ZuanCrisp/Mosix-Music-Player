@@ -9,7 +9,7 @@
       "version": "1.10.6",
       "description": "Spotify metadata provider for Mosix with complete native release, disc, catalog ID, credits, and artwork metadata plus guarded genre enrichment.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/spotify-web.sflx",
-      "sha256": "2698a321153b76c09d15e8ddab8198ca68275fdd65619e32b8cfd5669c32a975",
+      "sha256": "8ae584fff90e97f0e9020b4e28aa7ca20e87b1fe51982e4f6358b2d40159d3b2",
       "category": "integration",
       "tags": [
         "spotify",
@@ -27,7 +27,7 @@
       "version": "2.3.20",
       "description": "Amazon Music metadata and downloads with per-track Dolby Atmos tags when provided by Amazon, complete release metadata, original artwork, lossless audio, and AC-4.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/amzn.sflx",
-      "sha256": "e2eb4c85fe2a8cbced64efaf5a0c80bb633df69bc4c198e9edc299d67053a8b0",
+      "sha256": "f634a46bdd50963facb07e8064e59aad9a346b59f75855731990ec86834b3353",
       "category": "download",
       "tags": [
         "amazon",
@@ -46,7 +46,7 @@
       "version": "1.4.17",
       "description": "Apple Music metadata and lyrics provider for Mosix with guarded track matching, bounded caching, resilient requests, and complete release metadata.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/apple-music.sflx",
-      "sha256": "b381cad909396f4fedf35bdd2091e27a0b2274b1ec1a40e054182bbbae34eef4",
+      "sha256": "f8a82bedb7bdbbab985a36deb2f0e715dfaa01e08d4abcfb25ed1463841683e3",
       "category": "integration",
       "tags": [
         "apple",
@@ -64,7 +64,7 @@
       "version": "1.0.16",
       "description": "SoundCloud metadata and download provider. Search tracks, albums, playlists, artists. Downloads via direct SoundCloud streams.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/soundcloud.sflx",
-      "sha256": "1982213201df3bc336ec3bab614d9fa0e9401b866183a91f4807064dbc812ba7",
+      "sha256": "5a349a7dc6a8c294e041d46dd4246f861535612309c0d7dc90a5442ea4b6f3cf",
       "category": "download",
       "tags": [
         "soundcloud",
@@ -82,7 +82,7 @@
       "version": "2.4.8",
       "description": "YouTube Music metadata and download provider with native album, artist, explicit, release, and song-credit metadata plus validated catalog enrichment.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/ytmusic-spotiflac.sflx",
-      "sha256": "f6f05d5148e37fbc5d21165b0f9a0cd43a4d3e385a95036e9d776e5b871e260b",
+      "sha256": "704527f24ca6fb72490385cf6e503d55bc254a938a376e3d70bcaaf5bbc4c650",
       "icon_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/icons/ytmusic-spotiflac.jpg",
       "category": "download",
       "tags": [
@@ -103,7 +103,7 @@
       "version": "1.3.12",
       "description": "Deezer metadata and lossless download provider with complete release, disc, barcode, credits, explicit, genre, rights, link, and high-resolution artwork metadata.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/deezer.sflx",
-      "sha256": "21a034ca169d376375bd9358724fd8fdf7903e2d71493ef3e1a6c9aaebfd07e9",
+      "sha256": "55085bca27b55fdb2822bec57579c6e394b95a465f143f353302f85da17f7f77",
       "category": "download",
       "tags": [
         "deezer",
@@ -122,7 +122,7 @@
       "version": "1.2.27",
       "description": "Qobuz metadata and download provider for Mosix with resilient album search and track recovery, complete release metadata, credits, multi-disc totals, and original artwork.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/qobuz-web.sflx",
-      "sha256": "7262f13b0e55a87e361eb38fc19b183cd1a528fdcab4b46d479f63671b704c9a",
+      "sha256": "e4a6ab5b38256405e0e1e7ee296ea617eae2fb2b0598ea4bde759f26ac909cdb",
       "category": "download",
       "tags": [
         "qobuz",
@@ -141,7 +141,7 @@
       "version": "1.2.17",
       "description": "TIDAL metadata, search, and download provider for Mosix with complete release, credits, explicit, and disc metadata from TIDAL Web.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/tidal-web.sflx",
-      "sha256": "6c1eed81daf93f0b96f73e8359bc31ab3753542b1fca5e4c9455dc27c83cb710",
+      "sha256": "809ae2fcbd010831f20a7831a22f79865b81abee87ea2d1616a900cef7df4d94",
       "category": "download",
       "tags": [
         "tidal",
@@ -161,7 +161,7 @@
       "description": "Bugs Music metadata, artist catalogs, realtime/daily/weekly charts, genre charts, Music PD albums, and URL imports.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/bugs-music.sflx",
       "icon_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/icons/bugs-music.png",
-      "sha256": "83f3a29dd5a23d192c631f8377b19480dfa1f290872cf8b88ad0b201221d05d1",
+      "sha256": "760201ae2d3fc83191a156109190af1f86b718d541dbdf99ffc28e5e0c66ccda",
       "category": "integration",
       "tags": [
         "bugs",
@@ -181,7 +181,7 @@
       "description": "Melon Music metadata, period and genre charts, HOT100, album and artist catalogs, DJ playlists, and URL imports.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/melon-music.sflx",
       "icon_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/icons/melon-music.png",
-      "sha256": "eaf762d83c66f75a4a5f65ab4336e4f873abb8945aac531939a5fcb8eb39437d",
+      "sha256": "7de84af1d1e34a91e38a53b7cb13cf4c902b704b59a2273db45cd08456948b94",
       "category": "integration",
       "tags": [
         "melon",
@@ -202,7 +202,7 @@
       "description": "Genie Music metadata, paginated artist catalogs, period TOP200 charts, genre charts, DJ playlists, and URL imports.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/genie-music.sflx",
       "icon_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/icons/genie-music.png",
-      "sha256": "cb3d22f8b5e12233b703c7969613f844b83d53eab0abee6b46f23eddd05c9639",
+      "sha256": "2b358b37c5220ee123bec4654e5c1582345402191315ba300c22e5f085bc1569",
       "category": "integration",
       "tags": [
         "genie",
@@ -221,7 +221,7 @@
       "version": "1.0.10",
       "description": "Search and download JioSaavn AAC tracks, with album, playlist, artist metadata and a home feed.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/jiosaavn.sflx",
-      "sha256": "7ee0ba33bb56fed43b50bdf474f74728754060136fe7e107724badb3edb2be7e",
+      "sha256": "b20a2a18fbc151149b1c433bbbb003f4f7798efb8cdda7f2609dff666f5b3b75",
       "icon_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/icons/jiosaavn.png",
       "category": "download",
       "tags": [
@@ -241,7 +241,7 @@
       "version": "1.0.2",
       "description": "Beatport track, artist and release search, artist discographies, and original FLAC or AAC 256 kbps downloads.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/beatport.sflx",
-      "sha256": "a77a2e155e63ce388a85d17dca87f1af0fbf2aa0865f40a3ab2112da37afe7f9",
+      "sha256": "d9aecaf9097cb83e321b2a13898a60baf08692d12a7d50a5e02849ea6fe66970",
       "category": "download",
       "tags": [
         "beatport",
@@ -259,7 +259,7 @@
       "version": "1.1.1",
       "description": "Use your own Jellyfin server as a search provider, download source, lyrics source and home feed.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/jellyfin.sflx",
-      "sha256": "33b9bdd17227e83fcf4141ab9801c13e401eeab22a58e5dd22b48ac7e4c43b40",
+      "sha256": "7107ca074c451c6b9548a4dd1b895d1a9b5e5c14f480533c7e9ab0560365bdb7",
       "icon_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/icons/jellyfin.png",
       "category": "download",
       "tags": [

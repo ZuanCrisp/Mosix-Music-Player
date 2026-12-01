@@ -23,6 +23,9 @@ const _defaultRegistryUrl =
 const _previousRegistryUrl =
     'https://raw.githubusercontent.com/ZuanCrisp/Mosix-Extension/main/registry.json';
 
+/// Set once the official store was offered to this install.
+const _defaultRegistrySeededPrefKey = 'store_default_registry_seeded';
+
 /// The ordered repositories, a JSON array of registry URLs.
 const _registryUrlsPrefKey = 'store_registry_urls';
 
@@ -475,19 +478,22 @@ class RepoNotifier extends Notifier<RepoState> {
       if (moved != null) await _writeRegistryUrls(prefs, moved);
       return moved ?? decoded;
     }
-    final legacyValue = prefs.getString(_legacyRegistryUrlPrefKey);
-    final legacy = (legacyValue ?? '').trim();
-    // A fresh install starts with the official store; a legacy value that was
-    // cleared on purpose stays empty.
-    if (legacyValue == null) {
-      final urls = [_defaultRegistryUrl];
-      await _writeRegistryUrls(prefs, urls);
-      return urls;
-    }
+    final legacy = (prefs.getString(_legacyRegistryUrlPrefKey) ?? '').trim();
     if (legacy.isEmpty) return const [];
     final urls = _moveToCurrentRegistry([legacy]) ?? [legacy];
     await _writeRegistryUrls(prefs, urls);
     return urls;
+  }
+
+  /// Adds the official Mosix store on the first launch of a fresh install.
+  /// Done once: a person who later removes every repository keeps none.
+  static Future<void> seedDefaultRegistry(SharedPreferences prefs) async {
+    if (prefs.getBool(_defaultRegistrySeededPrefKey) ?? false) return;
+    await prefs.setBool(_defaultRegistrySeededPrefKey, true);
+    final fresh =
+        prefs.getString(_registryUrlsPrefKey) == null &&
+        prefs.getString(_legacyRegistryUrlPrefKey) == null;
+    if (fresh) await _writeRegistryUrls(prefs, [_defaultRegistryUrl]);
   }
 
   /// Replaces the retired standalone store URL with the current one, or

@@ -22,6 +22,7 @@ import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/theme_provider.dart';
@@ -211,6 +212,7 @@ void main() {
       };
 
       final prefs = await preferences;
+      await RepoNotifier.seedDefaultRegistry(prefs);
       var bootstrapSettings = loadBootstrapSettings(prefs);
       // The SAF check overlaps the install marker read. An installation
       // reset rewrites the settings, so its result is then replaced.

@@ -37,6 +37,8 @@ function(APPLY_STANDARD_SETTINGS TARGET)
   target_compile_features(${TARGET} PUBLIC cxx_std_17)
   target_compile_options(${TARGET} PRIVATE /W4 /WX /wd"4100")
   target_compile_options(${TARGET} PRIVATE /EHsc)
+  target_compile_options(${TARGET} PRIVATE "$<$<CONFIG:Release>:/O1;/Gy;/Gw>")
+  target_link_options(${TARGET} PRIVATE "$<$<CONFIG:Release>:/OPT:REF;/OPT:ICF>")
   target_compile_definitions(${TARGET} PRIVATE "_HAS_EXCEPTIONS=0")
   target_compile_definitions(${TARGET} PRIVATE "$<$<CONFIG:Debug>:_DEBUG>")
 endfunction()
@@ -55,6 +57,21 @@ include(flutter/generated_plugins.cmake)
 if(TARGET permission_handler_windows_plugin)
   target_compile_definitions(permission_handler_windows_plugin PRIVATE
     "_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS")
+endif()
+
+# Two plugins use only CW2A and CA2W from ATL, an optional Visual Studio
+# component. Build Tools installs without it get a minimal stand-in; the
+# real ATL is used whenever it is installed.
+include(CheckIncludeFileCXX)
+check_include_file_cxx(atlbase.h MOSIX_HAS_ATL)
+if(NOT MOSIX_HAS_ATL)
+  foreach(atl_target flutter_local_notifications_windows
+          flutter_secure_storage_windows_plugin)
+    if(TARGET ${atl_target})
+      target_include_directories(${atl_target} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/atl_shim")
+    endif()
+  endforeach()
 endif()
 
 
@@ -109,6 +126,20 @@ endif()
 install(FILES "${MOSIX_DESKTOP_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
+# mosix.exe and mosix_desktop.dll link the Visual C++ runtime dynamically.
+# Deploy it app-local, next to them, so the installer and the portable zip run
+# on PCs without the Visual C++ Redistributable.
+set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+include(InstallRequiredSystemLibraries)
+if(MOSIX_WINDOWS_ARCH STREQUAL "arm64")
+  # The ARM64 redist also carries the x64 exception-handling runtime.
+  # Native ARM64 uses vcruntime140.dll and cannot load that companion.
+  list(FILTER CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS EXCLUDE
+    REGEX "/vcruntime140_1\\.dll$")
+endif()
+install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+
 # LGPL ffmpeg.exe and ffprobe.exe, found by lib/services/ffmpeg_desktop.dart
 # in the ffmpeg\ folder next to the executable. They are staged by
 # `bash scripts/fetch_desktop_ffmpeg.sh windows-<arch>`; without them the app
@@ -119,6 +150,11 @@ set(MOSIX_FFMPEG_DIR
 if(EXISTS "${MOSIX_FFMPEG_DIR}/ffmpeg.exe" AND EXISTS "${MOSIX_FFMPEG_DIR}/ffprobe.exe")
   install(PROGRAMS "${MOSIX_FFMPEG_DIR}/ffmpeg.exe" "${MOSIX_FFMPEG_DIR}/ffprobe.exe"
     DESTINATION "${CMAKE_INSTALL_PREFIX}/ffmpeg" COMPONENT Runtime)
+  file(GLOB MOSIX_FFMPEG_DLLS "${MOSIX_FFMPEG_DIR}/*.dll")
+  if(MOSIX_FFMPEG_DLLS)
+    install(FILES ${MOSIX_FFMPEG_DLLS}
+      DESTINATION "${CMAKE_INSTALL_PREFIX}/ffmpeg" COMPONENT Runtime)
+  endif()
   install(FILES "${MOSIX_FFMPEG_DIR}/LICENSE.txt" "${MOSIX_FFMPEG_DIR}/SOURCE.txt"
     DESTINATION "${CMAKE_INSTALL_PREFIX}/ffmpeg" COMPONENT Runtime)
 else()
@@ -140,7 +176,14 @@ install(CODE "
   file(REMOVE_RECURSE \"${INSTALL_BUNDLE_DATA_DIR}/${FLUTTER_ASSET_DIR_NAME}\")
   " COMPONENT Runtime)
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
-  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime
+  PATTERN "packages/media_kit/assets/web/*" EXCLUDE
+  PATTERN "packages/record_web/*" EXCLUDE
+  PATTERN "packages/flutter_local_notifications_web/*" EXCLUDE
+  PATTERN "assets/licenses/usb.txt" EXCLUDE
+  PATTERN "assets/licenses/oboe.txt" EXCLUDE
+  PATTERN "assets/licenses/wavpack.txt" EXCLUDE
+  PATTERN "assets/licenses/flac.txt" EXCLUDE)
 
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release

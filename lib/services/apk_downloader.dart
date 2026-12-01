@@ -1,24 +1,19 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:mosix/services/platform_bridge.dart';
+import 'package:mosix/services/native_file_hash.dart';
 import 'package:mosix/utils/logger.dart';
 
 final _log = AppLogger('ApkDownloader');
 
 typedef ProgressCallback = void Function(int received, int total);
 
-Future<String> _hashApkInBackground(String path) async =>
-    (await sha256.bind(File(path).openRead()).first).toString();
-
 class ApkDownloader {
   static const _streamIdleTimeout = Duration(seconds: 60);
+  static const _progressInterval = Duration(milliseconds: 500);
 
   static Future<String?> downloadApk({
     required String url,
@@ -104,15 +99,24 @@ class ApkDownloader {
         mode: isResume ? FileMode.append : FileMode.writeOnly,
       );
       var received = resumeOffset;
+      var reported = received;
+      final progressClock = Stopwatch()..start();
       onProgress?.call(received, total);
       await for (final chunk in response.stream.timeout(_streamIdleTimeout)) {
         sink.add(chunk);
         received += chunk.length;
-        onProgress?.call(received, total);
+        if (progressClock.elapsed >= _progressInterval) {
+          onProgress?.call(received, total);
+          reported = received;
+          progressClock.reset();
+        }
       }
       await sink.flush();
       await sink.close();
       sink = null;
+      // Always deliver the final byte count, including unknown-length streams,
+      // without leaving a trailing timer that could outlive the download.
+      if (received != reported) onProgress?.call(received, total);
 
       if (total > 0 && received != total) {
         _log.w('Incomplete APK download: $received/$total bytes');
@@ -161,21 +165,7 @@ class ApkDownloader {
     }
   }
 
-  static Future<String> _hashApk(File file) async {
-    try {
-      final result = await PlatformBridge.runNativeDataJob({
-        'operation': 'hash_file',
-        'path': file.path,
-      });
-      final digest = result['sha256'];
-      if (digest is! String || !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
-        throw const FormatException('Invalid native APK digest');
-      }
-      return digest;
-    } on MissingPluginException {
-      return compute(_hashApkInBackground, file.path);
-    }
-  }
+  static Future<String> _hashApk(File file) => hashFileSha256(file.path);
 
   static Future<Map<String, dynamic>?> _readResumeMetadata(File file) async {
     try {

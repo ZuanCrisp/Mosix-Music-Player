@@ -1,29 +1,41 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/download_history_provider.dart';
 import 'package:mosix/providers/library_search_provider.dart';
+import 'package:mosix/providers/library_lyrics_search_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
+import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/track_metadata_screen.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/services/library_search.dart';
+import 'package:mosix/services/library_lyrics_search.dart';
 import 'package:mosix/services/music_player_service.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_choice_chip.dart';
+import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/library_search_results.dart';
+import 'package:mosix/widgets/song_row_tap.dart';
 import 'package:mosix/widgets/track_card.dart';
 
 import 'support/app_icon_finder.dart';
+import 'support/fixed_settings.dart';
+import 'support/tooltip_finder.dart';
 
 class _PlaybackRecorder extends PlaybackController {
   final paths = <String>[];
+  final queues = <List<String>>[];
+  final starts = <int>[];
 
   @override
   Future<void> playMediaQueue(
@@ -32,6 +44,8 @@ class _PlaybackRecorder extends PlaybackController {
     required String externalPath,
   }) async {
     paths.add(externalPath);
+    queues.add([for (final media in queue) media.source]);
+    starts.add(startIndex);
   }
 }
 
@@ -46,10 +60,175 @@ LibrarySearchHit _hit(
 );
 
 void main() {
-  for (final mosix in [false, true]) {
-    for (final local in [false, true]) {
+  testWidgets('results arriving kind by kind and a new query keep the filter '
+      'chips', (tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final query = ValueNotifier('Fo');
+    addTearDown(query.dispose);
+    final pending = <LibrarySearchKind, Completer<List<LibrarySearchHit>>>{};
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          librarySearchProvider.overrideWith((ref, request) {
+            final results = Completer<List<LibrarySearchHit>>();
+            pending[request.kind] = results;
+            return results.future;
+          }),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ValueListenableBuilder<String>(
+              valueListenable: query,
+              builder: (context, value, _) => CustomScrollView(
+                slivers: [
+                  LibrarySearchResults(query: value, onOpenArtist: (_) {}),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    AppChoiceChip chip(String label) =>
+        tester.widget(find.widgetWithText(AppChoiceChip, label));
+    final all = chip('All');
+    for (final kind in LibrarySearchKind.values) {
+      pending[kind]!.complete([_hit(kind, 0)]);
+      await tester.pump();
+    }
+    expect(find.text('Found songs 0'), findsOneWidget);
+    expect(chip('All'), same(all));
+
+    query.value = 'Found';
+    await tester.pump();
+    expect(chip('All'), same(all));
+
+    // Choosing a filter makes them again.
+    await tester.tap(find.widgetWithText(AppChoiceChip, 'Songs'));
+    await tester.pump();
+    expect(chip('Songs').selected, isTrue);
+    expect(chip('All').selected, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final desktop in [false, true]) {
+    for (final mosix in [false, true]) {
       testWidgets(
-        'search opens metadata; only Play starts audio ($mosix/$local)',
+        'Lyrics filter is explicit, reuses indexing while typing, and cancels on exit ($desktop/$mosix)',
+        (tester) async {
+          debugDesktopPlatformOverride = desktop;
+          addTearDown(() => debugDesktopPlatformOverride = null);
+          tester.view.physicalSize = Size(desktop ? 1280 : 390, 900);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          SharedPreferences.setMockInitialValues({});
+          final query = ValueNotifier('moonlight');
+          addTearDown(query.dispose);
+          var started = 0;
+          var stopped = 0;
+          final progress = StreamController<LibraryLyricsIndexProgress>();
+          addTearDown(progress.close);
+          final queries = <String>[];
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                librarySearchProvider.overrideWith((ref, request) async => []),
+                libraryLyricsIndexProvider.overrideWith((ref) {
+                  started++;
+                  ref.onDispose(() => stopped++);
+                  return progress.stream;
+                }),
+                libraryLyricsSearchProvider.overrideWithBuild((
+                  ref,
+                  notifier,
+                ) async {
+                  queries.add(notifier.request.query);
+                  return [_hit(LibrarySearchKind.songs, 0, query: 'Matching')];
+                }),
+              ],
+              child: MaterialApp(
+                theme: mosix ? MosixTheme.build(Brightness.light) : ThemeData(),
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                home: Scaffold(
+                  body: ValueListenableBuilder<String>(
+                    valueListenable: query,
+                    builder: (context, value, _) => CustomScrollView(
+                      slivers: [
+                        LibrarySearchResults(
+                          query: value,
+                          shelves: mosix,
+                          onOpenArtist: (_) {},
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(started, 0);
+          expect(queries, isEmpty);
+          final lyrics = find.widgetWithText(AppChoiceChip, 'Lyrics');
+          await tester.ensureVisible(lyrics);
+          await tester.pumpAndSettle();
+          await tester.tap(lyrics);
+          await tester.pump();
+          await tester.pump();
+          progress.add(const LibraryLyricsIndexProgress(checked: 8));
+          await tester.pump();
+          await tester.pump();
+          expect(started, 1);
+          expect(find.textContaining('8 songs checked'), findsOneWidget);
+          expect(find.text('Matching songs 0'), findsOneWidget);
+          expect(find.byType(TrackCard), findsWidgets);
+          var rowBuilds = 0;
+          debugOnRebuildDirtyWidget = (element, _) {
+            if (element.widget is TrackCard) rowBuilds++;
+          };
+          addTearDown(() => debugOnRebuildDirtyWidget = null);
+          for (final checked in [16, 24, 32]) {
+            progress.add(LibraryLyricsIndexProgress(checked: checked));
+            await tester.pump();
+            await tester.pump();
+          }
+          debugOnRebuildDirtyWidget = null;
+          expect(find.textContaining('32 songs checked'), findsOneWidget);
+          expect(rowBuilds, 0);
+          query.value = 'dancing';
+          await tester.pump();
+          await tester.pump();
+          expect(queries, ['moonlight', 'dancing']);
+          expect(started, 1);
+          final all = find.widgetWithText(AppChoiceChip, 'All');
+          await tester.ensureVisible(all);
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.tap(all);
+          await tester.pumpAndSettle();
+          expect(stopped, 1);
+          expect(find.textContaining('songs checked'), findsNothing);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  for (final mosix in [false, true]) {
+    for (final (local, tapPlays) in [
+      (false, false),
+      (true, false),
+      (false, true),
+      (true, true),
+    ]) {
+      testWidgets(
+        'search opens metadata on a tap or its info button and plays on the '
+        'other ($mosix/$local/tapPlays: $tapPlays)',
         (tester) async {
           SharedPreferences.setMockInitialValues({});
           FlutterSecureStorage.setMockInitialValues({});
@@ -99,6 +278,15 @@ void main() {
             ProviderScope(
               overrides: [
                 playbackProvider.overrideWith(() => player),
+                settingsProvider.overrideWith(
+                  () => FixedSettingsNotifier(
+                    AppSettings(
+                      librarySongTap: tapPlays
+                          ? AppSettings.librarySongTapPlay
+                          : AppSettings.librarySongTapDetails,
+                    ),
+                  ),
+                ),
                 librarySearchProvider.overrideWith(
                   (ref, request) async =>
                       request.kind == LibrarySearchKind.songs
@@ -121,9 +309,7 @@ void main() {
                 }),
               ],
               child: MaterialApp(
-                theme: mosix
-                    ? MosixTheme.build(Brightness.dark)
-                    : ThemeData(),
+                theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
                 localizationsDelegates: AppLocalizations.localizationsDelegates,
                 supportedLocales: AppLocalizations.supportedLocales,
                 home: Scaffold(
@@ -141,7 +327,14 @@ void main() {
             tester.widget<TrackCard>(find.byType(TrackCard)).style,
             mosix ? TrackCardStyle.flat : TrackCardStyle.filled,
           );
-          await tester.tap(find.text('Song'));
+          final song = find.text('Song');
+          final info = findByTooltip('Show details');
+          final play = findByTooltip('Play');
+          expect(info, tapPlays ? findsOneWidget : findsNothing);
+          expect(play, tapPlays ? findsNothing : findsOneWidget);
+          await tester.tap(tapPlays ? info : song);
+          // Details wait a moment for the picture inside the file.
+          await tester.pump(const Duration(milliseconds: 300));
           await tester.pumpAndSettle();
           final details = tester.widget<TrackMetadataScreen>(
             find.byType(TrackMetadataScreen),
@@ -151,14 +344,140 @@ void main() {
           expect(player.paths, isEmpty);
           tester.state<NavigatorState>(find.byType(Navigator).first).pop();
           await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('Play'));
+          await tester.tap(tapPlays ? song : play);
           await tester.pumpAndSettle();
           expect(player.paths, [path]);
+          // Without a Library list to continue into, the song plays alone.
+          expect(player.queues, [
+            [path],
+          ]);
           expect(find.byType(TrackMetadataScreen), findsNothing);
           expect(tester.takeException(), isNull);
         },
       );
     }
+  }
+
+  for (final mosix in [false, true]) {
+    testWidgets(
+      'a played song continues into its Library list from the song ($mosix)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        FlutterSecureStorage.setMockInitialValues({});
+        UnifiedLibraryItem local(String id) =>
+            UnifiedLibraryItem.fromLocalLibrary(
+              LocalLibraryItem(
+                id: id,
+                trackName: 'Song $id',
+                artistName: 'Artist',
+                albumName: 'Album',
+                filePath: '/music/$id.mp3',
+                scannedAt: DateTime(2026),
+              ),
+            );
+        const LibrarySongListRequest filtered = (
+          filterMode: 'all',
+          sortMode: 'oldest',
+          source: null,
+          quality: 'hires',
+          format: null,
+          metadata: null,
+          includeLocal: true,
+        );
+        const LibrarySongListRequest whole = (
+          filterMode: 'all',
+          sortMode: 'oldest',
+          source: null,
+          quality: null,
+          format: null,
+          metadata: null,
+          includeLocal: true,
+        );
+        final lists = <LibrarySongListRequest>[];
+        final player = _PlaybackRecorder();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              librarySongTapPlaysProvider.overrideWithValue(true),
+              playbackProvider.overrideWith(() => player),
+              librarySearchProvider.overrideWith(
+                (ref, request) async => request.kind == LibrarySearchKind.songs
+                    ? [
+                        // The second song is one the Hi-Res filter hides.
+                        for (final id in ['b', 'x'])
+                          LibrarySearchHit(
+                            kind: LibrarySearchKind.songs,
+                            id: id,
+                            title: 'Song $id',
+                            source: 'local',
+                          ),
+                      ]
+                    : [],
+              ),
+              librarySearchTrackProvider.overrideWith(
+                (ref, key) async => local(key.id),
+              ),
+              librarySongListProvider.overrideWith((ref, request) async {
+                lists.add(request);
+                return [
+                  for (final id
+                      in request == filtered
+                          ? ['a', 'b', 'c']
+                          : ['w', 'x', 'a', 'b', 'c'])
+                    local(id),
+                ];
+              }),
+            ],
+            child: MaterialApp(
+              theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: CustomScrollView(
+                  slivers: [
+                    LibrarySearchResults(
+                      query: 'Song',
+                      songList: filtered,
+                      onOpenArtist: (_) {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // Typing searched only; no list was read for playback yet.
+        expect(lists, isEmpty);
+
+        // A tap on a song plays it as its Play button did.
+        await tester.tap(find.text('Song b'));
+        await tester.pumpAndSettle();
+        expect(lists, [filtered]);
+        expect(player.queues.last, [
+          '/music/a.mp3',
+          '/music/b.mp3',
+          '/music/c.mp3',
+        ]);
+        expect(player.starts.last, 1);
+        expect(player.paths.last, '/music/b.mp3');
+
+        await tester.tap(find.text('Song x'));
+        await tester.pumpAndSettle();
+        // Hidden by the filters, the song plays within every song instead.
+        expect(lists.skip(1), [filtered, whole]);
+        expect(player.queues.last, [
+          '/music/w.mp3',
+          '/music/x.mp3',
+          '/music/a.mp3',
+          '/music/b.mp3',
+          '/music/c.mp3',
+        ]);
+        expect(player.starts.last, 1);
+        expect(player.paths.last, '/music/x.mp3');
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
   for (final mosix in [false, true]) {
@@ -200,7 +519,8 @@ void main() {
         requests.map((r) => r.kind).toSet(),
         LibrarySearchKind.values.toSet(),
       );
-      expect(requests.every((r) => r.limit == 6 && r.offset == 0), isTrue);
+      // The overview asks for its largest page in every layout.
+      expect(requests.every((r) => r.limit == 21 && r.offset == 0), isTrue);
       await tester.tap(find.text('Artists').first);
       await tester.pumpAndSettle();
       expect(requests.last.limit, 41);
@@ -217,6 +537,72 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('Material joins the results of each kind into a run', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          librarySearchProvider.overrideWith(
+            (ref, request) async => List.generate(
+              request.limit,
+              (i) => _hit(request.kind, request.offset + i),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                LibrarySearchResults(query: 'Found', onOpenArtist: (_) {}),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final scrollable = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Found songs 0'),
+      200,
+      scrollable: scrollable,
+    );
+    TrackCardSegment segment(String title) => tester.widget(
+      find.ancestor(
+        of: find.text(title),
+        matching: find.byType(TrackCardSegment),
+      ),
+    );
+    expect(segment('Found songs 0').first, isTrue);
+    expect(segment('Found songs 0').last, isFalse);
+    // The overview's last song row closes the run although more exist.
+    final last = find.byWidgetPredicate(
+      (widget) => widget is TrackCardSegment && widget.last,
+    );
+    await tester.scrollUntilVisible(last, 200, scrollable: scrollable);
+    expect(tester.widget<TrackCardSegment>(last.first).first, isFalse);
+    // Albums, artists and playlists are runs of the same filled rows.
+    for (final kind in ['albums', 'artists', 'playlists']) {
+      final first = find.text('Found $kind 0');
+      await tester.scrollUntilVisible(first, 200, scrollable: scrollable);
+      expect(segment('Found $kind 0').first, isTrue);
+      expect(segment('Found $kind 0').last, isFalse);
+      expect(
+        tester
+            .widget<TrackCard>(
+              find.ancestor(of: first, matching: find.byType(TrackCard)),
+            )
+            .style,
+        TrackCardStyle.filled,
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('an older query cannot replace newer results', (tester) async {
     final old = Completer<List<LibrarySearchHit>>();
@@ -263,109 +649,266 @@ void main() {
   });
 
   for (final mosix in [false, true]) {
-    testWidgets(
-      'long-press selects songs for Library batch actions ($mosix)',
-      (tester) async {
-        SharedPreferences.setMockInitialValues({});
-        FlutterSecureStorage.setMockInitialValues({});
-        // Tall enough that the selection bar never covers a result row.
-        tester.view.physicalSize = const Size(800, 1600);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        UnifiedLibraryItem local(String id) =>
-            UnifiedLibraryItem.fromLocalLibrary(
-              LocalLibraryItem(
-                id: id,
-                trackName: 'Song $id',
-                artistName: 'Artist',
-                albumName: 'Album',
-                filePath: '/music/$id.mp3',
-                scannedAt: DateTime(2026),
-              ),
-            );
-        final query = ValueNotifier('Song');
-        addTearDown(query.dispose);
-        final player = _PlaybackRecorder();
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              playbackProvider.overrideWith(() => player),
-              librarySearchProvider.overrideWith(
-                (ref, request) async => switch (request.kind) {
-                  LibrarySearchKind.songs => [
-                    for (final id in ['a', 'b'])
-                      LibrarySearchHit(
-                        kind: LibrarySearchKind.songs,
-                        id: id,
-                        title: 'Song $id',
-                        source: 'local',
-                      ),
+    testWidgets('long-press selects songs for Library batch actions ($mosix)', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      // Tall enough that the selection bar never covers a result row.
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      UnifiedLibraryItem local(String id) =>
+          UnifiedLibraryItem.fromLocalLibrary(
+            LocalLibraryItem(
+              id: id,
+              trackName: 'Song $id',
+              artistName: 'Artist',
+              albumName: 'Album',
+              filePath: '/music/$id.mp3',
+              scannedAt: DateTime(2026),
+            ),
+          );
+      final query = ValueNotifier('Song');
+      addTearDown(query.dispose);
+      final player = _PlaybackRecorder();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            librarySongTapPlaysProvider.overrideWithValue(true),
+            playbackProvider.overrideWith(() => player),
+            librarySearchProvider.overrideWith(
+              (ref, request) async => switch (request.kind) {
+                LibrarySearchKind.songs => [
+                  for (final id in ['a', 'b'])
+                    LibrarySearchHit(
+                      kind: LibrarySearchKind.songs,
+                      id: id,
+                      title: 'Song $id',
+                      source: 'local',
+                    ),
+                ],
+                LibrarySearchKind.albums => [
+                  _hit(LibrarySearchKind.albums, 0, query: 'Song'),
+                ],
+                _ => [],
+              },
+            ),
+            librarySearchTrackProvider.overrideWith(
+              (ref, key) async => local(key.id),
+            ),
+          ],
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: ValueListenableBuilder(
+                valueListenable: query,
+                builder: (context, value, _) => CustomScrollView(
+                  slivers: [
+                    LibrarySearchResults(query: value, onOpenArtist: (_) {}),
                   ],
-                  LibrarySearchKind.albums => [
-                    _hit(LibrarySearchKind.albums, 0, query: 'Song'),
-                  ],
-                  _ => [],
-                },
-              ),
-              librarySearchTrackProvider.overrideWith(
-                (ref, key) async => local(key.id),
-              ),
-            ],
-            child: MaterialApp(
-              theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              home: Scaffold(
-                body: ValueListenableBuilder(
-                  valueListenable: query,
-                  builder: (context, value, _) => CustomScrollView(
-                    slivers: [
-                      LibrarySearchResults(query: value, onOpenArtist: (_) {}),
-                    ],
-                  ),
                 ),
               ),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.byTooltip('Play'), findsNWidgets(2));
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(findByTooltip('Show details'), findsNWidgets(2));
 
-        await tester.longPress(find.text('Song a'));
-        await tester.pumpAndSettle();
-        expect(find.text('1 selected'), findsOneWidget);
-        expect(find.text('Re-enrich (1)'), findsOneWidget);
-        expect(find.text('Convert 1 track'), findsOneWidget);
-        expect(find.text('Delete 1 track'), findsOneWidget);
-        // Selecting hides row actions and keeps taps on the selection.
-        expect(find.byTooltip('Play'), findsNothing);
-        await tester.tap(find.text('Song b'));
-        await tester.pumpAndSettle();
-        expect(find.text('2 selected'), findsOneWidget);
-        expect(find.text('All tracks selected'), findsOneWidget);
-        await tester.tap(find.text('Song albums 0'));
-        await tester.pumpAndSettle();
-        expect(find.byType(LibrarySearchResults), findsOneWidget);
-        expect(find.text('2 selected'), findsOneWidget);
-        expect(player.paths, isEmpty);
+      await tester.longPress(find.text('Song a'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      expect(find.text('Re-enrich (1)'), findsOneWidget);
+      expect(find.text('Convert 1 track'), findsOneWidget);
+      expect(find.text('Delete 1 track'), findsOneWidget);
+      // Selecting hides row actions and keeps taps on the selection.
+      expect(findByTooltip('Show details'), findsNothing);
+      await tester.tap(find.text('Song b'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 selected'), findsOneWidget);
+      expect(find.text('All tracks selected'), findsOneWidget);
+      await tester.tap(find.text('Song albums 0'));
+      await tester.pumpAndSettle();
+      expect(find.byType(LibrarySearchResults), findsOneWidget);
+      expect(find.text('2 selected'), findsOneWidget);
+      expect(player.paths, isEmpty);
 
-        await tester.tap(find.text('Song b'));
-        await tester.pumpAndSettle();
-        expect(find.text('1 selected'), findsOneWidget);
-        // Back leaves selection mode instead of the screen.
-        await tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
-        expect(find.textContaining('selected'), findsNothing);
-        expect(find.byTooltip('Play'), findsNWidgets(2));
+      await tester.tap(find.text('Song b'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      // Back leaves selection mode instead of the screen.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('selected'), findsNothing);
+      expect(findByTooltip('Show details'), findsNWidgets(2));
 
-        await tester.longPress(find.text('Song a'));
-        await tester.pumpAndSettle();
-        expect(find.text('1 selected'), findsOneWidget);
-        query.value = 'Song ';
-        await tester.pumpAndSettle();
-        expect(find.textContaining('selected'), findsNothing);
-        expect(tester.takeException(), isNull);
-      },
-    );
+      await tester.longPress(find.text('Song a'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      query.value = 'Song ';
+      await tester.pumpAndSettle();
+      expect(find.textContaining('selected'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   }
+
+  for (final mosix in [false, true]) {
+    testWidgets('wide Library search offers covers, songs included ($mosix)', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      tester.view.physicalSize = const Size(1280, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final requests = <LibrarySearchRequest>[];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            librarySearchProvider.overrideWith((ref, request) async {
+              requests.add(request);
+              return List.generate(request.limit, (i) {
+                final hit = _hit(request.kind, request.offset + i);
+                return request.kind == LibrarySearchKind.songs
+                    ? LibrarySearchHit(
+                        kind: hit.kind,
+                        id: hit.id,
+                        title: hit.title,
+                        source: 'local',
+                      )
+                    : hit;
+              });
+            }),
+            librarySearchTrackProvider.overrideWith(
+              (ref, key) async => UnifiedLibraryItem.fromLocalLibrary(
+                LocalLibraryItem(
+                  id: key.id,
+                  trackName: 'Song ${key.id}',
+                  artistName: 'Artist',
+                  albumName: 'Album',
+                  filePath: '/music/${key.id}.mp3',
+                  scannedAt: DateTime(2026),
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: CustomScrollView(
+                slivers: [
+                  LibrarySearchResults(query: 'Found', onOpenArtist: (_) {}),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Rows until the shared view setting picks covers.
+      expect(find.byType(TrackCard), findsWidgets);
+      expect(findByTooltip('Grid'), findsOneWidget);
+
+      await tester.tap(findByTooltip('Grid'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TrackCard), findsNothing);
+      expect(findByTooltip('List'), findsOneWidget);
+      // The overview: one shelf per kind, songs as covers the albums' size.
+      expect(find.byType(SliverGrid), findsNothing);
+      final song = find.byKey(const ValueKey('songs:local:0'));
+      expect(song, findsOneWidget);
+      expect(
+        tester.getSize(song).width,
+        tester.getSize(find.byKey(const ValueKey('albums::0'))).width,
+      );
+
+      // One kind fills a grid of covers and still pages.
+      await tester.tap(find.text('Songs').first);
+      await tester.pumpAndSettle();
+      expect(requests.last.kind, LibrarySearchKind.songs);
+      expect(requests.last.limit, 41);
+      expect(find.byType(SliverGrid), findsOneWidget);
+      expect(find.byType(TrackCard), findsNothing);
+
+      // A long press selects, as on the rows.
+      await tester.longPress(find.text('Found songs 0'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('songs:local:0')),
+          matching: find.byIcon(Icons.check),
+        ),
+        findsOneWidget,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('selected'), findsNothing);
+
+      // A narrow pane keeps the rows and offers no switch.
+      tester.view.physicalSize = const Size(700, 1600);
+      await tester.pumpAndSettle();
+      expect(find.byType(SliverGrid), findsNothing);
+      expect(find.byType(TrackCard), findsWidgets);
+      expect(findByTooltip('List'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('crossing the cover breakpoint keeps the overview hits', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1280, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final requests = <LibrarySearchRequest>[];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          librarySearchProvider.overrideWith((ref, request) async {
+            requests.add(request);
+            return List.generate(
+              request.limit,
+              (i) => _hit(request.kind, request.offset + i),
+            );
+          }),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                LibrarySearchResults(query: 'Found', onOpenArtist: (_) {}),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(findByTooltip('Grid'));
+    await tester.pumpAndSettle();
+    expect(findByTooltip('List'), findsOneWidget);
+    final searched = requests.length;
+
+    // A pane narrowing past the breakpoint, as when the lyrics panel opens
+    // beside it, switches to rows from the hits already found.
+    for (final width in [700.0, 1280.0, 700.0]) {
+      tester.view.physicalSize = Size(width, 1600);
+      await tester.pump();
+      expect(find.byType(AppLoadingIndicator), findsNothing);
+      expect(find.text('Found songs 0'), findsOneWidget);
+      await tester.pumpAndSettle();
+    }
+    expect(requests, hasLength(searched));
+    expect(tester.takeException(), isNull);
+  });
 }

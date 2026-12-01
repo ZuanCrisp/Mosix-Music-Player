@@ -1,12 +1,12 @@
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
+import 'package:intl/intl.dart' hide TextDirection;
 import 'package:material_3_expressive/material_3_expressive.dart'
     show M3EShapeKind;
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus, XFile;
@@ -15,7 +15,9 @@ import 'package:mosix/providers/listening_rewind_provider.dart';
 import 'package:mosix/services/listening_rewind.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/utils/widget_capture.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
@@ -24,11 +26,14 @@ import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_shape.dart';
+import 'package:mosix/widgets/decorative_phase.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/settled_blur.dart';
 
 export 'package:mosix/providers/listening_rewind_provider.dart';
 
+part 'listening_rewind_share_card.dart';
 part 'listening_rewind_story.dart';
 part 'listening_rewind_slides.dart';
 part 'listening_rewind_widgets.dart';
@@ -84,7 +89,7 @@ Future<void> openListeningRewind(
   BuildContext context,
   ListeningRewindPeriod period,
 ) => Navigator.of(context, rootNavigator: true).push(
-  MaterialPageRoute<void>(
+  SteadyPageRoute<void>(
     fullscreenDialog: true,
     builder: (_) => ListeningRewindScreen(period: period),
   ),
@@ -126,14 +131,21 @@ class ListeningRewindBanner extends ConsumerWidget {
       ListeningRewindSpotlight.monthly => _MonthlyRewindBanner(margin: margin),
       ListeningRewindSpotlight.yearly => _YearlyRewindBanner(margin: margin),
     };
-    // Grows in rather than shifting the list when the check completes.
+    // Grows in on the default spatial spring rather than shifting the list
+    // when the check completes. Reduced motion shows it at once: a size
+    // animation of no length would finish inside its own layout.
+    final grow = AppMotion.spatial(
+      context,
+      const AppMotionSpec(Duration.zero, Curves.linear),
+      mosix: MosixMotion.standard,
+    );
+    final banner = child ?? const SizedBox(width: double.infinity);
+    if (grow.duration == Duration.zero) return banner;
     return AnimatedSize(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
+      duration: grow.duration,
+      curve: grow.curve,
       alignment: Alignment.topCenter,
-      child: child ?? const SizedBox(width: double.infinity),
+      child: banner,
     );
   }
 }
@@ -348,11 +360,8 @@ class ListeningRewindScreen extends ConsumerWidget {
     final colors = Theme.of(context).colorScheme;
     final background = mosix ? Colors.black : colors.surface;
     final foreground = mosix ? Colors.white : colors.onSurface;
-    Widget message(String text) => _RewindMessage(
-      text: text,
-      background: background,
-      foreground: foreground,
-    );
+    Widget message(String text) =>
+        _RewindMessage(text: text, foreground: foreground);
     return Scaffold(
       backgroundColor: background,
       body: rewind.when(
@@ -367,14 +376,9 @@ class ListeningRewindScreen extends ConsumerWidget {
 }
 
 class _RewindMessage extends StatelessWidget {
-  const _RewindMessage({
-    required this.text,
-    required this.background,
-    required this.foreground,
-  });
+  const _RewindMessage({required this.text, required this.foreground});
 
   final String text;
-  final Color background;
   final Color foreground;
 
   @override

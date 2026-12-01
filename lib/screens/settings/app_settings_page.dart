@@ -1,5 +1,4 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
@@ -12,6 +11,7 @@ import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 
 class AppSettingsPage extends ConsumerWidget {
   const AppSettingsPage({super.key});
@@ -21,18 +21,16 @@ class AppSettingsPage extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final colorScheme = Theme.of(context).colorScheme;
 
-    return PopScope(
-      canPop: true,
-      child: Scaffold(
-        body: CustomScrollView(
-          slivers: [
-            AppSliverHeader.page(title: context.l10n.settingsApp),
+    return MosixSettingsTheme(
+      child: PopScope(
+        canPop: true,
+        child: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              AppSliverHeader.page(title: context.l10n.settingsApp),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(title: context.l10n.sectionApp),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
+              ...settingsSectionSlivers(
+                title: context.l10n.sectionApp,
                 connected: true,
                 children: [
                   SettingsSwitchItem(
@@ -43,6 +41,15 @@ class AppSettingsPage extends ConsumerWidget {
                     onChanged: (v) => ref
                         .read(settingsProvider.notifier)
                         .setShowExtensionStore(v),
+                  ),
+                  SettingsSwitchItem(
+                    icon: Icons.update,
+                    title: context.l10n.optionsAutoUpdateExtensions,
+                    subtitle: context.l10n.optionsAutoUpdateExtensionsSubtitle,
+                    value: settings.autoUpdateExtensions,
+                    onChanged: (v) => ref
+                        .read(settingsProvider.notifier)
+                        .setAutoUpdateExtensions(v),
                   ),
                   _VerificationBrowserModeSelector(
                     currentMode: settings.extensionVerificationBrowserMode,
@@ -69,13 +76,9 @@ class AppSettingsPage extends ConsumerWidget {
                     ),
                 ],
               ),
-            ),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(title: context.l10n.sectionData),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
+              ...settingsSectionSlivers(
+                title: context.l10n.sectionData,
                 children: [
                   SettingsItem(
                     icon: Icons.cleaning_services_outlined,
@@ -120,13 +123,9 @@ class AppSettingsPage extends ConsumerWidget {
                   ),
                 ],
               ),
-            ),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(title: context.l10n.sectionDebug),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
+              ...settingsSectionSlivers(
+                title: context.l10n.sectionDebug,
                 children: [
                   SettingsSwitchItem(
                     icon: Icons.bug_report,
@@ -141,11 +140,11 @@ class AppSettingsPage extends ConsumerWidget {
                   ),
                 ],
               ),
-            ),
 
-            const SliverToBoxAdapter(child: SizedBox(height: 32)),
-            const NavBarSliverSpacer(),
-          ],
+              const SliverToBoxAdapter(child: SizedBox(height: 32)),
+              const NavBarSliverSpacer(),
+            ],
+          ),
         ),
       ),
     );
@@ -232,10 +231,7 @@ class AppSettingsPage extends ConsumerWidget {
       builder: (context) => AppAlertDialog(
         content: Row(
           children: [
-            if (context.isMosix)
-              const CupertinoActivityIndicator()
-            else
-              const AppLoadingIndicator(),
+            const AppLoadingIndicator(),
             const SizedBox(width: 16),
             Expanded(child: Text(context.l10n.cleanupOrphanedDownloads)),
           ],
@@ -248,13 +244,12 @@ class AppSettingsPage extends ConsumerWidget {
           .cleanupOrphanedDownloads();
       dialogNavigator.pop();
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              removed > 0
-                  ? context.l10n.cleanupOrphanedDownloadsResult(removed)
-                  : context.l10n.cleanupOrphanedDownloadsNone,
-            ),
+        showAppSnackBar(
+          context,
+          content: Text(
+            removed > 0
+                ? context.l10n.cleanupOrphanedDownloadsResult(removed)
+                : context.l10n.cleanupOrphanedDownloadsNone,
           ),
         );
       }

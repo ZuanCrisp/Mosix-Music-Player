@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/models/download_result.dart';
 import 'package:mosix/services/download_file_finalizer.dart';
 import 'package:mosix/services/download_saf_file_replacer.dart';
+import 'package:mosix/services/ffmpeg_probe.dart';
+import 'package:mosix/utils/audio_conversion_utils.dart';
 
 void main() {
   late Directory directory;
@@ -19,7 +21,9 @@ void main() {
     ConvertDownloadAudio? convert,
     ReplaceSafDownloadFile? replaceSaf,
     Future<String?> Function(String)? probe,
+    Future<PrimaryAudioProperties> Function(String)? properties,
     Future<void> Function(String, String)? repair,
+    Future<Map<String, dynamic>> Function(String)? documentStat,
   }) => DownloadFileFinalizer(
     decryptFile:
         decrypt ??
@@ -36,6 +40,8 @@ void main() {
           required targetFormat,
           required bitrate,
           required deleteOriginal,
+          required losslessQuality,
+          required losslessProcessing,
         }) async => throw StateError('Unexpected conversion'),
     replaceSafFile:
         replaceSaf ??
@@ -48,9 +54,12 @@ void main() {
           onPublishedFileName,
         }) async => throw StateError('Unexpected SAF access'),
     probeCodec: probe ?? (_) async => throw StateError('Unexpected probe'),
+    probeProperties:
+        properties ?? (_) async => throw StateError('Unexpected properties'),
     repairAc4: repair ?? (_, _) async => throw StateError('Unexpected repair'),
     warn: warnings.add,
     info: (_) {},
+    readDocumentStat: documentStat ?? (_) async => {},
   );
 
   DownloadResult encrypted({bool existing = false}) => DownloadResult.fromMap({
@@ -226,6 +235,7 @@ void main() {
     String? name,
     bool saf = false,
     bool enabled = true,
+    String format = 'opus',
     Future<void> Function(String, String)? embed,
     void Function()? start,
   }) => stage.autoConvert(
@@ -234,7 +244,7 @@ void main() {
     fileName: name,
     quality: '24-bit/96kHz',
     enabled: enabled,
-    targetFormat: 'opus',
+    targetFormat: format,
     targetBitrate: '192k',
     useSaf: saf,
     treeUri: 'content://tree',
@@ -271,6 +281,8 @@ void main() {
               required targetFormat,
               required bitrate,
               required deleteOriginal,
+              required losslessQuality,
+              required losslessProcessing,
             }) async => null,
       );
       final outcome = await convert(stage, result, name: 'Song.flac');
@@ -287,6 +299,251 @@ void main() {
     },
   );
 
+  for (final rate in [44100, 96000]) {
+    test('FLAC auto conversion caps 24-bit/$rate without upsampling', () async {
+      final result = DownloadResult.fromMap({
+        'actual_bit_depth': 24,
+        'actual_sample_rate': rate,
+        'bitrate': 4000,
+        'extension_context': {'example': true},
+      });
+      final expectedRate = rate > 48000 ? 48000 : rate;
+      final stage = finalizer(
+        properties: (path) async {
+          if (rate == 96000 && path != '/source.flac') {
+            throw StateError('Output probe unavailable after conversion');
+          }
+          return PrimaryAudioProperties(
+            codec: 'flac',
+            bitDepth: path == '/source.flac' ? 24 : 16,
+            sampleRate: path == '/source.flac' ? rate : expectedRate,
+          );
+        },
+        convert:
+            ({
+              required inputPath,
+              required targetFormat,
+              required bitrate,
+              required deleteOriginal,
+              required losslessQuality,
+              required losslessProcessing,
+            }) async {
+              expect(targetFormat, 'flac');
+              expect(losslessQuality.maxBitDepth, 16);
+              expect(losslessQuality.maxSampleRate, 48000);
+              expect(losslessProcessing.normalizedDither, 'auto');
+              return '/converted.flac';
+            },
+      );
+      final outcome = await convert(
+        stage,
+        result,
+        format: 'flac',
+        embed: (_, format) async => expect(format, 'flac'),
+      );
+      expect(outcome.converted, isTrue);
+      expect(result.actualBitDepth, 16);
+      expect(result.actualSampleRate, expectedRate);
+      expect(result.bitrateKbps, isNull);
+      expect(result.audioCodec, 'flac');
+      expect(result['extension_context'], {'example': true});
+      expect(outcome.quality, contains(rate == 44100 ? '44.1' : '48'));
+      expect(warnings, isEmpty);
+    });
+  }
+
+  test(
+    'automatic FLAC conversion forwards the disabled Smart setting',
+    () async {
+      final stage = finalizer(
+        properties: (_) async => const PrimaryAudioProperties(
+          codec: 'flac',
+          bitDepth: 24,
+          sampleRate: 48000,
+        ),
+        convert:
+            ({
+              required inputPath,
+              required targetFormat,
+              required bitrate,
+              required deleteOriginal,
+              required losslessQuality,
+              required losslessProcessing,
+            }) async {
+              expect(losslessProcessing.normalizedDither, 'none');
+              return '/converted.flac';
+            },
+      );
+      final outcome = await stage.autoConvert(
+        result: DownloadResult.fromMap({}),
+        filePath: '/source.flac',
+        fileName: 'source.flac',
+        quality: '24-bit/48kHz',
+        enabled: true,
+        targetFormat: 'flac',
+        targetBitrate: '',
+        useSaf: false,
+        losslessProcessing: const LosslessConversionProcessing(dither: 'none'),
+      );
+      expect(outcome.converted, isTrue);
+    },
+  );
+
+  test('FLAC auto conversion preserves compliant and lossy sources', () async {
+    for (final codec in ['flac', 'aac']) {
+      final result = DownloadResult.fromMap({});
+      final outcome = await convert(
+        finalizer(
+          properties: (_) async => PrimaryAudioProperties(
+            codec: codec,
+            bitDepth: codec == 'flac' ? 16 : null,
+            sampleRate: 44100,
+          ),
+        ),
+        result,
+        format: 'flac',
+      );
+      expect(outcome.converted, isFalse);
+      expect(outcome.filePath, '/source.flac');
+      expect(warnings, isEmpty);
+    }
+  });
+
+  test('ALAC auto conversion writes a capped ALAC M4A', () async {
+    final result = DownloadResult.fromMap({
+      'actual_bit_depth': 24,
+      'actual_sample_rate': 96000,
+      'bitrate': 4000,
+    });
+    final embedded = <String>[];
+    final stage = finalizer(
+      properties: (path) async => path == '/source.flac'
+          ? const PrimaryAudioProperties(
+              codec: 'flac',
+              bitDepth: 24,
+              sampleRate: 96000,
+            )
+          : const PrimaryAudioProperties(
+              codec: 'alac',
+              bitDepth: 16,
+              sampleRate: 48000,
+            ),
+      convert:
+          ({
+            required inputPath,
+            required targetFormat,
+            required bitrate,
+            required deleteOriginal,
+            required losslessQuality,
+            required losslessProcessing,
+          }) async {
+            expect(inputPath, '/source.flac');
+            expect(targetFormat, 'alac');
+            expect(losslessQuality.maxBitDepth, 16);
+            expect(losslessQuality.maxSampleRate, 48000);
+            expect(losslessProcessing.normalizedDither, 'auto');
+            return '/source.m4a';
+          },
+    );
+    final outcome = await convert(
+      stage,
+      result,
+      name: 'Song.flac',
+      format: 'ALAC',
+      embed: (_, format) async => embedded.add(format),
+    );
+    expect(outcome.converted, isTrue);
+    expect(outcome.filePath, '/source.m4a');
+    expect(outcome.fileName, 'source.m4a');
+    expect(outcome.quality, '16-bit/48kHz');
+    expect(embedded, ['m4a']);
+    expect(result.audioCodec, 'alac');
+    expect(result['format'], 'alac');
+    expect(result.actualBitDepth, 16);
+    expect(result.actualSampleRate, 48000);
+    expect(result.bitrateKbps, isNull);
+    expect(warnings, isEmpty);
+  });
+
+  test('ALAC auto conversion keeps lossy, DSD and compliant ALAC', () async {
+    for (final (path, properties) in [
+      // AAC and ALAC share the .m4a name; only the codec tells them apart.
+      (
+        '/source.m4a',
+        const PrimaryAudioProperties(codec: 'aac', sampleRate: 44100),
+      ),
+      ('/source.mp3', const PrimaryAudioProperties(codec: 'mp3')),
+      ('/source.opus', const PrimaryAudioProperties(codec: 'opus')),
+      ('/source.dsf', const PrimaryAudioProperties(codec: 'dsd_lsbf')),
+      (
+        '/source.m4a',
+        const PrimaryAudioProperties(
+          codec: 'alac',
+          bitDepth: 16,
+          sampleRate: 44100,
+        ),
+      ),
+    ]) {
+      final result = DownloadResult.fromMap({});
+      final outcome = await convert(
+        finalizer(properties: (_) async => properties),
+        result,
+        path: path,
+        format: 'alac',
+        embed: (_, _) async => fail('Unexpected metadata embed'),
+      );
+      expect(outcome.converted, isFalse, reason: properties.codec);
+      expect(outcome.filePath, path);
+      expect(result.audioCodec, isNull);
+    }
+    expect(warnings, isEmpty);
+  });
+
+  test('ALAC above the caps is re-encoded in place', () async {
+    var converted = false;
+    final outcome = await convert(
+      finalizer(
+        properties: (path) async => PrimaryAudioProperties(
+          codec: 'alac',
+          bitDepth: converted ? 16 : 24,
+          sampleRate: converted ? 48000 : 96000,
+        ),
+        convert:
+            ({
+              required inputPath,
+              required targetFormat,
+              required bitrate,
+              required deleteOriginal,
+              required losslessQuality,
+              required losslessProcessing,
+            }) async {
+              converted = true;
+              return inputPath;
+            },
+      ),
+      DownloadResult.fromMap({}),
+      path: '/Song.m4a',
+      name: 'Song.m4a',
+      format: 'alac',
+    );
+    expect(outcome.converted, isTrue);
+    expect(outcome.filePath, '/Song.m4a');
+    expect(outcome.fileName, 'Song.m4a');
+  });
+
+  test('unknown FLAC quality preserves the original with a warning', () async {
+    final result = DownloadResult.fromMap({});
+    final outcome = await convert(
+      finalizer(
+        properties: (_) async => const PrimaryAudioProperties(codec: 'flac'),
+      ),
+      result,
+      format: 'flac',
+    );
+    expect(outcome.converted, isFalse);
+    expect(result['auto_conversion_warning'], contains('Cannot inspect'));
+  });
+
   test(
     'deferred SAF conversion retains its logical filename despite tag failure',
     () async {
@@ -302,6 +559,8 @@ void main() {
               required targetFormat,
               required bitrate,
               required deleteOriginal,
+              required losslessQuality,
+              required losslessProcessing,
             }) async {
               expect(deleteOriginal, isTrue);
               expect(targetFormat, 'opus');
@@ -332,66 +591,172 @@ void main() {
     },
   );
 
+  test('SAF filenames come from metadata, with a path-based fallback', () async {
+    const opaque =
+        'content://com.android.providers.downloads.documents/document/msf%3A1234';
+    expect(
+      await downloadSourceFileName(
+        opaque,
+        readDocumentStat: (_) async => {
+          'exists': true,
+          'display_name': 'Song: Live 100%.flac',
+        },
+      ),
+      'Song: Live 100%.flac',
+    );
+    expect(
+      await downloadSourceFileName(
+        'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2FSong%3A%20Live.flac',
+        readDocumentStat: (_) async => {},
+      ),
+      'Song: Live.flac',
+    );
+    for (final invalid in [null, '../escape.flac', 'dir/song.flac']) {
+      await expectLater(
+        downloadSourceFileName(
+          opaque,
+          readDocumentStat: (_) async => {'display_name': invalid},
+        ),
+        throwsFormatException,
+      );
+    }
+    expect(await downloadSourceFileName('/music/Song.flac'), 'Song.flac');
+  });
+
   test(
-    'SAF conversion adopts the collision-safe published name and cleans temps',
+    'SAF conversion uses the document name when history has no filename',
     () async {
-      final temp = File('${directory.path}/cache.flac');
+      String? published;
       final output = File('${directory.path}/cache.opus');
-      final events = <String>[];
-      final replacer = DownloadSafFileReplacer(
-        copyToTemp: (_) async => (await temp.writeAsString('source')).path,
-        publish:
+      final stage = finalizer(
+        documentStat: (_) async => {
+          'exists': true,
+          'display_name': 'Song.flac',
+        },
+        replaceSaf:
             ({
+              required uri,
               required treeUri,
               required relativeDir,
-              required fileName,
-              required srcPath,
-              required avoidOverwrite,
-              required preservedSuffix,
-              collisionCleanFileName,
-              collisionVariantFileName,
+              required op,
+              avoidOverwrite = false,
+              onPublishedFileName,
             }) async {
-              expect(avoidOverwrite, isTrue);
-              expect(fileName, 'Song.opus');
-              expect(
-                await File(srcPath).readAsString(),
-                'converted and tagged',
-              );
-              events.add('published');
-              return (uri: 'content://converted', fileName: 'Song (2).opus');
+              published = (await op(
+                '${directory.path}/cache.flac',
+                (_) {},
+              ))?.$2;
+              return 'content://converted';
             },
-        deleteSource: (_) async => events.add('deleted'),
-      );
-      final stage = finalizer(
-        replaceSaf: replacer.replace,
         convert:
             ({
               required inputPath,
               required targetFormat,
               required bitrate,
               required deleteOriginal,
-            }) async {
-              expect(deleteOriginal, isFalse);
-              return (await output.writeAsString('converted')).path;
-            },
+              required losslessQuality,
+              required losslessProcessing,
+            }) async => (await output.writeAsString('converted')).path,
       );
-      final result = encrypted();
-      final outcome = await convert(
+      final result = await convert(
         stage,
-        result,
-        path: 'content://source',
-        name: 'Song.flac',
+        encrypted(),
+        path: 'content://downloads/document/msf%3A1234',
+        name: null,
         saf: true,
-        embed: (path, format) async {
-          expect(format, 'opus');
-          await File(path).writeAsString('converted and tagged');
-        },
       );
-      expect(outcome.filePath, 'content://converted');
-      expect(outcome.fileName, 'Song (2).opus');
-      expect(result.fileName, 'Song (2).opus');
-      expect(events, ['published', 'deleted']);
-      expect(await directory.list().length, 0);
+      expect(result.converted, isTrue);
+      expect(published, 'Song.opus');
     },
   );
+
+  test('unknown SAF filename keeps the source and skips conversion', () async {
+    final result = encrypted();
+    final outcome = await convert(
+      finalizer(),
+      result,
+      path: 'content://downloads/document/msf%3A1234',
+      name: null,
+      saf: true,
+    );
+    expect(outcome.converted, isFalse);
+    expect(outcome.filePath, 'content://downloads/document/msf%3A1234');
+    expect(result['auto_conversion_warning'], isNotNull);
+  });
+
+  for (final format in ['opus', 'flac']) {
+    test(
+      'SAF $format conversion adopts the published name and cleans temps',
+      () async {
+        final temp = File('${directory.path}/cache.flac');
+        final output = File('${directory.path}/converted.$format');
+        final events = <String>[];
+        final replacer = DownloadSafFileReplacer(
+          copyToTemp: (_) async => (await temp.writeAsString('source')).path,
+          publish:
+              ({
+                required treeUri,
+                required relativeDir,
+                required fileName,
+                required srcPath,
+                required avoidOverwrite,
+                required preservedSuffix,
+                collisionCleanFileName,
+                collisionVariantFileName,
+              }) async {
+                expect(avoidOverwrite, format != 'flac');
+                expect(fileName, 'Song.$format');
+                expect(
+                  await File(srcPath).readAsString(),
+                  'converted and tagged',
+                );
+                events.add('published');
+                return (
+                  uri: 'content://converted',
+                  fileName: 'Song (2).$format',
+                );
+              },
+          deleteSource: (_) async => events.add('deleted'),
+        );
+        final stage = finalizer(
+          replaceSaf: replacer.replace,
+          properties: (path) async => PrimaryAudioProperties(
+            codec: 'flac',
+            bitDepth: path == temp.path ? 24 : 16,
+            sampleRate: path == temp.path ? 96000 : 48000,
+          ),
+          convert:
+              ({
+                required inputPath,
+                required targetFormat,
+                required bitrate,
+                required deleteOriginal,
+                required losslessQuality,
+                required losslessProcessing,
+              }) async {
+                expect(deleteOriginal, isFalse);
+                return (await output.writeAsString('converted')).path;
+              },
+        );
+        final result = encrypted();
+        final outcome = await convert(
+          stage,
+          result,
+          path: 'content://source',
+          name: 'Song.flac',
+          format: format,
+          saf: true,
+          embed: (path, metadataFormat) async {
+            expect(metadataFormat, format);
+            await File(path).writeAsString('converted and tagged');
+          },
+        );
+        expect(outcome.filePath, 'content://converted');
+        expect(outcome.fileName, 'Song (2).$format');
+        expect(result.fileName, 'Song (2).$format');
+        expect(events, ['published', 'deleted']);
+        expect(await directory.list().length, 0);
+      },
+    );
+  }
 }

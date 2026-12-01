@@ -1,17 +1,27 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/lyrics_translation_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/providers/song_lyrics_offset_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
+import 'package:mosix/utils/text_direction.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/expressive_button.dart';
+import 'package:mosix/widgets/lyrics_editor_sheet.dart';
+import 'package:mosix/widgets/lyrics_options_activity.dart';
 import 'package:mosix/widgets/player_lyrics.dart';
 import 'package:mosix/widgets/lyrics_text_scale.dart';
+
+/// The directions of plain lyrics' lines, worked out once for each lyrics.
+final _plainLyricDirections =
+    Expando<({List<TextDirection?> text, List<TextDirection?> lines})>();
 
 class PlayerLyricsSection extends ConsumerWidget {
   const PlayerLyricsSection({
@@ -43,43 +53,76 @@ class PlayerLyricsSection extends ConsumerWidget {
             (settings.playerShowPronunciation, settings.playerShowTranslation),
       ),
     );
+    // The AI translation is keyed by these; a change picks another one.
+    ref.watch(
+      settingsProvider.select(
+        (settings) => (
+          settings.lyricsAiProvider,
+          settings.lyricsAiModel,
+          settings.lyricsAiBaseUrl,
+          settings.lyricsTranslationLanguage,
+          settings.locale,
+          settings.lyricsAutoTranslate,
+          settings.lyricsAiWordSync,
+          settings.lyricsRomanize,
+          settings.lyricsRomanizedMainLine,
+        ),
+      ),
+    );
+    ref.watch(lyricsTranslationProvider.select((state) => state.results));
+    final translation = ref.read(lyricsTranslationProvider.notifier);
     return ListenableBuilder(
       listenable: metadata,
-      builder: (context, _) => _buildLyricsSection(context, visibility),
+      builder: (context, _) => LyricsOptionsActivity(
+        child: _buildLyricsSection(
+          context,
+          visibility,
+          translation.shown(metadata.lyrics),
+        ),
+      ),
     );
   }
 
-  Widget _buildLyricsSection(BuildContext context, (bool, bool) visibility) {
-    // Center in the part the player's controls leave visible.
-    final covered = LyricsCoveredBottom.of(context);
+  Widget _buildLyricsSection(
+    BuildContext context,
+    (bool, bool) visibility,
+    ParsedLyrics lyrics,
+  ) {
+    // Center in the part the player's controls leave visible. Only these
+    // states depend on it, so a lyric list does not rebuild as they fade.
     if (metadata.loading || metadata.searchingOnline) {
-      return Padding(
-        padding: EdgeInsets.only(bottom: covered),
-        child: const Center(child: AppLoadingIndicator()),
+      return Builder(
+        builder: (context) => Padding(
+          padding: EdgeInsets.only(bottom: LyricsCoveredBottom.of(context)),
+          child: const Center(child: AppLoadingIndicator()),
+        ),
       );
     }
     if (metadata.lyrics.isEmpty) {
       // Scrolls when a short screen leaves too little room above the
       // controls, so the search button stays reachable.
       return LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          padding: EdgeInsets.only(bottom: covered),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minWidth: constraints.maxWidth,
-              minHeight: constraints.hasBoundedHeight
-                  ? (constraints.maxHeight - covered).clamp(
-                      0.0,
-                      double.infinity,
-                    )
-                  : 0,
+        builder: (_, constraints) {
+          final covered = LyricsCoveredBottom.of(context);
+          return SingleChildScrollView(
+            padding: EdgeInsets.only(bottom: covered),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: constraints.maxWidth,
+                minHeight: constraints.hasBoundedHeight
+                    ? (constraints.maxHeight - covered).clamp(
+                        0.0,
+                        double.infinity,
+                      )
+                    : 0,
+              ),
+              child: Center(child: _noLyrics(context)),
             ),
-            child: Center(child: _noLyrics(context)),
-          ),
-        ),
+          );
+        },
       );
     }
-    return _lyricsContent(context, visibility);
+    return _lyricsContent(context, visibility, lyrics);
   }
 
   Widget _noLyrics(BuildContext context) => Padding(
@@ -105,22 +148,44 @@ class PlayerLyricsSection extends ConsumerWidget {
           const SizedBox(height: 16),
           ExpressiveButton(
             tonal: true,
-            onPressed: metadata.searchOnline,
+            onPressed: () async {
+              await metadata.searchOnline();
+              if (context.mounted && metadata.onlineLyricsSaveFailed) {
+                showAppSnackBar(
+                  context,
+                  content: Text(context.l10n.snackbarFailedToEmbedLyrics),
+                );
+              }
+            },
             icon: const Icon(Icons.manage_search),
             child: Text(context.l10n.nowPlayingSearchLyricsOnline),
+          ),
+        ],
+        if (canEditPlayerLyrics(metadata)) ...[
+          const SizedBox(height: 8),
+          ExpressiveButton(
+            key: const ValueKey('lyrics-write'),
+            text: true,
+            onPressed: () => openLyricsEditor(context, metadata),
+            icon: const Icon(Icons.edit_note),
+            child: Text(context.l10n.lyricsEditWrite),
           ),
         ],
       ],
     ),
   );
 
-  Widget _lyricsContent(BuildContext context, (bool, bool) visibility) {
+  Widget _lyricsContent(
+    BuildContext context,
+    (bool, bool) visibility,
+    ParsedLyrics lyrics,
+  ) {
     if (metadata.lyrics.synced) {
       return Stack(
         fit: StackFit.expand,
         children: [
           SyncedLyricsView(
-            lyrics: metadata.lyrics,
+            lyrics: lyrics,
             seekPreview: seekPreview,
             credits: _lyricsCredits(),
             colorScheme: colorScheme,
@@ -129,18 +194,20 @@ class PlayerLyricsSection extends ConsumerWidget {
             showPronunciation: visibility.$1,
             showTranslation: visibility.$2,
             onLongPressLine: onShareLyrics,
+            songKey: songLyricsOffsetKeyOf(metadata.item),
           ),
           if (options != null)
             PositionedDirectional(
-              start: context.isMosix ? mosixLyricsContentInset : 24,
+              end: context.isMosix ? mosixLyricsContentInset : 24,
               bottom: 8,
               child: options!,
             ),
         ],
       );
     }
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+    final plain = SingleChildScrollView(
+      // Leaves room for the options button over the end of the text.
+      padding: EdgeInsets.fromLTRB(24, 16, 24, options == null ? 32 : 80),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -152,19 +219,112 @@ class PlayerLyricsSection extends ConsumerWidget {
                     onShareLyrics!(null);
                   },
             child: LyricsTextScale(
-              child: Text(
-                metadata.lyrics.plainText,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  height: 1.6,
-                  color: colorScheme.onSurface,
-                ),
-                textAlign: TextAlign.center,
-              ),
+              child: _plainLyrics(context, visibility, lyrics),
             ),
           ),
           ?_lyricsCredits(),
         ],
       ),
+    );
+    if (options == null) return plain;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        plain,
+        PositionedDirectional(
+          end: context.isMosix ? mosixLyricsContentInset : 24,
+          bottom: 8,
+          child: options!,
+        ),
+      ],
+    );
+  }
+
+  /// Lyrics without timing, with each line's pronunciation and translation
+  /// under it while they are shown.
+  Widget _plainLyrics(
+    BuildContext context,
+    (bool, bool) visibility,
+    ParsedLyrics lyrics,
+  ) {
+    final style = Theme.of(context).textTheme.titleMedium?.copyWith(
+      height: 1.6,
+      color: colorScheme.onSurface,
+    );
+    String? shown(String? value, bool visible) =>
+        visible && value?.trim().isNotEmpty == true ? value!.trim() : null;
+    final hasSupplements = lyrics.lines.any(
+      (line) =>
+          shown(line.romanization, visibility.$1) != null ||
+          shown(line.translation, visibility.$2) != null,
+    );
+    final ambientDirection = Directionality.of(context);
+    final directions = _plainLyricDirections[lyrics] ??= (
+      text: lyricLineDirections(lyrics.plainText.split('\n')),
+      lines: lyricLineDirections(lyrics.lines.map((line) => line.text)),
+    );
+    if (!hasSupplements) {
+      // Each line reads in its own direction. One text has one, so lyrics
+      // mixing both directions get a text a line, laid out the same.
+      final first = directions.text.firstOrNull;
+      if (directions.text.every((direction) => direction == first)) {
+        return Text(
+          lyrics.plainText,
+          textDirection: first ?? ambientDirection,
+          style: style,
+          textAlign: TextAlign.start,
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (index, line) in lyrics.plainText.split('\n').indexed)
+            Text(
+              line,
+              textDirection: directions.text[index] ?? ambientDirection,
+              style: style,
+              textAlign: TextAlign.start,
+            ),
+        ],
+      );
+    }
+    final supplementStyle = Theme.of(context).textTheme.bodyLarge?.copyWith(
+      height: 1.4,
+      color: colorScheme.onSurfaceVariant,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (index, line) in lyrics.lines.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  line.text,
+                  textDirection: directions.lines[index] ?? ambientDirection,
+                  style: style,
+                  textAlign: TextAlign.start,
+                ),
+                for (final supplement in [
+                  shown(line.romanization, visibility.$1),
+                  shown(line.translation, visibility.$2),
+                ])
+                  if (supplement != null)
+                    Text(
+                      supplement,
+                      textDirection:
+                          strongTextDirection(supplement) ??
+                          directions.lines[index] ??
+                          ambientDirection,
+                      style: supplementStyle,
+                      textAlign: TextAlign.start,
+                    ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 

@@ -72,8 +72,8 @@ class DownloadQueuePersistence {
       _saved = decoded.saved;
       return decoded.items;
     });
-    // A restore is ordered with durable writes now that decoding can yield to
-    // a worker. Its error still reaches the caller without poisoning retries.
+    // Serialize restore with durable writes because decoding can yield to a
+    // worker. Its error reaches the caller without preventing later retries.
     _write = restored.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return restored;
   }
@@ -114,21 +114,24 @@ class DownloadQueuePersistence {
       final now = DateTime.now().toIso8601String();
       final changed = <DownloadItem>[];
       for (final item in items) {
-        if (item.status == DownloadStatus.completed ||
-            (item.status == DownloadStatus.failed &&
-                item.errorType != DownloadErrorType.verificationRequired)) {
-          continue;
-        }
+        // Failed songs stay until the user retries or dismisses them.
+        if (item.status == DownloadStatus.completed) continue;
         final saved = _saved[item.id];
-        final cached = identical(saved?.item, item) && saved?.payload != null;
+        final savedItem = saved?.item;
+        final cached =
+            savedItem != null &&
+            saved?.payload != null &&
+            samePersistedDownloadItem(savedItem, item);
         seenIds.add(item.id);
         if (!cached) {
           savedUpdates[item.id] = (item: item, payload: null);
           changed.add(item);
-        } else if (savedUpdates.containsKey(item.id)) {
+        } else if (savedUpdates.containsKey(item.id) ||
+            !identical(savedItem, item)) {
           // Preserve the last non-terminal occurrence for malformed input
-          // with repeated request IDs, just as the full snapshot did.
-          savedUpdates[item.id] = saved!;
+          // with repeated request IDs, and cache the latest item reference
+          // when only transient transfer samples changed.
+          savedUpdates[item.id] = (item: item, payload: saved!.payload);
         }
       }
       final encoded = await encodeDownloadQueueItems(changed);

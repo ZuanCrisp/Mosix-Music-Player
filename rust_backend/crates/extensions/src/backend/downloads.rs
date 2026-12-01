@@ -126,6 +126,7 @@ impl Backend {
                 })
                 .map_err(|error| error.to_string())?;
             let mut cancelled = None;
+            let mut heartbeat = Duration::from_millis(5);
             while !worker.is_finished() {
                 if let Err(error) = self.check().and_then(|()| check()) {
                     cancelled = Some(error);
@@ -134,12 +135,14 @@ impl Backend {
                 }
                 // Completion wakes the caller immediately; timeouts retain the
                 // owner/caller cancellation heartbeat while work is active.
+                // It slows to 40 ms for long downloads.
                 if !matches!(
-                    completion.recv_timeout(Duration::from_millis(5)),
+                    completion.recv_timeout(heartbeat),
                     Err(mpsc::RecvTimeoutError::Timeout)
                 ) {
                     break;
                 }
+                heartbeat = (heartbeat * 2).min(Duration::from_millis(40));
             }
             let result = worker
                 .join()
@@ -339,6 +342,19 @@ impl Backend {
                 if stop {
                     return Ok(stopped(&id, &availability, ""));
                 }
+                let reason = text(&availability, "reason").trim();
+                last = Some(failure(
+                    &id,
+                    if reason.is_empty() {
+                        "No matching track available from this provider"
+                    } else {
+                        reason
+                    },
+                    "",
+                    availability["retry_after_seconds"]
+                        .as_i64()
+                        .unwrap_or_default(),
+                ));
                 continue;
             }
             let track_id = if direct {
@@ -838,7 +854,7 @@ impl Backend {
             self.enrich_download_extended(&mut enriched, &check)?;
         }
         let request = &enriched;
-        probe_result(
+        let container = probe_result(
             &files,
             &mut result,
             request.album_name.trim().is_empty()
@@ -849,6 +865,20 @@ impl Backend {
             return success(request, &result, &returned, true, manifest, &check)
                 .map(DownloadOutcome::Final);
         }
+        let mut response = success(request, &result, &path, false, manifest, &check)?;
+        if text(&response, "actual_extension") == ".flac" && container != "flac" {
+            // Unrecognized bytes behind a FLAC label, such as an error page,
+            // cannot take FLAC tags. Another provider may return real audio.
+            return Ok(DownloadOutcome::Retry(failure(
+                &manifest.name,
+                &format!(
+                    "provider {} returned a file that is not FLAC audio",
+                    manifest.name
+                ),
+                "file_error",
+                0,
+            )));
+        }
         if !request.item_id.is_empty() {
             let _ = environment
                 .download_state()
@@ -856,7 +886,6 @@ impl Backend {
                 .finalizing(&request.item_id);
         }
 
-        let mut response = success(request, &result, &path, false, manifest, &check)?;
         let mut resolved = request.clone();
         resolved.output_ext = text(&response, "actual_extension").to_owned();
         if !request.output_path.is_empty() {

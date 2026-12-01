@@ -1,6 +1,6 @@
 //! Discord Rich Presence through the Discord client's local RPC IPC socket
 //! (`discord-ipc-N`), the desktop replacement for the Discord Social SDK the
-//! `mornye_discord` plugin uses on Android and iOS. Setting an activity over
+//! `mosix_discord` plugin uses on Android and iOS. Setting an activity over
 //! IPC needs no OAuth, so desktop behaves like Android: no account link.
 //!
 //! Dart's `DiscordPresenceService` drives it with `discordPresenceInitialize`,

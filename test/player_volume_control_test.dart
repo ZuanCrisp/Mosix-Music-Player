@@ -1,16 +1,34 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:flutter/gestures.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/settings.dart';
+import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/playback_deck.dart';
+import 'package:mosix/services/playback_output_volume.dart';
+import 'package:mosix/services/remote_playback.dart';
 import 'package:mosix/services/system_volume_service.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/player_volume_control.dart';
+
+/// Another device at 80% volume.
+class _Remote extends Fake implements RemotePlayback {
+  final writes = <double>[];
+
+  @override
+  Stream<double> get volumes => Stream.value(0.8);
+
+  @override
+  Future<void> setVolume(double value) async => writes.add(value);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -70,6 +88,10 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          // The drag crosses the loud volume level, which asks by default.
+          initialSettingsProvider.overrideWithValue(
+            const AppSettings(confirmLoudVolume: false),
+          ),
           systemVolumeProvider.overrideWith((ref) => volumes.stream),
           systemVolumeWriterProvider.overrideWith(
             (ref) => (value) {
@@ -128,6 +150,123 @@ void main() {
     expect(slider().value, 0.3);
     expect(tester.takeException(), isNull);
   });
+
+  for (final mosix in [false, true]) {
+    testWidgets(
+      'Desktop wheel adjusts volume without scrolling the page ($mosix)',
+      (tester) async {
+        PlaybackOutputVolumeStore.debugReset();
+        debugDesktopPlatformOverride = true;
+        playbackOutputVolume.value = 0.5;
+        addTearDown(() {
+          PlaybackOutputVolumeStore.debugReset();
+          debugDesktopPlatformOverride = null;
+          playbackOutputVolume.value = 1;
+        });
+        final scroll = ScrollController();
+        addTearDown(scroll.dispose);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              systemVolumeProvider.overrideWith(
+                (ref) => playbackOutputVolumeChanges(),
+              ),
+            ],
+            child: MaterialApp(
+              theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: ListView(
+                  controller: scroll,
+                  children: const [
+                    PlayerVolumeControl(),
+                    SizedBox(height: 2000),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final icon = find.byIcon(
+          mosix ? CupertinoIcons.speaker_3_fill : Icons.volume_up_rounded,
+        );
+        final position = tester.getCenter(icon);
+        void wheel(Offset delta) => tester.binding.handlePointerEvent(
+          PointerScrollEvent(position: position, scrollDelta: delta),
+        );
+
+        // Repeated events before a rebuild still use the latest app gain.
+        for (var i = 0; i < 3; i++) {
+          wheel(const Offset(0, -20));
+        }
+        expect(playbackOutputVolume.value, closeTo(0.65, 0.000001));
+        wheel(const Offset(0, 20));
+        expect(playbackOutputVolume.value, closeTo(0.6, 0.000001));
+        wheel(const Offset(20, 0));
+        expect(playbackOutputVolume.value, closeTo(0.6, 0.000001));
+        await tester.pumpAndSettle();
+        expect(scroll.offset, 0);
+
+        for (var i = 0; i < 30; i++) {
+          wheel(const Offset(0, 20));
+        }
+        expect(playbackOutputVolume.value, 0);
+        for (var i = 0; i < 30; i++) {
+          wheel(const Offset(0, -20));
+        }
+        expect(playbackOutputVolume.value, 1);
+        await tester.pumpAndSettle();
+        expect(scroll.offset, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final beside in [false, true]) {
+    testWidgets('with another device shown, the slider sets '
+        '${beside ? 'this device while it sounds too' : 'that device'}', (
+      tester,
+    ) async {
+      final remote = _Remote();
+      final systemWrites = <double>[];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeRemotePlaybackProvider.overrideWithValue(remote),
+            soundsBesideRemoteProvider.overrideWithValue(beside),
+            systemVolumeProvider.overrideWith((ref) => Stream.value(0.3)),
+            systemVolumeWriterProvider.overrideWith(
+              (ref) =>
+                  (value) async => systemWrites.add(value),
+            ),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const Scaffold(body: PlayerVolumeControl()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      AppSlider slider() => tester.widget(find.byType(AppSlider));
+      expect(slider().value, beside ? 0.3 : 0.8);
+
+      final finger = await tester.startGesture(
+        tester.getCenter(find.byType(AppSlider)),
+      );
+      await finger.moveBy(const Offset(20, 0));
+      await tester.pump();
+      await finger.moveBy(const Offset(-120, 0));
+      await tester.pump();
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(beside ? systemWrites : remote.writes, isNotEmpty);
+      expect(beside ? remote.writes : systemWrites, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final reducedMotion in [false, true]) {
     testWidgets(

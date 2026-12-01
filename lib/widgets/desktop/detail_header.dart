@@ -1,17 +1,17 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:mosix/providers/runtime_profile_provider.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/player_artwork_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
+import 'package:mosix/utils/image_cache_utils.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
-import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 
 /// Space below a desktop detail page, so its last rows clear the floating
 /// player.
@@ -22,23 +22,23 @@ const double _toolbarHeight = 52;
 /// The header artwork side for a content column: about a third of it, from
 /// 200 to 300.
 double desktopDetailArtworkSize(double contentWidth) =>
-    (contentWidth * 0.32).clamp(200.0, 300.0);
+    (contentWidth * 0.32).clamp(200.0, desktopDetailArtworkMaxSize);
 
-/// The artist line under a desktop detail title: large and in the accent
-/// color, like the album pages of Apple Music.
+/// The artist line under a desktop detail title, large and in the accent color.
 ///
 /// Pass a [context] inside the header (a `Builder` around the subtitle), so
 /// a Material header takes the accent of its artwork scheme.
 TextStyle desktopDetailSubtitleStyle(BuildContext context) {
   final scheme = Theme.of(context).colorScheme;
+  final textTheme = Theme.of(context).textTheme;
   return context.isMosix
-      ? TextStyle(
+      ? (textTheme.headlineSmall ?? const TextStyle()).copyWith(
           color: scheme.primary,
           fontSize: 24,
           fontWeight: FontWeight.w400,
           height: 1.2,
         )
-      : (Theme.of(context).textTheme.titleLarge ?? const TextStyle()).copyWith(
+      : (textTheme.titleLarge ?? const TextStyle()).copyWith(
           color: scheme.primary,
           fontWeight: FontWeight.w500,
         );
@@ -75,7 +75,7 @@ List<Widget> desktopDetailHeaderSlivers(
   final mosix = context.isMosix;
   // Lines the artwork up with the description and track table below.
   final inset = wideListInset(context) + 20;
-  final more = moreMenu == null ? null : _MoreButton(groups: moreMenu);
+  final more = moreMenu == null ? null : HeaderMoreButton(groups: moreMenu);
   final trailing = [...?appBarActions, ?more];
 
   Widget details(BuildContext context, BoxConstraints constraints) {
@@ -86,7 +86,7 @@ List<Widget> desktopDetailHeaderSlivers(
       double.infinity,
     );
     final radius = circularArtwork ? side / 2 : (mosix ? 12.0 : 20.0);
-    // Mosix draws Apple's continuous corner, as Music does on its covers.
+    // Mosix uses continuous corners on rectangular covers.
     final continuous = mosix && !circularArtwork;
     final corners = BorderRadius.circular(radius);
     final shadows = [
@@ -105,7 +105,7 @@ List<Widget> desktopDetailHeaderSlivers(
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
           style: mosix
-              ? const TextStyle(
+              ? Theme.of(context).textTheme.headlineMedium?.copyWith(
                   fontSize: 28,
                   fontWeight: FontWeight.w700,
                   height: 1.15,
@@ -194,17 +194,22 @@ List<Widget> desktopDetailHeaderSlivers(
                     onPressed: () => Navigator.maybePop(context),
                   ))
           : null);
+  // The bar's title fades on the fast effects spring of the style.
+  final titleFade = AppMotion.effectsFast(
+    context,
+    AppMotionSpec(context.tokens.motionFast, Curves.linear),
+  );
 
   return [
-    SliverLayoutBuilder(
-      builder: (context, constraints) {
-        final showTitle =
-            appBarTitle != null || (!mosix && constraints.scrollOffset > 200);
+    SliverLayoutInfoBuilder(
+      select: (constraints) =>
+          appBarTitle != null || (!mosix && constraints.scrollOffset > 200),
+      builder: (context, showTitle) {
         return SliverAppBar(
           pinned: true,
           automaticallyImplyLeading: false,
           toolbarHeight: _toolbarHeight,
-          // Mosix controls float over the pane, as in Apple Music.
+          // Mosix controls float over the pane.
           backgroundColor: mosix
               ? Colors.transparent
               : backgroundColor ?? theme.colorScheme.surface,
@@ -213,7 +218,8 @@ List<Widget> desktopDetailHeaderSlivers(
           titleSpacing: 0,
           title: AnimatedOpacity(
             opacity: showTitle ? 1 : 0,
-            duration: context.tokens.motionFast,
+            duration: titleFade.duration,
+            curve: titleFade.curve,
             child: Text(
               appBarTitle ?? title,
               maxLines: 1,
@@ -234,7 +240,7 @@ List<Widget> desktopDetailHeaderSlivers(
           actions: trailing.isEmpty
               ? null
               : mosix
-              ? [_ActionCapsule(children: trailing)]
+              ? [MosixActionCapsule(children: trailing)]
               : trailing,
         );
       },
@@ -258,51 +264,4 @@ List<Widget> desktopDetailHeaderSlivers(
       ),
     ),
   ];
-}
-
-/// Mosix page actions grouped in one glass capsule.
-class _ActionCapsule extends ConsumerWidget {
-  const _ActionCapsule({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Center(
-      widthFactor: 1,
-      child: MosixGlass.navigation(
-        radius: 18,
-        tintColor: dark ? Colors.black : Colors.white,
-        tintOpacity: dark ? 0.45 : 0.55,
-        blurEnabled: ref.watch(mosixBlurEnabledProvider),
-        child: HeaderActionGroup(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Row(mainAxisSize: MainAxisSize.min, children: children),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MoreButton extends StatelessWidget {
-  const _MoreButton({required this.groups});
-
-  final List<List<ContextMenuAction>> Function() groups;
-
-  @override
-  Widget build(BuildContext context) => HeaderCircleButton(
-    icon: context.isMosix ? CupertinoIcons.ellipsis : Icons.more_horiz,
-    tooltip: MaterialLocalizations.of(context).showMenuTooltip,
-    onPressed: () => showContextMenu(
-      context,
-      position:
-          contextMenuPositionBelow(context) ??
-          contextMenuOriginOf(context) ??
-          Offset.zero,
-      groups: groups(),
-    ),
-  );
 }

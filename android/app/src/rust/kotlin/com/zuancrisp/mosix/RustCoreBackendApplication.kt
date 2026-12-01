@@ -25,14 +25,16 @@ internal fun RustCoreBackend.dispatchApplication(method: String, arguments: Any?
             requestRegistry().cancel(string("request_id"))
             return null
         }
-        "customSearchWithExtension", "getExtensionHomeFeed" -> {
+        "customSearchWithExtension", "getExtensionHomeFeed", "getExtensionRelatedTracks" -> {
             val (current, lease) = acquireRequest(string("request_id"))
             return lease.use {
                 try {
-                    if (method == "customSearchWithExtension") {
-                        current.customSearchJson(string("extension_id"), string("query"), string("options"), it)
-                    } else {
-                        current.getExtensionHomeFeedJson(string("extension_id"), it)
+                    when (method) {
+                        "customSearchWithExtension" ->
+                            current.customSearchJson(string("extension_id"), string("query"), string("options"), it)
+                        "getExtensionRelatedTracks" ->
+                            current.getExtensionRelatedTracksJson(string("extension_id"), string("seeds"), string("options"), it)
+                        else -> current.getExtensionHomeFeedJson(string("extension_id"), it)
                     }
                 } finally {
                     it.release()
@@ -129,21 +131,20 @@ internal fun RustCoreBackend.dispatchApplication(method: String, arguments: Any?
             initializeRepository(string("cache_dir"))
             return null
         }
-        "setRepoRegistryUrl" -> {
-            repositoryOwner().setRegistryUrl(string("registry_url"))
+        "setRepoRegistryUrls" -> {
+            val values = args["registry_urls"] as? List<*> ?: error("Expected registry_urls string list")
+            val urls = values.map { it as? String ?: error("Expected registry_urls string list") }
+            repositoryOwner().setRegistryUrls(urls)
             return null
         }
-        "getRepoRegistryUrl" -> return repositoryOwner().registryUrl()
-        "clearRepoRegistryUrl" -> {
-            repositoryOwner().clearRegistryUrl()
-            return null
-        }
-        "getRepoExtensions" -> return repositoryOwner().extensions(
+        "resolveRepoRegistryUrl" -> return repositoryOwner().resolveRegistryUrl(string("registry_url"))
+        "getRepoCatalog" -> return repositoryOwner().catalog(
             args["force_refresh"] as? Boolean ?: false,
         )
         "downloadRepoExtension" -> return repositoryOwner().download(
             string("extension_id"),
             string("dest_dir"),
+            string("registry_url"),
         )
     }
     val current = owner()

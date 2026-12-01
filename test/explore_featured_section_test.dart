@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,10 +14,15 @@ import 'package:mosix/widgets/explore_featured_section.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 
+import 'support/preference_blob_fixture.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('home feed cache ownership', () {
+    late PreferenceBlobFixture blobs;
+    setUp(() async => blobs = await PreferenceBlobFixture.create());
+    tearDown(() => blobs.close());
     const channel = MethodChannel('com.zuancrisp.mosix/backend');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

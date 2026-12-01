@@ -1,12 +1,19 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/home_pin.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/library_browse_provider.dart';
+import 'package:mosix/providers/library_genres_provider.dart';
+import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/downloaded_album_screen.dart';
+import 'package:mosix/screens/library_artist_screen.dart';
+import 'package:mosix/screens/library_directory_screen.dart';
+import 'package:mosix/screens/library_mix_screen.dart';
 import 'package:mosix/screens/listening_rewind_screen.dart';
 import 'package:mosix/screens/local_album_screen.dart';
 import 'package:mosix/services/album_completeness.dart';
@@ -15,6 +22,10 @@ import 'package:mosix/services/library_database.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_loading_indicator.dart';
+import 'package:mosix/widgets/open_audio_button.dart';
+import 'package:mosix/widgets/tv_navigation.dart';
 import 'package:mosix/widgets/app_refresh_indicator.dart';
 import 'package:mosix/widgets/app_search_field.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
@@ -22,11 +33,14 @@ import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/hover_play_button.dart';
+import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/home_pin_action.dart';
 import 'package:mosix/widgets/local_library_artwork_builder.dart';
 import 'package:mosix/widgets/library_search_results.dart';
+import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 
-enum MosixLibraryPage { overview, albums, artists }
+enum MosixLibraryPage { overview, albums, artists, genres }
 
 class MosixLibraryScreen extends ConsumerStatefulWidget {
   const MosixLibraryScreen({
@@ -34,15 +48,18 @@ class MosixLibraryScreen extends ConsumerStatefulWidget {
     required this.onOpenSection,
     this.page = MosixLibraryPage.overview,
     this.artist,
+    this.toolbar,
   });
 
   final ValueChanged<String> onOpenSection;
   final MosixLibraryPage page;
   final String? artist;
 
+  /// Shown above the albums of [artist] in place of the Artist Page link.
+  final Widget? toolbar;
+
   @override
-  ConsumerState<MosixLibraryScreen> createState() =>
-      _MosixLibraryScreenState();
+  ConsumerState<MosixLibraryScreen> createState() => _MosixLibraryScreenState();
 }
 
 class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
@@ -55,9 +72,11 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
   late String _sort;
   List<LibraryBrowseEntry> _rows = const [];
   bool _loading = true;
+  bool _hasMore = false;
 
   bool get _overview => widget.page == MosixLibraryPage.overview;
   bool get _artists => widget.page == MosixLibraryPage.artists;
+  bool get _genres => widget.page == MosixLibraryPage.genres;
   LibraryBrowseRequest get _request => (
     artists: _artists,
     artist: widget.artist,
@@ -70,10 +89,17 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
   @override
   void initState() {
     super.initState();
-    _sort = _overview ? 'latest' : 'a-z';
+    _sort = _overview
+        ? 'latest'
+        : _artists || _genres
+        ? 'a-z'
+        : ref.read(settingsProvider).libraryAlbumSortMode;
     _scroll.addListener(() {
-      if (_scroll.position.extentAfter < 500 &&
+      // Genres arrive in one read.
+      if (_hasMore &&
+          _scroll.position.extentAfter < 500 &&
           !_loading &&
+          !_genres &&
           !(_overview && _query.isNotEmpty)) {
         unawaited(
           ref.read(libraryBrowseProvider(_request).notifier).loadMore(),
@@ -101,43 +127,59 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
     });
   }
 
-  void _openPage(MosixLibraryPage page, {String? artist}) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          body: MosixLibraryScreen(
-            page: page,
-            artist: artist,
-            onOpenSection: widget.onOpenSection,
-          ),
+  void _openPage(MosixLibraryPage page) {
+    pushPage<void>(
+      context,
+      (_) => Scaffold(
+        body: MosixLibraryScreen(
+          page: page,
+          onOpenSection: widget.onOpenSection,
         ),
       ),
     );
   }
 
+  void _openArtist(String artist) =>
+      pushPage<void>(context, (_) => LibraryArtistScreen(artist: artist));
+
+  /// The Library's genres whose name holds the search text.
+  LibraryBrowseState _genreRows(List<LibraryBrowseEntry> genres) {
+    final query = LibraryDatabase.normalizeLookupText(_query);
+    return LibraryBrowseState(
+      query.isEmpty
+          ? genres
+          : [
+              for (final genre in genres)
+                if (LibraryDatabase.normalizeLookupText(
+                  genre.name,
+                ).contains(query))
+                  genre,
+            ],
+      hasMore: false,
+    );
+  }
+
   Future<void> _openAlbum(LibraryBrowseEntry entry) async {
     if (entry.source != 'local') {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => DownloadedAlbumScreen(
-            albumName: entry.name,
-            artistName: entry.artist,
-            coverUrl: entry.cover,
-          ),
+      await pushPage<void>(
+        context,
+        (_) => DownloadedAlbumScreen(
+          albumName: entry.name,
+          artistName: entry.artist,
+          coverUrl: entry.cover,
         ),
       );
       return;
     }
     Future<List<LocalLibraryItem>> loadTracks() => _loadLocalAlbum(entry);
 
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => LocalAlbumScreen(
-          albumName: entry.name,
-          artistName: entry.artist,
-          coverPath: entry.cover,
-          loadTracks: loadTracks,
-        ),
+    await pushPage<void>(
+      context,
+      (_) => LocalAlbumScreen(
+        albumName: entry.name,
+        artistName: entry.artist,
+        coverPath: entry.cover,
+        loadTracks: loadTracks,
       ),
     );
   }
@@ -189,6 +231,16 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
       ('latest', context.l10n.libraryRecentlyAdded, Icons.schedule),
       if (!_artists) ...[
         (
+          'year-asc',
+          context.l10n.libraryFilterSortYearAsc,
+          Icons.event_outlined,
+        ),
+        (
+          'year-desc',
+          context.l10n.libraryFilterSortYearDesc,
+          Icons.event_outlined,
+        ),
+        (
           'size-desc',
           context.l10n.libraryFilterSortSizeLargest,
           Icons.storage_outlined,
@@ -221,6 +273,9 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
               ),
             ));
     if (!mounted || selected == null || selected == _sort) return;
+    if (!_artists && !_overview) {
+      ref.read(settingsProvider.notifier).setLibraryAlbumSortMode(selected);
+    }
     setState(() {
       _sort = selected;
       _rows = const [];
@@ -311,17 +366,26 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
     final listInset = wideListInset(context);
     final result = searchingLibrary
         ? const AsyncData(LibraryBrowseState([], hasMore: false))
+        : _genres
+        ? ref.watch(libraryGenresProvider).whenData(_genreRows)
         : ref.watch(libraryBrowseProvider(_request));
     _loading = result.isLoading || (result.value?.isLoadingMore ?? false);
+    _hasMore = result.value?.hasMore ?? false;
     if (result.hasValue) _rows = result.requireValue.entries;
+    void reload() => _genres
+        ? ref.invalidate(libraryGenresProvider)
+        : ref.invalidate(libraryBrowseProvider(_request));
     final title =
         widget.artist ??
         (_overview
             ? context.l10n.navLibrary
             : _artists
             ? context.l10n.searchArtists
+            : _genres
+            ? context.l10n.libraryGenres
             : context.l10n.searchAlbums);
     final actions = <Widget>[
+      if (_overview) const OpenAudioButton(),
       IconButton(
         tooltip: context.l10n.librarySearchHint,
         icon: const Icon(Icons.search),
@@ -346,7 +410,7 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
             );
           },
         )
-      else if (!_artists) ...[
+      else if (!_artists && !_genres) ...[
         Builder(
           builder: (buttonContext) => IconButton(
             tooltip: context.l10n.searchSortTitle,
@@ -369,8 +433,10 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
     return AppRefreshIndicator(
       onRefresh: () async {
         if (searchingLibrary) return;
-        ref.invalidate(libraryBrowseProvider(_request));
-        await ref.read(libraryBrowseProvider(_request).future);
+        reload();
+        await (_genres
+            ? ref.read(libraryGenresProvider.future)
+            : ref.read(libraryBrowseProvider(_request).future));
       },
       child: CustomScrollView(
         controller: _scroll,
@@ -384,6 +450,7 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
             )
           else
             AppSliverHeader.page(title: title, actions: actions),
+          AppRefreshIndicator.sliver(enabled: !searchingLibrary),
           if (_showSearch)
             SliverToBoxAdapter(
               child: Padding(
@@ -398,6 +465,7 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
                   autofocus: true,
                   hintText: context.l10n.librarySearchHint,
                   clearTooltip: context.l10n.dialogClear,
+                  samplesBackdrop: false,
                   onChanged: _searchChanged,
                   onClear: () {
                     _search.clear();
@@ -409,8 +477,22 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
           if (searchingLibrary)
             LibrarySearchResults(
               query: _query,
-              onOpenArtist: (artist) =>
-                  _openPage(MosixLibraryPage.albums, artist: artist),
+              // A played song continues into the Songs list in its saved
+              // sort; the Songs page's filters last only while it is open.
+              songList: (
+                filterMode: 'all',
+                sortMode: ref.watch(
+                  settingsProvider.select((s) => s.historySortMode),
+                ),
+                source: null,
+                quality: null,
+                format: null,
+                metadata: null,
+                includeLocal: ref.watch(
+                  settingsProvider.select((s) => s.localLibraryEnabled),
+                ),
+              ),
+              onOpenArtist: _openArtist,
             ),
           if (!searchingLibrary) ...[
             if (_overview && _query.isEmpty)
@@ -445,6 +527,19 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
                         context.l10n.searchSongs,
                         () => widget.onOpenSection('all'),
                       ),
+                      (
+                        Icons.category_outlined,
+                        context.l10n.libraryGenres,
+                        () => _openPage(MosixLibraryPage.genres),
+                      ),
+                      (
+                        Icons.folder_outlined,
+                        context.l10n.libraryFolders,
+                        () => pushPage<void>(
+                          context,
+                          (_) => const LibraryDirectoryScreen(),
+                        ),
+                      ),
                     ]) ...[
                       // The desktop shell paints its background without a
                       // Material, which would hide the row's ink.
@@ -453,7 +548,7 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
                         child: ListTile(
                           contentPadding: EdgeInsets.zero,
                           minVerticalPadding: 12,
-                          leading: Icon(
+                          leading: AppIcon.adaptive(
                             category.$1,
                             color: colors.primary,
                             size: 28,
@@ -462,7 +557,7 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
                             category.$2,
                             style: const TextStyle(fontSize: 22),
                           ),
-                          trailing: Icon(
+                          trailing: AppIcon.adaptive(
                             Icons.chevron_right,
                             color: colors.onSurfaceVariant,
                           ),
@@ -477,6 +572,7 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
             // The seasonal Rewind, beside the listening history it replays.
             if (_overview &&
                 _query.isEmpty &&
+                ref.watch(playerUiEnabledProvider) &&
                 ref.watch(
                   settingsProvider.select((s) => s.listeningStatisticsEnabled),
                 ))
@@ -511,19 +607,43 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
                   ),
                 ),
               ),
+            if (widget.toolbar case final toolbar?)
+              SliverToBoxAdapter(child: toolbar)
+            else if (widget.artist != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsetsDirectional.only(start: 16 + listInset),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: ExpressiveButton(
+                      text: true,
+                      onPressed: () =>
+                          navigateToArtist(context, artistName: widget.artist!),
+                      child: Text(context.l10n.libraryArtistPage),
+                    ),
+                  ),
+                ),
+              ),
             if (_rows.isNotEmpty)
-              if (_artists)
+              if (_artists || _genres)
                 SliverList.builder(
                   itemCount: _rows.length,
                   itemBuilder: (context, index) {
                     final entry = _rows[index];
-                    void open() => _openPage(
-                      MosixLibraryPage.albums,
-                      artist: entry.artist,
+                    void open() => _genres
+                        ? pushPage<void>(
+                            context,
+                            (_) => LibraryMixScreen.genre(genre: entry),
+                          )
+                        : _openArtist(entry.artist);
+                    final artwork = SizedBox.square(
+                      dimension: 56,
+                      child: _LibraryBrowseArtwork(entry: entry),
                     );
                     return Column(
                       children: [
                         DesktopContextMenuRegion(
+                          touch: true,
                           onContextMenu: (position) => showContextMenu(
                             context,
                             position: position,
@@ -534,6 +654,16 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
                                   label: context.l10n.desktopMenuOpen,
                                   onSelected: open,
                                 ),
+                                homePinMenuAction(
+                                  context,
+                                  ref,
+                                  homePinOfBrowseEntry(
+                                    entry,
+                                    _genres
+                                        ? HomePinKind.genre
+                                        : HomePinKind.artist,
+                                  ),
+                                ),
                               ],
                             ],
                           ),
@@ -542,13 +672,13 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
                               horizontal: 24 + listInset,
                               vertical: 8,
                             ),
-                            leading: ClipOval(
-                              child: SizedBox.square(
-                                dimension: 56,
-                                child: _LibraryBrowseArtwork(entry: entry),
-                              ),
-                            ),
-                            title: Text(entry.artist),
+                            leading: _genres
+                                ? ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: artwork,
+                                  )
+                                : ClipOval(child: artwork),
+                            title: Text(_genres ? entry.name : entry.artist),
                             subtitle: Text(
                               context.l10n.queueTrackCount(entry.trackCount),
                             ),
@@ -568,16 +698,17 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
               else
                 SliverPadding(
                   padding: EdgeInsets.symmetric(horizontal: 24 + listInset),
-                  sliver: SliverLayoutBuilder(
-                    builder: (context, constraints) {
+                  sliver: SliverLayoutInfoBuilder(
+                    select: (constraints) => constraints.crossAxisExtent,
+                    builder: (context, crossAxisExtent) {
                       // ~160dp covers: two on phones, more columns rather
                       // than giant covers on tablets.
-                      final columns = (constraints.crossAxisExtent / 160)
-                          .floor()
-                          .clamp(2, 8);
+                      final columns = (crossAxisExtent / 160).floor().clamp(
+                        2,
+                        8,
+                      );
                       final width =
-                          (constraints.crossAxisExtent - 20 * (columns - 1)) /
-                          columns;
+                          (crossAxisExtent - 20 * (columns - 1)) / columns;
                       final textHeight =
                           MediaQuery.textScalerOf(context).scale(16) * 3.2 + 24;
                       return SliverGrid.builder(
@@ -591,6 +722,7 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
                         itemBuilder: (context, index) {
                           final entry = _rows[index];
                           return DesktopContextMenuRegion(
+                            touch: true,
                             onContextMenu: (position) =>
                                 _showAlbumMenu(entry, position),
                             child: _buildAlbumTile(entry, colors),
@@ -603,11 +735,11 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
             if (result.hasError || result.value?.loadMoreError != null)
               SliverToBoxAdapter(
                 child: Center(
-                  child: TextButton.icon(
-                    onPressed: () =>
-                        ref.invalidate(libraryBrowseProvider(_request)),
-                    icon: const Icon(Icons.refresh),
-                    label: Text(context.l10n.dialogRetry),
+                  child: ExpressiveButton(
+                    text: true,
+                    onPressed: reload,
+                    icon: const AppIcon.adaptive(Icons.refresh),
+                    child: Text(context.l10n.dialogRetry),
                   ),
                 ),
               )
@@ -615,7 +747,7 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.all(24),
-                  child: Center(child: CircularProgressIndicator.adaptive()),
+                  child: Center(child: AppLoadingIndicator()),
                 ),
               )
             else if (_rows.isEmpty)
@@ -662,6 +794,11 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
             label: context.l10n.tooltipPlay,
             onSelected: () => _playAlbum(entry),
           ),
+          homePinMenuAction(
+            context,
+            ref,
+            homePinOfBrowseEntry(entry, HomePinKind.album),
+          ),
         ],
       ],
     );
@@ -670,7 +807,7 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen> {
   Widget _buildAlbumTile(LibraryBrowseEntry entry, ColorScheme colors) {
     return Semantics(
       button: true,
-      child: GestureDetector(
+      child: TvTapTarget(
         behavior: HitTestBehavior.opaque,
         onTap: () => _openAlbum(entry),
         child: Column(
@@ -728,6 +865,24 @@ class _LibraryBrowseArtwork extends StatefulWidget {
 
 class _LibraryBrowseArtworkState extends State<_LibraryBrowseArtwork> {
   @override
+  void initState() {
+    super.initState();
+    DownloadedEmbeddedCoverResolver.previewsCleared.addListener(_resolveAgain);
+  }
+
+  @override
+  void dispose() {
+    DownloadedEmbeddedCoverResolver.previewsCleared.removeListener(
+      _resolveAgain,
+    );
+    super.dispose();
+  }
+
+  void _resolveAgain() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
     final entry = widget.entry;
     Widget fallback(BuildContext context) => ColoredBox(
@@ -749,17 +904,20 @@ class _LibraryBrowseArtworkState extends State<_LibraryBrowseArtwork> {
             : LocalOrNetworkCoverImage(url: cover, placeholder: fallback),
       );
     }
-    final embedded = entry.cover?.isNotEmpty == true
+    final stored = entry.cover?.isNotEmpty == true;
+    final embedded = stored
         ? null
         : DownloadedEmbeddedCoverResolver.resolve(
             entry.samplePath,
-            onChanged: () {
-              if (mounted) setState(() {});
-            },
+            onChanged: _resolveAgain,
           );
-    final cover = entry.cover?.isNotEmpty == true ? entry.cover! : embedded;
+    final cover = stored ? entry.cover! : embedded;
     return cover == null
         ? fallback(context)
-        : LocalOrNetworkCoverImage(url: cover, placeholder: fallback);
+        : LocalOrNetworkCoverImage(
+            url: cover,
+            placeholder: fallback,
+            songFile: stored ? entry.samplePath : null,
+          );
   }
 }

@@ -1,19 +1,29 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
+import 'package:mosix/widgets/desktop/desktop_link_transfer_actions.dart';
+import 'package:mosix/widgets/hires_batch_check_sheet.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
+import 'package:mosix/widgets/track_collection_quick_actions.dart';
+import 'package:mosix/services/network_offline_saver.dart';
+import 'package:mosix/widgets/network_offline_actions.dart';
+import 'package:mosix/providers/network_upload_provider.dart';
+import 'package:mosix/widgets/network_upload_actions.dart';
 
 /// Context menu groups for library files (downloaded or scanned), acting on
 /// [items]: the selection the menu was opened on.
 ///
 /// The playback and playlist actions match [LibrarySelectionPlaybackActions];
 /// the screen passes its own selection-bar callbacks for the rest, and omits
-/// those it does not offer. Actions that finish with the menu (play, queue,
-/// playlist, details) call [onDone] to end the selection; the bulk actions
-/// keep it and end it themselves.
+/// those it does not offer. Mosix Link adds "Send to (phone)" and "Save to
+/// this computer" while a phone is connected. Actions that finish with the
+/// menu (play, queue, playlist, transfers, album, copy, details) call
+/// [onDone] to end the selection; the bulk actions keep it and end it
+/// themselves.
 List<List<ContextMenuAction>> libraryTrackMenuGroups(
   BuildContext context,
   WidgetRef ref, {
@@ -29,6 +39,7 @@ List<List<ContextMenuAction>> libraryTrackMenuGroups(
   final l10n = context.l10n;
   final root = Navigator.of(context, rootNavigator: true).context;
   final count = items.length;
+  final showPlayer = ref.read(playerUiEnabledProvider);
 
   Future<void> enqueue({required bool playNext}) async {
     await ref
@@ -48,16 +59,18 @@ List<List<ContextMenuAction>> libraryTrackMenuGroups(
             onPlay();
           },
         ),
-      ContextMenuAction(
-        icon: Icons.playlist_play,
-        label: l10n.trackPlayNext,
-        onSelected: () => enqueue(playNext: true),
-      ),
-      ContextMenuAction(
-        icon: Icons.queue_music,
-        label: l10n.trackAddToQueue,
-        onSelected: () => enqueue(playNext: false),
-      ),
+      if (showPlayer)
+        ContextMenuAction(
+          icon: Icons.playlist_play,
+          label: l10n.trackPlayNext,
+          onSelected: () => enqueue(playNext: true),
+        ),
+      if (showPlayer)
+        ContextMenuAction(
+          icon: Icons.queue_music,
+          label: l10n.trackAddToQueue,
+          onSelected: () => enqueue(playNext: false),
+        ),
     ],
     [
       ContextMenuAction(
@@ -70,6 +83,51 @@ List<List<ContextMenuAction>> libraryTrackMenuGroups(
         },
       ),
     ],
+    desktopLinkTransferActions(context, ref, items, onDone: onDone),
+    [
+      if (items.any((item) => networkOfflineOrigin(item) != null))
+        ContextMenuAction(
+          icon: Icons.download_for_offline_outlined,
+          label: l10n.offlineSave,
+          onSelected: () {
+            onDone?.call();
+            saveNetworkOffline(root, ref, items);
+          },
+        ),
+      if (networkUploadOffered(
+        ref.read(networkUploadConnectionsProvider).value,
+        items,
+      ))
+        ContextMenuAction(
+          icon: Icons.cloud_upload_outlined,
+          label: l10n.networkUpload,
+          onSelected: () {
+            onDone?.call();
+            uploadToNetworkStorage(root, ref, items);
+          },
+        ),
+    ],
+    // One song row (rows end a selection; collection headers pass no onDone).
+    if (count == 1 && onDone != null)
+      [
+        // The service's album, like the song details' Go to album.
+        ContextMenuAction(
+          icon: Icons.album_outlined,
+          label: l10n.homeGoToAlbum,
+          onSelected: () {
+            onDone();
+            navigateToTrackAlbum(root, items.single.toTrack());
+          },
+        ),
+        ContextMenuAction(
+          icon: Icons.copy_all_rounded,
+          label: l10n.trackOptionCopyTrackAndArtist,
+          onSelected: () {
+            onDone();
+            copyTrackText(root, trackAndArtistText(items.single.toTrack()));
+          },
+        ),
+      ],
     [
       if (onOpenDetails != null && count == 1)
         ContextMenuAction(
@@ -94,12 +152,33 @@ List<List<ContextMenuAction>> libraryTrackMenuGroups(
           label: l10n.selectionConvertCount(count),
           onSelected: onConvert,
         ),
+      if (count > 1 && hiResCheckableItems(items).isNotEmpty)
+        ContextMenuAction(
+          icon: Icons.verified_outlined,
+          label: l10n.hiResBatchAction,
+          onSelected: () {
+            onDone?.call();
+            showHiResBatchCheckSheet(root, items);
+          },
+        ),
     ],
     [
+      if (items.every((item) => item.historyItem?.originFilePath != null))
+        ContextMenuAction(
+          icon: Icons.cloud_off_outlined,
+          label: l10n.offlineDeleteServer,
+          destructive: true,
+          onSelected: () {
+            onDone?.call();
+            deleteOfflineServerCopies(root, ref, items);
+          },
+        ),
       if (onDelete != null)
         ContextMenuAction(
           icon: Icons.delete_outline,
-          label: l10n.selectionDeleteTracksCount(count),
+          label: items.every((item) => item.historyItem?.originFilePath != null)
+              ? l10n.offlineRemove
+              : l10n.selectionDeleteTracksCount(count),
           destructive: true,
           onSelected: onDelete,
         ),

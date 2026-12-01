@@ -1,12 +1,11 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:mosix/providers/runtime_profile_provider.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_content_card.dart';
-import 'package:mosix/widgets/mosix_chrome.dart';
 
-/// Repo cards share the Mosix glass material, including their detail pages.
-class ExtensionRepoCard extends ConsumerWidget {
+/// Repo cards use tonal surfaces in Material and plain grouped fills in Mosix
+/// so content-layer cards never draw Liquid Glass.
+class ExtensionRepoCard extends StatelessWidget {
   const ExtensionRepoCard({
     super.key,
     required this.child,
@@ -21,7 +20,7 @@ class ExtensionRepoCard extends ConsumerWidget {
   final EdgeInsetsGeometry margin;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     if (!context.isMosix) {
       return AppContentCard(
         elevation: 0,
@@ -35,13 +34,12 @@ class ExtensionRepoCard extends ConsumerWidget {
     }
     return Padding(
       padding: margin,
-      // Repo pages scroll these cards over the plain page background, where a
-      // backdrop blur is invisible but re-filters the whole card every frame.
-      child: MosixGlass.navigation(
-        radius: 24,
-        blurEnabled: ref.watch(mosixBlurEnabledProvider),
-        samplesBackdrop: false,
-        child: Material(color: Colors.transparent, child: child),
+      child: Material(
+        // Callers' Material tones can match the grouped page background.
+        color: Theme.of(context).colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(context.tokens.radiusCard),
+        clipBehavior: Clip.antiAlias,
+        child: child,
       ),
     );
   }

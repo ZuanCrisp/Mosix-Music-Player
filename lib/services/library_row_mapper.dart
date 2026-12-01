@@ -1,4 +1,4 @@
-import 'package:mosix/services/library_database_models.dart';
+import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/services/sqlite_helpers.dart' as sqlite;
 import 'package:mosix/utils/audio_format_utils.dart';
 

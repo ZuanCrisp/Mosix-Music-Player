@@ -1,7 +1,8 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoTextField;
+import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoIcons, CupertinoTextField;
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
@@ -14,15 +15,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/repo_provider.dart';
-import 'package:mosix/utils/extension_auth_launcher.dart';
 import 'package:mosix/controllers/extension_action_forms.dart';
+import 'package:mosix/controllers/extension_auth_launcher.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/utils/extension_country_name.dart';
+import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/extension_health.dart';
+import 'package:mosix/widgets/sliver_layout_info_builder.dart';
+import 'package:mosix/widgets/extension_icon_image.dart';
 
 part 'extension_detail_page_widgets.dart';
 
@@ -100,213 +104,223 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
     final hasError = extension.status == 'error';
     final healthStatus = extState.healthStatuses[extension.id];
 
-    return PopScope(
-      canPop: true,
-      child: Scaffold(
-        body: CustomScrollView(
-          slivers: [
-            AppSliverHeader.page(title: extension.displayName),
+    return MosixSettingsTheme(
+      child: PopScope(
+        canPop: true,
+        child: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              AppSliverHeader.page(title: extension.displayName),
 
-            SliverLayoutBuilder(
-              builder: (context, constraints) => SliverToBoxAdapter(
-                child: Padding(
-                  // Same column as the settings groups below on wide panes.
-                  padding: EdgeInsets.symmetric(
-                    horizontal: settingsHorizontalInset(
-                      constraints.crossAxisExtent,
+              SliverLayoutInfoBuilder(
+                select: (constraints) => constraints.crossAxisExtent,
+                builder: (context, width) => SliverToBoxAdapter(
+                  child: Padding(
+                    // Same column as the settings groups below on wide panes.
+                    padding: EdgeInsets.symmetric(
+                      horizontal: settingsHorizontalInset(context, width),
+                      vertical: 16,
                     ),
-                    vertical: 16,
-                  ),
-                  child: _ExtensionOverviewSurface(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 56,
-                              height: 56,
-                              decoration: BoxDecoration(
-                                color: context.isMosix
-                                    ? MosixTheme.controlFill(context)
-                                    : hasError
-                                    ? colorScheme.errorContainer
-                                    : colorScheme.primaryContainer,
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child:
-                                  extension.iconPath != null &&
-                                      extension.iconPath!.isNotEmpty
-                                  ? ClipRRect(
-                                      borderRadius: BorderRadius.circular(16),
-                                      child: Image.file(
-                                        File(extension.iconPath!),
-                                        width: 56,
-                                        height: 56,
-                                        fit: BoxFit.cover,
-                                        errorBuilder:
-                                            (
-                                              context,
-                                              error,
-                                              stackTrace,
-                                            ) => AppIcon(
-                                              context.isMosix
-                                                  ? (hasError
-                                                        ? CupertinoIcons
-                                                              .exclamationmark_circle
-                                                        : CupertinoIcons
-                                                              .square_grid_2x2)
-                                                  : hasError
-                                                  ? Icons.error_outline
-                                                  : Icons.extension,
-                                              size: 28,
-                                              color: hasError
-                                                  ? colorScheme.error
-                                                  : colorScheme
-                                                        .onPrimaryContainer,
+                    child: _ExtensionOverviewSurface(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 56,
+                                height: 56,
+                                decoration: BoxDecoration(
+                                  color: context.isMosix
+                                      ? MosixTheme.controlFill(context)
+                                      : hasError
+                                      ? colorScheme.errorContainer
+                                      : colorScheme.primaryContainer,
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child:
+                                    extension.iconPath != null &&
+                                        extension.iconPath!.isNotEmpty
+                                    ? ClipRRect(
+                                        borderRadius: BorderRadius.circular(16),
+                                        child: Image(
+                                          image: ExtensionIconImage(
+                                            FileImage(
+                                              File(extension.iconPath!),
                                             ),
+                                            extent:
+                                                (56 *
+                                                        MediaQuery.devicePixelRatioOf(
+                                                          context,
+                                                        ))
+                                                    .ceil(),
+                                          ),
+                                          width: 56,
+                                          height: 56,
+                                          fit: BoxFit.cover,
+                                          errorBuilder:
+                                              (
+                                                context,
+                                                error,
+                                                stackTrace,
+                                              ) => AppIcon(
+                                                context.isMosix
+                                                    ? (hasError
+                                                          ? CupertinoIcons
+                                                                .exclamationmark_circle
+                                                          : CupertinoIcons
+                                                                .square_grid_2x2)
+                                                    : hasError
+                                                    ? Icons.error_outline
+                                                    : Icons.extension,
+                                                size: 28,
+                                                color: hasError
+                                                    ? colorScheme.error
+                                                    : colorScheme
+                                                          .onPrimaryContainer,
+                                              ),
+                                        ),
+                                      )
+                                    : AppIcon(
+                                        context.isMosix
+                                            ? (hasError
+                                                  ? CupertinoIcons
+                                                        .exclamationmark_circle
+                                                  : CupertinoIcons
+                                                        .square_grid_2x2)
+                                            : hasError
+                                            ? Icons.error_outline
+                                            : Icons.extension,
+                                        size: 28,
+                                        color: hasError
+                                            ? colorScheme.error
+                                            : colorScheme.onPrimaryContainer,
                                       ),
-                                    )
-                                  : AppIcon(
-                                      context.isMosix
-                                          ? (hasError
-                                                ? CupertinoIcons
-                                                      .exclamationmark_circle
-                                                : CupertinoIcons
-                                                      .square_grid_2x2)
-                                          : hasError
-                                          ? Icons.error_outline
-                                          : Icons.extension,
-                                      size: 28,
-                                      color: hasError
-                                          ? colorScheme.error
-                                          : colorScheme.onPrimaryContainer,
-                                    ),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    extension.displayName,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleLarge
-                                        ?.copyWith(fontWeight: FontWeight.bold),
-                                  ),
-                                  Text(
-                                    'v${extension.version}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodyMedium
-                                        ?.copyWith(
-                                          color: colorScheme.onSurfaceVariant,
-                                        ),
-                                  ),
-                                ],
                               ),
-                            ),
-                            AppSwitch(
-                              value: extension.enabled,
-                              semanticLabel: extension.displayName,
-                              onChanged: hasError
-                                  ? null
-                                  : (enabled) => ref
-                                        .read(extensionProvider.notifier)
-                                        .setExtensionEnabled(
-                                          widget.extensionId,
-                                          enabled,
-                                        ),
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      extension.displayName,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleLarge
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                    ),
+                                    Text(
+                                      'v${extension.version}',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                            color: colorScheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              AppSwitch(
+                                value: extension.enabled,
+                                semanticLabel: extension.displayName,
+                                onChanged: hasError
+                                    ? null
+                                    : (enabled) => ref
+                                          .read(extensionProvider.notifier)
+                                          .setExtensionEnabled(
+                                            widget.extensionId,
+                                            enabled,
+                                          ),
+                              ),
+                            ],
+                          ),
+                          if (extension.description.isNotEmpty) ...[
+                            const SizedBox(height: 16),
+                            Text(
+                              extension.description,
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
                             ),
                           ],
-                        ),
-                        if (extension.description.isNotEmpty) ...[
                           const SizedBox(height: 16),
-                          Text(
-                            extension.description,
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(color: colorScheme.onSurfaceVariant),
+                          if (context.isMosix)
+                            Divider(
+                              color: MosixTheme.metadataDividerColor(context),
+                            ),
+                          _InfoRow(
+                            label: context.l10n.extensionId,
+                            value: extension.id,
                           ),
+                          if (!context.isMosix)
+                            _InfoRow(
+                              label: context.l10n.extensionsVersion(
+                                extension.version,
+                              ),
+                              value: '',
+                            ),
+                          if (hasError && extension.errorMessage != null)
+                            _InfoRow(
+                              label: context.l10n.extensionError,
+                              value: context.friendlyError(
+                                extension.errorMessage,
+                                fallback: context.l10n.extensionsErrorLoading,
+                              ),
+                              isError: true,
+                            ),
                         ],
-                        const SizedBox(height: 16),
-                        if (context.isMosix)
-                          Divider(
-                            color: MosixTheme.metadataDividerColor(context),
-                          ),
-                        _InfoRow(
-                          label: context.l10n.extensionId,
-                          value: extension.id,
-                        ),
-                        if (!context.isMosix)
-                          _InfoRow(
-                            label: context.l10n.extensionsVersion(
-                              extension.version,
-                            ),
-                            value: '',
-                          ),
-                        if (hasError && extension.errorMessage != null)
-                          _InfoRow(
-                            label: context.l10n.extensionError,
-                            value: context.friendlyError(
-                              extension.errorMessage,
-                              fallback: context.l10n.extensionsErrorLoading,
-                            ),
-                            isError: true,
-                          ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
 
-            if (extension.settings.isNotEmpty) ...[
-              SliverToBoxAdapter(
-                child: SettingsSectionHeader(
-                  title: context.l10n.extensionSettings,
-                ),
-              ),
-              if (_isLoadingSettings)
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Center(child: AppLoadingIndicator()),
-                  ),
-                )
-              else
+              if (extension.settings.isNotEmpty) ...[
                 SliverToBoxAdapter(
-                  child: SettingsGroup(
-                    glass: true,
-                    connected: true,
-                    children: extension.settings.asMap().entries.map((entry) {
-                      final index = entry.key;
-                      final setting = entry.value;
-                      return _SettingItem(
-                        key: ValueKey(setting.key),
-                        countryOptions:
-                            setting.key == extension.homeFeedRegionSetting?.key,
-                        setting: setting,
-                        value: _settings[setting.key] ?? setting.defaultValue,
-                        showDivider: index < extension.settings.length - 1,
-                        onChanged: (value) =>
-                            _updateSetting(setting.key, value),
-                        extensionId: widget.extensionId,
-                        onActionPayload: _handleExtensionActionPayload,
-                      );
-                    }).toList(),
+                  child: SettingsSectionHeader(
+                    title: context.l10n.extensionSettings,
                   ),
                 ),
-            ],
+                if (_isLoadingSettings)
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.all(32),
+                      child: Center(child: AppLoadingIndicator()),
+                    ),
+                  )
+                else
+                  SliverToBoxAdapter(
+                    child: SettingsGroup(
+                      glass: true,
+                      connected: true,
+                      children: extension.settings.asMap().entries.map((entry) {
+                        final index = entry.key;
+                        final setting = entry.value;
+                        return _SettingItem(
+                          key: ValueKey(setting.key),
+                          countryOptions:
+                              setting.key ==
+                              extension.homeFeedRegionSetting?.key,
+                          setting: setting,
+                          value: _settings[setting.key] ?? setting.defaultValue,
+                          showDivider: index < extension.settings.length - 1,
+                          onChanged: (value) =>
+                              _updateSetting(setting.key, value),
+                          extensionId: widget.extensionId,
+                          onActionPayload: _handleExtensionActionPayload,
+                        );
+                      }).toList(),
+                    ),
+                  ),
+              ],
 
-            if (extension.hasServiceHealth) ...[
-              SliverToBoxAdapter(
-                child: SettingsSectionHeader(
+              if (extension.hasServiceHealth)
+                ...settingsSectionSlivers(
                   title: context.l10n.extensionServiceStatus,
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: SettingsGroup(
                   glass: true,
                   connected: true,
                   children: [
@@ -326,35 +340,21 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
                       }),
                   ],
                 ),
-              ),
-            ],
 
-            if (extension.hasURLHandler &&
-                extension.urlHandler!.patterns.isNotEmpty) ...[
-              SliverToBoxAdapter(
-                child: SettingsSectionHeader(
+              if (extension.hasURLHandler &&
+                  extension.urlHandler!.patterns.isNotEmpty)
+                ...settingsSectionSlivers(
                   title: context.l10n.extensionUrlHandler,
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: SettingsGroup(
                   glass: true,
                   children: [
                     _URLHandlerInfo(patterns: extension.urlHandler!.patterns),
                   ],
                 ),
-              ),
-            ],
 
-            if (extension.hasDownloadProvider &&
-                extension.qualityOptions.isNotEmpty) ...[
-              SliverToBoxAdapter(
-                child: SettingsSectionHeader(
+              if (extension.hasDownloadProvider &&
+                  extension.qualityOptions.isNotEmpty)
+                ...settingsSectionSlivers(
                   title: context.l10n.extensionQualityOptions,
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: SettingsGroup(
                   glass: true,
                   connected: true,
                   children: extension.qualityOptions.asMap().entries.map((
@@ -368,18 +368,11 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
                     );
                   }).toList(),
                 ),
-              ),
-            ],
 
-            if (extension.hasPostProcessing &&
-                extension.postProcessing!.hooks.isNotEmpty) ...[
-              SliverToBoxAdapter(
-                child: SettingsSectionHeader(
+              if (extension.hasPostProcessing &&
+                  extension.postProcessing!.hooks.isNotEmpty)
+                ...settingsSectionSlivers(
                   title: context.l10n.extensionPostProcessingHooks,
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: SettingsGroup(
                   glass: true,
                   connected: true,
                   children: extension.postProcessing!.hooks.asMap().entries.map(
@@ -394,17 +387,10 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
                     },
                   ).toList(),
                 ),
-              ),
-            ],
 
-            if (extension.permissions.isNotEmpty) ...[
-              SliverToBoxAdapter(
-                child: SettingsSectionHeader(
+              if (extension.permissions.isNotEmpty)
+                ...settingsSectionSlivers(
                   title: context.l10n.extensionPermissions,
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: SettingsGroup(
                   glass: true,
                   connected: true,
                   children: extension.permissions.asMap().entries.map((entry) {
@@ -416,16 +402,9 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
                     );
                   }).toList(),
                 ),
-              ),
-            ],
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(
+              ...settingsSectionSlivers(
                 title: context.l10n.extensionCapabilities,
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
                 glass: true,
                 connected: true,
                 children: [
@@ -493,41 +472,40 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
                   ),
                 ],
               ),
-            ),
 
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: AppDialogAction(
-                  onPressed: () => _confirmRemove(context),
-                  isDestructive: true,
-                  outlined: true,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: colorScheme.error,
-                    side: BorderSide(color: colorScheme.error),
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: AppDialogAction(
+                    onPressed: () => _confirmRemove(context),
+                    isDestructive: true,
+                    outlined: true,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colorScheme.error,
+                      side: BorderSide(color: colorScheme.error),
+                      padding: const EdgeInsets.symmetric(vertical: 16),
                     ),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      AppIcon(
-                        context.isMosix
-                            ? CupertinoIcons.trash
-                            : Icons.delete_outline,
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(child: Text(context.l10n.extensionRemoveButton)),
-                    ],
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AppIcon(
+                          context.isMosix
+                              ? CupertinoIcons.trash
+                              : Icons.delete_outline,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(context.l10n.extensionRemoveButton),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
 
-            const SliverToBoxAdapter(child: SizedBox(height: 32)),
-          ],
+              const NavBarSliverSpacer(),
+            ],
+          ),
         ),
       ),
     );
@@ -564,30 +542,19 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
   }
 
   Future<void> _confirmRemove(BuildContext context) async {
-    final colorScheme = Theme.of(context).colorScheme;
-    final confirmed = await showAppDialog<bool>(
-      context: context,
-      builder: (context) => AppAlertDialog(
-        title: Text(context.l10n.dialogRemoveExtension),
-        content: Text(context.l10n.dialogRemoveExtensionMessage),
-        actions: [
-          AppDialogAction(
-            isDefault: true,
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(context.l10n.dialogCancel),
-          ),
-          AppDialogAction(
-            filled: true,
-            isDestructive: true,
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(backgroundColor: colorScheme.error),
-            child: Text(context.l10n.dialogRemove),
-          ),
-        ],
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: context.l10n.dialogRemoveExtension,
+      message: context.l10n.dialogRemoveExtensionMessage,
+      confirmLabel: context.l10n.dialogRemove,
+      cancelIsDefault: true,
+      destructive: true,
+      confirmStyle: FilledButton.styleFrom(
+        backgroundColor: Theme.of(context).colorScheme.error,
       ),
     );
 
-    if (confirmed == true && mounted) {
+    if (confirmed && mounted) {
       final success = await ref
           .read(extensionProvider.notifier)
           .removeExtension(widget.extensionId);

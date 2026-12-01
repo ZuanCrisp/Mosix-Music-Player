@@ -1,19 +1,23 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/download_history_provider.dart';
 import 'package:mosix/screens/track_metadata_screen.dart';
 import 'package:mosix/services/library_database.dart';
+import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/cover_palette.dart' show HeaderPalette;
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/mosix_metadata_row.dart';
+import 'package:mosix/widgets/network_offline_actions.dart';
 
 void main() {
   for (final useFileUri in [false, true]) {
@@ -115,6 +119,13 @@ void main() {
         expect(find.byIcon(CupertinoIcons.back), findsOneWidget);
         expect(find.byIcon(CupertinoIcons.ellipsis), findsOneWidget);
         expect(find.byType(Card), findsNothing);
+        // The sections are built as they scroll in, below the header.
+        await tester.scrollUntilVisible(
+          find.text('Track name'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         final row = find.widgetWithText(MosixMetadataRow, 'Track name');
         expect(
           find.ancestor(of: row, matching: find.byType(MosixGlass)),
@@ -187,13 +198,23 @@ void main() {
 
     final headerMeta = find.byType(HeaderMetaRow);
     expect(headerMeta, findsOneWidget);
-    expect(find.byType(ExplicitBadge), findsNWidgets(2));
+    expect(
+      find.descendant(of: headerMeta, matching: find.byType(ExplicitBadge)),
+      findsOneWidget,
+    );
     expect(find.text('Explicit'), findsNothing);
+    // The header takes its colors from the artwork over the theme's surface,
+    // so the details are dark on light here instead of white on a scrim.
+    final scheme = HeaderPalette.of(tester.element(headerMeta));
+    expect(
+      scheme.surface.computeLuminance() - scheme.onSurface.computeLuminance(),
+      greaterThan(0.5),
+    );
     for (final label in const ['16-bit/44.1kHz', '4:10', 'Provider-a']) {
       final text = tester.widget<Text>(
         find.descendant(of: headerMeta, matching: find.text(label)),
       );
-      expect(text.style?.color, Colors.white);
+      expect(text.style?.color, scheme.onSurface);
     }
 
     final separators = tester.widgetList<Text>(
@@ -201,10 +222,15 @@ void main() {
     );
     expect(separators, isNotEmpty);
     expect(
-      separators.every((text) => text.style?.color == Colors.white70),
+      separators.every((text) => text.style?.color == scheme.onSurfaceVariant),
       isTrue,
     );
 
+    await tester.scrollUntilVisible(
+      find.text('Duration'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     final durationLabel = find.text('Duration');
     final metadataRow = find
         .ancestor(of: durationLabel, matching: find.byType(Row))
@@ -213,5 +239,231 @@ void main() {
 
     expect(row.crossAxisAlignment, CrossAxisAlignment.baseline);
     expect(row.textBaseline, TextBaseline.alphabetic);
+  });
+
+  for (final mosix in [false, true]) {
+    testWidgets('the cover keeps rounded corners while it flies between a '
+        'list row and the header (mosix=$mosix)', (tester) async {
+      final item = LocalLibraryItem(
+        id: 'flight-track',
+        filePath: '/missing/flight-track.flac',
+        trackName: 'Track',
+        artistName: 'Artist',
+        albumName: 'Album',
+        scannedAt: DateTime(2026),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: mosix
+                ? MosixTheme.build(Brightness.dark)
+                : ThemeData.dark(useMaterial3: true),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Align(
+                  alignment: Alignment.bottomLeft,
+                  child: GestureDetector(
+                    key: const ValueKey('row'),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => TrackMetadataScreen(localItem: item),
+                      ),
+                    ),
+                    child: const Hero(
+                      tag: 'cover_lib_flight-track',
+                      child: SizedBox.square(
+                        dimension: 48,
+                        child: ColoredBox(color: Colors.green),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      // The row thumbnail's corner, and the header's, read from the page at
+      // rest below.
+      final thumbCorner = tester
+          .element(find.byKey(const ValueKey('row')))
+          .tokens
+          .radiusThumb;
+      late double headerCorner;
+      Set<double> corners() => {
+        for (final clip in tester.widgetList<ClipRRect>(find.byType(ClipRRect)))
+          if (clip.borderRadius case final BorderRadius radius)
+            radius.topLeft.x,
+      };
+      // Corners that changed between two moments of a flight: the cover's.
+      Future<Set<double>> movingCorners() async {
+        await tester.pump(const Duration(milliseconds: 60));
+        final early = corners();
+        await tester.pump(const Duration(milliseconds: 60));
+        return corners().difference(early);
+      }
+
+      await tester.tap(find.byKey(const ValueKey('row')));
+      await tester.pump();
+      await tester.pump();
+      final arriving = await movingCorners();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      headerCorner =
+          (tester
+                      .widget<ClipRRect>(
+                        find
+                            .ancestor(
+                              of: find.byType(Hero),
+                              matching: find.byType(ClipRRect),
+                            )
+                            .first,
+                      )
+                      .borderRadius
+                  as BorderRadius)
+              .topLeft
+              .x;
+      expect(headerCorner, greaterThan(thumbCorner));
+      expect(arriving, hasLength(1));
+      expect(arriving.single, inExclusiveRange(thumbCorner, headerCorner));
+
+      Navigator.of(tester.element(find.byType(TrackMetadataScreen))).pop();
+      await tester.pump();
+      await tester.pump();
+      final leaving = await movingCorners();
+      expect(leaving, hasLength(1));
+      expect(leaving.single, inExclusiveRange(thumbCorner, headerCorner));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a row\'s server mark fades off the cover in flight and never '
+      'lands on the header', (tester) async {
+    final cover = await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('marked-cover-');
+      addTearDown(() => directory.delete(recursive: true));
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawColor(Colors.red, BlendMode.src);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(32, 32);
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      picture.dispose();
+      return File('${directory.path}/cover.png')
+        ..writeAsBytesSync(bytes!.buffer.asUint8List());
+    });
+    LocalLibraryItem song(String filePath) => LocalLibraryItem(
+      id: 'marked-track',
+      filePath: filePath,
+      coverPath: cover!.path,
+      trackName: 'Track',
+      artistName: 'Artist',
+      albumName: 'Album',
+      scannedAt: DateTime(2026),
+    );
+    // The row marks the song as a server's; the page is given a missing
+    // file, so it asks no server for anything.
+    final onServer = UnifiedLibraryItem.fromLocalLibrary(
+      song('network://server/marked-track.flac'),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Align(
+                alignment: Alignment.bottomLeft,
+                child: GestureDetector(
+                  key: const ValueKey('row'),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => TrackMetadataScreen(
+                        localItem: song('/missing/marked-track.flac'),
+                      ),
+                    ),
+                  ),
+                  child: Hero(
+                    tag: 'cover_lib_marked-track',
+                    child: OfflineAvailabilityCover(
+                      item: onServer,
+                      child: const SizedBox.square(
+                        dimension: 48,
+                        child: ColoredBox(
+                          key: ValueKey('row-picture'),
+                          color: Colors.green,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final mark = find.byType(OfflineAvailabilityBadge);
+    bool inRow() => find
+        .descendant(of: find.byKey(const ValueKey('row')), matching: mark)
+        .evaluate()
+        .isNotEmpty;
+    // How much of the mark shows on each frame it is in flight.
+    Future<List<double>> flight() async {
+      final seen = <double>[];
+      for (var frame = 0; frame < 300; frame++) {
+        await tester.pump(const Duration(milliseconds: 10));
+        if (mark.evaluate().isEmpty || inRow()) {
+          if (seen.isNotEmpty) break;
+          continue;
+        }
+        seen.add(
+          tester
+              .widget<FadeTransition>(
+                find
+                    .ancestor(of: mark, matching: find.byType(FadeTransition))
+                    .first,
+              )
+              .opacity
+              .value,
+        );
+      }
+      return seen;
+    }
+
+    expect(inRow(), isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('row')));
+    await tester.pump();
+    final leaving = await flight();
+    expect(leaving.first, greaterThan(0.7));
+    expect(leaving.where((shown) => shown > 0.1 && shown < 0.9), isNotEmpty);
+    expect(leaving, [...leaving]..sort((a, b) => b.compareTo(a)));
+    // Gone well before the cover is at the header.
+    expect(leaving.sublist(leaving.length ~/ 2), everyElement(0));
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    // The header's own picture is never decoded here, so it still shows the
+    // row's: the picture alone, without the row's mark.
+    expect(find.byKey(const ValueKey('row-picture')), findsOneWidget);
+    expect(mark, findsNothing);
+
+    Navigator.of(tester.element(find.byType(TrackMetadataScreen))).pop();
+    await tester.pump();
+    final returning = await flight();
+    expect(returning.first, 0);
+    expect(returning.last, greaterThan(0.7));
+    expect(returning, [...returning]..sort());
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(inRow(), isTrue);
+    expect(tester.takeException(), isNull);
   });
 }

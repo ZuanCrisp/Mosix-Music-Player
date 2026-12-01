@@ -309,7 +309,10 @@ extension ExtensionNotifierProviderPriority on ExtensionNotifier {
       priority = sanitizeBackend(await fetchBackend());
       _log.d('Using default $label: $priority');
     }
-    await prefs.setString(prefsKey, jsonEncode(priority));
+    final encoded = jsonEncode(priority);
+    if (encoded != savedJson) {
+      await prefs.setString(prefsKey, encoded);
+    }
     await pushBackend(priority);
     return priority;
   }
@@ -427,12 +430,6 @@ extension ExtensionNotifierProviderPriority on ExtensionNotifier {
   List<String> _backupProviderIds(Object? raw) => raw is List
       ? _distinctProviderIds(raw.whereType<String>())
       : const <String>[];
-
-  Future<void> cleanup() async {
-    if (_cleanupInFlight) return;
-    _cleanupInFlight = true;
-    await _cleanupExtensions(reason: 'manual');
-  }
 
   List<String> getAllDownloadProviders() {
     return _distinctProviderIds(

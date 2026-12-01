@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 
@@ -25,32 +25,21 @@ Future<int?> confirmAndDeleteTracks({
   required Future<bool> Function(String id) deleteItem,
   Future<void> Function(List<String> ids)? persistDeletedItems,
   required VoidCallback onExitSelectionMode,
+  String? message,
 }) async {
-  final confirmed = await showAppDialog<bool>(
-    context: context,
-    builder: (ctx) => AppAlertDialog(
-      title: Text(context.l10n.downloadedAlbumDeleteSelected),
-      content: Text(context.l10n.downloadedAlbumDeleteMessage(ids.length)),
-      actions: [
-        AppDialogAction(
-          isDefault: true,
-          onPressed: () => Navigator.pop(ctx, false),
-          child: Text(context.l10n.dialogCancel),
-        ),
-        AppDialogAction(
-          filled: true,
-          isDestructive: true,
-          onPressed: () => Navigator.pop(ctx, true),
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
-          child: Text(context.l10n.dialogDelete),
-        ),
-      ],
+  final confirmed = await showAppConfirmDialog(
+    context,
+    title: context.l10n.downloadedAlbumDeleteSelected,
+    message: message ?? context.l10n.downloadedAlbumDeleteMessage(ids.length),
+    confirmLabel: context.l10n.dialogDelete,
+    destructive: true,
+    cancelIsDefault: true,
+    confirmStyle: FilledButton.styleFrom(
+      backgroundColor: Theme.of(context).colorScheme.error,
     ),
   );
 
-  if (confirmed != true || !context.mounted) return null;
+  if (!confirmed || !context.mounted) return null;
 
   final deletedIds = <String>[];
   try {

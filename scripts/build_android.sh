@@ -54,7 +54,7 @@ done
 TARGET_PLATFORM_LIST="$(IFS=','; echo "${TARGET_PLATFORMS[*]}")"
 
 if [[ "$PRODUCTION_BUILD" == "1" ]]; then
-  SDK_ROOT="$PROJECT_DIR/third_party/mornye_discord/sdk"
+  SDK_ROOT="$PROJECT_DIR/third_party/mosix_discord/sdk"
   for sdk_file in discord_partner_sdk.aar notices/Discord-License-Notices.txt android/prefab/modules/discord_partner_sdk/include/discordpp.h; do
     if [[ ! -f "$SDK_ROOT/$sdk_file" ]]; then
       echo "Error: production requires the staged Discord SDK ($sdk_file). Run scripts/setup_discord_sdk.sh with the official SDK first." >&2
@@ -70,7 +70,7 @@ if [[ "$PRODUCTION_BUILD" == "1" ]]; then
 fi
 
 AUDIT_FLAGS=()
-if [[ "${MOSIX_DISCORD_SDK:-1}" != "0" && -f "$PROJECT_DIR/third_party/mornye_discord/sdk/discord_partner_sdk.aar" ]]; then
+if [[ "${MOSIX_DISCORD_SDK:-1}" != "0" && -f "$PROJECT_DIR/third_party/mosix_discord/sdk/discord_partner_sdk.aar" ]]; then
   AUDIT_FLAGS+=(--discord-sdk)
 fi
 
@@ -95,6 +95,7 @@ if [[ "$FLUTTER_VERSION" != "$PINNED_FLUTTER_VERSION" ]]; then
   exit 1
 fi
 "${DART_COMMAND[@]}" scripts/prepare_flutter_sdk.dart
+"${DART_COMMAND[@]}" scripts/gen_l10n.dart
 BUILD_GIT_COMMIT="$(git rev-parse --short=8 HEAD)"
 "${FLUTTER_COMMAND[@]}" build apk \
   --release \
@@ -103,6 +104,7 @@ BUILD_GIT_COMMIT="$(git rev-parse --short=8 HEAD)"
   --split-per-abi \
   --target-platform "$TARGET_PLATFORM_LIST" \
   --dart-define="GIT_COMMIT=$BUILD_GIT_COMMIT" \
+  --dart-define="MOSIX_MOBILE=true" \
   ${FLUTTER_ARGS[@]+"${FLUTTER_ARGS[@]}"}
 
 for target in "${ANDROID_ABIS[@]}" universal; do

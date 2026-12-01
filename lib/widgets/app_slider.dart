@@ -1,9 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/theme/material_expressive.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/mosix_slider.dart';
 
 /// Settings slider with the Material 3 Expressive track and handle.
-/// Mosix and reduced motion keep the standard [Slider].
+/// Mosix draws its iOS slider ([MosixSlider]); Material under reduced
+/// motion keeps the standard [Slider].
 class AppSlider extends StatelessWidget {
   const AppSlider({
     super.key,
@@ -60,6 +63,20 @@ class AppSlider extends StatelessWidget {
   }
 
   Widget _buildSlider(BuildContext context) {
+    if (context.isMosix) {
+      return MosixSlider(
+        value: value,
+        min: min,
+        max: max,
+        divisions: divisions,
+        label: label,
+        semanticFormatterCallback: semanticFormatterCallback,
+        centered: centered,
+        vertical: vertical,
+        onChanged: onChanged,
+        onChangeEnd: onChangeEnd,
+      );
+    }
     if (!materialExpressiveEnabled(context)) {
       final slider = Slider(
         value: value,

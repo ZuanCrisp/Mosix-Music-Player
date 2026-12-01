@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/providers/extension_provider.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -12,6 +13,7 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/settings_group.dart';
 
 class DownloadServicePicker extends ConsumerStatefulWidget {
   final String? trackName;
@@ -158,15 +160,16 @@ class _DownloadServicePickerState extends ConsumerState<DownloadServicePicker> {
     final qualityOptions = _getQualityOptions(downloadExtensions);
     final qualityRows = [
       for (final quality in qualityOptions)
-        _QualityOption(
-          title: _localizedQualityLabel(context, quality),
-          subtitle: _localizedQualityDescription(context, quality),
-          icon: _getQualityIcon(quality.id),
-          onTap: () {
-            Navigator.pop(context);
-            widget.onSelect(quality.id, _selectedService);
-          },
-        ),
+        if (qualityOptionDisplay(context, quality) case final display)
+          _QualityOption(
+            title: display.label,
+            subtitle: display.description,
+            icon: display.icon,
+            onTap: () {
+              Navigator.pop(context);
+              widget.onSelect(quality.id, _selectedService);
+            },
+          ),
     ];
 
     return SafeArea(
@@ -263,7 +266,7 @@ class _DownloadServicePickerState extends ConsumerState<DownloadServicePicker> {
                   ),
                 )
               else
-                ...qualityRows,
+                SettingsGroup(connected: true, children: qualityRows),
             ],
 
             const SizedBox(height: 16),
@@ -272,56 +275,41 @@ class _DownloadServicePickerState extends ConsumerState<DownloadServicePicker> {
       ),
     );
   }
+}
 
-  IconData _getQualityIcon(String qualityId) {
-    final normalized = qualityId.toUpperCase();
-    if (normalized.startsWith('MP3_') || normalized == 'MP3') {
-      return Icons.audiotrack;
-    }
-    if (normalized.startsWith('OPUS_') || normalized == 'OPUS') {
-      return Icons.graphic_eq;
-    }
-
-    switch (normalized) {
-      case 'HI_RES_LOSSLESS':
-        return Icons.four_k;
-      case 'HI_RES':
-        return Icons.high_quality;
-      case 'LOSSLESS':
-        return Icons.music_note;
-      default:
-        return Icons.music_note;
-    }
-  }
-
-  String _localizedQualityLabel(BuildContext context, QualityOption quality) {
-    switch (quality.id.toUpperCase()) {
-      case 'LOSSLESS':
-        return context.l10n.qualityFlacLossless;
-      case 'HI_RES':
-        return context.l10n.qualityHiResFlac;
-      case 'HI_RES_LOSSLESS':
-        return context.l10n.qualityHiResFlacMax;
-      default:
-        return quality.label;
-    }
-  }
-
-  String _localizedQualityDescription(
-    BuildContext context,
-    QualityOption quality,
-  ) {
-    switch (quality.id.toUpperCase()) {
-      case 'LOSSLESS':
-        return context.l10n.qualityFlacLosslessSubtitle;
-      case 'HI_RES':
-        return context.l10n.qualityHiResFlacSubtitle;
-      case 'HI_RES_LOSSLESS':
-        return context.l10n.qualityHiResFlacMaxSubtitle;
-      default:
-        return quality.description ?? '';
-    }
-  }
+/// Icon, localized label and description of a download quality option.
+({IconData icon, String label, String description}) qualityOptionDisplay(
+  BuildContext context,
+  QualityOption quality,
+) {
+  final l10n = context.l10n;
+  final id = quality.id.toUpperCase();
+  return switch (id) {
+    'LOSSLESS' => (
+      icon: Icons.music_note,
+      label: l10n.qualityFlacLossless,
+      description: l10n.qualityFlacLosslessSubtitle,
+    ),
+    'HI_RES' => (
+      icon: Icons.high_quality,
+      label: l10n.qualityHiResFlac,
+      description: l10n.qualityHiResFlacSubtitle,
+    ),
+    'HI_RES_LOSSLESS' => (
+      icon: Icons.four_k,
+      label: l10n.qualityHiResFlacMax,
+      description: l10n.qualityHiResFlacMaxSubtitle,
+    ),
+    _ => (
+      icon: id.startsWith('MP3_') || id == 'MP3'
+          ? Icons.audiotrack
+          : id.startsWith('OPUS_') || id == 'OPUS'
+          ? Icons.graphic_eq
+          : Icons.music_note,
+      label: quality.label,
+      description: quality.description ?? '',
+    ),
+  };
 }
 
 class _QualityOption extends StatelessWidget {
@@ -387,23 +375,11 @@ class _QualityOption extends StatelessWidget {
         ),
       );
     }
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
-      leading: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: colorScheme.primaryContainer,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Icon(icon, color: colorScheme.onPrimaryContainer, size: 20),
-      ),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
-      subtitle: subtitle.isNotEmpty
-          ? Text(
-              subtitle,
-              style: TextStyle(color: colorScheme.onSurfaceVariant),
-            )
-          : null,
+    // A row of the sheet's connected group, like the other menus.
+    return SettingsItem(
+      icon: icon,
+      title: title,
+      subtitle: subtitle.isEmpty ? null : subtitle,
       onTap: onTap,
     );
   }
@@ -431,6 +407,22 @@ class _ServiceChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final accessibleLabel = isRecommended ? '$label (Recommended)' : label;
+    Widget serviceIcon(Widget fallback) {
+      final cacheSize = (18 * MediaQuery.devicePixelRatioOf(context)).ceil();
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        child: Image.file(
+          File(iconPath!),
+          width: 18,
+          height: 18,
+          cacheWidth: cacheSize,
+          cacheHeight: cacheSize,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => fallback,
+        ),
+      );
+    }
+
     if (context.isMosix) {
       final foreground = isSelected
           ? colorScheme.primary
@@ -454,22 +446,11 @@ class _ServiceChip extends StatelessWidget {
                 const SizedBox(width: 8),
               ],
               if (iconPath != null) ...[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: Image.file(
-                    File(iconPath!),
-                    width: 18,
-                    height: 18,
-                    cacheWidth: (18 * MediaQuery.devicePixelRatioOf(context))
-                        .ceil(),
-                    cacheHeight: (18 * MediaQuery.devicePixelRatioOf(context))
-                        .ceil(),
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Icon(
-                      CupertinoIcons.square_grid_2x2,
-                      size: 18,
-                      color: foreground,
-                    ),
+                serviceIcon(
+                  Icon(
+                    CupertinoIcons.square_grid_2x2,
+                    size: 18,
+                    color: foreground,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -505,8 +486,14 @@ class _ServiceChip extends StatelessWidget {
       );
     }
     // The chip stays compact; the tap area around it is the 48dp minimum.
+    // A selection tint, on the fast effects spring.
+    final tint = AppMotion.effectsFast(
+      context,
+      const AppMotionSpec(Duration(milliseconds: 200), Curves.linear),
+    );
     final chip = AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
+      duration: tint.duration,
+      curve: tint.curve,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
         color: isSelected
@@ -527,24 +514,13 @@ class _ServiceChip extends StatelessWidget {
             const SizedBox(width: 8),
           ],
           if (iconPath != null) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: Image.file(
-                File(iconPath!),
-                width: 18,
-                height: 18,
-                cacheWidth: (18 * MediaQuery.devicePixelRatioOf(context))
-                    .ceil(),
-                cacheHeight: (18 * MediaQuery.devicePixelRatioOf(context))
-                    .ceil(),
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => Icon(
-                  Icons.extension,
-                  size: 18,
-                  color: isSelected
-                      ? colorScheme.onPrimaryContainer
-                      : colorScheme.onSurfaceVariant,
-                ),
+            serviceIcon(
+              Icon(
+                Icons.extension,
+                size: 18,
+                color: isSelected
+                    ? colorScheme.onPrimaryContainer
+                    : colorScheme.onSurfaceVariant,
               ),
             ),
             const SizedBox(width: 6),

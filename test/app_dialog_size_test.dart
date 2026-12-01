@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +8,8 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+
+import 'support/tooltip_finder.dart';
 
 const _dialogKey = ValueKey('app-sheet-dialog');
 
@@ -30,9 +32,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
-          theme: mosix
-              ? MosixTheme.build(Brightness.light)
-              : AppTheme.light(),
+          theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
@@ -128,7 +128,7 @@ void main() {
       expect(find.text('Row 0').hitTestable(), findsNothing);
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(findByTooltip('Close'));
       await tester.pumpAndSettle();
       expect(dialog, findsNothing);
     },
@@ -152,7 +152,7 @@ void main() {
           tester.widget<Dialog>(find.byKey(_dialogKey)).shape!
               as RoundedRectangleBorder;
       expect(shape.borderRadius, BorderRadius.circular(28));
-      expect(find.byTooltip('Close'), mosix ? findsNothing : findsOneWidget);
+      expect(findByTooltip('Close'), mosix ? findsNothing : findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     }
   });

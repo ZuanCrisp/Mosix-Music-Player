@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/music_player_provider.dart';
@@ -10,19 +10,38 @@ import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/app_content_card.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/now_playing_indicator.dart';
+import 'package:mosix/widgets/queue_swipe.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
 /// How a [TrackCard] paints its container.
 enum TrackCardStyle {
-  /// Filled card surface. Used where rows are discrete objects the user acts
-  /// on individually: the download queue, history, the local library.
+  /// Filled card surface: the Library, the download queue, history, and in
+  /// Material every song list (see [collectionTrackCardStyle]).
   filled,
 
-  /// Transparent container. Used inside a collection that already has its own
-  /// header and reads as one continuous list: album, playlist and folder track
-  /// lists.
+  /// Transparent container: Mosix song lists, and rows inside a surface
+  /// that is already filled.
   flat,
 }
+
+/// The style of a song row under a collection's header (album, playlist,
+/// mix): filled in Material, where a [TrackCardSegment] joins the rows as in
+/// the Library, and flat in Mosix.
+TrackCardStyle collectionTrackCardStyle(BuildContext context) =>
+    context.isMosix ? TrackCardStyle.flat : TrackCardStyle.filled;
+
+/// Space between a collection header and the Material run of rows under it,
+/// which would otherwise start at the header's edge. Flat rows need none.
+double collectionRunTopGap(BuildContext context) =>
+    context.isMosix ? 0 : context.tokens.gapMd;
+
+/// Start inset of a title set above a Material run of rows: a step inside
+/// the run's edge, where the Library's date and letter headers sit.
+const double connectedRunTitleInset = 20;
+
+/// End inset of a control beside such a title, which puts it in line with
+/// the trailing controls of the rows.
+const double connectedRunTrailingInset = 28;
 
 /// Marks a filled [TrackCard] as one row of a run of cards, so the Material
 /// theme draws the run as an expressive connected list: 2dp apart, large
@@ -107,19 +126,27 @@ class TrackCard extends StatelessWidget {
     this.isCurrent = false,
     this.isPlaying = false,
     this.leadingArtwork = false,
+    this.queueSwipe,
   });
 
   /// Track number, cover art, or anything else that identifies the row.
+  /// `Text` without a colour takes the row's supporting colour, like
+  /// [subtitle].
   final Widget leading;
 
   final String title;
 
   /// Secondary line. A widget rather than a string because callers mix in
-  /// clickable artist names, quality badges and status text.
+  /// clickable artist names, quality badges and status text. `Text` without
+  /// a colour takes the row's supporting colour: `onSurfaceVariant`, or the
+  /// content colour of a filled current or selected row, so leave text
+  /// uncoloured rather than reading a colour from outside the row.
   final Widget? subtitle;
 
   /// Hidden while [isSelectionMode] is active, so the row cannot be acted on
-  /// while the user is picking items.
+  /// while the user is picking items. On a filled Material row it reads a
+  /// scheme whose `primary`, `onSurface` and `onSurfaceVariant` are the
+  /// fill's content colour, so build its colours inside it.
   final Widget? trailing;
 
   /// Painted behind the content, clipped to the card. Used for the queue's
@@ -143,7 +170,8 @@ class TrackCard extends StatelessWidget {
   /// The row is the player's current track. The Material style fills it with
   /// `primaryContainer` of the track's artwork scheme ([PlayerArtworkTheme]),
   /// rounds its ends into a pill and shows a [NowPlayingIndicator] before
-  /// [trailing]. Mosix ignores it.
+  /// [trailing]. Mosix keeps the row plain and shows the title in its
+  /// accent.
   final bool isCurrent;
 
   /// The current track is playing, so the indicator moves.
@@ -152,6 +180,11 @@ class TrackCard extends StatelessWidget {
   /// [leading] is square artwork, which the Material style rounds toward a
   /// circle while the row is current.
   final bool leadingArtwork;
+
+  /// A sideways swipe that plays the song next or adds it to the queue
+  /// ([QueueSwipe]). Pass the same actions the row's menu offers, or null
+  /// where the menu has none. Selection mode turns it off.
+  final QueueSwipeActions? queueSwipe;
 
   @override
   Widget build(BuildContext context) {
@@ -199,7 +232,7 @@ class TrackCard extends StatelessWidget {
     // Material selection and the current track use solid roles. A selected
     // current row keeps the selection fill and shows its state through the
     // shape, the glyph and the title weight.
-    final Color? cardColor;
+    final Color cardColor;
     final Color? contentColor;
     if (isSelected) {
       cardColor = material
@@ -209,18 +242,46 @@ class TrackCard extends StatelessWidget {
     } else if (current) {
       cardColor = colorScheme.primaryContainer;
       contentColor = colorScheme.onPrimaryContainer;
-    } else if (style == TrackCardStyle.flat || context.isMosix) {
+    } else if (context.isMosix) {
       cardColor = Colors.transparent;
       contentColor = null;
+    } else if (style == TrackCardStyle.flat) {
+      // Rest on the fill the row may take, at zero alpha, so becoming
+      // current or selected only fades it in instead of passing through
+      // the dark tint between transparent black and the fill.
+      cardColor =
+          (isSelectionMode
+                  ? colorScheme.secondaryContainer
+                  : colorScheme.primaryContainer)
+              .withValues(alpha: 0);
+      contentColor = null;
     } else {
-      // The card theme's tone, which the expressive card does not read.
-      cardColor = theme.cardTheme.color;
+      // The fill of every connected list, so a run of rows reads the same
+      // whether it holds songs, folders, artists or settings.
+      cardColor = settingsGroupColor(context);
       contentColor = null;
     }
+    // Text without a colour of its own in the leading slot or the subtitle
+    // takes the row's supporting colour, so it stays readable on any fill.
+    final supportingStyle = TextStyle(
+      color: contentColor ?? colorScheme.onSurfaceVariant,
+    );
+    // Trailing controls sit directly on the fill: their content roles take
+    // its content colour, and a filled control inverts against it.
+    final trailingTheme = contentColor == null
+        ? theme
+        : theme.copyWith(
+            colorScheme: colorScheme.copyWith(
+              primary: contentColor,
+              onPrimary: cardColor,
+              onSurface: contentColor,
+              onSurfaceVariant: contentColor,
+            ),
+          );
 
     // The current row's shapes morph on the spatial spring; reduced motion
-    // switches them in place. A clip applies only while the row is, or is
-    // leaving, the current track.
+    // switches them in place. Non-current rows allocate no AnimationController
+    // or Ticker while keeping ClipPath in place so ink ripples never remount.
     final shapeMotion = AppMotion.spatial(
       context,
       const AppMotionSpec(Duration.zero, Curves.linear),
@@ -231,22 +292,13 @@ class TrackCard extends StatelessWidget {
       required ShapeBorder from,
       required ShapeBorder to,
       EdgeInsets inset = EdgeInsets.zero,
-    }) => TweenAnimationBuilder<double>(
-      tween: Tween(end: current ? 1 : 0),
-      duration: shapeMotion.duration,
-      curve: shapeMotion.curve,
-      builder: (context, t, child) {
-        final progress = t.clamp(0.0, 1.0);
-        return ClipPath(
-          clipper: _InsetShapeClipper(
-            shape: ShapeBorder.lerp(from, to, progress)!,
-            inset: inset,
-            textDirection: textDirection,
-          ),
-          clipBehavior: progress > 0 ? Clip.antiAlias : Clip.none,
-          child: child,
-        );
-      },
+    }) => _LazyShapeMorph(
+      active: current,
+      motion: shapeMotion,
+      from: from,
+      to: to,
+      inset: inset,
+      textDirection: textDirection,
       child: child,
     );
 
@@ -263,6 +315,7 @@ class TrackCard extends StatelessWidget {
     final card = AppContentCard(
       elevation: 0,
       mosixSurface: false,
+      expressiveSurface: false,
       margin: cardMargin,
       color: cardColor,
       clipBehavior: Clip.antiAlias,
@@ -272,6 +325,9 @@ class TrackCard extends StatelessWidget {
       child: Stack(
         children: [
           if (background != null) Positioned.fill(child: background!),
+          // Inside the card, so the swipe's actions join the row's node.
+          if (queueSwipe != null)
+            const Positioned.fill(child: QueueSwipeSemantics()),
           Padding(
             padding: contentPadding,
             child: Row(
@@ -283,7 +339,6 @@ class TrackCard extends StatelessWidget {
                         ? context.l10n.a11yDeselectTrack
                         : context.l10n.a11ySelectTrack,
                     child: AnimatedSelectionCheckbox(
-                      visible: true,
                       selected: isSelected,
                       colorScheme: colorScheme,
                       size: 24,
@@ -291,7 +346,10 @@ class TrackCard extends StatelessWidget {
                   ),
                   SizedBox(width: tokens.gapMd),
                 ],
-                rowLeading,
+                DefaultTextStyle.merge(
+                  style: supportingStyle,
+                  child: rowLeading,
+                ),
                 SizedBox(width: tokens.gapMd),
                 Expanded(
                   child: Column(
@@ -306,12 +364,19 @@ class TrackCard extends StatelessWidget {
                           fontWeight: current
                               ? FontWeight.w700
                               : FontWeight.w500,
-                          color: contentColor,
+                          // The accent as status: Mosix's only sign of
+                          // the current track.
+                          color: isCurrent && !material
+                              ? colorScheme.primary
+                              : contentColor,
                         ),
                       ),
                       if (subtitle != null) ...[
                         const SizedBox(height: 2),
-                        subtitle!,
+                        DefaultTextStyle.merge(
+                          style: supportingStyle,
+                          child: subtitle!,
+                        ),
                       ],
                     ],
                   ),
@@ -322,7 +387,12 @@ class TrackCard extends StatelessWidget {
                 ],
                 if (trailing != null && !isSelectionMode) ...[
                   SizedBox(width: tokens.gapSm),
-                  trailing!,
+                  // Mosix rows never fill with a content colour and keep
+                  // their ambient theme.
+                  if (material)
+                    Theme(data: trailingTheme, child: trailing!)
+                  else
+                    trailing!,
                 ],
               ],
             ),
@@ -330,33 +400,48 @@ class TrackCard extends StatelessWidget {
         ],
       ),
     );
+    // The swipe stays in the tree through selection mode, so the row keeps
+    // its state when selection starts or ends.
+    Widget swipe(Widget row) => queueSwipe == null
+        ? row
+        : QueueSwipe(
+            actions: queueSwipe,
+            enabled: !isSelectionMode,
+            margin: cardMargin,
+            borderRadius: borderRadius,
+            child: row,
+          );
     if (material) {
       // The card keeps its connected-group corners; a clip inside the
       // margin rounds the current row's ends into a pill, ripple included.
-      return DesktopContextMenuRegion(
-        onContextMenu: onContextMenu,
-        child: morph(
-          card,
-          from: RoundedRectangleBorder(borderRadius: borderRadius),
-          to: const StadiumBorder(),
-          inset: cardMargin.resolve(textDirection),
+      return swipe(
+        DesktopContextMenuRegion(
+          onContextMenu: onContextMenu,
+          child: morph(
+            card,
+            from: RoundedRectangleBorder(borderRadius: borderRadius),
+            to: const StadiumBorder(),
+            inset: cardMargin.resolve(textDirection),
+          ),
         ),
       );
     }
-    return DesktopContextMenuRegion(
-      onContextMenu: onContextMenu,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          card,
-          Padding(
-            padding: EdgeInsetsDirectional.only(
-              start: tokens.coverList + 40,
-              end: 20,
+    return swipe(
+      DesktopContextMenuRegion(
+        onContextMenu: onContextMenu,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            card,
+            Padding(
+              padding: EdgeInsetsDirectional.only(
+                start: tokens.coverList + 40,
+                end: 20,
+              ),
+              child: const Divider(),
             ),
-            child: const Divider(),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -420,6 +505,7 @@ class _CurrentTrackArtworkThemeState extends State<_CurrentTrackArtworkTheme> {
   @override
   Widget build(BuildContext context) => PlayerArtworkTheme(
     artUri: widget.current ? _artUri : null,
+    animates: false,
     child: widget.child,
   );
 }
@@ -572,13 +658,19 @@ class TrackGridPlayButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.icon = Icons.play_arrow,
+    this.compact = false,
   });
 
   static const double visualDiameter = 36;
+  static const double compactDiameter = 28;
 
   final String tooltip;
   final VoidCallback? onPressed;
   final IconData icon;
+
+  /// A smaller circle, for a lesser action such as opening the details. The
+  /// touch target stays the same.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -595,14 +687,18 @@ class TrackGridPlayButton extends StatelessWidget {
         padding: EdgeInsets.zero,
       ),
       icon: Container(
-        width: visualDiameter,
-        height: visualDiameter,
+        width: compact ? compactDiameter : visualDiameter,
+        height: compact ? compactDiameter : visualDiameter,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: colorScheme.primary,
           shape: BoxShape.circle,
         ),
-        child: Icon(icon, size: 18, color: colorScheme.onPrimary),
+        child: Icon(
+          icon,
+          size: compact ? 16 : 18,
+          color: colorScheme.onPrimary,
+        ),
       ),
     );
   }
@@ -633,6 +729,114 @@ class TrackCoverPlaceholder extends StatelessWidget {
         color: colorScheme.onSurfaceVariant,
         size: size == null ? null : size! * 0.45,
       ),
+    );
+  }
+}
+
+/// Morphs a row's clip shape between [from] and [to] without creating an
+/// [AnimationController] or [Ticker] for non-current rows, while keeping
+/// [ClipPath] at a stable tree slot so ink ripples never remount.
+class _LazyShapeMorph extends StatefulWidget {
+  const _LazyShapeMorph({
+    required this.active,
+    required this.motion,
+    required this.from,
+    required this.to,
+    required this.inset,
+    required this.textDirection,
+    required this.child,
+  });
+
+  final bool active;
+  final AppMotionSpec motion;
+  final ShapeBorder from;
+  final ShapeBorder to;
+  final EdgeInsets inset;
+  final TextDirection textDirection;
+  final Widget child;
+
+  @override
+  State<_LazyShapeMorph> createState() => _LazyShapeMorphState();
+}
+
+// Each morph makes a new controller, so this provides more than one ticker.
+class _LazyShapeMorphState extends State<_LazyShapeMorph>
+    with TickerProviderStateMixin {
+  AnimationController? _controller;
+  late double _resting = widget.active ? 1.0 : 0.0;
+
+  @override
+  void didUpdateWidget(_LazyShapeMorph oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active == widget.active) return;
+    final target = widget.active ? 1.0 : 0.0;
+    if (widget.motion.duration == Duration.zero) {
+      _disposeController();
+      _resting = target;
+      return;
+    }
+    final controller = _controller ??= AnimationController(
+      vsync: this,
+      value: _resting,
+    )..addStatusListener(_onStatus);
+    controller.animateTo(
+      target,
+      duration: widget.motion.duration,
+      curve: widget.motion.curve,
+    );
+  }
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !widget.active) {
+      _resting = 0.0;
+      _disposeController();
+      if (mounted) setState(() {});
+    } else if (status == AnimationStatus.completed && widget.active) {
+      _resting = 1.0;
+      _disposeController();
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _disposeController() {
+    final controller = _controller;
+    if (controller == null) return;
+    _controller = null;
+    controller
+      ..removeStatusListener(_onStatus)
+      ..dispose();
+  }
+
+  @override
+  void dispose() {
+    _disposeController();
+    super.dispose();
+  }
+
+  Widget _clip(double progress) {
+    if (progress <= 0) {
+      return ClipPath(clipBehavior: Clip.none, child: widget.child);
+    }
+    return ClipPath(
+      clipper: _InsetShapeClipper(
+        shape: progress >= 1
+            ? widget.to
+            : ShapeBorder.lerp(widget.from, widget.to, progress)!,
+        inset: widget.inset,
+        textDirection: widget.textDirection,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: widget.child,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    if (controller == null) return _clip(_resting);
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) => _clip(controller.value.clamp(0.0, 1.0)),
     );
   }
 }

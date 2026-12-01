@@ -1,8 +1,8 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
-import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
@@ -28,43 +28,73 @@ Future<T?> showAppDialog<T>({
       ),
     );
   }
-  if (materialExpressiveEnabled(context)) {
-    // Expressive: the dialog scales in on a spatial spring while an effects
-    // spring fades it, keeping opacity within range.
-    const fallback = AppMotionSpec(Duration.zero, Curves.linear);
-    final scale = AppMotion.spatial(context, fallback);
-    final fade = AppMotion.effectsFast(context, fallback);
-    final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
-    final themes = InheritedTheme.capture(from: context, to: navigator.context);
-    return showGeneralDialog<T>(
+  final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
+  final themes = InheritedTheme.capture(from: context, to: navigator.context);
+  return navigator.push<T>(
+    _MaterialDialogRoute<T>(
       context: context,
-      barrierDismissible: barrierDismissible,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: DialogTheme.of(context).barrierColor ?? Colors.black54,
-      useRootNavigator: useRootNavigator,
-      transitionDuration: scale.duration,
-      pageBuilder: (dialogContext, _, _) =>
+      builder: (context) =>
           themes.wrap(SafeArea(child: Builder(builder: builder))),
-      transitionBuilder: (context, animation, _, child) => FadeTransition(
-        opacity: animation.drive(CurveTween(curve: fade.curve)),
-        child: ScaleTransition(
-          scale: animation.drive(
-            Tween<double>(
-              begin: 0.85,
-              end: 1,
-            ).chain(CurveTween(curve: scale.curve)),
-          ),
-          child: child,
-        ),
-      ),
-    );
-  }
-  return showDialog<T>(
-    context: context,
-    builder: builder,
-    barrierDismissible: barrierDismissible,
-    useRootNavigator: useRootNavigator,
+      barrierDismissible: barrierDismissible,
+    ),
   );
+}
+
+/// Asks a yes/no question: the cancel action pops false, the confirm action
+/// pops true, and dismissing the dialog counts as cancel. [content] replaces
+/// the plain [message] text; the flags map onto the two [AppDialogAction]s.
+/// [errorConfirm] paints the confirm action in the dialog theme's error
+/// color: the fill when [filled], the label otherwise.
+Future<bool> showAppConfirmDialog(
+  BuildContext context, {
+  required String title,
+  String? message,
+  Widget? content,
+  required String confirmLabel,
+  String? cancelLabel,
+  bool destructive = false,
+  bool filled = true,
+  bool cancelIsDefault = false,
+  bool confirmIsDefault = false,
+  ButtonStyle? confirmStyle,
+  bool errorConfirm = false,
+  bool barrierDismissible = true,
+}) async {
+  assert(message == null || content == null, 'Pass message or content.');
+  assert(!errorConfirm || confirmStyle == null, 'Pass one confirm style.');
+  final result = await showAppDialog<bool>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    builder: (context) => AppAlertDialog(
+      title: Text(title),
+      content: content ?? (message == null ? null : Text(message)),
+      actions: [
+        AppDialogAction(
+          isDefault: cancelIsDefault,
+          onPressed: () => Navigator.pop(context, false),
+          child: Text(cancelLabel ?? context.l10n.dialogCancel),
+        ),
+        AppDialogAction(
+          filled: filled,
+          isDefault: confirmIsDefault,
+          isDestructive: destructive,
+          style: !errorConfirm
+              ? confirmStyle
+              : filled
+              ? FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                  foregroundColor: Theme.of(context).colorScheme.onError,
+                )
+              : TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(confirmLabel),
+        ),
+      ],
+    ),
+  );
+  return result ?? false;
 }
 
 /// The confirmation glass also hosts larger dialogs such as release notes.
@@ -106,6 +136,82 @@ class AppDialogSurface extends StatelessWidget {
   }
 }
 
+/// The expressive Material dialog: it scales in on a spatial spring while an
+/// effects spring fades it, keeping opacity within range. The exit is a
+/// short accelerating fade with no scale, rather than the spring played
+/// backwards at entrance length. A dismissal during the entrance plays the
+/// entrance back instead of jumping to the exit's start.
+class _MaterialDialogRoute<T> extends RawDialogRoute<T> {
+  _MaterialDialogRoute({
+    required BuildContext context,
+    required WidgetBuilder builder,
+    required super.barrierDismissible,
+  }) : _scale = AppMotion.spatial(context, _fallback),
+       _fade = AppMotion.effectsFast(context, _fallback),
+       super(
+         pageBuilder: (context, animation, secondaryAnimation) =>
+             builder(context),
+         barrierColor: DialogTheme.of(context).barrierColor ?? Colors.black54,
+         barrierLabel: MaterialLocalizations.of(
+           context,
+         ).modalBarrierDismissLabel,
+         transitionDuration: AppMotion.spatial(context, _fallback).duration,
+       );
+
+  static const _fallback = AppMotionSpec(Duration.zero, Curves.linear);
+
+  final AppMotionSpec _scale;
+  final AppMotionSpec _fade;
+
+  static final Animatable<double> _exitFade = Tween<double>(
+    begin: 1,
+    end: 0,
+  ).chain(CurveTween(curve: Easing.standardAccelerate));
+
+  @override
+  Duration get reverseTransitionDuration => _scale.duration == Duration.zero
+      ? Duration.zero
+      : MotionPace.duration(const Duration(milliseconds: 150));
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (_scale.duration == Duration.zero ||
+        MediaQuery.disableAnimationsOf(context)) {
+      return child;
+    }
+    final fadeShare =
+        (_fade.duration.inMicroseconds / _scale.duration.inMicroseconds).clamp(
+          0.0,
+          1.0,
+        );
+    return DualTransitionBuilder(
+      animation: animation,
+      forwardBuilder: (context, animation, child) => FadeTransition(
+        opacity: animation.drive(
+          CurveTween(curve: Interval(0, fadeShare, curve: _fade.curve)),
+        ),
+        child: ScaleTransition(
+          scale: animation.drive(
+            Tween<double>(
+              begin: 0.85,
+              end: 1,
+            ).chain(CurveTween(curve: _scale.curve)),
+          ),
+          child: child,
+        ),
+      ),
+      reverseBuilder: (context, animation, child) =>
+          FadeTransition(opacity: _exitFade.animate(animation), child: child),
+      child: child,
+    );
+  }
+}
+
 class _MosixDialogRoute<T> extends RawDialogRoute<T> {
   _MosixDialogRoute({
     required BuildContext context,
@@ -123,16 +229,17 @@ class _MosixDialogRoute<T> extends RawDialogRoute<T> {
          ).modalBarrierDismissLabel,
          transitionDuration: MediaQuery.disableAnimationsOf(context)
              ? Duration.zero
-             : const Duration(milliseconds: 220),
+             : MosixMotion.fast.duration,
        );
 
-  // Use a timed exit instead of CupertinoDialogRoute's settling spring.
+  // Use a short timed exit instead of the entrance's settling spring.
   @override
   Duration get reverseTransitionDuration => transitionDuration == Duration.zero
       ? Duration.zero
-      : const Duration(milliseconds: 160);
+      : MotionPace.duration(const Duration(milliseconds: 160));
 
   CurvedAnimation? _scaleAnimation;
+  Animation<double>? _mosixScale;
 
   @override
   Widget buildTransitions(
@@ -144,19 +251,22 @@ class _MosixDialogRoute<T> extends RawDialogRoute<T> {
     if (MediaQuery.disableAnimationsOf(context)) return child;
     // Keep the backdrop in the page's compositing context. A fading dialog
     // creates an opacity layer that hides the page from its BackdropFilter.
+    // It grows on the fast spring and retreats fastest-first on the same
+    // spring's leaving curve.
     final scaleAnimation = _scaleAnimation ??= CurvedAnimation(
       parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
+      curve: MosixMotion.fast.curve,
+      reverseCurve: MosixMotion.fast.leaving,
     );
-    return ScaleTransition(
-      scale: scaleAnimation.drive(Tween<double>(begin: 0.96, end: 1)),
-      child: child,
+    final scale = _mosixScale ??= scaleAnimation.drive(
+      Tween<double>(begin: 0.96, end: 1),
     );
+    return ScaleTransition(scale: scale, child: child);
   }
 
   @override
   void dispose() {
+    _mosixScale = null;
     _scaleAnimation?.dispose();
     super.dispose();
   }
@@ -301,14 +411,20 @@ class AppDialogAction extends StatelessWidget {
     if (context.isMosix) {
       final theme = Theme.of(context);
       final scheme = theme.colorScheme;
+      final destructiveColor = theme.brightness == Brightness.dark
+          ? CupertinoColors.systemRed.darkColor
+          : CupertinoColors.systemRed.highContrastColor;
+      final emphasized = filled && !isDestructive && onPressed != null;
       final color = onPressed == null
           ? scheme.onSurfaceVariant
           : isDestructive
-          ? scheme.primary
+          ? destructiveColor
+          : emphasized
+          ? scheme.onPrimary
           : scheme.onSurface;
       return CupertinoButton(
         onPressed: onPressed,
-        color: MosixTheme.controlFill(context),
+        color: emphasized ? scheme.primary : MosixTheme.controlFill(context),
         disabledColor: MosixTheme.controlFill(context, enabled: false),
         borderRadius: BorderRadius.circular(28),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -328,9 +444,25 @@ class AppDialogAction extends StatelessWidget {
         ),
       );
     }
+    final scheme = Theme.of(context).colorScheme;
+    final resolvedStyle =
+        style ??
+        (!isDestructive
+            ? null
+            : filled
+            ? FilledButton.styleFrom(
+                backgroundColor: scheme.error,
+                foregroundColor: scheme.onError,
+              )
+            : outlined
+            ? OutlinedButton.styleFrom(
+                foregroundColor: scheme.error,
+                side: BorderSide(color: scheme.error),
+              )
+            : TextButton.styleFrom(foregroundColor: scheme.error));
     return ExpressiveButton(
       onPressed: onPressed,
-      style: style,
+      style: resolvedStyle,
       outlined: !filled && outlined,
       text: !filled && !outlined,
       child: child,

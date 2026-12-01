@@ -1,8 +1,10 @@
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/page_transitions.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 
 /// Flutter counterpart of Mosix's iPhone visual system. Reference values come
 /// from AccentColor.colorset, Components.swift, PlayerViews.swift and Motion.md
@@ -11,7 +13,7 @@ import 'package:mosix/theme/app_tokens.dart';
 class MosixTheme extends ThemeExtension<MosixTheme> {
   const MosixTheme({
     this.chromeSurface,
-    this.accent = MosixAccent.red,
+    this.accent = MosixAccent.blue,
     this.useSystemFont = false,
     this.fontFamily,
     this.glassClarity = kDefaultMosixGlassClarity,
@@ -85,6 +87,8 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
     };
     // Accents also label links and small controls on white surfaces.
     if (!dark && accent == MosixAccent.green) return const Color(0xff24863d);
+    // The system high contrast blue reads navy; this one still clears 4.5:1.
+    if (!dark && accent == MosixAccent.blue) return const Color(0xff0071e3);
     return dark ? color.darkColor : color.highContrastColor;
   }
 
@@ -119,17 +123,19 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
   // Theme construction includes seeded color generation and typography. Reuse
   // identical themes across routes; bound artwork-derived variants so browsing
   // many artists cannot grow the cache indefinitely. Platform is part of the
-  // key because it controls fonts and route transitions.
+  // key because it controls fonts and route transitions; desktop because it
+  // sets the tooltip delay.
   static final _themeCache =
       <
-        (TargetPlatform, Brightness, Color?, MosixAccent, bool, String?),
+        (TargetPlatform, bool, Brightness, Color?, MosixAccent, bool, String?),
         ThemeData
       >{};
+  static final _glassVariants = Expando<ThemeData>();
 
   static ThemeData build(
     Brightness brightness, {
     Color? chromeSurface,
-    MosixAccent accent = MosixAccent.red,
+    MosixAccent accent = MosixAccent.blue,
     bool useSystemFont = false,
     String? fontFamily,
     double glassClarity = kDefaultMosixGlassClarity,
@@ -137,24 +143,31 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
   }) {
     final key = (
       defaultTargetPlatform,
+      isDesktopPlatform,
       brightness,
       chromeSurface,
       accent,
       useSystemFont,
       fontFamily,
     );
-    final cached = _themeCache.remove(key);
-    if (cached != null) {
-      _themeCache[key] = cached;
-      return _withGlassPreferences(cached, glassClarity, glassOutlines);
-    }
-    final theme = _build(
-      brightness,
-      chromeSurface: chromeSurface,
-      selectedAccent: accent,
-      useSystemFont: useSystemFont,
-      fontFamily: fontFamily,
-    );
+    var theme = _themeCache.remove(key);
+    // Artwork chrome only tints a few roles, so derive it from the base theme.
+    theme ??= chromeSurface == null
+        ? _build(
+            brightness,
+            selectedAccent: accent,
+            useSystemFont: useSystemFont,
+            fontFamily: fontFamily,
+          )
+        : _withChromeSurface(
+            build(
+              brightness,
+              accent: accent,
+              useSystemFont: useSystemFont,
+              fontFamily: fontFamily,
+            ),
+            chromeSurface,
+          );
     if (_themeCache.length >= 16) {
       _themeCache.remove(_themeCache.keys.first);
     }
@@ -162,20 +175,45 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
     return _withGlassPreferences(theme, glassClarity, glassOutlines);
   }
 
+  static ThemeData _withChromeSurface(ThemeData theme, Color chromeSurface) {
+    final scheme = theme.colorScheme.copyWith(
+      surfaceContainerHigh: Color.lerp(chromeSurface, Colors.black, 0.16),
+    );
+    return theme.copyWith(
+      colorScheme: scheme,
+      buttonTheme: theme.buttonTheme.copyWith(colorScheme: scheme),
+      snackBarTheme: theme.snackBarTheme.copyWith(
+        backgroundColor: scheme.surfaceContainerHigh,
+      ),
+      extensions: [
+        for (final extension in theme.extensions.values)
+          if (extension is MosixTheme)
+            extension.copyWith(chromeSurface: chromeSurface)
+          else
+            extension,
+      ],
+    );
+  }
+
   // Moving the clarity slider only changes the material, not typography or
-  // seeded colors. Keep the expensive base theme cached independently.
+  // seeded colors. Keep the expensive base theme cached independently, and
+  // reuse the last variant so equal preferences keep the same theme identity.
   static ThemeData _withGlassPreferences(
     ThemeData theme,
     double value,
     bool outlines,
   ) {
     final clarity = normalizeMosixGlassClarity(value);
-    final preferences = theme.extension<MosixTheme>()!;
-    if (preferences.glassClarity == clarity &&
-        preferences.glassOutlines == outlines) {
-      return theme;
+    bool matches(ThemeData? candidate) {
+      final preferences = candidate?.extension<MosixTheme>();
+      return preferences?.glassClarity == clarity &&
+          preferences?.glassOutlines == outlines;
     }
-    return theme.copyWith(
+
+    if (matches(theme)) return theme;
+    final variant = _glassVariants[theme];
+    if (matches(variant)) return variant!;
+    return _glassVariants[theme] = theme.copyWith(
       extensions: [
         for (final extension in theme.extensions.values)
           if (extension is MosixTheme)
@@ -197,7 +235,7 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
     return build(
       brightness ?? theme.brightness,
       chromeSurface: chromeSurface,
-      accent: preferences?.accent ?? MosixAccent.red,
+      accent: preferences?.accent ?? MosixAccent.blue,
       useSystemFont: preferences?.useSystemFont ?? false,
       fontFamily: preferences?.fontFamily,
       glassClarity: preferences?.glassClarity ?? kDefaultMosixGlassClarity,
@@ -207,7 +245,6 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
 
   static ThemeData _build(
     Brightness brightness, {
-    Color? chromeSurface,
     required MosixAccent selectedAccent,
     required bool useSystemFont,
     String? fontFamily,
@@ -230,7 +267,9 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
           primaryContainer: grouped,
           onPrimaryContainer: accent,
           secondary: accent,
-          onSecondary: Colors.white,
+          onSecondary: accent.computeLuminance() < 0.179
+              ? Colors.white
+              : Colors.black,
           secondaryContainer: grouped,
           onSecondaryContainer: foreground,
           surface: surface,
@@ -238,9 +277,7 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
           surfaceContainerLowest: surface,
           surfaceContainerLow: grouped,
           surfaceContainer: grouped,
-          surfaceContainerHigh: chromeSurface == null
-              ? (dark ? const Color(0xff2c2c2e) : grouped)
-              : Color.lerp(chromeSurface, Colors.black, 0.16),
+          surfaceContainerHigh: dark ? const Color(0xff2c2c2e) : grouped,
           surfaceContainerHighest: dark
               ? const Color(0xff3a3a3c)
               : const Color(0xffe5e5ea),
@@ -322,7 +359,6 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
       splashFactory: NoSplash.splashFactory,
       extensions: <ThemeExtension<dynamic>>[
         MosixTheme(
-          chromeSurface: chromeSurface,
           accent: selectedAccent,
           useSystemFont: useSystemFont,
           fontFamily: fontFamily,
@@ -339,13 +375,12 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
         bodyColor: scheme.onPrimary,
         displayColor: scheme.onPrimary,
       ),
-      pageTransitionsTheme: const PageTransitionsTheme(
-        builders: {
-          TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
-          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
-        },
-      ),
+      pageTransitionsTheme: mosixPageTransitionsTheme,
+      // Desktop help tags wait for a deliberate hover, as the sidebar rows
+      // already do, instead of flashing while the pointer passes.
+      tooltipTheme: isDesktopPlatform
+          ? const TooltipThemeData(waitDuration: Duration(milliseconds: 800))
+          : null,
       appBarTheme: AppBarTheme(
         backgroundColor: surface,
         foregroundColor: accent,
@@ -449,6 +484,26 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
         ? glassOutlines
         : other?.glassOutlines ?? glassOutlines,
   );
+
+  @override
+  bool operator ==(Object other) =>
+      other is MosixTheme &&
+      other.chromeSurface == chromeSurface &&
+      other.accent == accent &&
+      other.useSystemFont == useSystemFont &&
+      other.fontFamily == fontFamily &&
+      other.glassClarity == glassClarity &&
+      other.glassOutlines == glassOutlines;
+
+  @override
+  int get hashCode => Object.hash(
+    chromeSurface,
+    accent,
+    useSystemFont,
+    fontFamily,
+    glassClarity,
+    glassOutlines,
+  );
 }
 
 extension MosixThemeContext on BuildContext {
@@ -462,6 +517,9 @@ class MosixSettingsTheme extends StatelessWidget {
 
   final Widget child;
 
+  // Reusing the derived theme keeps rebuilds from notifying the whole page.
+  static final _themes = Expando<ThemeData>();
+
   @override
   Widget build(BuildContext context) {
     if (!context.isMosix) return child;
@@ -470,7 +528,7 @@ class MosixSettingsTheme extends StatelessWidget {
     final background = dark ? Colors.black : const Color(0xfff2f2f7);
     final group = dark ? const Color(0xff1c1c1e) : Colors.white;
     return Theme(
-      data: theme.copyWith(
+      data: _themes[theme] ??= theme.copyWith(
         scaffoldBackgroundColor: background,
         extensions: [
           for (final extension in theme.extensions.values)

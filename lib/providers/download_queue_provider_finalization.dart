@@ -21,8 +21,8 @@ bool _isMp4Container(String path) {
 
 extension _DownloadQueueFinalization on DownloadQueueNotifier {
   DownloadFileFinalizer get _fileFinalizer => DownloadFileFinalizer(
-    decryptFile: FFmpegService.decryptWithDescriptor,
-    probeCodec: FFmpegService.probePrimaryAudioCodec,
+    decryptFile: FFmpegDecryption.decrypt,
+    probeCodec: FFmpegProbe.audioCodec,
     repairAc4: (path, source) async {
       await PlatformBridge.ensureAC4Config(path, source);
     },
@@ -32,24 +32,127 @@ extension _DownloadQueueFinalization on DownloadQueueNotifier {
           required targetFormat,
           required bitrate,
           required deleteOriginal,
-        }) => FFmpegService.convertAudioFormat(
+          required losslessQuality,
+          required losslessProcessing,
+        }) => FFmpegConversion.convertAudioFormat(
           inputPath: inputPath,
           targetFormat: targetFormat,
           bitrate: bitrate,
           metadata: const {},
           deleteOriginal: deleteOriginal,
+          losslessQuality: losslessQuality,
+          losslessProcessing: losslessProcessing,
         ),
     replaceSafFile: _replaceSafFileVia,
     warn: _log.w,
     info: _log.i,
   );
 
+  /// Saves what a finished download keeps beside the song: the album's cover
+  /// file and its animated cover. The arguments are those of
+  /// [_saveDownloadedMotionArtwork].
+  Future<void> _saveDownloadedAlbumFiles(
+    Ref ref,
+    DownloadItem item,
+    Track track,
+    Map<String, dynamic> result, {
+    required AppSettings settings,
+    required String quality,
+    String? filePath,
+    String? treeUri,
+    String? relativeDir,
+    Track? folderTrack,
+  }) => Future.wait([
+    _saveDownloadedFolderCover(
+      ref,
+      item,
+      track,
+      result,
+      settings: settings,
+      quality: quality,
+      filePath: filePath,
+      treeUri: treeUri,
+      relativeDir: relativeDir,
+      folderTrack: folderTrack,
+    ),
+    _saveDownloadedMotionArtwork(
+      ref,
+      item,
+      track,
+      result,
+      settings: settings,
+      quality: quality,
+      filePath: filePath,
+      treeUri: treeUri,
+      relativeDir: relativeDir,
+      folderTrack: folderTrack,
+    ),
+  ]);
+
+  /// Saves the album's cover as `folder.jpg` beside [filePath] when the
+  /// settings ask and the song sits in the album's own folder.
+  Future<void> _saveDownloadedFolderCover(
+    Ref ref,
+    DownloadItem item,
+    Track track,
+    Map<String, dynamic> result, {
+    required AppSettings settings,
+    required String quality,
+    String? filePath,
+    String? treeUri,
+    String? relativeDir,
+    Track? folderTrack,
+  }) async {
+    if (!settings.saveFolderCover || filePath == null) return;
+    try {
+      // The cover the song itself carries: the backend's, then the track's.
+      final url =
+          normalizeRemoteHttpUrl(result['cover_url']?.toString()) ??
+          normalizeRemoteHttpUrl(track.coverUrl) ??
+          normalizeRemoteHttpUrl(item.track.coverUrl);
+      if (url == null ||
+          !await _holdsAlbumFiles(
+            folderTrack ?? track,
+            item,
+            settings,
+            quality,
+            filePath: filePath,
+            relativeDir: relativeDir,
+          ) ||
+          !ref.mounted) {
+        return;
+      }
+      final saved = await ref
+          .read(folderCoverFileProvider)
+          .save(
+            url,
+            maxDimension: settings.folderCoverMaxDimension,
+            song: filePath,
+            treeUri: treeUri,
+            relativeDir: relativeDir,
+          );
+      if (saved) _log.i('Cover saved to the album folder');
+    } catch (error) {
+      _log.w('Optional folder cover was not saved: ${error.runtimeType}');
+    }
+  }
+
+  /// Saves the album's animated cover for the player and, when the settings
+  /// ask, as `cover.mp4` beside [filePath] in the album's own folder: an
+  /// Android document there needs [treeUri] and [relativeDir]. The folder
+  /// was planned from [folderTrack], when it differs from [track].
   Future<void> _saveDownloadedMotionArtwork(
     Ref ref,
     DownloadItem item,
     Track track,
-    Map<String, dynamic> result,
-  ) async {
+    Map<String, dynamic> result, {
+    required AppSettings settings,
+    required String quality,
+    String? filePath,
+    String? treeUri,
+    String? relativeDir,
+    Track? folderTrack,
+  }) async {
     // Store independently of history preferences and the selected UI theme.
     // A later switch to Mosix must still work without network access.
     try {
@@ -80,6 +183,30 @@ extension _DownloadQueueFinalization on DownloadQueueNotifier {
       if (artwork != null && ref.mounted) {
         ref.invalidate(playerMotionArtworkProvider(album));
       }
+      if (artwork == null ||
+          filePath == null ||
+          !settings.saveMotionArtworkFile ||
+          !ref.mounted ||
+          !await _holdsAlbumFiles(
+            folderTrack ?? track,
+            item,
+            settings,
+            quality,
+            filePath: filePath,
+            relativeDir: relativeDir,
+          ) ||
+          !ref.mounted) {
+        return;
+      }
+      final saved = await ref
+          .read(motionArtworkFolderProvider)
+          .save(
+            File.fromUri(Uri.parse(artwork.source)),
+            song: filePath,
+            treeUri: treeUri,
+            relativeDir: relativeDir,
+          );
+      if (saved) _log.i('Animated cover saved to the album folder');
     } catch (error) {
       _log.w('Optional motion artwork was not saved: ${error.runtimeType}');
     }
@@ -105,6 +232,18 @@ extension _DownloadQueueFinalization on DownloadQueueNotifier {
     enabled: settings.autoConvertDownloads,
     targetFormat: settings.autoConvertFormat,
     targetBitrate: settings.autoConvertBitrate,
+    losslessProcessing: LosslessConversionProcessing(
+      dither: settings.autoConvertSmartDither ? 'auto' : 'none',
+      highPass: settings.autoConvertSmartDitherHighPass,
+    ),
+    losslessQuality: LosslessConversionQuality(
+      maxBitDepth: settings.autoConvertMaxBitDepth == 0
+          ? null
+          : settings.autoConvertMaxBitDepth,
+      maxSampleRate: settings.autoConvertMaxSampleRate == 0
+          ? null
+          : settings.autoConvertMaxSampleRate,
+    ),
     useSaf: storageMode == 'saf',
     treeUri: downloadTreeUri,
     relativeDir: safRelativeDir ?? '',
@@ -355,13 +494,11 @@ extension _DownloadQueueFinalization on DownloadQueueNotifier {
         mimeType: mimeType,
         srcPath: srcPath,
       );
-      _logSafPublishTimings(result);
-      final uri = (result['uri'] as String? ?? '').trim();
-      final publishedName = (result['file_name'] as String? ?? '').trim();
-      if (uri.isEmpty || publishedName.isEmpty) return null;
+      final published = _publishedSafFile(result);
+      if (published == null) return null;
       return (
-        uri: uri,
-        fileName: publishedName,
+        uri: published.uri,
+        fileName: published.fileName,
         alreadyExists: result['already_exists'] == true,
       );
     } catch (e) {
@@ -370,11 +507,17 @@ extension _DownloadQueueFinalization on DownloadQueueNotifier {
     }
   }
 
-  void _logSafPublishTimings(Map<String, dynamic> result) {
+  ({String uri, String fileName})? _publishedSafFile(
+    Map<String, dynamic> result,
+  ) {
     final timings = result['publish_timings_ms'];
     if (timings is Map && timings.isNotEmpty) {
       _log.d('SAF publish timings (ms): $timings');
     }
+    final uri = (result['uri'] as String? ?? '').trim();
+    final fileName = (result['file_name'] as String? ?? '').trim();
+    if (uri.isEmpty || fileName.isEmpty) return null;
+    return (uri: uri, fileName: fileName);
   }
 
   Future<({String uri, String fileName})?> _writeTempToSafUnique({
@@ -394,11 +537,7 @@ extension _DownloadQueueFinalization on DownloadQueueNotifier {
         srcPath: srcPath,
         preservedSuffix: preservedSuffix,
       );
-      _logSafPublishTimings(result);
-      final uri = (result['uri'] as String? ?? '').trim();
-      final publishedName = (result['file_name'] as String? ?? '').trim();
-      if (uri.isEmpty || publishedName.isEmpty) return null;
-      return (uri: uri, fileName: publishedName);
+      return _publishedSafFile(result);
     } catch (e) {
       _log.w('Failed to write unique temp file to SAF: $e');
       return null;
@@ -424,11 +563,7 @@ extension _DownloadQueueFinalization on DownloadQueueNotifier {
         srcPath: srcPath,
         preservedSuffix: preservedSuffix,
       );
-      _logSafPublishTimings(result);
-      final uri = (result['uri'] as String? ?? '').trim();
-      final publishedName = (result['file_name'] as String? ?? '').trim();
-      if (uri.isEmpty || publishedName.isEmpty) return null;
-      return (uri: uri, fileName: publishedName);
+      return _publishedSafFile(result);
     } catch (e) {
       _log.w('Failed to write collision-aware temp file to SAF: $e');
       return null;
@@ -768,10 +903,10 @@ extension _DownloadQueueFinalization on DownloadQueueNotifier {
     required String filePath,
   }) =>
       DownloadContainerFinalizer(
-        probeCodec: FFmpegService.probePrimaryAudioCodec,
-        isNativeFlac: FFmpegService.isNativeFlacFile,
-        ensureFlacExtension: FFmpegService.ensureNativeFlacExtension,
-        convertToFlac: FFmpegService.convertM4aToFlac,
+        probeCodec: FFmpegProbe.audioCodec,
+        isNativeFlac: FFmpegProbe.isNativeFlacFile,
+        ensureFlacExtension: FFmpegConversion.ensureNativeFlacExtension,
+        convertToFlac: FFmpegConversion.convertM4aToFlac,
         replaceSafFile: _replaceSafFileVia,
         debug: _log.d,
       ).finalize(

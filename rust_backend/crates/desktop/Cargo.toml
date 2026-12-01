@@ -12,12 +12,15 @@ name = "mosix_desktop"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-mosix-mobile = { path = "../mobile" }
+mosix-mobile = { path = "../mobile", default-features = false }
+mosix-link.workspace = true
+mosix-cast.workspace = true
 chrono.workspace = true
 getrandom.workspace = true
 notify.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tokio.workspace = true
 url.workspace = true
 
 [target.'cfg(windows)'.dependencies]

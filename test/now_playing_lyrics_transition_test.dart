@@ -1,18 +1,24 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui' show ImageFilter;
 import 'dart:ui' as ui;
 
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:clock/clock.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart'
-    show RenderParagraph, RenderRepaintBoundary;
+    show
+        RenderParagraph,
+        RenderRepaintBoundary,
+        ShaderMaskLayer,
+        debugOnProfilePaint;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_3_expressive/components/progress_indicators/components/m3e_linear_progress_painter.dart';
 import 'package:material_3_expressive/material_3_expressive.dart'
-    show M3EIconButton, M3EProgressIndicator;
+    show M3EIconButton;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -25,16 +31,20 @@ import 'package:mosix/providers/player_artwork_video_provider.dart';
 import 'package:mosix/services/motion_artwork_store.dart';
 import 'package:mosix/services/network_metadata_service.dart';
 import 'package:mosix/services/network_storage_service.dart';
+import 'package:mosix/services/remote_playback.dart';
 import 'package:video_player/video_player.dart';
 import 'package:mosix/screens/now_playing_screen.dart';
 import 'package:mosix/screens/lyrics_share_screen.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/app_theme.dart';
+import 'package:mosix/theme/player_artwork_theme.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
+import 'package:mosix/widgets/audio_output_button.dart';
 import 'package:mosix/widgets/expressive_icon_button.dart';
 import 'package:mosix/widgets/expressive_playback_transport.dart';
 import 'package:mosix/widgets/expressive_seek_track.dart';
 import 'package:mosix/widgets/player_volume_control.dart';
+import 'package:mosix/widgets/lyric_blur.dart';
 import 'package:mosix/widgets/lyric_gap_indicator.dart';
 import 'package:mosix/widgets/mosix_player_queue.dart';
 import 'package:mosix/widgets/mosix_playback_button.dart';
@@ -48,14 +58,25 @@ import 'package:mosix/widgets/mosix_player_background.dart';
 import 'package:mosix/widgets/mosix_player_artwork.dart';
 import 'package:mosix/widgets/mosix_artwork_contrast.dart';
 import 'package:mosix/widgets/mini_player.dart';
+import 'package:mosix/widgets/mosix_landscape_player.dart';
 import 'package:mosix/widgets/material_player_layout.dart';
 import 'package:mosix/widgets/material_player_backdrop.dart';
 import 'package:mosix/widgets/mosix_player_layout.dart';
+import 'package:mosix/widgets/overflow_marquee.dart';
+import 'package:mosix/widgets/player_gesture_regions.dart';
+import 'package:mosix/widgets/player_lyric_preview.dart';
+import 'package:mosix/widgets/player_lyrics.dart';
+import 'package:mosix/widgets/player_lyrics_controls.dart';
+import 'package:mosix/widgets/player_lyrics_section.dart';
 import 'package:mosix/widgets/player_metadata_title.dart';
+import 'package:mosix/widgets/player_playback_controls.dart';
 import 'package:mosix/widgets/playback_seek_slider.dart';
+import 'package:mosix/widgets/playback_tempo_sheet.dart';
 import 'package:mosix/widgets/player_artwork.dart';
+import 'package:mosix/widgets/settings_group.dart';
 
 import 'support/app_icon_finder.dart';
+import 'support/tooltip_finder.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -168,8 +189,10 @@ void main() {
     Stream<PlaybackState>? playbackEvents,
     Widget Function(Widget)? wrapPlayer,
     MotionArtwork? motionArtwork,
+    MotionArtwork? Function(PlayerArtworkAlbum album)? motionArtworkOf,
     MusicPlayerController? controller,
     List<MediaItem> queue = const [],
+    RemotePlayback? remote,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -181,11 +204,13 @@ void main() {
         overrides: [
           if (controller != null)
             musicPlayerControllerProvider.overrideWithValue(controller),
+          if (remote != null)
+            activeRemotePlaybackProvider.overrideWithValue(remote),
           currentMediaItemProvider.overrideWithBuild(
             (ref, notifier) => mediaItems.stream,
           ),
           playerMotionArtworkProvider.overrideWith(
-            (ref, album) async => motionArtwork,
+            (ref, album) async => motionArtworkOf?.call(album) ?? motionArtwork,
           ),
           playerArtworkVideoProvider.overrideWith(
             (ref, source) => Completer<VideoPlayerController>().future,
@@ -267,6 +292,42 @@ void main() {
     return frames;
   }
 
+  testWidgets('Mosix timestamps advance between native position reports', (
+    tester,
+  ) async {
+    final states = StreamController<PlaybackState>();
+    addTearDown(states.close);
+    await withClock(Clock(tester.binding.clock.now), () async {
+      await pumpNowPlaying(
+        tester,
+        theme: MosixTheme.build(Brightness.dark),
+        playbackEvents: states.stream,
+      );
+      mediaItems.add(item('first'));
+      states.add(
+        PlaybackState(
+          processingState: AudioProcessingState.ready,
+          updatePosition: const Duration(seconds: 10),
+        ),
+      );
+      await settlePlayer(tester);
+      states.add(
+        PlaybackState(
+          playing: true,
+          processingState: AudioProcessingState.ready,
+          updatePosition: const Duration(milliseconds: 10200),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 900));
+      final elapsed = find.byKey(const ValueKey('elapsed:first'));
+      expect(tester.widget<MosixPlaybackTime>(elapsed).seconds, 11);
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.widget<MosixPlaybackTime>(elapsed).seconds, 12);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
   for (final mosix in [false, true]) {
     testWidgets(
       'late duration refreshes the open player without reopening ($mosix)',
@@ -296,12 +357,22 @@ void main() {
           Duration.zero,
         );
         double miniProgress() => tester
-            .widget<M3EProgressIndicator>(
+            .widgetList<CustomPaint>(
               find.descendant(
                 of: find.byType(MiniPlayer),
-                matching: find.byType(M3EProgressIndicator),
+                matching: find.byType(CustomPaint),
               ),
             )
+            .map(
+              (paint) => switch (paint.painter) {
+                final MiniPlayerPhasePainter wave => wave.painterAt(
+                  wave.phase.value,
+                ),
+                final painter => painter,
+              },
+            )
+            .whereType<M3ELinearProgressPainter>()
+            .single
             .value!;
         if (!mosix) expect(miniProgress(), 0);
         final readsBefore = metadataReads.length;
@@ -363,7 +434,546 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final (size, textScale) in [
+    (const Size(844, 390), 1.0),
+    (const Size(720, 320), 1.0),
+    (const Size(640, 360), 1.0),
+    (const Size(1280, 720), 1.6),
+  ]) {
+    testWidgets('Material landscape offers artwork beside lyrics at $size '
+        'with text scale $textScale', (tester) async {
+      await pumpNowPlaying(
+        tester,
+        theme: AppTheme.light(),
+        size: size,
+        wrapPlayer: (player) => Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: player,
+          ),
+        ),
+      );
+      mediaItems.add(item('first'));
+      await settlePlayer(tester);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(NowPlayingScreen)),
+      );
+      container.read(settingsProvider.notifier).setLandscapeLyricsArtwork(true);
+      await settlePlayer(tester);
+      final layout = find.byKey(
+        const ValueKey('material-landscape-artwork-lyrics'),
+      );
+      final artwork = find.descendant(
+        of: layout,
+        matching: find.byType(PlayerArtwork),
+      );
+      final coverHero = find.ancestor(of: artwork, matching: find.byType(Hero));
+      final artworkBounds = tester.getRect(coverHero);
+      final artworkState = tester.renderObject(artwork);
+      final lyricsToggle = find.byKey(const ValueKey('material-lyrics-toggle'));
+      await tester.tap(lyricsToggle);
+      await settlePlayer(tester);
+      expect(layout, findsOneWidget);
+      expect(find.byType(PlayerMetadataTitle), findsOneWidget);
+      expect(find.byType(PlayerPlaybackControls), findsNothing);
+      expect(artwork, findsOneWidget);
+      expect(tester.getRect(coverHero), artworkBounds);
+      expect(tester.renderObject(artwork), same(artworkState));
+      expect(artworkBounds.shortestSide, greaterThan(96));
+      expect(
+        tester.getRect(artwork).center.dx,
+        lessThan(tester.getRect(find.byType(SyncedLyricsView)).center.dx),
+      );
+      expect(
+        tester.getRect(find.byType(PlayerMetadataTitle)).center.dx,
+        greaterThan(artworkBounds.center.dx),
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(lyricsToggle);
+      await settlePlayer(tester);
+      expect(find.byType(PlayerPlaybackControls), findsOneWidget);
+      expect(find.byType(SyncedLyricsView), findsNothing);
+      expect(tester.getRect(coverHero), artworkBounds);
+      expect(tester.renderObject(artwork), same(artworkState));
+      await tester.tap(lyricsToggle);
+      await settlePlayer(tester);
+
+      tester.view.physicalSize = Size(size.height, size.width);
+      await settlePlayer(tester);
+      expect(layout, findsNothing);
+      expect(find.byType(PlayerMetadataTitle), findsOneWidget);
+      tester.view.physicalSize = size;
+      await settlePlayer(tester);
+      expect(layout, findsOneWidget);
+
+      container
+          .read(settingsProvider.notifier)
+          .setLandscapeLyricsArtwork(false);
+      await settlePlayer(tester);
+      expect(layout, findsNothing);
+      expect(find.byType(PlayerMetadataTitle), findsOneWidget);
+      expect(find.byType(SyncedLyricsView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final (size, kept) in [
+    (const Size(430, 932), true),
+    (const Size(320, 568), false),
+  ]) {
+    testWidgets('Material portrait keeps an empty Playing on row ($size)', (
+      tester,
+    ) async {
+      await pumpNowPlaying(tester, theme: AppTheme.light(), size: size);
+      mediaItems.add(item('first'));
+      await settlePlayer(tester);
+      expect(find.byKey(const ValueKey('link-playing-on')), findsNothing);
+      final row = find.byKey(const ValueKey('link-playing-on-row'));
+      if (kept) {
+        expect(tester.getSize(row).height, 36);
+      } else {
+        expect(row, findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final (size, kept) in [
+    (const Size(430, 932), true),
+    (const Size(360, 700), false),
+  ]) {
+    testWidgets('Mosix portrait keeps an empty Playing on row ($size)', (
+      tester,
+    ) async {
+      await pumpNowPlaying(
+        tester,
+        theme: MosixTheme.build(Brightness.dark),
+        size: size,
+      );
+      mediaItems.add(item('first'));
+      await settlePlayer(tester);
+      final row = find.byKey(const ValueKey('link-playing-on-row'));
+      if (kept) {
+        expect(tester.getSize(row).height, 36);
+      } else {
+        expect(row, findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final mosix in [true, false]) {
+    final style = mosix ? 'Mosix' : 'Material';
+    final theme = mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light();
+    // An offline copy names its source without loading the network storage
+    // singleton, which would stay tied to this test's fake clock.
+    MediaItem streamed() => item('first').copyWith(
+      extras: {
+        'source': '/music/first.flac',
+        'originSource': 'network://nas/first.flac',
+      },
+    );
+    final source = find.text('Playing from this device');
+    final row = find.byKey(const ValueKey('link-playing-on-row'));
+
+    testWidgets('the Playing on row names the song source ($style)', (
+      tester,
+    ) async {
+      await pumpNowPlaying(tester, theme: theme, size: const Size(412, 915));
+      mediaItems.add(streamed());
+      await settlePlayer(tester);
+      expect(source, findsOneWidget);
+      expect(find.descendant(of: row, matching: source), findsOneWidget);
+      expect(tester.getSize(row).height, 36);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a computer that plays replaces the song source ($style)', (
+      tester,
+    ) async {
+      await pumpNowPlaying(
+        tester,
+        theme: theme,
+        size: const Size(412, 915),
+        remote: _TestRemote(),
+      );
+      mediaItems.add(streamed());
+      await settlePlayer(tester);
+      expect(source, findsNothing);
+      expect(find.byKey(const ValueKey('link-playing-on')), findsOneWidget);
+    });
+
+    testWidgets('landscape keeps the song source in the header ($style)', (
+      tester,
+    ) async {
+      await pumpNowPlaying(tester, theme: theme, size: const Size(852, 393));
+      mediaItems.add(streamed());
+      await settlePlayer(tester);
+      expect(row, findsNothing);
+      expect(source, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('portrait stays put while a computer takes over '
+        '(${mosix ? 'Mosix' : 'Material'})', (tester) async {
+      Future<({Rect title, Rect toolbar})> measure(
+        RemotePlayback? remote,
+      ) async {
+        await pumpNowPlaying(
+          tester,
+          theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+          size: const Size(412, 915),
+          remote: remote,
+        );
+        mediaItems.add(item('first'));
+        await settlePlayer(tester);
+        return (
+          title: tester.getRect(find.byType(PlayerMetadataTitle).first),
+          toolbar: tester.getRect(find.byType(AudioOutputButton)),
+        );
+      }
+
+      final idle = await measure(null);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+      final playing = await measure(_TestRemote());
+
+      expect(find.text('Playing on Studio PC'), findsOneWidget);
+      expect(playing.title, idle.title);
+      expect(playing.toolbar, idle.toolbar);
+      // The toolbar sits on the row in both styles, and the header stays
+      // level with Material's rather than dropping with the shorter row.
+      expect(915 - idle.toolbar.bottom, 36);
+      expect(idle.title.top, closeTo(mosix ? 510 : 509, 0.5));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'Material portrait Playing on row reaches into the home indicator inset',
+    (tester) async {
+      tester.view.padding = FakeViewPadding(top: 59, bottom: 34);
+      tester.view.viewPadding = FakeViewPadding(top: 59, bottom: 34);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+      await pumpNowPlaying(
+        tester,
+        theme: AppTheme.light(),
+        size: const Size(393, 852),
+      );
+      mediaItems.add(item('first'));
+      await settlePlayer(tester);
+      final row = tester.getRect(
+        find.byKey(const ValueKey('link-playing-on-row')),
+      );
+      expect(row.height, 36);
+      // An iPhone keeps only the indicator's strip under the empty row;
+      // Android's navigation inset stays clear of it.
+      expect(
+        852 - row.bottom,
+        defaultTargetPlatform == TargetPlatform.iOS ? 12 : 34,
+      );
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets('landscape artwork preference leaves a wide portrait player '
+      'unchanged', (tester) async {
+    await pumpNowPlaying(
+      tester,
+      theme: AppTheme.light(),
+      size: const Size(900, 1000),
+    );
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    );
+    container.read(settingsProvider.notifier).setLandscapeLyricsArtwork(true);
+    await tester.tap(find.byKey(const ValueKey('material-lyrics-toggle')));
+    await settlePlayer(tester);
+    expect(
+      find.byKey(const ValueKey('material-landscape-artwork-lyrics')),
+      findsNothing,
+    );
+    expect(find.byType(PlayerMetadataTitle), findsOneWidget);
+    expect(find.byType(SyncedLyricsView), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Material plays motion artwork only as the full-screen cover', (
+    tester,
+  ) async {
+    await pumpNowPlaying(
+      tester,
+      theme: AppTheme.light(),
+      size: const Size(390, 844),
+      motionArtwork: const MotionArtwork('file:///cover.mp4'),
+    );
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+
+    final backdropArtwork = find.descendant(
+      of: find.byType(MaterialPlayerBackdrop),
+      matching: find.byType(MosixPlayerArtwork),
+    );
+    expect(backdropArtwork, findsWidgets);
+    expect(
+      {
+        for (final artwork in tester.widgetList<MosixPlayerArtwork>(
+          backdropArtwork,
+        ))
+          artwork.videoUrl,
+      },
+      {'file:///cover.mp4'},
+    );
+    bool videoTicking() => tester
+        .widget<TickerMode>(
+          find
+              .ancestor(
+                of: backdropArtwork.first,
+                matching: find.byType(TickerMode),
+              )
+              .first,
+        )
+        .enabled;
+    expect(videoTicking(), isTrue);
+
+    // Hidden behind lyrics, the video pauses.
+    await tester.tap(find.byKey(const ValueKey('material-lyrics-toggle')));
+    await settlePlayer(tester);
+    expect(videoTicking(), isFalse);
+    await tester.tap(find.byKey(const ValueKey('material-lyrics-toggle')));
+    await settlePlayer(tester);
+    expect(videoTicking(), isTrue);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    );
+    container.read(settingsProvider.notifier).setPlayerCoverStyle('default');
+    await settlePlayer(tester);
+    expect(find.byType(MaterialPlayerBackdrop), findsNothing);
+    expect(find.byType(MosixPlayerArtwork), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the open Material player readies the next song\'s colours', (
+    tester,
+  ) async {
+    final palette = _RecordingPalette();
+    PlayerArtworkTheme.debugPalette = palette;
+    addTearDown(() => PlayerArtworkTheme.debugPalette = null);
+    MediaItem covered(String id) =>
+        item(id).copyWith(artUri: Uri.file('/covers/$id.png'));
+    final queue = [covered('first'), covered('second'), covered('third')];
+    await pumpNowPlaying(
+      tester,
+      theme: AppTheme.light(),
+      size: const Size(390, 844),
+      queue: queue,
+    );
+    mediaItems.add(queue[0]);
+    await settlePlayer(tester);
+    bool asked(String name) =>
+        palette.asked.any((source) => source.endsWith(name));
+    expect(asked('second.png'), isTrue);
+    expect(asked('third.png'), isFalse);
+
+    mediaItems.add(queue[1]);
+    await settlePlayer(tester);
+    expect(asked('third.png'), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a motion cover lookup in Material rebuilds only the backdrop', (
+    tester,
+  ) async {
+    var video = 'file:///one.mp4';
+    await pumpNowPlaying(
+      tester,
+      theme: AppTheme.light(),
+      size: const Size(390, 844),
+      motionArtworkOf: (_) => MotionArtwork(video),
+    );
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+    Scaffold player() => tester.widget<Scaffold>(
+      find
+          .descendant(
+            of: find.byType(NowPlayingScreen),
+            matching: find.byType(Scaffold),
+          )
+          .first,
+    );
+    String? backdropVideo() => tester
+        .widget<MaterialPlayerBackdrop>(find.byType(MaterialPlayerBackdrop))
+        .videoUrl;
+    expect(backdropVideo(), 'file:///one.mp4');
+    final before = player();
+
+    // A new answer, as when a song changes or the player opens again.
+    video = 'file:///two.mp4';
+    ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    ).invalidate(playerMotionArtworkProvider);
+    await settlePlayer(tester);
+    expect(backdropVideo(), 'file:///two.mp4');
+    expect(player(), same(before));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a motion cover answer that changes nothing keeps the Mosix '
+      'player', (tester) async {
+    String? video;
+    await pumpNowPlaying(
+      tester,
+      theme: MosixTheme.build(Brightness.dark),
+      size: const Size(390, 844),
+      motionArtworkOf: (_) => switch (video) {
+        final source? => MotionArtwork(source),
+        null => null,
+      },
+    );
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+    Scaffold player() => tester.widget<Scaffold>(
+      find
+          .descendant(
+            of: find.byType(NowPlayingScreen),
+            matching: find.byType(Scaffold),
+          )
+          .first,
+    );
+    String? artworkVideo() => tester
+        .widget<MosixPlayerArtwork>(find.byType(MosixPlayerArtwork).first)
+        .videoUrl;
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    );
+    final before = player();
+
+    // A new lookup that again finds no motion cover, as for most songs.
+    container.invalidate(playerMotionArtworkProvider);
+    await settlePlayer(tester);
+    expect(player(), same(before));
+    expect(artworkVideo(), isNull);
+
+    // An answer with a motion cover still reaches the player.
+    video = 'file:///one.mp4';
+    container.invalidate(playerMotionArtworkProvider);
+    await settlePlayer(tester);
+    expect(artworkVideo(), 'file:///one.mp4');
+
+    // The same video found again, as for the next song of its album.
+    final withVideo = player();
+    container.invalidate(playerMotionArtworkProvider);
+    await settlePlayer(tester);
+    expect(player(), same(withVideo));
+    expect(artworkVideo(), 'file:///one.mp4');
+
+    // Another video still replaces it.
+    video = 'file:///two.mp4';
+    container.invalidate(playerMotionArtworkProvider);
+    await settlePlayer(tester);
+    expect(artworkVideo(), 'file:///two.mp4');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a saved motion cover ratio or a repeated failure keeps the '
+      'Mosix player', (tester) async {
+    await pumpNowPlaying(
+      tester,
+      theme: MosixTheme.build(Brightness.dark),
+      size: const Size(390, 844),
+      motionArtworkOf: (_) =>
+          const MotionArtwork('file:///one.mp4', aspectRatio: 1),
+    );
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+    Scaffold player() => tester.widget<Scaffold>(
+      find
+          .descendant(
+            of: find.byType(NowPlayingScreen),
+            matching: find.byType(Scaffold),
+          )
+          .first,
+    );
+    final artwork = tester.widget<MosixPlayerArtwork>(
+      find.byType(MosixPlayerArtwork).first,
+    );
+    expect(artwork.videoUrl, 'file:///one.mp4');
+    final before = player();
+
+    artwork.onAspectRatioChanged!(16 / 9);
+    await settlePlayer(tester);
+    expect(player(), same(before));
+
+    // A failure falls back to the still cover once, however many
+    // placements report it.
+    artwork.onError!();
+    await settlePlayer(tester);
+    final failed = player();
+    expect(failed, isNot(same(before)));
+    expect(
+      tester
+          .widget<MosixPlayerArtwork>(find.byType(MosixPlayerArtwork).first)
+          .videoUrl,
+      isNull,
+    );
+    artwork.onError!();
+    await settlePlayer(tester);
+    expect(player(), same(failed));
+    expect(tester.takeException(), isNull);
+  });
+
   for (final mosix in [false, true]) {
+    testWidgets('the whole cover setting keeps a full screen cover square '
+        '($mosix)', (tester) async {
+      await pumpNowPlaying(
+        tester,
+        theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+        size: const Size(390, 844),
+      );
+      mediaItems.add(item('first'));
+      await settlePlayer(tester);
+      final settings = ProviderScope.containerOf(
+        tester.element(find.byType(NowPlayingScreen)),
+      ).read(settingsProvider.notifier);
+      settings.setPlayerCoverStyle('fullscreen');
+      await settlePlayer(tester);
+      // The cover's box: 390 wide, and cropped to reach 56% of the height.
+      Size cover() => mosix
+          ? Size(
+              390,
+              390 /
+                  tester
+                      .widget<MosixPlayerBackground>(
+                        find.byType(MosixPlayerBackground),
+                      )
+                      .artworkAspectRatio!,
+            )
+          : tester.getSize(
+              find.descendant(
+                of: find.byType(MaterialPlayerBackdrop),
+                matching: find.byType(Hero),
+              ),
+            );
+      expect(cover().width, 390);
+      expect(cover().height, closeTo(844 * 0.56, 0.01));
+      settings.setPlayerCoverWhole(true);
+      await settlePlayer(tester);
+      expect(cover().width, 390);
+      expect(cover().height, closeTo(390, 0.01));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('cover style switches live and survives rotation ($mosix)', (
       tester,
     ) async {
@@ -390,9 +1000,7 @@ void main() {
         );
         expect(
           tester
-              .widget<MosixPlayerBackground>(
-                find.byType(MosixPlayerBackground),
-              )
+              .widget<MosixPlayerBackground>(find.byType(MosixPlayerBackground))
               .artwork,
           isNotNull,
         );
@@ -408,13 +1016,44 @@ void main() {
       tester.view.physicalSize = const Size(844, 390);
       await settlePlayer(tester);
       if (!mosix) {
-        expect(find.byType(MaterialPlayerBackdrop), findsNothing);
+        expect(find.byType(MaterialPlayerBackdrop), findsOneWidget);
+        expect(
+          tester
+              .widget<MaterialPlayerBackdrop>(
+                find.byType(MaterialPlayerBackdrop),
+              )
+              .showArtwork,
+          isFalse,
+        );
         expect(
           tester
               .widget<MaterialPlayerLayout>(find.byType(MaterialPlayerLayout))
               .fullScreenArtwork,
           isFalse,
         );
+        final playerScaffold = tester.widget<Scaffold>(
+          find.descendant(
+            of: find.byType(NowPlayingScreen),
+            matching: find.byType(Scaffold),
+          ),
+        );
+        expect(playerScaffold.backgroundColor, Colors.transparent);
+        final playerAppBar = tester.widget<AppBar>(
+          find.descendant(
+            of: find.byType(NowPlayingScreen),
+            matching: find.byType(AppBar),
+          ),
+        );
+        expect(playerAppBar.backgroundColor, Colors.transparent);
+        final lyricsToggle = find.byKey(
+          const ValueKey('material-lyrics-toggle'),
+        );
+        await tester.tap(lyricsToggle);
+        await settlePlayer(tester);
+        expect(find.byType(SyncedLyricsView), findsOneWidget);
+        expect(find.byType(MaterialPlayerBackdrop), findsOneWidget);
+        await tester.tap(lyricsToggle);
+        await settlePlayer(tester);
       }
       expect(tester.takeException(), isNull);
       tester.view.physicalSize = const Size(390, 844);
@@ -524,6 +1163,39 @@ void main() {
     });
   }
 
+  for (final page in ['lyrics', 'queue']) {
+    testWidgets('the Mosix $page header is centred on its cover', (
+      tester,
+    ) async {
+      await pumpNowPlaying(
+        tester,
+        theme: MosixTheme.build(Brightness.dark),
+        size: const Size(393, 852),
+      );
+      mediaItems.add(item('first'));
+      await settlePlayer(tester);
+      await tester.tap(
+        findAppIcon(
+          page == 'lyrics'
+              ? CupertinoIcons.quote_bubble
+              : CupertinoIcons.list_bullet,
+        ),
+      );
+      await settlePlayer(tester);
+      final cover = tester.getRect(
+        find.byKey(const ValueKey('compact-player-artwork')).hitTestable(),
+      );
+      final title = tester.getRect(find.text('First').hitTestable());
+      final artist = tester.getRect(find.text('Artist').hitTestable());
+      final more = tester.getRect(
+        find.byIcon(CupertinoIcons.ellipsis).hitTestable(),
+      );
+      expect((title.top + artist.bottom) / 2, closeTo(cover.center.dy, 2));
+      expect(more.center.dy, closeTo(cover.center.dy, 2));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
     'portrait motion cover keeps the raised square-cover control positions',
     (tester) async {
@@ -560,6 +1232,72 @@ void main() {
       expect(portrait.$2, closeTo(square.$2, 1));
     },
   );
+
+  for (final ratio in [0.75, 16 / 9]) {
+    testWidgets('landscape motion cover stays square across tabs and rotation '
+        '(video ratio: $ratio)', (tester) async {
+      final queue = [item('first'), item('second')];
+      final controller = _QueueController(
+        (index) => mediaItems.add(queue[index]),
+      );
+      await pumpNowPlaying(
+        tester,
+        theme: MosixTheme.build(Brightness.dark),
+        size: const Size(852, 393),
+        motionArtwork: MotionArtwork('file:///cover.mp4', aspectRatio: ratio),
+        queue: queue,
+        controller: controller,
+        playback: PlaybackState(queueIndex: 0),
+      );
+      mediaItems.add(queue.first);
+      await settlePlayer(tester);
+
+      final artwork = find.byKey(const ValueKey('full-player-artwork'));
+      void expectSquareCover() {
+        final size = tester.getSize(artwork);
+        expect(size.width, greaterThan(140));
+        expect(size.width, closeTo(size.height, 0.1));
+        final clip = find.descendant(
+          of: artwork,
+          matching: find.byType(ClipRRect),
+        );
+        expect(clip, findsOneWidget);
+        expect(tester.getSize(clip), size);
+      }
+
+      expectSquareCover();
+      await tester.tap(findAppIcon(CupertinoIcons.quote_bubble));
+      await settlePlayer(tester);
+      expectSquareCover();
+      await tester.tap(artwork);
+      await settlePlayer(tester);
+      final toggle = findAppIcon(CupertinoIcons.quote_bubble);
+      expect(toggle.hitTestable(), findsNothing);
+      await tester.tap(artwork);
+      await settlePlayer(tester);
+      expect(toggle.hitTestable(), findsOneWidget);
+
+      await tester.drag(artwork, const Offset(-110, 0));
+      await settlePlayer(tester);
+      expect(controller.selected, [1]);
+      expect(find.text('Second').hitTestable(), findsOneWidget);
+      expect(toggle.hitTestable(), findsOneWidget);
+      expectSquareCover();
+      await tester.drag(artwork, const Offset(110, 0));
+      await settlePlayer(tester);
+      expect(controller.selected, [1, 0]);
+
+      await tester.tap(findAppIcon(CupertinoIcons.list_bullet));
+      await settlePlayer(tester);
+      expectSquareCover();
+      tester.view.physicalSize = const Size(393, 852);
+      await settlePlayer(tester);
+      tester.view.physicalSize = const Size(852, 393);
+      await settlePlayer(tester);
+      expectSquareCover();
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('custom glass keeps live lyrics under the finger on reversal', (
     tester,
@@ -631,6 +1369,67 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final landscape in [false, true]) {
+    testWidgets('Mosix lyric masks keep lyrics off their last row '
+        '(landscape: $landscape)', (tester) async {
+      await pumpNowPlaying(
+        tester,
+        theme: MosixTheme.build(Brightness.dark),
+        size: landscape ? const Size(852, 393) : const Size(393, 852),
+        playback: PlaybackState(playing: true),
+      );
+      mediaItems.add(item('many'));
+      await settlePlayer(tester);
+      await tester.tap(findAppIcon(CupertinoIcons.quote_bubble));
+      await settlePlayer(tester);
+
+      expect(
+        find.descendant(
+          of: find.byType(MosixLyricsFadeMask),
+          matching: find.byType(LyricsMaskEdgeClip),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Mosix lyric fade drops its layer while controls hide '
+        '(landscape: $landscape)', (tester) async {
+      await pumpNowPlaying(
+        tester,
+        theme: MosixTheme.build(Brightness.dark),
+        size: landscape ? const Size(852, 393) : const Size(393, 852),
+        playback: PlaybackState(playing: true),
+      );
+      mediaItems.add(item('many'));
+      await settlePlayer(tester);
+      await tester.tap(findAppIcon(CupertinoIcons.quote_bubble));
+      await settlePlayer(tester);
+      int masks() => tester.layers.whereType<ShaderMaskLayer>().length;
+      final list = find.byType(ListView);
+      final scrollable = find
+          .descendant(of: list, matching: find.byType(Scrollable))
+          .first;
+      final scroll = tester.state<ScrollableState>(scrollable);
+      expect(masks(), 1);
+
+      await tester.pump(const Duration(seconds: 6));
+      await settlePlayer(tester);
+      expect(masks(), 0);
+      expect(tester.state<ScrollableState>(scrollable), same(scroll));
+
+      final bounds = tester.getRect(list);
+      await tester.tapAt(Offset(bounds.right - 6, bounds.top + 10));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(masks(), 1);
+      await settlePlayer(tester);
+      expect(masks(), 1);
+      expect(tester.state<ScrollableState>(scrollable), same(scroll));
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final reducedMotion in [false, true]) {
     testWidgets(
       'static cover shrinks on pause without moving controls (reduced motion: $reducedMotion)',
@@ -671,7 +1470,8 @@ void main() {
         final title = tester.getRect(titleFinder);
         final volume = tester.getRect(find.byType(PlayerVolumeControl));
         expect(playingCover.width, playingCover.height);
-        expect(playingCover.width, greaterThanOrEqualTo(393 * 0.84));
+        // Room for the Playing on row comes out of the cover on this phone.
+        expect(playingCover.width, greaterThanOrEqualTo(393 * 0.81));
         expect(playingCover.left, greaterThan(0));
         expect(playingCover.bottom, lessThan(title.top));
         expect(
@@ -706,22 +1506,26 @@ void main() {
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );
   }
 
-  testWidgets('video contrast updates controls without rebuilding artwork', (
+  testWidgets('a light still cover dims behind white labels in place', (
     tester,
   ) async {
+    // The sample's own result is driven below instead.
+    MosixArtworkContrast.debugReadback = (_, _) => Completer<ui.Image>().future;
+    addTearDown(() => MosixArtworkContrast.debugReadback = null);
     await pumpNowPlaying(
       tester,
       theme: MosixTheme.build(Brightness.dark),
       size: const Size(393, 852),
-      motionArtwork: const MotionArtwork(
-        'file:///cover.mp4',
-        aspectRatio: 0.75,
-      ),
     );
     mediaItems.add(item('first'));
+    await settlePlayer(tester);
+    ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    ).read(settingsProvider.notifier).setPlayerCoverStyle('fullscreen');
     await settlePlayer(tester);
     final background = tester.widget<MosixPlayerBackground>(
       find.byType(MosixPlayerBackground),
@@ -731,9 +1535,14 @@ void main() {
     final contrast = tester.widget<MosixArtworkContrast>(
       find.byType(MosixArtworkContrast),
     );
-    for (final color in [Colors.black, Colors.white]) {
-      contrast.onChanged({'header': color, 'controls': color, 'volume': color});
+    MosixControlsDim dim() => tester.widget(find.byType(MosixControlsDim));
+    expect(contrast.enabled, isTrue);
+    expect(dim().strength, 0);
+    const color = Colors.white;
+    for (final strength in [1.0, 0.35, 0.0]) {
+      contrast.onDim(strength);
       await tester.pump();
+      expect(dim().strength, strength);
       expect(
         tester.widget<MosixPlayerBackground>(
           find.byType(MosixPlayerBackground),
@@ -761,6 +1570,47 @@ void main() {
         color,
       );
     }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a cover read before opens with its layer', (tester) async {
+    // The sample's own result is driven below instead.
+    MosixArtworkContrast.debugReadback = (_, _) => Completer<ui.Image>().future;
+    addTearDown(() => MosixArtworkContrast.debugReadback = null);
+    final song = item(
+      'first',
+    ).copyWith(artUri: Uri.parse('file:///covers/remembered-dim.jpg'));
+    Future<void> open() async {
+      await pumpNowPlaying(
+        tester,
+        theme: MosixTheme.build(Brightness.dark),
+        size: const Size(393, 852),
+      );
+      mediaItems.add(song);
+      await settlePlayer(tester);
+      ProviderScope.containerOf(
+        tester.element(find.byType(NowPlayingScreen)),
+      ).read(settingsProvider.notifier).setPlayerCoverStyle('fullscreen');
+      await settlePlayer(tester);
+    }
+
+    MosixControlsDim dim() => tester.widget(find.byType(MosixControlsDim));
+    void read(double strength) => tester
+        .widget<MosixArtworkContrast>(find.byType(MosixArtworkContrast))
+        .onDim(strength);
+
+    await open();
+    expect(dim().strength, 0);
+    read(0.6);
+    await tester.pump();
+    expect(dim().strength, 0.6);
+
+    await tester.pumpWidget(const SizedBox());
+    await open();
+    expect(dim().strength, 0.6);
+
+    // Leaves nothing behind for the cover.
+    read(0);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -1130,6 +1980,53 @@ void main() {
     expect(bar.title, isNull);
   });
 
+  for (final mosix in [false, true]) {
+    testWidgets('the lyric line reads a directly played SAF song and opens '
+        'lyrics (mosix: $mosix)', (tester) async {
+      final playback = StreamController<PlaybackState>.broadcast();
+      addTearDown(playback.close);
+      await pumpNowPlaying(
+        tester,
+        theme: mosix ? MosixTheme.build(Brightness.dark) : null,
+        size: mosix ? const Size(393, 852) : const Size(1080, 1920),
+        playbackEvents: playback.stream,
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(NowPlayingScreen)),
+      );
+      mediaItems.add(item('first'));
+      playback.add(PlaybackState(updatePosition: const Duration(seconds: 2)));
+      await settlePlayer(tester);
+      final line = find.descendant(
+        of: find.byType(PlayerLyricPreview),
+        matching: find.text('First lyric'),
+      );
+      // Without lyrics on screen, opening the player reads no SAF document.
+      expect(metadataReads, isEmpty);
+
+      // Direct SAF playback publishes no resolved copy, so the lyric line
+      // reads the document itself.
+      container.read(settingsProvider.notifier).setPlayerShowLyricSnippet(true);
+      await settlePlayer(tester);
+      expect(metadataReads, ['content://library/first.flac']);
+      expect(line, findsOneWidget);
+      // So does the next song, while the line is on.
+      mediaItems.add(item('second'));
+      await settlePlayer(tester);
+      expect(metadataReads.last, 'content://library/second.flac');
+      final next = find.descendant(
+        of: find.byType(PlayerLyricPreview),
+        matching: find.text('Second lyric'),
+      );
+      expect(next, findsOneWidget);
+
+      await tester.tap(next);
+      await settlePlayer(tester);
+      expect(next, findsNothing, reason: 'The full lyrics replace the line');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final height in [780.0, 520.0]) {
     testWidgets(
       'manual lyric scrolling keeps its viewport stable while controls animate (height: $height)',
@@ -1416,6 +2313,444 @@ void main() {
     );
   }
 
+  for (final mosix in [false, true]) {
+    for (final landscape in [false, true]) {
+      testWidgets('automatic fullscreen lyrics follows the saved option '
+          '(Mosix: $mosix, landscape: $landscape)', (tester) async {
+        metadataOverrides['lyrics'] = List.generate(
+          20,
+          (index) => '[00:${index.toString().padLeft(2, '0')}.00]Line $index',
+        ).join('\n');
+        await pumpNowPlaying(
+          tester,
+          theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+          size: landscape ? const Size(852, 393) : const Size(393, 852),
+          playback: PlaybackState(playing: true),
+        );
+        mediaItems.add(item('many'));
+        await settlePlayer(tester);
+        final settings = ProviderScope.containerOf(
+          tester.element(find.byType(NowPlayingScreen)),
+        ).read(settingsProvider.notifier);
+        settings.setAutoHideLyricsControls(false);
+        if (!mosix && landscape) settings.setLandscapeLyricsArtwork(true);
+        await settlePlayer(tester);
+        final toggle = mosix
+            ? findAppIcon(CupertinoIcons.quote_bubble)
+            : find.byKey(const ValueKey('material-lyrics-toggle'));
+        await tester.tap(toggle);
+        await settlePlayer(tester);
+        await tester.pump(const Duration(seconds: 6));
+        expect(toggle.hitTestable(), findsOneWidget);
+
+        // The setting controls the timer. Mosix's portrait gesture remains
+        // available when automatic hiding is disabled.
+        await tester.drag(find.byType(ListView), const Offset(0, -100));
+        await settlePlayer(tester);
+        if (mosix && !landscape) {
+          expect(toggle.hitTestable(), findsNothing);
+          final bounds = tester.getRect(find.byType(ListView));
+          await tester.tapAt(Offset(bounds.right - 6, bounds.top + 10));
+          await settlePlayer(tester);
+        }
+        expect(toggle.hitTestable(), findsOneWidget);
+
+        settings.setAutoHideLyricsControls(true);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 4900));
+        expect(toggle.hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 100));
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsNothing);
+
+        // A live change reveals already hidden controls immediately.
+        settings.setAutoHideLyricsControls(false);
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(seconds: 6));
+        expect(toggle.hitTestable(), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  for (final accessible in [false, true]) {
+    for (final playing in [false, true]) {
+      testWidgets('manual fullscreen lyrics works without an idle timer '
+          '(accessible: $accessible, playing: $playing)', (tester) async {
+        metadataOverrides['lyrics'] = List.generate(
+          20,
+          (index) => '[00:${index.toString().padLeft(2, '0')}.00]Line $index',
+        ).join('\n');
+        await pumpNowPlaying(
+          tester,
+          theme: MosixTheme.build(Brightness.dark),
+          size: const Size(393, 852),
+          playback: PlaybackState(playing: playing),
+          wrapPlayer: (player) => Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(accessibleNavigation: accessible),
+              child: player,
+            ),
+          ),
+        );
+        mediaItems.add(item('many'));
+        await settlePlayer(tester);
+        if (!accessible) {
+          ProviderScope.containerOf(
+            tester.element(find.byType(NowPlayingScreen)),
+          ).read(settingsProvider.notifier).setAutoHideLyricsControls(false);
+          await settlePlayer(tester);
+        }
+        final toggle = findAppIcon(CupertinoIcons.quote_bubble);
+        await tester.tap(toggle);
+        await settlePlayer(tester);
+        await tester.pump(const Duration(seconds: 6));
+        expect(toggle.hitTestable(), findsOneWidget);
+
+        final list = find.byType(ListView);
+        await tester.drag(list, const Offset(0, -100));
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsNothing);
+        expect(find.byType(PlayerVolumeControl).hitTestable(), findsNothing);
+
+        // A viewport update must preserve the user's manual choice.
+        tester.view.physicalSize = const Size(393, 854);
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsNothing);
+        final bounds = tester.getRect(list);
+        await tester.tapAt(Offset(bounds.right - 6, bounds.top + 10));
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsOneWidget);
+
+        await tester.drag(list, const Offset(0, -100));
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsNothing);
+        await tester.drag(list, const Offset(0, 100));
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(seconds: 6));
+        expect(toggle.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  for (final mosix in [false, true]) {
+    for (final landscape in [false, true]) {
+      testWidgets('fullscreen lyrics countdown survives viewport updates '
+          '(Mosix: $mosix, landscape: $landscape)', (tester) async {
+        final size = landscape ? const Size(852, 393) : const Size(393, 852);
+        await pumpNowPlaying(
+          tester,
+          theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+          size: size,
+          playback: PlaybackState(playing: true),
+        );
+        mediaItems.add(item('many'));
+        await settlePlayer(tester);
+        if (!mosix && landscape) {
+          ProviderScope.containerOf(
+            tester.element(find.byType(NowPlayingScreen)),
+          ).read(settingsProvider.notifier).setLandscapeLyricsArtwork(true);
+          await settlePlayer(tester);
+        }
+        final toggle = mosix
+            ? findAppIcon(CupertinoIcons.quote_bubble)
+            : find.byKey(const ValueKey('material-lyrics-toggle'));
+        await tester.tap(toggle);
+        await settlePlayer(tester);
+        // Window metrics can change without any touch, for example while
+        // system chrome adjusts the available viewport.
+        for (var second = 0; second < 6; second++) {
+          await tester.pump(const Duration(seconds: 1));
+          tester.view.physicalSize = Size(
+            size.width,
+            size.height + (second.isEven ? 2 : 0),
+          );
+          await tester.pump();
+        }
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('Mosix fullscreen lyrics survives playback ticks on its route', (
+    tester,
+  ) async {
+    final playback = StreamController<PlaybackState>.broadcast();
+    addTearDown(playback.close);
+    metadataOverrides['lyrics'] = List.generate(
+      20,
+      (index) => '[00:${index.toString().padLeft(2, '0')}.00]Line $index',
+    ).join('\n');
+    await pumpNowPlaying(
+      tester,
+      theme: MosixTheme.build(Brightness.dark),
+      size: const Size(393, 852),
+      playbackEvents: playback.stream,
+      wrapPlayer: (player) => Builder(
+        builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () =>
+                Navigator.of(context).push(NowPlayingRoute(child: player)),
+            child: const Text('Open player'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open player'));
+    await settlePlayer(tester);
+    mediaItems.add(item('many'));
+    playback.add(PlaybackState(playing: true));
+    await settlePlayer(tester);
+    final toggle = findAppIcon(CupertinoIcons.quote_bubble);
+    await tester.tap(toggle);
+    await settlePlayer(tester);
+    for (var tick = 1; tick <= 12; tick++) {
+      await tester.pump(const Duration(milliseconds: 500));
+      playback.add(
+        PlaybackState(
+          playing: true,
+          updatePosition: Duration(milliseconds: tick * 500),
+        ),
+      );
+      await tester.pump();
+    }
+    await settlePlayer(tester);
+    expect(toggle.hitTestable(), findsNothing);
+    expect(find.byType(PlayerVolumeControl).hitTestable(), findsNothing);
+    expect(find.byType(PlayerPlaybackControls).hitTestable(), findsNothing);
+
+    final bounds = tester.getRect(find.byType(ListView));
+    await tester.tapAt(Offset(bounds.right - 6, bounds.top + 10));
+    await settlePlayer(tester);
+    expect(toggle.hitTestable(), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await settlePlayer(tester);
+    expect(toggle.hitTestable(), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('fullscreen lyrics starts when landscape artwork is enabled', (
+    tester,
+  ) async {
+    await pumpNowPlaying(
+      tester,
+      theme: AppTheme.light(),
+      size: const Size(852, 393),
+      playback: PlaybackState(playing: true),
+    );
+    mediaItems.add(item('many'));
+    await settlePlayer(tester);
+    final toggle = find.byKey(const ValueKey('material-lyrics-toggle'));
+    await tester.tap(toggle);
+    await settlePlayer(tester);
+    await tester.pump(const Duration(seconds: 6));
+    expect(toggle.hitTestable(), findsOneWidget);
+
+    ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    ).read(settingsProvider.notifier).setLandscapeLyricsArtwork(true);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    await settlePlayer(tester);
+    expect(toggle.hitTestable(), findsNothing);
+    final settings = ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    ).read(settingsProvider.notifier);
+    settings.setLandscapeLyricsArtwork(false);
+    await settlePlayer(tester);
+    expect(toggle.hitTestable(), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    expect(toggle.hitTestable(), findsOneWidget);
+    settings.setLandscapeLyricsArtwork(true);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    await settlePlayer(tester);
+    expect(toggle.hitTestable(), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final landscape in [false, true]) {
+    testWidgets(
+      'Material lyrics fill the player while idle (landscape: $landscape)',
+      (tester) async {
+        metadataOverrides['lyrics'] =
+            '[00:00.00]First lyric\n[01:00.00]Second line';
+        await pumpNowPlaying(
+          tester,
+          theme: AppTheme.light(),
+          size: landscape ? const Size(852, 393) : const Size(393, 852),
+          playback: PlaybackState(playing: true),
+        );
+        mediaItems.add(item('many'));
+        await settlePlayer(tester);
+        final lyricsToggle = find.byKey(
+          const ValueKey('material-lyrics-toggle'),
+        );
+        final transport = find.byType(ExpressivePlaybackTransport);
+        final minimize = find.byKey(const ValueKey('now-playing-minimize'));
+        await tester.tap(lyricsToggle);
+        await tester.pump();
+        await completeLyrics(tester);
+        await tester.pump(const Duration(milliseconds: 4900));
+        expect(lyricsToggle.hitTestable(), findsOneWidget);
+        final list = find.byType(ListView);
+        final height = tester.getSize(list).height;
+        await tester.pump(const Duration(milliseconds: 100));
+        await settlePlayer(tester);
+        if (landscape) {
+          // Two panes keep the controls beside the lyrics.
+          expect(lyricsToggle.hitTestable(), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          return;
+        }
+        expect(lyricsToggle.hitTestable(), findsNothing);
+        expect(transport.hitTestable(), findsNothing);
+        expect(minimize.hitTestable(), findsNothing);
+        // The controls fold away and the lyrics take their room.
+        expect(tester.getSize(list).height, greaterThan(height + 200));
+
+        final bounds = tester.getRect(list);
+        await tester.tapAt(Offset(bounds.right - 6, bounds.top + 10));
+        await settlePlayer(tester);
+        expect(lyricsToggle.hitTestable(), findsOneWidget);
+        expect(transport.hitTestable(), findsOneWidget);
+        expect(minimize.hitTestable(), findsOneWidget);
+        expect(tester.getSize(list).height, closeTo(height, 1));
+
+        // Leaving the lyrics shows the cover with its controls.
+        await tester.pump(const Duration(seconds: 6));
+        await settlePlayer(tester);
+        expect(lyricsToggle.hitTestable(), findsNothing);
+        await tester.tapAt(Offset(bounds.right - 6, bounds.top + 10));
+        await settlePlayer(tester);
+        await tester.tap(lyricsToggle);
+        await settlePlayer(tester);
+        expect(find.byType(ListView), findsNothing);
+        await tester.pump(const Duration(seconds: 6));
+        expect(transport.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final size in [const Size(852, 393), const Size(960, 432)]) {
+    for (final reducedMotion in [false, true]) {
+      testWidgets('immersive Material landscape centers within safe insets '
+          '($size, reduced motion: $reducedMotion)', (tester) async {
+        const insets = EdgeInsets.fromLTRB(20, 24, 0, 16);
+        metadataOverrides['lyrics'] =
+            '[00:00.00]First lyric\n[01:00.00]Second line';
+        await pumpNowPlaying(
+          tester,
+          theme: AppTheme.light(),
+          size: size,
+          playback: PlaybackState(playing: true),
+          wrapPlayer: (player) => Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                padding: insets,
+                viewPadding: insets,
+                disableAnimations: reducedMotion,
+              ),
+              child: player,
+            ),
+          ),
+        );
+        mediaItems.add(item('many'));
+        await settlePlayer(tester);
+        ProviderScope.containerOf(
+          tester.element(find.byType(NowPlayingScreen)),
+        ).read(settingsProvider.notifier).setLandscapeLyricsArtwork(true);
+        await settlePlayer(tester);
+        final toggle = find.byKey(const ValueKey('material-lyrics-toggle'));
+        await tester.tap(toggle);
+        await tester.pump();
+        await completeLyrics(tester);
+        final layout = find.byKey(
+          const ValueKey('material-landscape-artwork-lyrics'),
+        );
+        final spacer = find.byKey(
+          const ValueKey('material-landscape-toolbar-space'),
+        );
+        expect(
+          tester.getRect(layout).top,
+          closeTo(insets.top + kToolbarHeight, 1),
+        );
+        await tester.pump(const Duration(seconds: 5));
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsNothing);
+        expect(tester.getSize(spacer).height, closeTo(0, 0.01));
+        expect(tester.getRect(layout).top, closeTo(insets.top, 1));
+        final cover = find.descendant(
+          of: layout,
+          matching: find.byType(PlayerArtwork),
+        );
+        expect(
+          tester.getCenter(cover).dy,
+          closeTo((size.height + insets.top - insets.bottom) / 2, 1),
+        );
+        final lyrics = tester.getRect(find.byType(ListView));
+        expect(lyrics.bottom, lessThanOrEqualTo(size.height - insets.bottom));
+        await tester.tapAt(Offset(lyrics.right - 6, lyrics.top + 10));
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsOneWidget);
+        expect(tester.getSize(spacer).height, closeTo(kToolbarHeight, 1));
+        expect(
+          tester.getRect(layout).top,
+          closeTo(insets.top + kToolbarHeight, 1),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('Material landscape artwork beside lyrics hides idle controls', (
+    tester,
+  ) async {
+    metadataOverrides['lyrics'] =
+        '[00:00.00]First lyric\n[01:00.00]Second line';
+    await pumpNowPlaying(
+      tester,
+      theme: AppTheme.light(),
+      size: const Size(852, 393),
+      playback: PlaybackState(playing: true),
+    );
+    mediaItems.add(item('many'));
+    await settlePlayer(tester);
+    ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    ).read(settingsProvider.notifier).setLandscapeLyricsArtwork(true);
+    await settlePlayer(tester);
+    final lyricsToggle = find.byKey(const ValueKey('material-lyrics-toggle'));
+    final minimize = find.byKey(const ValueKey('now-playing-minimize'));
+    await tester.tap(lyricsToggle);
+    await tester.pump();
+    await completeLyrics(tester);
+    final list = find.byType(ListView);
+    final height = tester.getSize(list).height;
+    await tester.pump(const Duration(seconds: 5));
+    await settlePlayer(tester);
+    expect(lyricsToggle.hitTestable(), findsNothing);
+    expect(minimize.hitTestable(), findsNothing);
+    // The toolbar fades and the actions row folds away for the lyrics.
+    expect(tester.getSize(list).height, greaterThan(height + 40));
+
+    final bounds = tester.getRect(list);
+    await tester.tapAt(Offset(bounds.right - 6, bounds.top + 10));
+    await settlePlayer(tester);
+    expect(lyricsToggle.hitTestable(), findsOneWidget);
+    expect(minimize.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'accessible navigation keeps lyric controls available while idle',
     (tester) async {
@@ -1444,6 +2779,85 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final mosix in [false, true]) {
+    for (final landscape in [false, true]) {
+      testWidgets('fullscreen lyrics honors an accessible navigation opt-in '
+          '(Mosix: $mosix, landscape: $landscape)', (tester) async {
+        final accessibility = ValueNotifier(true);
+        addTearDown(accessibility.dispose);
+        await pumpNowPlaying(
+          tester,
+          theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+          size: landscape ? const Size(852, 393) : const Size(393, 852),
+          playback: PlaybackState(playing: true),
+          wrapPlayer: (player) => ValueListenableBuilder<bool>(
+            valueListenable: accessibility,
+            child: player,
+            builder: (context, accessible, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(accessibleNavigation: accessible),
+              child: child!,
+            ),
+          ),
+        );
+        mediaItems.add(item('many'));
+        await settlePlayer(tester);
+        final settings = ProviderScope.containerOf(
+          tester.element(find.byType(NowPlayingScreen)),
+        ).read(settingsProvider.notifier);
+        if (!mosix && landscape) settings.setLandscapeLyricsArtwork(true);
+        await settlePlayer(tester);
+        final toggle = mosix
+            ? findAppIcon(CupertinoIcons.quote_bubble)
+            : find.byKey(const ValueKey('material-lyrics-toggle'));
+        await tester.tap(toggle);
+        await settlePlayer(tester);
+        await tester.pump(const Duration(seconds: 6));
+        expect(toggle.hitTestable(), findsOneWidget);
+
+        // The stored default is already true, so changing just the explicit
+        // accessibility choice must start the countdown while lyrics are open.
+        settings.setAutoHideLyricsControls(true);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 4900));
+        expect(toggle.hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 100));
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsNothing);
+        if (!landscape) {
+          expect(find.byType(PlayerVolumeControl).hitTestable(), findsNothing);
+        }
+        final bounds = tester.getRect(find.byType(ListView));
+        await tester.tapAt(Offset(bounds.right - 6, bounds.top + 10));
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(seconds: 5));
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsNothing);
+
+        // Revoking the opt-in reveals the controls without leaving lyrics.
+        settings.setAutoHideLyricsControls(false);
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsOneWidget);
+        await tester.pump(const Duration(seconds: 6));
+        expect(toggle.hitTestable(), findsOneWidget);
+        accessibility.value = false;
+        await tester.pump();
+        settings.setAutoHideLyricsControls(true);
+        await tester.pump();
+        // A choice made without accessibility must still apply if Android
+        // reports accessible navigation after returning to the player.
+        accessibility.value = true;
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 5));
+        await settlePlayer(tester);
+        expect(toggle.hitTestable(), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
 
   testWidgets('Mosix player background does not reveal the page below', (
     tester,
@@ -1858,15 +3272,15 @@ void main() {
         expect(find.byType(LyricGapIndicator).hitTestable(), findsOneWidget);
         expect(dotAlphas(), expected);
         if (layout != 'material') {
-          final filter = tester.widget<ImageFiltered>(
+          final blur = tester.widget<LyricBlur>(
             find
                 .ancestor(
                   of: find.text(seconds >= 12 ? 'Last vocal' : 'First vocal'),
-                  matching: find.byType(ImageFiltered),
+                  matching: find.byType(LyricBlur),
                 )
                 .first,
           );
-          expect(filter.enabled, isTrue);
+          expect(blur.sigma, greaterThan(0));
         }
       }
 
@@ -1960,14 +3374,14 @@ void main() {
 
     void expectLine(String text, {required bool active}) {
       final line = find.text(text);
-      final filter = tester.widget<ImageFiltered>(
-        find.ancestor(of: line, matching: find.byType(ImageFiltered)).first,
+      final blur = tester.widget<LyricBlur>(
+        find.ancestor(of: line, matching: find.byType(LyricBlur)).first,
       );
       final opacity = tester.widget<AnimatedOpacity>(
         find.ancestor(of: line, matching: find.byType(AnimatedOpacity)).first,
       );
       expect(opacity.opacity, active ? 1 : 0.48);
-      expect(filter.enabled, !active, reason: '$text: ${filter.imageFilter}');
+      expect(blur.sigma > 0, !active, reason: '$text: ${blur.sigma}');
     }
 
     expectLine('First line', active: false);
@@ -2022,6 +3436,7 @@ void main() {
   testWidgets(
     'Mosix lyrics keep the active line sharp with bold leading-aligned text',
     (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await pumpNowPlaying(
         tester,
         theme: MosixTheme.build(Brightness.light),
@@ -2040,21 +3455,26 @@ void main() {
       expect(activeText.style?.fontSize, 34);
       expect(tester.getTopLeft(active).dx, tester.getTopLeft(inactive).dx);
       expect(tester.getTopLeft(active).dx, seekTrackBounds(tester).left);
-      final activeFilters = tester.widgetList<ImageFiltered>(
-        find.ancestor(of: active, matching: find.byType(ImageFiltered)),
+      LyricBlur blur(Finder line) => tester.widget<LyricBlur>(
+        find.ancestor(of: line, matching: find.byType(LyricBlur)),
       );
-      expect(activeFilters.any((filter) => !filter.enabled), isTrue);
-      final inactiveFilters = tester.widgetList<ImageFiltered>(
-        find.ancestor(of: inactive, matching: find.byType(ImageFiltered)),
-      );
-      expect(
-        inactiveFilters.any(
-          (filter) =>
-              filter.enabled &&
-              filter.imageFilter == ImageFilter.blur(sigmaX: 2.4, sigmaY: 2.4),
-        ),
-        isTrue,
-      );
+      RenderLyricBlurSnapshot snapshot(Finder line) =>
+          tester.renderObject<RenderLyricBlurSnapshot>(
+            find.ancestor(
+              of: line,
+              matching: find.byElementPredicate(
+                (element) =>
+                    element is RenderObjectElement &&
+                    element.renderObject is RenderLyricBlurSnapshot,
+              ),
+            ),
+          );
+      expect(blur(active).sigma, 0);
+      expect(snapshot(active).debugSnapshot, isNull);
+      // The settled defocused line draws one cached blur instead of a filter.
+      expect(blur(inactive).sigma, 2.4);
+      expect(blur(inactive).settled, isTrue);
+      expect(snapshot(inactive).debugSnapshot, isNotNull);
       expect(tester.takeException(), isNull);
     },
   );
@@ -2091,6 +3511,89 @@ void main() {
       expect(tester.getRect(find.byType(PlayerVolumeControl)), volume);
     },
   );
+
+  for (final landscape in [false, true]) {
+    testWidgets(
+      'Mosix title marquee rests while paused (landscape: $landscape)',
+      (tester) async {
+        const longTitle =
+            'I Do Not Want to Talk About It (A Long Album Version)';
+        final playbackEvents = StreamController<PlaybackState>.broadcast();
+        addTearDown(playbackEvents.close);
+        await pumpNowPlaying(
+          tester,
+          theme: MosixTheme.build(Brightness.dark),
+          size: landscape ? const Size(852, 393) : const Size(393, 852),
+          playbackEvents: playbackEvents.stream,
+        );
+        mediaItems.add(item('first').copyWith(title: longTitle));
+        playbackEvents.add(PlaybackState(playing: false));
+        await settlePlayer(tester);
+        final marquee = find
+            .descendant(
+              of: find
+                  .ancestor(
+                    of: find.text(longTitle),
+                    matching: find.byType(OverflowMarquee),
+                  )
+                  .first,
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        double offset() =>
+            tester.state<ScrollableState>(marquee).position.pixels;
+
+        for (var second = 0; second < 8; second++) {
+          await tester.pump(const Duration(seconds: 1));
+          expect(offset(), 0);
+        }
+        playbackEvents.add(PlaybackState(playing: true));
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(offset(), greaterThan(0));
+        await tester.pumpWidget(const SizedBox());
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('Mosix panel switch moves built panels without rebuilding them', (
+    tester,
+  ) async {
+    await pumpNowPlaying(
+      tester,
+      theme: MosixTheme.build(Brightness.dark),
+      size: const Size(393, 852),
+    );
+    mediaItems.add(item('many'));
+    await settlePlayer(tester);
+
+    Future<Set<Widget>> switchFrames(IconData icon, Type panel) async {
+      await tester.tap(findAppIcon(icon));
+      final instances = <Widget>{};
+      for (var frame = 0; frame < 24; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await completeLyrics(tester);
+        final found = find.byType(panel);
+        if (found.evaluate().isNotEmpty) instances.add(tester.widget(found));
+      }
+      await settlePlayer(tester);
+      return instances;
+    }
+
+    expect(
+      await switchFrames(CupertinoIcons.quote_bubble, PlayerLyricsSection),
+      hasLength(1),
+    );
+    expect(
+      await switchFrames(CupertinoIcons.list_bullet, MosixPlayerQueue),
+      hasLength(1),
+    );
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
 
   for (final landscape in [false, true]) {
     testWidgets(
@@ -2156,17 +3659,23 @@ void main() {
       );
       mediaItems.add(item('first'));
       await settlePlayer(tester);
-      // Shuffle, previous, play-pause, next and repeat form the expressive
-      // transport row; the lyrics toggle sits outside it.
+      // Previous, play-pause and next form the expressive transport row;
+      // shuffle and repeat share the footer's toolbar with the lyrics toggle.
       final transport = find.descendant(
         of: find.byType(ExpressivePlaybackTransport),
         matching: find.byType(M3EIconButton),
       );
+      final modes = find.descendant(
+        of: find.byType(PlayerPlaybackModeToolbar),
+        matching: find.byType(InkWell),
+      );
       final lyricsToggle = find.byKey(const ValueKey('material-lyrics-toggle'));
-      expect(transport, findsNWidgets(5));
+      expect(transport, findsNWidgets(3));
+      expect(modes, findsNWidgets(2));
       expect(lyricsToggle, findsOneWidget);
       for (final element in [
         ...transport.evaluate(),
+        ...modes.evaluate(),
         ...lyricsToggle.evaluate(),
       ]) {
         final bounds = tester.getRect(find.byWidget(element.widget));
@@ -2177,6 +3686,49 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('a selected Material playback mode keeps its connected shape', (
+    tester,
+  ) async {
+    await pumpNowPlaying(
+      tester,
+      theme: AppTheme.light(),
+      playback: PlaybackState(shuffleMode: AudioServiceShuffleMode.all),
+    );
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+    final segments = tester
+        .widgetList<Material>(
+          find.descendant(
+            of: find.byType(PlayerPlaybackModeToolbar),
+            matching: find.byType(Material),
+          ),
+        )
+        .toList();
+    expect(segments, hasLength(2));
+    BorderRadius corners(Material segment) =>
+        (segment.shape! as RoundedRectangleBorder).borderRadius.resolve(
+          TextDirection.ltr,
+        );
+    // Round outer ends and small inner corners, selected or not.
+    expect(
+      corners(segments.first),
+      const BorderRadius.horizontal(
+        left: Radius.circular(24),
+        right: Radius.circular(8),
+      ),
+    );
+    expect(
+      corners(segments.last),
+      const BorderRadius.horizontal(
+        left: Radius.circular(8),
+        right: Radius.circular(24),
+      ),
+    );
+    // Shuffle is on and repeat is off.
+    expect(segments.first.color, isNot(segments.last.color));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('Material cover replacement honors reduced motion immediately', (
     tester,
@@ -2194,6 +3746,11 @@ void main() {
     );
     mediaItems.add(item('first'));
     await settlePlayer(tester);
+    // The card; full screen also draws the cover behind the player.
+    ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    ).read(settingsProvider.notifier).setPlayerCoverStyle('default');
+    await settlePlayer(tester);
     mediaItems.add(item('second'));
     await completeLyrics(tester);
     await tester.pump();
@@ -2202,7 +3759,68 @@ void main() {
       matching: find.byType(PlayerArtwork),
     );
     expect(covers, findsOneWidget);
-    expect(tester.widget<PlayerArtwork>(covers).key, const ValueKey('second'));
+    // Reduced motion swaps the cover in place, with no fading layers.
+    expect(
+      find.descendant(of: covers, matching: find.byType(FadeTransition)),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a Material song change with the lyric line on moves nothing', (
+    tester,
+  ) async {
+    await pumpNowPlaying(tester, theme: AppTheme.dark());
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+    ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    ).read(settingsProvider.notifier).setPlayerShowLyricSnippet(true);
+    await settlePlayer(tester);
+    final line = find.descendant(
+      of: find.byType(MaterialPlayerLayout),
+      matching: find.byType(PlayerLyricPreview),
+    );
+    expect(tester.getSize(line).height, greaterThan(20));
+    final lineState = tester.state(
+      find.descendant(of: line, matching: find.byType(AnimatedSwitcher)),
+    );
+    ({double line, double seek, double cover}) places() => (
+      line: tester.getRect(line).top,
+      seek: tester.getTopLeft(find.byType(PlaybackSeekSlider)).dy,
+      cover: tester
+          .getSize(find.byKey(const ValueKey('material-player-cover')))
+          .height,
+    );
+    final rest = places();
+    final rowHeight = tester.getSize(line).height;
+
+    // Both songs have synced lyrics and a one-line title. Through the
+    // metadata read, the lyrics parse and every frame after, the line's
+    // row, the cover and the controls stay where they are.
+    mediaItems.add(item('second'));
+    for (var frame = 0; frame < 12; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(places(), rest, reason: 'frame $frame, loading');
+      expect(tester.getSize(line).height, rowHeight);
+    }
+    await completeLyrics(tester);
+    for (var frame = 0; frame < 45; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      await completeLyrics(tester);
+      expect(places(), rest, reason: 'frame $frame, loaded');
+      expect(tester.getSize(line).height, rowHeight);
+    }
+    await settlePlayer(tester);
+    expect(find.text('Second'), findsWidgets);
+    expect(places(), rest);
+    // The row is the same one, not a new one built for the next song.
+    expect(
+      tester.state(
+        find.descendant(of: line, matching: find.byType(AnimatedSwitcher)),
+      ),
+      same(lineState),
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -2242,7 +3860,7 @@ void main() {
         await settlePlayer(tester);
         expect(find.byType(PageView), findsNothing);
         final slider = find.byType(PlaybackSeekSlider);
-        final play = find.byTooltip('Play');
+        final play = findByTooltip('Play');
         final toggle = find.byKey(const ValueKey('material-lyrics-toggle'));
         final sliderState = tester.state(slider);
         final sliderBounds = tester.getRect(slider);
@@ -2403,10 +4021,7 @@ void main() {
     final elapsed = find.byKey(const ValueKey('elapsed:first'));
     final remaining = find.byKey(const ValueKey('remaining:first'));
     void expectTimes(int elapsedSeconds, int remainingSeconds) {
-      expect(
-        tester.widget<MosixPlaybackTime>(elapsed).seconds,
-        elapsedSeconds,
-      );
+      expect(tester.widget<MosixPlaybackTime>(elapsed).seconds, elapsedSeconds);
       expect(
         tester.widget<MosixPlaybackTime>(remaining).seconds,
         remainingSeconds,
@@ -2432,23 +4047,23 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     expectTimes(35, 145);
     double incomingOffset(Finder label) => tester
-        .widget<SlideTransition>(
+        .widget<FractionalTranslation>(
           find
               .ancestor(
                 of: find.descendant(of: label, matching: find.text('5')),
-                matching: find.byType(SlideTransition),
+                matching: find.byType(FractionalTranslation),
               )
               .first,
         )
-        .position
-        .value
+        .translation
         .dy;
     expect(incomingOffset(elapsed), greaterThan(0));
     expect(incomingOffset(remaining), -incomingOffset(elapsed));
 
-    // Another position report within this second must not restart either roll.
+    // Another position report within this second must not restart either
+    // roll, which ends on the first 30 Hz clock tick past its 280 ms.
     await positionAt(35200);
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 240));
     expect(incomingOffset(elapsed), 0);
     expect(incomingOffset(remaining), 0);
     await positionAt(35900);
@@ -2456,6 +4071,84 @@ void main() {
     await positionAt(36000);
     expectTimes(36, 144);
     await settlePlayer(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Mosix position ticks and lyric control fades stay local', (
+    tester,
+  ) async {
+    metadataOverrides['lyrics'] = List.generate(
+      20,
+      (index) => '[0${index ~/ 3}:${index % 3 * 2}0.00]Lyric $index',
+    ).join('\n');
+    final playbackEvents = StreamController<PlaybackState>();
+    addTearDown(playbackEvents.close);
+    await pumpNowPlaying(
+      tester,
+      theme: MosixTheme.build(Brightness.dark),
+      size: const Size(393, 780),
+      playbackEvents: playbackEvents.stream,
+    );
+    mediaItems.add(item('many'));
+    Future<void> positionAt(int milliseconds, {bool playing = false}) async {
+      playbackEvents.add(
+        PlaybackState(
+          processingState: AudioProcessingState.ready,
+          playing: playing,
+          updatePosition: Duration(milliseconds: milliseconds),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+    }
+
+    await positionAt(10000);
+    await settlePlayer(tester);
+    // The header and transport do not change with the position.
+    final unchanged = {
+      ...tester.renderObjectList(find.text('Second')),
+      ...tester.renderObjectList(find.byType(MosixPlaybackButton)),
+    };
+    var unchangedPaints = 0;
+    var lyricBuilds = 0;
+    debugOnProfilePaint = (object) {
+      if (unchanged.contains(object)) unchangedPaints++;
+    };
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is SyncedLyricsView) lyricBuilds++;
+    };
+    try {
+      await positionAt(10500);
+      expect(unchangedPaints, 0);
+      // A new second lays out the digits once, then rolls them in place.
+      await positionAt(11000);
+      await tester.pump(const Duration(milliseconds: 16));
+      unchangedPaints = 0;
+      for (var frame = 0; frame < 10; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(unchangedPaints, 0);
+
+      // Synced lyrics ignore the covered height that animates while the
+      // controls fade out, so only the hiding rebuild reaches the list.
+      await positionAt(20000, playing: true);
+      await tester.tap(findAppIcon(CupertinoIcons.quote_bubble));
+      await settlePlayer(tester);
+      final hidden = find.byWidgetPredicate(
+        (widget) => widget is PlayerLyricsControlsVisibility && widget.hidden,
+      );
+      expect(hidden, findsNothing);
+      lyricBuilds = 0;
+      await tester.pump(const Duration(seconds: 5));
+      for (var frame = 0; frame < 16; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(hidden, findsWidgets);
+      expect(lyricBuilds, lessThanOrEqualTo(1));
+    } finally {
+      debugOnProfilePaint = null;
+      debugOnRebuildDirtyWidget = null;
+    }
     expect(tester.takeException(), isNull);
   });
 
@@ -2675,6 +4368,83 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Mosix keeps the motion cover layout while the next song looks up its '
+    'artwork',
+    (tester) async {
+      await pumpNowPlaying(
+        tester,
+        theme: MosixTheme.build(Brightness.dark),
+        size: const Size(393, 852),
+        motionArtwork: const MotionArtwork('file:///cover.mp4', aspectRatio: 1),
+      );
+      mediaItems.add(item('first'));
+      await settlePlayer(tester);
+      MosixPlayerBackground background() =>
+          tester.widget(find.byType(MosixPlayerBackground));
+      MosixControlsDim dim() => tester.widget(find.byType(MosixControlsDim));
+      expect(background().artwork, isNotNull);
+      expect(dim().strength, 1);
+
+      // The gradient and its fade must not fall back to the still cover's
+      // layout for the frames the lookup takes, and then return.
+      mediaItems.add(item('second'));
+      for (var frame = 0; frame < 10; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(background().artwork, isNotNull, reason: 'frame $frame');
+        expect(dim().strength, 1, reason: 'frame $frame');
+      }
+      await settlePlayer(tester);
+      expect(dim().strength, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Mosix keeps the outgoing motion cover shape until the next video '
+    'measures itself',
+    (tester) async {
+      await pumpNowPlaying(
+        tester,
+        theme: MosixTheme.build(Brightness.dark),
+        size: const Size(393, 852),
+        // A cover.mp4 in a song's folder has no stored shape.
+        motionArtworkOf: (album) => album.album == 'Album'
+            ? const MotionArtwork('file:///first.mp4', aspectRatio: 1)
+            : const MotionArtwork('file:///other.mp4'),
+      );
+      mediaItems.add(item('first'));
+      await settlePlayer(tester);
+      double artworkHeight() => tester
+          .getSize(
+            find.descendant(
+              of: find.byType(MosixPlayerBackground),
+              matching: find.byType(MosixPlayerArtwork),
+            ),
+          )
+          .height;
+      expect(artworkHeight(), closeTo(393, 0.01));
+
+      mediaItems.add(
+        const MediaItem(
+          id: 'other',
+          title: 'Other',
+          artist: 'Artist',
+          album: 'Other album',
+          duration: Duration(minutes: 3),
+          extras: {'source': 'content://library/other.flac'},
+        ),
+      );
+      for (var frame = 0; frame < 10; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(artworkHeight(), closeTo(393, 0.01), reason: 'frame $frame');
+      }
+      await settlePlayer(tester);
+      expect(artworkHeight(), closeTo(393, 0.01));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final motion in [false, true]) {
     for (final drag in [false, true]) {
       testWidgets(
@@ -2742,7 +4512,7 @@ void main() {
           final flyingCover = find.byKey(
             const ValueKey('player-minimize-artwork'),
           );
-          final surface = find.byKey(const ValueKey('player-minimize-surface'));
+          final surface = find.byKey(const ValueKey('player-surface'));
           expect(tester.getRect(flyingCover), releasedCover);
           expect(tester.getRect(surface), releasedPanel);
           var previousDistance =
@@ -2765,6 +4535,62 @@ void main() {
         },
       );
     }
+  }
+
+  for (final mosix in [false, true]) {
+    testWidgets('a sheet over the player leaves the player unbuilt '
+        '(Mosix: $mosix)', (tester) async {
+      await pumpNowPlaying(
+        tester,
+        theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
+        size: const Size(393, 852),
+        wrapPlayer: (_) => const Scaffold(
+          body: Align(alignment: Alignment.bottomCenter, child: MiniPlayer()),
+        ),
+      );
+      mediaItems.add(item('first'));
+      await settlePlayer(tester);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MiniPlayer),
+          matching: find.text('First'),
+        ),
+      );
+      await settlePlayer(tester);
+      final player = find.byType(NowPlayingScreen);
+      expect(player, findsOneWidget);
+      final rebuilt = <Type, int>{};
+      debugOnRebuildDirtyWidget = (element, _) => rebuilt.update(
+        element.widget.runtimeType,
+        (count) => count + 1,
+        ifAbsent: () => 1,
+      );
+      addTearDown(() => debugOnRebuildDirtyWidget = null);
+      final navigator = Navigator.of(tester.element(player));
+      navigator.push(
+        ModalBottomSheetRoute<void>(
+          builder: (_) => const SizedBox(height: 200),
+          isScrollControlled: false,
+        ),
+      );
+      await settlePlayer(tester);
+      navigator.pop();
+      await settlePlayer(tester);
+      debugOnRebuildDirtyWidget = null;
+      // Only the sheet and the route's own frame build again.
+      for (final type in [
+        NowPlayingScreen,
+        Scaffold,
+        MaterialPlayerLayout,
+        MaterialPlayerBackdrop,
+        MosixPlayerLayout,
+        PlayerArtworkDragRegion,
+        PlayerTransitionArtwork,
+      ]) {
+        expect(rebuilt[type], isNull, reason: '$type');
+      }
+      expect(tester.takeException(), isNull);
+    });
   }
 
   for (final mosix in [false, true]) {
@@ -3231,6 +5057,77 @@ void main() {
     expect(metadataReads, ['content://library/first.flac']);
     expect(find.byType(LyricsShareScreen), findsOneWidget);
     expect(find.text('First lyric'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final mosix in [false, true]) {
+    final style = mosix ? 'Mosix' : 'Material';
+    testWidgets('$style Share lyrics selects the line being sung', (
+      tester,
+    ) async {
+      await pumpNowPlaying(
+        tester,
+        theme: mosix ? MosixTheme.build(Brightness.dark) : null,
+        size: const Size(393, 852),
+        playback: PlaybackState(
+          processingState: AudioProcessingState.ready,
+          updatePosition: const Duration(milliseconds: 4500),
+        ),
+      );
+      mediaItems.add(item('many'));
+      await settlePlayer(tester);
+
+      await tester.tap(
+        findAppIcon(
+          mosix ? CupertinoIcons.ellipsis : Icons.more_vert,
+        ).hitTestable(),
+      );
+      await settlePlayer(tester);
+      await tester.tap(find.text('Share lyrics'));
+      await settlePlayer(tester);
+
+      final screen = tester.widget<LyricsShareScreen>(
+        find.byType(LyricsShareScreen),
+      );
+      expect(screen.initialSelection, {2});
+      // The card already quotes it, so Share is one tap away.
+      expect(
+        find.descendant(
+          of: find.byType(LyricsShareCard),
+          matching: find.text('Third line'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('Share lyrics with plain lyrics selects nothing', (tester) async {
+    metadataOverrides = {'lyrics': 'Plain verse\nAnother verse'};
+    await pumpNowPlaying(
+      tester,
+      size: const Size(393, 852),
+      playback: PlaybackState(
+        processingState: AudioProcessingState.ready,
+        updatePosition: const Duration(milliseconds: 4500),
+      ),
+    );
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+
+    await tester.tap(findAppIcon(Icons.more_vert).hitTestable());
+    await settlePlayer(tester);
+    await tester.tap(find.text('Share lyrics'));
+    await settlePlayer(tester);
+
+    final screen = tester.widget<LyricsShareScreen>(
+      find.byType(LyricsShareScreen),
+    );
+    expect(screen.lines.map((line) => line.text), [
+      'Plain verse',
+      'Another verse',
+    ]);
+    expect(screen.initialSelection, isEmpty);
     expect(tester.takeException(), isNull);
   });
 
@@ -4398,9 +6295,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('short timed lyric remains horizontally centered', (
-    tester,
-  ) async {
+  testWidgets('short timed lyric starts at the lyrics inset', (tester) async {
     await pumpNowPlaying(tester);
 
     mediaItems.add(item('timed'));
@@ -4408,9 +6303,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('material-lyrics-toggle')));
     await settlePlayer(tester);
 
+    // Material lines start-align as Mosix's do, at Material's own inset.
     final lyric = find.bySemanticsLabel('Short');
     expect(lyric, findsOneWidget);
-    expect(tester.getCenter(lyric).dx, closeTo(540, 1));
+    expect(tester.getRect(lyric).left, closeTo(24, 1));
   });
 
   testWidgets('Now Playing menu exposes Go to Album when album is known', (
@@ -4444,6 +6340,214 @@ void main() {
     expect(find.text('45 minutes'), findsOneWidget);
     expect(find.text('60 minutes'), findsOneWidget);
     expect(find.text('Turn off sleep timer'), findsNothing);
+  });
+
+  testWidgets('Now Playing menu opens Speed and pitch with its value', (
+    tester,
+  ) async {
+    await pumpNowPlaying(tester);
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+    ProviderScope.containerOf(
+        tester.element(find.byType(NowPlayingScreen)),
+      ).read(settingsProvider.notifier)
+      ..setPlaybackSpeed(1.25)
+      ..setPlaybackPitch(2);
+    await settlePlayer(tester);
+
+    await tester.tap(findAppIcon(Icons.more_vert));
+    await settlePlayer(tester);
+    final row = find.ancestor(
+      of: find.text('Speed and pitch'),
+      matching: find.byType(SettingsItem),
+    );
+    await tester.scrollUntilVisible(
+      row,
+      100,
+      scrollable: find
+          .descendant(
+            of: find.byType(BottomSheet),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(tester.widget<SettingsItem>(row).subtitle, '1.25x, +2 semitones');
+    await tester.tap(row);
+    await settlePlayer(tester);
+    expect(find.byType(PlaybackTempoControls), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final mosix in [false, true]) {
+    testWidgets(
+      '${mosix ? 'Mosix' : 'Material'} shows a changed speed and pitch '
+      'beside the timeline',
+      (tester) async {
+        await pumpNowPlaying(
+          tester,
+          theme: mosix ? MosixTheme.build(Brightness.dark) : null,
+          size: mosix ? const Size(393, 852) : const Size(1080, 1920),
+        );
+        mediaItems.add(item('first'));
+        await settlePlayer(tester);
+        const badge = ValueKey('playback-tempo-badge');
+        expect(find.byKey(badge), findsNothing);
+
+        final settings = ProviderScope.containerOf(
+          tester.element(find.byType(NowPlayingScreen)),
+        ).read(settingsProvider.notifier);
+        settings
+          ..setPlaybackSpeed(1.25)
+          ..setPlaybackPitch(-2);
+        await settlePlayer(tester);
+        expect(find.byKey(badge).hitTestable(), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(PlayerPlaybackControls),
+            matching: find.text('1.25x · −2'),
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(badge));
+        await settlePlayer(tester);
+        expect(find.byType(PlaybackTempoControls), findsOneWidget);
+        if (mosix) {
+          expect(
+            Theme.of(
+              tester.element(find.byType(PlaybackTempoControls)),
+            ).brightness,
+            Brightness.dark,
+          );
+        }
+        await tester.tap(find.text('Reset'));
+        await settlePlayer(tester);
+        await tester.tapAt(const Offset(10, 10));
+        await settlePlayer(tester);
+        expect(find.byType(PlaybackTempoControls), findsNothing);
+        expect(find.byKey(badge), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('Mosix player menu opens Speed and pitch', (tester) async {
+    await pumpNowPlaying(
+      tester,
+      theme: MosixTheme.build(Brightness.dark),
+      size: const Size(393, 780),
+    );
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+    ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    ).read(settingsProvider.notifier).setPlaybackKeepPitch(false);
+    await settlePlayer(tester);
+
+    await tester.tap(findAppIcon(CupertinoIcons.ellipsis).hitTestable());
+    await settlePlayer(tester);
+    final menu = find.byType(MosixPlayerActionsSheet);
+    final row = find.descendant(
+      of: menu,
+      matching: find.text('Speed and pitch'),
+    );
+    await tester.ensureVisible(row);
+    expect(
+      find.descendant(of: menu, matching: find.text('Pitch follows speed')),
+      findsOneWidget,
+    );
+    expect(findAppIcon(CupertinoIcons.gauge), findsOneWidget);
+    await tester.tap(row);
+    await settlePlayer(tester);
+    expect(find.byType(PlaybackTempoControls), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Now Playing menu scrolls to its last action on a short screen', (
+    tester,
+  ) async {
+    await pumpNowPlaying(tester, size: const Size(360, 560));
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+
+    await tester.tap(findAppIcon(Icons.more_vert));
+    await settlePlayer(tester);
+    expect(tester.takeException(), isNull);
+
+    final last = find.text('Open in external player');
+    await tester.scrollUntilVisible(
+      last,
+      100,
+      scrollable: find
+          .descendant(
+            of: find.byType(BottomSheet),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    expect(last.hitTestable(), findsOneWidget);
+    // The song title stays above the list it scrolled.
+    expect(
+      find
+          .descendant(
+            of: find.byType(BottomSheet),
+            matching: find.text('First'),
+          )
+          .hitTestable(),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Now Playing menu hides and restores the volume', (tester) async {
+    await pumpNowPlaying(tester);
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+    expect(find.byType(PlayerVolumeControl), findsOneWidget);
+
+    await tester.tap(findAppIcon(Icons.more_vert));
+    await settlePlayer(tester);
+    await tester.tap(find.text('Hide volume'));
+    await settlePlayer(tester);
+    expect(find.byType(PlayerVolumeControl), findsNothing);
+    expect(find.byType(PlayerPlaybackControls), findsOneWidget);
+
+    await tester.tap(findAppIcon(Icons.more_vert));
+    await settlePlayer(tester);
+    await tester.tap(find.text('Show volume'));
+    await settlePlayer(tester);
+    expect(find.byType(PlayerVolumeControl), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Mosix player menu hides the volume in both orientations', (
+    tester,
+  ) async {
+    await pumpNowPlaying(
+      tester,
+      theme: MosixTheme.build(Brightness.dark),
+      size: const Size(393, 780),
+    );
+    mediaItems.add(item('first'));
+    await settlePlayer(tester);
+    expect(find.byType(PlayerVolumeControl), findsOneWidget);
+
+    await tester.tap(findAppIcon(CupertinoIcons.ellipsis).hitTestable());
+    await settlePlayer(tester);
+    await tester.ensureVisible(find.text('Hide volume'));
+    await tester.tap(find.text('Hide volume'));
+    await settlePlayer(tester);
+    expect(find.byType(PlayerVolumeControl), findsNothing);
+    final transport = find.byType(PlayerPlaybackControls);
+    expect(
+      tester.getRect(transport).bottom,
+      lessThan(tester.getRect(findAppIcon(CupertinoIcons.quote_bubble)).top),
+    );
+
+    tester.view.physicalSize = const Size(844, 390);
+    await settlePlayer(tester);
+    expect(find.byType(PlayerVolumeControl), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }
 
@@ -4506,6 +6610,36 @@ class _SeekController extends MusicPlayerController {
     final completion = Completer<void>();
     completions.add(completion);
     return completion.future;
+  }
+}
+
+/// A computer playing in the phone's place; the player reads only its name
+/// and the song on its way there.
+class _TestRemote implements RemotePlayback {
+  @override
+  String get name => 'Studio PC';
+
+  @override
+  Stream<RemoteTransfer?> get transfers => Stream.value(null);
+
+  @override
+  Stream<double> get volumes => const Stream.empty();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Notes each cover a scheme is asked for, and knows none ahead.
+class _RecordingPalette extends PlayerArtworkPalette {
+  final asked = <String>[];
+
+  @override
+  ColorScheme? peek(String source, Brightness brightness) => null;
+
+  @override
+  Future<ColorScheme?> resolve(String source, Brightness brightness) async {
+    asked.add(source);
+    return null;
   }
 }
 

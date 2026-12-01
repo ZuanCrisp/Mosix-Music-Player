@@ -3,11 +3,12 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/models/artist_concert.dart';
+import 'package:mosix/services/extension_link_resolver.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/utils/editorial_notes.dart';
-import 'package:mosix/utils/extension_auth_launcher.dart';
+import 'package:mosix/controllers/extension_auth_launcher.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 
@@ -120,7 +121,7 @@ class TrackState {
       hasSearchText: hasSearchText ?? this.hasSearchText,
       isShowingRecentAccess:
           isShowingRecentAccess ?? this.isShowingRecentAccess,
-      searchExtensionId: searchExtensionId,
+      searchExtensionId: searchExtensionId ?? this.searchExtensionId,
       selectedSearchFilter: clearSelectedSearchFilter
           ? null
           : (selectedSearchFilter ?? this.selectedSearchFilter),
@@ -151,6 +152,28 @@ class ArtistAlbum {
     required this.artists,
     this.providerId,
   });
+
+  factory ArtistAlbum.fromJson(Map<String, dynamic> json) => ArtistAlbum(
+    id: json['id'] as String,
+    name: json['name'] as String,
+    releaseDate: json['releaseDate'] as String,
+    totalTracks: json['totalTracks'] as int,
+    coverUrl: json['coverUrl'] as String?,
+    albumType: json['albumType'] as String,
+    artists: json['artists'] as String,
+    providerId: json['providerId'] as String?,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'releaseDate': releaseDate,
+    'totalTracks': totalTracks,
+    'coverUrl': coverUrl,
+    'albumType': albumType,
+    'artists': artists,
+    'providerId': providerId,
+  };
 }
 
 class TrackNotifier extends Notifier<TrackState> {
@@ -198,31 +221,11 @@ class TrackNotifier extends Notifier<TrackState> {
 
       _log.i('Found extension URL handler: $extensionHandler');
 
-      Map<String, dynamic>? result;
-      for (int attempt = 1; attempt <= 3; attempt++) {
-        result = await PlatformBridge.handleURLWithExtension(url);
-        if (!_isRequestValid(requestId)) return;
-
-        if (result != null &&
-            result['type'] == 'track' &&
-            result['track'] != null) {
-          final trackData = result['track'] as Map<String, dynamic>;
-          final name = trackData['name']?.toString() ?? '';
-          if (name.isNotEmpty) {
-            break;
-          }
-        } else if (result != null &&
-            (result['type'] == 'album' || result['type'] == 'playlist')) {
-          break;
-        } else if (result != null && result['type'] == 'artist') {
-          break;
-        }
-
-        if (attempt < 3) {
-          await Future<void>.delayed(const Duration(milliseconds: 500));
-          if (!_isRequestValid(requestId)) return;
-        }
-      }
+      final result = await ExtensionLinkResolver.handle(
+        url,
+        isActive: () => _isRequestValid(requestId),
+      );
+      if (!_isRequestValid(requestId)) return;
 
       if (result != null) {
         final type = result['type'] as String?;

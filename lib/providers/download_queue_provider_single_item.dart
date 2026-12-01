@@ -63,8 +63,17 @@ extension _SingleItemDownload on DownloadQueueNotifier {
     return null;
   }
 
-  Future<void> _downloadSingleItem(DownloadItem item) =>
-      _DownloadRun(this, item)._run();
+  Future<void> _downloadSingleItem(DownloadItem item) async {
+    final finished = Completer<void>();
+    final attempt = finished.future;
+    _activeDownloadAttempts[item.id] = attempt;
+    try {
+      await _DownloadRun(this, item)._run();
+    } finally {
+      _activeDownloadAttempts.remove(item.id);
+      finished.complete();
+    }
+  }
 }
 
 /// One download attempt for a single queue item.
@@ -142,9 +151,9 @@ class _DownloadRun {
     }
 
     if (!isNetworkDownload && !n._hasActiveDownloadProvider(item.service)) {
-      n.updateItemStatus(
+      _log.w('No active download provider "${item.service}" for ${item.id}');
+      n._recordFailedDownload(
         item.id,
-        DownloadStatus.failed,
         error: 'Download provider is no longer available',
         errorType: DownloadErrorType.notFound,
       );
@@ -163,6 +172,7 @@ class _DownloadRun {
       pausedDuringThisRun = true;
       n._requeueItemForPause(item.id);
       _log.i('Download is pause-pending before start, skipping');
+      await n._finishPausedDownload(item.id);
       return;
     }
 
@@ -289,7 +299,7 @@ class _DownloadRun {
       }
       _directoryScopes.clear();
       if (pausedDuringThisRun) {
-        n._pausePendingItemIds.remove(item.id);
+        await n._finishPausedDownload(item.id);
       }
     }
   }
@@ -341,15 +351,8 @@ class _DownloadRun {
     final relativeOutputDir = isSafMode || isNetworkDownload
         ? n._buildRelativeOutputDir(
             trackToDownload,
-            settings.folderOrganization,
-            separateSingles: settings.separateSingles,
-            albumFolderStructure: settings.albumFolderStructure,
+            settings,
             customFolderPath: customFolderPath,
-            createPlaylistFolder: settings.createPlaylistFolder,
-            useAlbumArtistForFolders: settings.useAlbumArtistForFolders,
-            usePrimaryArtistOnly: settings.usePrimaryArtistOnly,
-            filterContributingArtistsInAlbumArtist:
-                settings.filterContributingArtistsInAlbumArtist,
             playlistName: item.playlistName,
           )
         : '';
@@ -360,15 +363,8 @@ class _DownloadRun {
         ? relativeOutputDir
         : await n._buildOutputDir(
             trackToDownload,
-            settings.folderOrganization,
-            separateSingles: settings.separateSingles,
-            albumFolderStructure: settings.albumFolderStructure,
+            settings,
             customFolderPath: customFolderPath,
-            createPlaylistFolder: settings.createPlaylistFolder,
-            useAlbumArtistForFolders: settings.useAlbumArtistForFolders,
-            usePrimaryArtistOnly: settings.usePrimaryArtistOnly,
-            filterContributingArtistsInAlbumArtist:
-                settings.filterContributingArtistsInAlbumArtist,
             playlistName: item.playlistName,
           );
     effectiveOutputDir = isSafMode
@@ -586,15 +582,8 @@ class _DownloadRun {
             appOutputDir ??
             await n._buildOutputDir(
               trackToDownload,
-              settings.folderOrganization,
-              separateSingles: settings.separateSingles,
-              albumFolderStructure: settings.albumFolderStructure,
+              settings,
               customFolderPath: customFolderPath,
-              createPlaylistFolder: settings.createPlaylistFolder,
-              useAlbumArtistForFolders: settings.useAlbumArtistForFolders,
-              usePrimaryArtistOnly: settings.usePrimaryArtistOnly,
-              filterContributingArtistsInAlbumArtist:
-                  settings.filterContributingArtistsInAlbumArtist,
               playlistName: item.playlistName,
             );
         appOutputDir = fallbackDir;
@@ -757,6 +746,18 @@ class _DownloadRun {
       }
     }
 
+    // Verify extension output before intentional conversion can change PCM.
+    if (originalHiResPath != null &&
+        (filePath == null ||
+            !await HiResCheckService.replacementPreservesAudio(
+              originalHiResPath,
+              filePath!,
+            ))) {
+      throw StateError(
+        'Finalized replacement no longer preserves the original audio',
+      );
+    }
+
     final autoConvertInput = filePath;
     stageCompleted('extension hooks');
     if (!wasExisting && autoConvertInput != null) {
@@ -805,16 +806,6 @@ class _DownloadRun {
     if (normalizeOptionalString(filePath) == null) {
       throw StateError(
         'Download backend reported success without a final file path',
-      );
-    }
-
-    if (originalHiResPath != null &&
-        !await HiResCheckService.replacementPreservesAudio(
-          originalHiResPath,
-          filePath!,
-        )) {
-      throw StateError(
-        'Finalized replacement no longer preserves the original audio',
       );
     }
 
@@ -883,8 +874,8 @@ class _DownloadRun {
     if (rgPath != null && !isNetworkDownload) {
       n._updateAlbumRgFilePath(trackToDownload, rgPath);
     }
-    await _persistCompletionAndNotify();
-    stageCompleted('quality probe, history and notification');
+    await _persistCompletionAndNotify(onStageCompleted: stageCompleted);
+    stageCompleted('completion cleanup');
     return true;
   }
 
@@ -930,9 +921,8 @@ class _DownloadRun {
           errorMsg = 'Failed to decrypt encrypted stream';
           break;
       }
-      n.updateItemStatus(
+      n._recordFailedDownload(
         item.id,
-        DownloadStatus.failed,
         error: errorMsg,
         errorType: DownloadErrorType.unknown,
       );
@@ -1222,9 +1212,9 @@ class _DownloadRun {
             branch = 'skip';
             return null;
           }
-          final codec = await FFmpegService.probePrimaryAudioCodec(tempPath);
+          final codec = await FFmpegProbe.audioCodec(tempPath);
           final isAlreadyNativeFlac =
-              codec == 'flac' && await FFmpegService.isNativeFlacFile(tempPath);
+              codec == 'flac' && await FFmpegProbe.isNativeFlacFile(tempPath);
           final shouldAttemptConversion =
               shouldAttemptLosslessContainerConversion(
                 forceConversion: forceContainerConversion,
@@ -1268,7 +1258,7 @@ class _DownloadRun {
               DownloadStatus.finalizing,
               progress: 0.95,
             );
-            final flacPath = await FFmpegService.convertM4aToFlac(
+            final flacPath = await FFmpegConversion.convertM4aToFlac(
               tempPath,
               sourceCodec: codec,
             );
@@ -1363,12 +1353,10 @@ class _DownloadRun {
             'File is too small (<1KB), skipping conversion. Download might be corrupt.',
           );
         } else {
-          final codec = await FFmpegService.probePrimaryAudioCodec(
-            currentFilePath,
-          );
+          final codec = await FFmpegProbe.audioCodec(currentFilePath);
           final isAlreadyNativeFlac =
               codec == 'flac' &&
-              await FFmpegService.isNativeFlacFile(currentFilePath);
+              await FFmpegProbe.isNativeFlacFile(currentFilePath);
           final shouldAttemptConversion =
               shouldAttemptLosslessContainerConversion(
                 forceConversion: forceContainerConversion,
@@ -1385,7 +1373,7 @@ class _DownloadRun {
               'Native FLAC payload detected; ensuring .flac '
               'extension and embedding metadata.',
             );
-            final flacPath = await FFmpegService.ensureNativeFlacExtension(
+            final flacPath = await FFmpegConversion.ensureNativeFlacExtension(
               currentFilePath,
             );
             filePath = flacPath;
@@ -1398,7 +1386,7 @@ class _DownloadRun {
               DownloadStatus.finalizing,
               progress: 0.95,
             );
-            final flacPath = await FFmpegService.convertM4aToFlac(
+            final flacPath = await FFmpegConversion.convertM4aToFlac(
               currentFilePath,
               sourceCodec: codec,
             );
@@ -1587,7 +1575,9 @@ class _DownloadRun {
     }
   }
 
-  Future<void> _persistCompletionAndNotify() async {
+  Future<void> _persistCompletionAndNotify({
+    void Function(String)? onStageCompleted,
+  }) async {
     final path = filePath;
     final historyNotifier = n.ref.read(downloadHistoryProvider.notifier);
     final existingInHistory = path == null
@@ -1634,6 +1624,7 @@ class _DownloadRun {
         probedMetadata: probedFinalMetadata,
         externalLrcWritten: externalLrcWritten,
       );
+      onStageCompleted?.call('final metadata and lyrics probe');
 
       if (isNetworkDownload) {
         final staging = NetworkDownloadStaging.instance;
@@ -1682,14 +1673,21 @@ class _DownloadRun {
             );
           },
         );
+        onStageCompleted?.call('network upload');
       }
 
-      await n._saveDownloadedMotionArtwork(
+      await n._saveDownloadedAlbumFiles(
         n.ref,
         item,
         trackToDownload,
         result,
+        settings: settings,
+        quality: quality,
+        filePath: historyFilePath,
+        treeUri: effectiveSafMode ? settings.downloadTreeUri : null,
+        relativeDir: effectiveSafMode ? effectiveOutputDir : null,
       );
+      onStageCompleted?.call('optional motion artwork');
       await persistBeforePublishingDownloadCompletion(
         persist: () async {
           if (!settings.saveDownloadHistory) return;
@@ -1732,11 +1730,13 @@ class _DownloadRun {
           );
         },
       );
+      onStageCompleted?.call('durable history and completed state');
       // Only durable completions can unblock an album. Checking while this
       // item is still finalizing makes the final track block its own album.
       if (!isNetworkDownload) {
         await n._checkAndWriteAlbumReplayGain(trackToDownload);
       }
+      onStageCompleted?.call('album ReplayGain');
       try {
         await n._notificationService.showDownloadComplete(
           trackName: item.track.name,
@@ -1750,6 +1750,7 @@ class _DownloadRun {
         // must not roll back a valid replacement or its persisted history.
         _log.w('Download completed but notification failed: $e');
       }
+      onStageCompleted?.call('completion notification');
       if (isNetworkDownload) {
         n._purgeAlbumRgEntry(trackToDownload);
         try {

@@ -13,6 +13,10 @@ class _SpectrogramView extends StatelessWidget {
   /// Saves the plot as an image; null while a save or channel load runs.
   final VoidCallback? onSave;
 
+  /// Shows the save button. Off for plots that are not a file's own, such
+  /// as the null test residual.
+  final bool canSave;
+
   const _SpectrogramView({
     required this.image,
     required this.sampleRate,
@@ -23,6 +27,7 @@ class _SpectrogramView extends StatelessWidget {
     required this.channelLoading,
     required this.onChannelChanged,
     required this.onSave,
+    this.canSave = true,
   });
 
   @override
@@ -37,57 +42,61 @@ class _SpectrogramView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 4, 0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: channels > 1
-                      ? SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              AppChoiceChip(
-                                singleChoice: true,
-                                label: Text(context.l10n.audioAnalysisChannels),
-                                selected: selectedChannel < 0,
-                                onSelected: channelLoading
-                                    ? null
-                                    : (_) => onChannelChanged(-1),
-                              ),
-                              for (
-                                var channel = 0;
-                                channel < channels;
-                                channel++
-                              ) ...[
-                                const SizedBox(width: 6),
+          if (channels > 1 || canSave)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 4, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: channels > 1
+                        ? SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
                                 AppChoiceChip(
                                   singleChoice: true,
-                                  label: Text('Ch ${channel + 1}'),
-                                  selected: selectedChannel == channel,
+                                  label: Text(
+                                    context.l10n.audioAnalysisChannels,
+                                  ),
+                                  selected: selectedChannel < 0,
                                   onSelected: channelLoading
                                       ? null
-                                      : (_) => onChannelChanged(channel),
+                                      : (_) => onChannelChanged(-1),
                                 ),
+                                for (
+                                  var channel = 0;
+                                  channel < channels;
+                                  channel++
+                                ) ...[
+                                  const SizedBox(width: 6),
+                                  AppChoiceChip(
+                                    singleChoice: true,
+                                    label: Text('Ch ${channel + 1}'),
+                                    selected: selectedChannel == channel,
+                                    onSelected: channelLoading
+                                        ? null
+                                        : (_) => onChannelChanged(channel),
+                                  ),
+                                ],
                               ],
-                            ],
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
-                AppIconButton(
-                  key: const ValueKey('audio-analysis-save-spectrogram'),
-                  icon: const AppIcon.adaptive(
-                    Icons.download_outlined,
-                    size: 20,
+                            ),
+                          )
+                        : const SizedBox.shrink(),
                   ),
-                  tooltip: context.l10n.audioAnalysisSaveSpectrogram,
-                  color: labelColor,
-                  onPressed: onSave,
-                ),
-              ],
+                  if (canSave)
+                    AppIconButton(
+                      key: const ValueKey('audio-analysis-save-spectrogram'),
+                      icon: const AppIcon.adaptive(
+                        Icons.download_outlined,
+                        size: 20,
+                      ),
+                      tooltip: context.l10n.audioAnalysisSaveSpectrogram,
+                      color: labelColor,
+                      onPressed: onSave,
+                    ),
+                ],
+              ),
             ),
-          ),
           if (channelLoading)
             const Padding(
               padding: EdgeInsets.fromLTRB(12, 0, 12, 0),
@@ -125,7 +134,7 @@ class _SpectrogramView extends StatelessWidget {
               children: [
                 const Text(
                   '-120 dBFS',
-                  style: TextStyle(color: labelColor, fontSize: 10),
+                  style: TextStyle(color: labelColor, fontSize: 11),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -140,7 +149,7 @@ class _SpectrogramView extends StatelessWidget {
                 const SizedBox(width: 8),
                 const Text(
                   '0 dBFS',
-                  style: TextStyle(color: labelColor, fontSize: 10),
+                  style: TextStyle(color: labelColor, fontSize: 11),
                 ),
               ],
             ),
@@ -264,23 +273,27 @@ class _SpectrogramPainter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: text,
-        style: TextStyle(color: labelColor, fontSize: 10),
+        style: TextStyle(color: labelColor, fontSize: 11),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    double dx = anchor.dx;
-    double dy = anchor.dy;
-    switch (align) {
-      case _TextAlignV.rightCenter:
-        dx = anchor.dx - tp.width;
-        dy = anchor.dy - tp.height / 2;
-        break;
-      case _TextAlignV.topCenter:
-        dx = anchor.dx - tp.width / 2;
-        dy = anchor.dy;
-        break;
+    try {
+      double dx = anchor.dx;
+      double dy = anchor.dy;
+      switch (align) {
+        case _TextAlignV.rightCenter:
+          dx = anchor.dx - tp.width;
+          dy = anchor.dy - tp.height / 2;
+          break;
+        case _TextAlignV.topCenter:
+          dx = anchor.dx - tp.width / 2;
+          dy = anchor.dy;
+          break;
+      }
+      tp.paint(canvas, Offset(dx, dy));
+    } finally {
+      tp.dispose();
     }
-    tp.paint(canvas, Offset(dx, dy));
   }
 
   static double _niceStepKHz(double maxKHz) {
@@ -303,7 +316,9 @@ class _SpectrogramPainter extends CustomPainter {
   bool shouldRepaint(covariant _SpectrogramPainter old) =>
       old.image != image ||
       old.maxFreqHz != maxFreqHz ||
-      old.durationSec != durationSec;
+      old.durationSec != durationSec ||
+      old.labelColor != labelColor ||
+      old.gridColor != gridColor;
 }
 
 enum _TextAlignV { rightCenter, topCenter }
@@ -372,7 +387,7 @@ Future<Uint8List> renderAudioSpectrogramPng({
     details.join('   '),
     const TextStyle(color: labelColor, fontSize: 11),
   );
-  const legendStyle = TextStyle(color: labelColor, fontSize: 10);
+  const legendStyle = TextStyle(color: labelColor, fontSize: 11);
   final minLabel = text('-120 dBFS', legendStyle);
   final maxLabel = text('0 dBFS', legendStyle);
 

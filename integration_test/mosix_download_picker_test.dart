@@ -1,18 +1,19 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_easy/liquid_glass_easy.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show LiquidGlassWidgets;
 import 'package:path_provider/path_provider.dart';
+import 'package:mosix/controllers/mosix_glass_warmup.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
-import 'package:mosix/services/mosix_glass_warmup.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/download_service_picker.dart';
@@ -185,7 +186,10 @@ void main() {
           ),
         );
         if (preloadGlass) {
-          await tester.runAsync(() => LiquidGlassShaders.ensureLoaded());
+          await tester.runAsync(
+            () =>
+                LiquidGlassWidgets.initialize(enablePerformanceMonitor: false),
+          );
         }
         if (traceFirstOpen) {
           await tester.runAsync(() => binding.enableTimeline());
@@ -206,7 +210,10 @@ void main() {
             reason: 'Multiple callers must share one preparation',
           );
         }
-        final shadersLoadedBeforeOpen = LiquidGlassShaders.isLoaded;
+        // The package has no loaded flag. Either path awaits its shader
+        // precache, so true means loaded; false means not known.
+        final shadersLoadedBeforeOpen =
+            preloadGlass || MosixGlassWarmup.isReady;
         Future<void> open() async {
           await tester.tap(find.text('Open download'));
           await probe.wait(const Duration(milliseconds: 500));

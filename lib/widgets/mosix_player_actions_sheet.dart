@@ -1,6 +1,6 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
@@ -8,6 +8,7 @@ import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
+import 'package:mosix/services/network_offline_saver.dart';
 
 /// Navigation for the title/artist, separate from playback and file actions.
 class MosixPlayerNavigationMenu extends StatelessWidget {
@@ -51,10 +52,30 @@ class MosixPlayerActionsSheet extends ConsumerWidget {
     super.key,
     required this.mediaItem,
     this.sleepTimerSubtitle,
+    this.tempoSubtitle,
+    this.volumeShown = true,
+    this.sendToDesktop,
+    this.sendToPhoneHost = false,
+    this.saveToPhone = false,
   });
 
   final MediaItem mediaItem;
   final String? sleepTimerSubtitle;
+
+  /// The speed and pitch while either differs from normal.
+  final String? tempoSubtitle;
+
+  /// Whether the player shows its volume slider, which the menu toggles.
+  final bool volumeShown;
+
+  /// The paired desktop's name while this phone's song can go there.
+  final String? sendToDesktop;
+
+  /// Whether that paired device is another phone rather than a computer.
+  final bool sendToPhoneHost;
+
+  /// Whether the song is the paired desktop's, which can be saved here.
+  final bool saveToPhone;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -122,6 +143,32 @@ class MosixPlayerActionsSheet extends ConsumerWidget {
               context.l10n.lyricsShareTitle,
               CupertinoIcons.quote_bubble,
             ),
+            if (sendToDesktop case final name?)
+              _action(
+                context,
+                'linkSend',
+                context.l10n.linkSendToDesktop(name),
+                sendToPhoneHost
+                    ? CupertinoIcons.device_phone_portrait
+                    : CupertinoIcons.desktopcomputer,
+              ),
+            if (saveToPhone)
+              _action(
+                context,
+                'linkSave',
+                context.l10n.linkSaveToPhone,
+                CupertinoIcons.device_phone_portrait,
+              ),
+            if (!saveToPhone &&
+                canSaveNetworkOfflineSource(
+                  mediaItem.extras?['source']?.toString() ?? '',
+                ))
+              _action(
+                context,
+                'networkOffline',
+                context.l10n.offlineSave,
+                CupertinoIcons.arrow_down_circle,
+              ),
           ],
           [
             _action(
@@ -129,6 +176,23 @@ class MosixPlayerActionsSheet extends ConsumerWidget {
               'equalizer',
               context.l10n.equalizerTitle,
               CupertinoIcons.slider_horizontal_3,
+            ),
+            _action(
+              context,
+              'tempo',
+              context.l10n.playbackTempoTitle,
+              CupertinoIcons.gauge,
+              subtitle: tempoSubtitle,
+            ),
+            _action(
+              context,
+              'volume',
+              volumeShown
+                  ? context.l10n.nowPlayingHideVolume
+                  : context.l10n.nowPlayingShowVolume,
+              volumeShown
+                  ? CupertinoIcons.speaker_slash
+                  : CupertinoIcons.speaker_2,
             ),
             _action(
               context,
@@ -167,27 +231,17 @@ class MosixPlayerActionsSheet extends ConsumerWidget {
 
 /// Reuse the cached cover palette; no per-frame background capture is needed.
 class _MosixPlayerMenuSurface extends StatelessWidget {
-  const _MosixPlayerMenuSurface({
-    required this.mediaItem,
-    required this.child,
-  });
+  const _MosixPlayerMenuSurface({required this.mediaItem, required this.child});
 
   final MediaItem mediaItem;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final art = mediaItem.artUri;
-    final source = art?.scheme == 'file' ? art!.toFilePath() : art?.toString();
-    return CoverPaletteBuilder(
-      imageSource: source,
-      builder: (context, _) {
-        final dominant = HSLColor.fromColor(
-          source == null
-              ? Colors.grey
-              : CoverPalette.sourceColor(source, Brightness.dark) ??
-                    Colors.grey,
-        );
+    return CoverSourceColorBuilder(
+      imageSource: mediaItem.artUri?.toString(),
+      builder: (context, sourceColor) {
+        final dominant = HSLColor.fromColor(sourceColor ?? Colors.grey);
         final surface = dominant
             .withSaturation(dominant.saturation.clamp(0.0, 0.34))
             .withLightness(0.28)

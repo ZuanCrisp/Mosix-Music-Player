@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:mosix/services/cover_cache_manager.dart';
@@ -38,36 +38,30 @@ class AboutPage extends StatelessWidget {
               ),
             ),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(
-                title: context.l10n.aboutContributors,
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
-                connected: true,
-                children: [
-                  _ContributorItem(
-                    name: AppInfo.mobileAuthor,
-                    description: context.l10n.aboutMobileDeveloper,
-                    githubUsername: AppInfo.mobileAuthor,
-                    showDivider: true,
-                  ),
-                  _ContributorItem(
-                    name: 'Amonoman',
-                    description: context.l10n.aboutLogoArtist,
-                    githubUsername: 'Amonoman',
-                    showDivider: true,
-                  ),
-                  _ContributorItem(
-                    name: 'Ruubiiiii',
-                    description:
-                        'Provided many APIs and backend resources. A huge help for the project!',
-                    githubUsername: 'Ruubiiiii',
-                    showDivider: false,
-                  ),
-                ],
-              ),
+            ...settingsSectionSlivers(
+              title: context.l10n.aboutContributors,
+              connected: true,
+              children: [
+                _ContributorItem(
+                  name: AppInfo.mobileAuthor,
+                  description: context.l10n.aboutMobileDeveloper,
+                  githubUsername: AppInfo.mobileAuthor,
+                  showDivider: true,
+                ),
+                _ContributorItem(
+                  name: 'Amonoman',
+                  description: context.l10n.aboutAppManager,
+                  githubUsername: 'Amonoman',
+                  showDivider: true,
+                ),
+                _ContributorItem(
+                  name: 'Ruubiiiii',
+                  description:
+                      'Provided many APIs and backend resources. A huge help for the project!',
+                  githubUsername: 'Ruubiiiii',
+                  showDivider: false,
+                ),
+              ],
             ),
 
             SliverToBoxAdapter(
@@ -77,143 +71,128 @@ class AboutPage extends StatelessWidget {
             ),
             const SliverToBoxAdapter(child: _TranslatorsSection()),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(
-                title: context.l10n.aboutSpecialThanks,
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
-                connected: true,
-                children: [
-                  _ContributorItem(
-                    name: 'binimum',
-                    description: context.l10n.aboutBinimumDesc,
-                    githubUsername: 'binimum',
-                    showDivider: true,
-                  ),
-                  _ContributorItem(
-                    name: 'sachinsenal0x64',
-                    description: context.l10n.aboutSachinsenalDesc,
-                    githubUsername: 'sachinsenal0x64',
-                    showDivider: true,
-                  ),
-                  _AboutSettingsItem(
-                    icon: Icons.swap_horiz_rounded,
-                    title: 'UniTune',
-                    subtitle: context.l10n.aboutUnituneDesc,
-                    onTap: () => _launchUrl(
-                      'https://github.com/FlazeIGuess/unitune-api',
-                    ),
-                    showDivider: true,
-                  ),
-                  _AboutSettingsItem(
-                    icon: Icons.library_music_outlined,
-                    title: 'MusicBrainz',
-                    subtitle: context.l10n.aboutMusicBrainzDesc,
-                    onTap: () => _launchUrl('https://musicbrainz.org'),
-                    showDivider: true,
-                  ),
-                  _AboutSettingsItem(
-                    icon: Icons.hub_outlined,
-                    title: 'Squigly',
-                    subtitle: context.l10n.aboutSquiglyDesc,
-                    onTap: () => _launchUrl('https://squigly.link'),
-                    showDivider: true,
-                  ),
-                  _AboutSettingsItem(
-                    icon: Icons.lyrics_outlined,
-                    title: 'Zarz-LRC',
-                    subtitle: context.l10n.lyricsProviderZarzLrcDesc,
-                    onTap: () =>
-                        _launchUrl('https://api.zarz.moe/apple-music/docs'),
-                    showDivider: true,
-                  ),
-                  _AboutSettingsItem(
-                    icon: Icons.lyrics_outlined,
-                    title: 'Paxsenix',
-                    subtitle: context.l10n.aboutPaxsenixSubtitle,
-                    onTap: () => _launchUrl('https://lyrics.paxsenix.org'),
-                    showDivider: false,
-                  ),
-                ],
-              ),
+            ...settingsSectionSlivers(
+              title: context.l10n.aboutSpecialThanks,
+              connected: true,
+              children: [
+                _ContributorItem(
+                  name: 'binimum',
+                  description: context.l10n.aboutBinimumDesc,
+                  githubUsername: 'binimum',
+                  showDivider: true,
+                ),
+                _ContributorItem(
+                  name: 'sachinsenal0x64',
+                  description: context.l10n.aboutSachinsenalDesc,
+                  githubUsername: 'sachinsenal0x64',
+                  showDivider: true,
+                ),
+                _AboutSettingsItem(
+                  icon: Icons.swap_horiz_rounded,
+                  title: 'UniTune',
+                  subtitle: context.l10n.aboutUnituneDesc,
+                  onTap: () =>
+                      _launchUrl('https://github.com/FlazeIGuess/unitune-api'),
+                  showDivider: true,
+                ),
+                _AboutSettingsItem(
+                  icon: Icons.library_music_outlined,
+                  title: 'MusicBrainz',
+                  subtitle: context.l10n.aboutMusicBrainzDesc,
+                  onTap: () => _launchUrl('https://musicbrainz.org'),
+                  showDivider: true,
+                ),
+                _AboutSettingsItem(
+                  icon: Icons.hub_outlined,
+                  title: 'Squigly',
+                  subtitle: context.l10n.aboutSquiglyDesc,
+                  onTap: () => _launchUrl('https://squigly.link'),
+                  showDivider: true,
+                ),
+                _AboutSettingsItem(
+                  icon: Icons.lyrics_outlined,
+                  title: 'Zarz-LRC',
+                  subtitle: context.l10n.lyricsProviderZarzLrcDesc,
+                  onTap: () =>
+                      _launchUrl('https://api.zarz.moe/apple-music/docs'),
+                  showDivider: true,
+                ),
+                _AboutSettingsItem(
+                  icon: Icons.lyrics_outlined,
+                  title: 'Paxsenix',
+                  subtitle: context.l10n.aboutPaxsenixSubtitle,
+                  onTap: () => _launchUrl('https://lyrics.paxsenix.org'),
+                  showDivider: false,
+                ),
+              ],
             ),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(title: context.l10n.aboutLinks),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
-                connected: true,
-                children: [
-                  _AboutSettingsItem(
-                    icon: Icons.phone_android,
-                    title: context.l10n.aboutMobileSource,
-                    subtitle: 'github.com/${AppInfo.githubRepo}',
-                    onTap: () => _launchUrl(AppInfo.githubUrl),
-                    showDivider: true,
-                  ),
-                  _AboutSettingsItem(
-                    icon: Icons.lyrics_outlined,
-                    title: context.l10n.aboutLyricsWebsite,
-                    subtitle: 'lyrics.zarz.moe',
-                    onTap: () => _launchUrl('https://lyrics.zarz.moe'),
-                    showDivider: true,
-                  ),
-                  _AboutSettingsItem(
-                    icon: Icons.monitor_heart_outlined,
-                    title: context.l10n.aboutServiceStatus,
-                    subtitle: 'status.zarz.moe',
-                    onTap: () => _launchUrl('https://status.zarz.moe'),
-                    showDivider: true,
-                  ),
-                  _AboutSettingsItem(
-                    icon: Icons.bug_report_outlined,
-                    title: context.l10n.aboutReportIssue,
-                    subtitle: context.l10n.aboutReportIssueSubtitle,
-                    onTap: () => _launchUrl('${AppInfo.githubUrl}/issues/new'),
-                    showDivider: true,
-                  ),
-                  _AboutSettingsItem(
-                    icon: Icons.lightbulb_outline,
-                    title: context.l10n.aboutFeatureRequest,
-                    subtitle: context.l10n.aboutFeatureRequestSubtitle,
-                    onTap: () => _launchUrl('${AppInfo.githubUrl}/issues/new'),
-                    showDivider: false,
-                  ),
-                ],
-              ),
+            ...settingsSectionSlivers(
+              title: context.l10n.aboutLinks,
+              connected: true,
+              children: [
+                _AboutSettingsItem(
+                  icon: Icons.phone_android,
+                  title: context.l10n.aboutMobileSource,
+                  subtitle: 'github.com/${AppInfo.githubRepo}',
+                  onTap: () => _launchUrl(AppInfo.githubUrl),
+                  showDivider: true,
+                ),
+                _AboutSettingsItem(
+                  icon: Icons.lyrics_outlined,
+                  title: context.l10n.aboutLyricsWebsite,
+                  subtitle: 'lyrics.zarz.moe',
+                  onTap: () => _launchUrl('https://lyrics.zarz.moe'),
+                  showDivider: true,
+                ),
+                _AboutSettingsItem(
+                  icon: Icons.monitor_heart_outlined,
+                  title: context.l10n.aboutServiceStatus,
+                  subtitle: 'status.zarz.moe',
+                  onTap: () => _launchUrl('https://status.zarz.moe'),
+                  showDivider: true,
+                ),
+                _AboutSettingsItem(
+                  icon: Icons.bug_report_outlined,
+                  title: context.l10n.aboutReportIssue,
+                  subtitle: context.l10n.aboutReportIssueSubtitle,
+                  onTap: () => _launchUrl('${AppInfo.githubUrl}/issues/new'),
+                  showDivider: true,
+                ),
+                _AboutSettingsItem(
+                  icon: Icons.lightbulb_outline,
+                  title: context.l10n.aboutFeatureRequest,
+                  subtitle: context.l10n.aboutFeatureRequestSubtitle,
+                  onTap: () => _launchUrl('${AppInfo.githubUrl}/issues/new'),
+                  showDivider: false,
+                ),
+              ],
             ),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(title: context.l10n.aboutApp),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
-                connected: true,
-                children: [
-                  _AboutSettingsItem(
-                    icon: Icons.info_outline,
-                    title: context.l10n.aboutVersion,
-                    subtitle:
-                        'v${AppInfo.displayVersion} (build ${AppInfo.buildNumber})',
-                    showDivider: true,
+            ...settingsSectionSlivers(
+              title: context.l10n.aboutApp,
+              connected: true,
+              children: [
+                _AboutSettingsItem(
+                  icon: Icons.info_outline,
+                  title: context.l10n.aboutVersion,
+                  subtitle:
+                      'v${AppInfo.displayVersion} (build ${AppInfo.buildNumber})',
+                  showDivider: true,
+                ),
+                _AboutSettingsItem(
+                  icon: Icons.policy_outlined,
+                  title: MaterialLocalizations.of(context).licensesPageTitle,
+                  subtitle: AppInfo.license,
+                  onTap: () => showLicensePage(
+                    context: context,
+                    applicationName: AppInfo.appName,
+                    applicationVersion: AppInfo.displayVersion,
+                    applicationLegalese: AppInfo.copyright,
                   ),
-                  _AboutSettingsItem(
-                    icon: Icons.policy_outlined,
-                    title: MaterialLocalizations.of(context).licensesPageTitle,
-                    subtitle: AppInfo.license,
-                    onTap: () => showLicensePage(
-                      context: context,
-                      applicationName: AppInfo.appName,
-                      applicationVersion: AppInfo.displayVersion,
-                      applicationLegalese: AppInfo.copyright,
-                    ),
-                    showDivider: false,
-                  ),
-                ],
-              ),
+                  showDivider: false,
+                ),
+              ],
             ),
 
             SliverToBoxAdapter(
@@ -293,6 +272,10 @@ class _AppHeaderCard extends StatelessWidget {
                 padding: EdgeInsets.all(logoSize * 0.24),
                 child: Image.asset(
                   'assets/images/logo-transparent.png',
+                  cacheWidth:
+                      (logoSize * MediaQuery.devicePixelRatioOf(context))
+                          .ceil()
+                          .clamp(64, 512),
                   color: colorScheme.onPrimary,
                   fit: BoxFit.contain,
                   errorBuilder: (_, _, _) => ClipRRect(
@@ -301,6 +284,10 @@ class _AppHeaderCard extends StatelessWidget {
                       'assets/images/logo.png',
                       width: logoSize,
                       height: logoSize,
+                      cacheWidth:
+                          (logoSize * MediaQuery.devicePixelRatioOf(context))
+                              .ceil()
+                              .clamp(64, 512),
                       fit: BoxFit.cover,
                     ),
                   ),
@@ -448,13 +435,11 @@ class _ContributorItem extends StatelessWidget {
 class _Translator {
   final String name;
   final String crowdinUsername;
-  final String language;
   final String flag;
 
   const _Translator({
     required this.name,
     required this.crowdinUsername,
-    required this.language,
     required this.flag,
   });
 }
@@ -466,91 +451,52 @@ class _TranslatorsSection extends StatelessWidget {
     _Translator(
       name: 'Pedro Marcondes',
       crowdinUsername: 'justapedro',
-      language: 'Portuguese',
       flag: '🇵🇹',
     ),
     _Translator(
       name: 'Credits 125',
       crowdinUsername: 'credits125',
-      language: 'Spanish',
       flag: '🇪🇸',
     ),
     _Translator(
       name: 'Владислав',
       crowdinUsername: 'odinokiy_kot',
-      language: 'Russian',
       flag: '🇷🇺',
     ),
-    _Translator(
-      name: 'Amonoman',
-      crowdinUsername: 'amonoman',
-      language: 'German',
-      flag: '🇩🇪',
-    ),
+    _Translator(name: 'Amonoman', crowdinUsername: 'amonoman', flag: '🇩🇪'),
     _Translator(
       name: 'Re*Index.(ot_inc)',
       crowdinUsername: 'ot_inc',
-      language: 'Japanese',
       flag: '🇯🇵',
     ),
-    _Translator(
-      name: 'unkn0wn',
-      crowdinUsername: 'rdclvi',
-      language: 'Indonesian',
-      flag: '🇮🇩',
-    ),
+    _Translator(name: 'unkn0wn', crowdinUsername: 'rdclvi', flag: '🇮🇩'),
     _Translator(
       name: 'lunching1272',
       crowdinUsername: 'lunching1272',
-      language: 'Chinese Simplified',
       flag: '🇨🇳',
     ),
     _Translator(
       name: 'Serhii Ilchenko',
       crowdinUsername: 'Sega_Mostky',
-      language: 'Ukrainian',
       flag: '🇺🇦',
     ),
     _Translator(
       name: 'Serhii Ilchenko',
       crowdinUsername: 'Sega_Mostky',
-      language: 'Russian',
       flag: '🇷🇺',
     ),
-    _Translator(
-      name: 'Girl-lass',
-      crowdinUsername: 'Girl-lass',
-      language: 'Chinese Simplified',
-      flag: '🇨🇳',
-    ),
-    _Translator(
-      name: 'Kaan',
-      crowdinUsername: 'glai',
-      language: 'Turkish',
-      flag: '🇹🇷',
-    ),
+    _Translator(name: 'Girl-lass', crowdinUsername: 'Girl-lass', flag: '🇨🇳'),
+    _Translator(name: 'Kaan', crowdinUsername: 'glai', flag: '🇹🇷'),
     _Translator(
       name: 'BedirhanGltkn',
       crowdinUsername: 'bedirhangltkn',
-      language: 'Turkish',
       flag: '🇹🇷',
     ),
-    _Translator(
-      name: 'Mickael81',
-      crowdinUsername: 'Mickael81',
-      language: 'French',
-      flag: '🇫🇷',
-    ),
-    _Translator(
-      name: 'BrandQc',
-      crowdinUsername: 'BrandQc',
-      language: 'French',
-      flag: '🇫🇷',
-    ),
+    _Translator(name: 'Mickael81', crowdinUsername: 'Mickael81', flag: '🇫🇷'),
+    _Translator(name: 'BrandQc', crowdinUsername: 'BrandQc', flag: '🇫🇷'),
     _Translator(
       name: 'blackgold8282',
       crowdinUsername: 'blackgold8282',
-      language: 'Korean',
       flag: '🇰🇷',
     ),
   ];
@@ -619,7 +565,7 @@ class _TranslatorChip extends StatelessWidget {
                       ? translator.name[0].toUpperCase()
                       : '?',
                   style: TextStyle(
-                    fontSize: 10,
+                    fontSize: 11,
                     fontWeight: FontWeight.bold,
                     color: colorScheme.primary,
                   ),

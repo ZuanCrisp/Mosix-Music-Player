@@ -1,9 +1,17 @@
-import 'dart:ui';
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:mosix/routes/now_playing_route.dart';
+import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/theme/player_artwork_theme.dart';
+import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/mosix_player_artwork.dart';
 import 'package:mosix/widgets/player_artwork.dart';
+import 'package:mosix/widgets/player_track_crossfade.dart';
 
 /// Full-screen cover style for the Material player: the cover fills the top
 /// of the page edge to edge, then fades into a blurred copy of itself.
@@ -16,7 +24,16 @@ class MaterialPlayerBackdrop extends StatelessWidget {
     required this.mediaItem,
     required this.colorScheme,
     required this.showArtwork,
+    this.fadeStart = mediumFadeStart,
+    this.wholeCover = false,
+    this.playsMotionArtwork = false,
+    this.videoUrl,
+    this.resolvingVideo = false,
+    this.onVideoError,
   });
+
+  /// Where the cover starts to fade at the medium Cover fade setting.
+  static const mediumFadeStart = 0.72;
 
   final MediaItem mediaItem;
   final ColorScheme colorScheme;
@@ -24,55 +41,90 @@ class MaterialPlayerBackdrop extends StatelessWidget {
   /// False behind lyrics, where only the blurred surface remains.
   final bool showArtwork;
 
+  /// The share of the cover's height where it starts to fade into the blur.
+  final double fadeStart;
+
+  /// Keeps the cover square, with its sides, so it ends above the title.
+  final bool wholeCover;
+
+  /// Plays [videoUrl] in place of the sharp cover, which shows until the
+  /// video is ready. The phone player sets it; desktop keeps a still cover.
+  final bool playsMotionArtwork;
+
+  /// Motion artwork for [playsMotionArtwork].
+  final String? videoUrl;
+
+  /// True while a newer [videoUrl] is still being looked up, so the current
+  /// video keeps playing instead of dropping back to the still cover.
+  final bool resolvingVideo;
+
+  final VoidCallback? onVideoError;
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
+    final blurredCover = _BlurredCover(
+      artUri: mediaItem.artUri?.toString(),
+      colorScheme: colorScheme,
+    );
+    // Landscape keeps the sharp cover and its Hero in the player pane.
+    if (size.width > size.height) return blurredCover;
     final artUri = mediaItem.artUri?.toString();
     final appBarHeight = MediaQuery.paddingOf(context).top + kToolbarHeight;
-    final motion = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 300);
+    // The cover and its shade fade together on the effects spring when the
+    // lyrics cover them.
+    final motion = AppMotion.effects(
+      context,
+      const AppMotionSpec(Duration.zero, Curves.linear),
+    );
+    // A skip fades the next cover in over this one, as the card cover does.
+    // It fills the box edge to edge, so it fades without growing.
+    final trackChange = playerTrackChangeMotion(context);
     return Stack(
       fit: StackFit.expand,
       children: [
-        ColoredBox(color: colorScheme.surface),
-        ImageFiltered(
-          imageFilter: ImageFilter.blur(sigmaX: 48, sigmaY: 48),
-          child: PlayerArtwork(
-            artUri: artUri,
-            colorScheme: colorScheme,
-            cacheWidth: 128,
-          ),
-        ),
-        ColoredBox(color: colorScheme.surface.withValues(alpha: 0.72)),
+        blurredCover,
         Positioned(
           top: 0,
           left: 0,
           right: 0,
           // Taller than wide on phones: the sides are cropped so the cover
-          // reaches down to the title instead of leaving an empty band.
-          height: size.width < size.height * 0.56
+          // reaches down to the title, unless the whole cover is asked for.
+          height: !wholeCover && size.width < size.height * 0.56
               ? size.height * 0.56
               : size.width.clamp(0.0, size.height * 0.62),
           child: AnimatedOpacity(
             opacity: showArtwork ? 1 : 0,
-            duration: motion,
-            curve: Curves.easeInOutCubic,
-            child: ShaderMask(
-              blendMode: BlendMode.dstIn,
-              shaderCallback: (bounds) => const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: [0, 0.72, 1],
-                colors: [Colors.white, Colors.white, Colors.transparent],
-              ).createShader(bounds),
-              child: Hero(
-                tag: kNowPlayingArtworkHeroTag,
-                child: PlayerArtwork(
-                  artUri: artUri,
-                  colorScheme: colorScheme,
-                  cacheWidth: PlayerArtwork.transitionCacheWidth(context),
-                ),
+            duration: motion.duration,
+            curve: motion.curve,
+            child: Hero(
+              tag: kNowPlayingArtworkHeroTag,
+              createRectTween: NowPlayingRoute.coverFlightOf(context),
+              // On the route's own time, as the surface moves.
+              curve: Curves.linear,
+              transitionOnUserGestures: true,
+              // The flying cover must keep its fade in the route overlay.
+              child: _FadedArtwork(
+                fadeStart: fadeStart,
+                child: !playsMotionArtwork
+                    ? PlayerArtwork(
+                        artUri: artUri,
+                        colorScheme: colorScheme,
+                        cacheWidth: PlayerArtwork.transitionCacheWidth(context),
+                        crossfade: trackChange,
+                      )
+                    // Paused while hidden behind lyrics.
+                    : TickerMode(
+                        enabled: showArtwork,
+                        child: MosixPlayerArtwork(
+                          mediaItem: mediaItem,
+                          videoUrl: videoUrl,
+                          resolvingVideo: resolvingVideo,
+                          squareWhileLoading: false,
+                          onError: onVideoError,
+                          crossfade: trackChange,
+                        ),
+                      ),
               ),
             ),
           ),
@@ -85,7 +137,8 @@ class MaterialPlayerBackdrop extends StatelessWidget {
           height: appBarHeight + 32,
           child: AnimatedOpacity(
             opacity: showArtwork ? 1 : 0,
-            duration: motion,
+            duration: motion.duration,
+            curve: motion.curve,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -104,6 +157,392 @@ class MaterialPlayerBackdrop extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// The cover whole down to [fadeStart] of its height, then fading out.
+LinearGradient _fade(double fadeStart) => LinearGradient(
+  begin: Alignment.topCenter,
+  end: Alignment.bottomCenter,
+  stops: [0, fadeStart, 1],
+  colors: const [Colors.white, Colors.white, Colors.transparent],
+);
+
+/// Top of the band [_fade] changes: a whole device pixel at least one pixel
+/// above the first faded row, so a row the edge crosses is unfaded on
+/// either side of it.
+double _fadeTop(double height, double fadeStart, double devicePixelRatio) {
+  final row = (height * fadeStart * devicePixelRatio).floorToDouble() - 1;
+  return math.max(0.0, row) / devicePixelRatio;
+}
+
+/// The cover faded out by [_fade]. Only the faded band goes through an
+/// offscreen mask; a second copy of the same artwork, sharing its decode,
+/// draws the rows above it directly.
+class _FadedArtwork extends StatelessWidget {
+  const _FadedArtwork({required this.fadeStart, required this.child});
+
+  final double fadeStart;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        ClipRect(
+          clipper: _AboveFade(fadeStart, devicePixelRatio),
+          child: child,
+        ),
+        ExcludeSemantics(
+          child: _FadeBand(
+            fadeStart: fadeStart,
+            devicePixelRatio: devicePixelRatio,
+            child: child,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AboveFade extends CustomClipper<Rect> {
+  const _AboveFade(this.fadeStart, this.devicePixelRatio);
+
+  final double fadeStart;
+  final double devicePixelRatio;
+
+  @override
+  Rect getClip(Size size) => Rect.fromLTRB(
+    0,
+    0,
+    size.width,
+    _fadeTop(size.height, fadeStart, devicePixelRatio),
+  );
+
+  @override
+  bool shouldReclip(_AboveFade oldClipper) =>
+      oldClipper.fadeStart != fadeStart ||
+      oldClipper.devicePixelRatio != devicePixelRatio;
+}
+
+class _FadeBand extends SingleChildRenderObjectWidget {
+  const _FadeBand({
+    required this.fadeStart,
+    required this.devicePixelRatio,
+    required super.child,
+  });
+
+  final double fadeStart;
+  final double devicePixelRatio;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderFadeBand(fadeStart, devicePixelRatio);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderFadeBand renderObject) =>
+      renderObject
+        ..fadeStart = fadeStart
+        ..devicePixelRatio = devicePixelRatio;
+}
+
+/// Paints its child from [_fadeTop] down, masked by [_fade] laid over the
+/// whole box, so the mask's offscreen layer spans only that band.
+class _RenderFadeBand extends RenderProxyBox {
+  _RenderFadeBand(this._fadeStart, this._devicePixelRatio);
+
+  double _fadeStart;
+  set fadeStart(double value) {
+    if (value == _fadeStart) return;
+    _fadeStart = value;
+    markNeedsPaint();
+  }
+
+  double _devicePixelRatio;
+  set devicePixelRatio(double value) {
+    if (value == _devicePixelRatio) return;
+    _devicePixelRatio = value;
+    markNeedsPaint();
+  }
+
+  final _clip = LayerHandle<ClipRectLayer>();
+
+  @override
+  ShaderMaskLayer? get layer => super.layer as ShaderMaskLayer?;
+
+  @override
+  bool get alwaysNeedsCompositing => child != null;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child == null) {
+      layer = null;
+      _clip.layer = null;
+      return;
+    }
+    final top = _fadeTop(size.height, _fadeStart, _devicePixelRatio);
+    final band = Rect.fromLTRB(0, top, size.width, size.height);
+    // The layer draws the shader from the band's corner, so the gradient's
+    // box starts above it, where the cover's box starts.
+    layer = (layer ?? ShaderMaskLayer())
+      ..shader = _fade(
+        _fadeStart,
+      ).createShader(Rect.fromLTWH(0, -top, size.width, size.height))
+      ..maskRect = band.shift(offset)
+      ..blendMode = BlendMode.dstIn;
+    context.pushLayer(layer!, (context, offset) {
+      _clip.layer = context.pushClipRect(
+        child.needsCompositing,
+        offset,
+        band,
+        super.paint,
+        oldLayer: _clip.layer,
+      );
+    }, offset);
+  }
+
+  @override
+  void dispose() {
+    _clip.layer = null;
+    super.dispose();
+  }
+}
+
+/// The blurred cover, drawn once into an image so a playing track does not
+/// blur the whole screen again on every frame. The surface under it and the
+/// tint over it stay live layers, so the artwork scheme moving to the next
+/// track's colours never draws the blur again. A new cover's blur fades in
+/// over the previous one with the track change. While a window resize goes
+/// on, the previous blur stretches over the box until the size settles.
+class _BlurredCover extends StatefulWidget {
+  const _BlurredCover({required this.artUri, required this.colorScheme});
+
+  final String? artUri;
+  final ColorScheme colorScheme;
+
+  @override
+  State<_BlurredCover> createState() => _BlurredCoverState();
+}
+
+class _BlurredCoverState extends State<_BlurredCover>
+    with SingleTickerProviderStateMixin {
+  static const _sigma = 48.0;
+  static const _artWidth = PlayerArtwork.miniCacheWidth;
+
+  late final _listener = ImageStreamListener(
+    _setArt,
+    onError: (_, _) => _setArt(null, false),
+  );
+  ImageStream? _stream;
+  ImageInfo? _art;
+  ui.Image? _blur;
+  Object? _blurInputs;
+
+  /// The size [_blur] was drawn for. Null draws it again at the next layout.
+  Size? _blurSize;
+
+  /// Draws [_blur] again once a resize has settled; until then the previous
+  /// blur is stretched over the box.
+  Timer? _resizeSettle;
+  static const _resizeSettleDelay = Duration(milliseconds: 150);
+
+  /// The previous cover's blur, kept under the new one while it fades in.
+  ui.Image? _outgoing;
+  late final _fade = AnimationController(vsync: this, value: 1)
+    ..addStatusListener((status) {
+      if (status.isCompleted && _outgoing != null && mounted) {
+        setState(_dropOutgoing);
+      }
+    });
+  AppMotionSpec _motion = const AppMotionSpec(Duration.zero, Curves.linear);
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(_BlurredCover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.artUri != widget.artUri) _resolve();
+  }
+
+  /// Requests the same decode as [PlayerArtwork] so both share one cache
+  /// entry. The previous cover stays until the next one decodes.
+  void _resolve() {
+    final provider = coverImageProvider(widget.artUri, cacheWidth: _artWidth);
+    _stream?.removeListener(_listener);
+    _stream = provider == null
+        ? null
+        : (provider.resolve(ImageConfiguration.empty)..addListener(_listener));
+    if (provider == null) _setArt(null, false);
+  }
+
+  void _setArt(ImageInfo? art, bool _) {
+    if (!mounted || (art == null && _art == null)) {
+      art?.dispose();
+      return;
+    }
+    setState(() {
+      _art?.dispose();
+      _art = art;
+      if (art == null) {
+        _dropOutgoing();
+        _blur?.dispose();
+        _blur = _blurInputs = null;
+        return;
+      }
+      // The first cover, and any cover under reduced motion, swaps at once.
+      final previous = _blur;
+      if (previous == null || _motion.duration == Duration.zero) return;
+      _outgoing?.dispose();
+      _outgoing = previous;
+      _blur = _blurInputs = null;
+      _fade
+        ..duration = _motion.duration
+        ..forward(from: 0);
+    });
+  }
+
+  void _dropOutgoing() {
+    _outgoing?.dispose();
+    _outgoing = null;
+  }
+
+  @override
+  void dispose() {
+    _stream?.removeListener(_listener);
+    _resizeSettle?.cancel();
+    _fade.dispose();
+    _art?.dispose();
+    _blur?.dispose();
+    _outgoing?.dispose();
+    super.dispose();
+  }
+
+  /// Draws at a quarter of the physical resolution, which a 48 dp blur
+  /// leaves without visible detail. The live filter blurs in logical pixels
+  /// under the device pixel ratio; this canvas has no transform, so sigma
+  /// takes the same dpr / 4 scale and still spans 48 dp once drawn back.
+  static ui.Image _render(ui.Image art, Size size, double dpr) {
+    final scale = dpr / 4;
+    final width = math.max(1, (size.width * scale).ceil());
+    final height = math.max(1, (size.height * scale).ceil());
+    final rect = Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble());
+    final sigma = _sigma * scale;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)
+      ..saveLayer(
+        rect,
+        Paint()
+          ..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+      );
+    paintImage(
+      canvas: canvas,
+      rect: rect,
+      image: art,
+      fit: BoxFit.cover,
+      filterQuality: FilterQuality.low,
+    );
+    canvas.restore();
+    final picture = recorder.endRecording();
+    try {
+      return picture.toImageSync(width, height);
+    } finally {
+      picture.dispose();
+    }
+  }
+
+  /// Whether the blur drawn for [drawn] can stand in for [size] while a
+  /// window resize goes on: the box keeps about its shape.
+  static bool _stretches(Size drawn, Size size) {
+    if (drawn.isEmpty || size.isEmpty) return false;
+    final change = size.aspectRatio / drawn.aspectRatio;
+    return change > 0.8 && change < 1.25;
+  }
+
+  void _settleResize() {
+    if (mounted) setState(() => _blurSize = null);
+  }
+
+  static final _liveBlur = ui.ImageFilter.blur(sigmaX: _sigma, sigmaY: _sigma);
+
+  static Widget _image(ui.Image? image) => RawImage(
+    image: image,
+    fit: BoxFit.fill,
+    filterQuality: FilterQuality.low,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    _motion = playerTrackChangeMotion(context);
+    final surface = widget.colorScheme.surface;
+    final art = _art?.image;
+    final Widget blurred;
+    if (art == null) {
+      if (coverImageProvider(widget.artUri, cacheWidth: _artWidth) == null) {
+        // Track has no artwork: skip live full-screen Gaussian blur over a
+        // flat placeholder icon.
+        blurred = PlayerArtworkSurface(surface: surface);
+      } else {
+        // Blur live briefly while the cover decodes.
+        blurred = ImageFiltered(
+          imageFilter: _liveBlur,
+          child: PlayerArtwork(
+            artUri: widget.artUri,
+            colorScheme: widget.colorScheme,
+            cacheWidth: _artWidth,
+          ),
+        );
+      }
+    } else {
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      blurred = LayoutBuilder(
+        builder: (context, constraints) {
+          final size = constraints.biggest;
+          final inputs = (art, dpr);
+          final drawn = _blurSize;
+          if (inputs != _blurInputs ||
+              drawn == null ||
+              !_stretches(drawn, size)) {
+            _resizeSettle?.cancel();
+            _blur?.dispose();
+            _blur = _render(art, size, dpr);
+            _blurInputs = inputs;
+            _blurSize = size;
+          } else {
+            _resizeSettle?.cancel();
+            if (size != drawn) {
+              _resizeSettle = Timer(_resizeSettleDelay, _settleResize);
+            }
+          }
+          final outgoing = _outgoing;
+          if (outgoing == null) return _image(_blur);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              _image(outgoing),
+              FadeTransition(
+                opacity: _fade.drive(CurveTween(curve: _motion.curve)),
+                child: _image(_blur),
+              ),
+            ],
+          );
+        },
+      );
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        PlayerArtworkSurface(surface: surface),
+        blurred,
+        PlayerArtworkSurface(surface: surface, opacity: 0.72),
       ],
     );
   }

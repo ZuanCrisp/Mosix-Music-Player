@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/services/platform_bridge.dart';
@@ -19,18 +19,23 @@ Future<IosPickedDirectory?> showIosLibraryFolderSheet(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            AppSheetOption(
-              leading: const Icon(Icons.folder_special_outlined),
-              title: Text(context.l10n.setupAppDocumentsFolder),
-              subtitle: Text(context.l10n.setupAppDocumentsFolderSubtitle),
-              onTap: () =>
-                  Navigator.pop(context, _LibraryFolderLocation.documents),
-            ),
-            AppSheetOption(
-              leading: const Icon(Icons.folder_open_outlined),
-              title: Text(context.l10n.setupChooseFromFiles),
-              subtitle: Text(context.l10n.setupChooseFromFilesSubtitle),
-              onTap: () => Navigator.pop(context, _LibraryFolderLocation.files),
+            AppSheetOptions(
+              children: [
+                AppSheetOption(
+                  leading: const Icon(Icons.folder_special_outlined),
+                  title: Text(context.l10n.setupAppDocumentsFolder),
+                  subtitle: Text(context.l10n.setupAppDocumentsFolderSubtitle),
+                  onTap: () =>
+                      Navigator.pop(context, _LibraryFolderLocation.documents),
+                ),
+                AppSheetOption(
+                  leading: const Icon(Icons.folder_open_outlined),
+                  title: Text(context.l10n.setupChooseFromFiles),
+                  subtitle: Text(context.l10n.setupChooseFromFilesSubtitle),
+                  onTap: () =>
+                      Navigator.pop(context, _LibraryFolderLocation.files),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
           ],

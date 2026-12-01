@@ -1,14 +1,21 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/constants/language_choices.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
+import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/theme_provider.dart';
+import 'package:mosix/screens/settings/home_layout_page.dart';
 import 'package:mosix/models/theme_settings.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/slider_value_header.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
@@ -40,44 +47,40 @@ class AppearanceSettingsPage extends ConsumerWidget {
                 child: SettingsGroup(children: [DesktopWindowModeSetting()]),
               ),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(title: context.l10n.appearanceStyle),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
-                children: [
-                  for (final style in AppThemeStyle.values)
-                    ListTile(
-                      title: Wrap(
-                        spacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            style == AppThemeStyle.mosix
-                                ? 'Mosix Theme'
-                                : 'Material',
-                          ),
-                        ],
-                      ),
-                      leading: context.isMosix
-                          ? null
-                          : AppIcon(
-                              style == AppThemeStyle.mosix
-                                  ? Icons.music_note_outlined
-                                  : Icons.palette_outlined,
-                            ),
-                      trailing: themeSettings.style == style
-                          ? AppIcon(
-                              Icons.check_circle,
-                              color: Theme.of(context).colorScheme.primary,
-                            )
-                          : null,
-                      selected: themeSettings.style == style,
-                      onTap: () =>
-                          ref.read(themeProvider.notifier).setStyle(style),
+            ...settingsSectionSlivers(
+              title: context.l10n.appearanceStyle,
+              children: [
+                for (final style in AppThemeStyle.values)
+                  ListTile(
+                    title: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          style == AppThemeStyle.mosix
+                              ? 'Mosix Theme'
+                              : 'Material',
+                        ),
+                      ],
                     ),
-                ],
-              ),
+                    leading: context.isMosix
+                        ? null
+                        : AppIcon(
+                            style == AppThemeStyle.mosix
+                                ? Icons.music_note_outlined
+                                : Icons.palette_outlined,
+                          ),
+                    trailing: themeSettings.style == style
+                        ? AppIcon(
+                            Icons.check_circle,
+                            color: Theme.of(context).colorScheme.primary,
+                          )
+                        : null,
+                    selected: themeSettings.style == style,
+                    onTap: () =>
+                        ref.read(themeProvider.notifier).setStyle(style),
+                  ),
+              ],
             ),
 
             SliverToBoxAdapter(
@@ -90,59 +93,53 @@ class AppearanceSettingsPage extends ConsumerWidget {
               ),
             ),
 
-            if (themeSettings.style == AppThemeStyle.mosix) ...[
-              SliverToBoxAdapter(
-                child: SettingsSectionHeader(title: context.l10n.sectionColor),
-              ),
-              SliverToBoxAdapter(
-                child: SettingsGroup(
-                  children: [
-                    _MosixAccentPicker(
-                      selected: themeSettings.mosixAccent,
-                      onChanged: ref
-                          .read(themeProvider.notifier)
-                          .setMosixAccent,
-                    ),
-                    const _MosixGlassClaritySlider(),
-                    SettingsSwitchItem(
-                      key: const ValueKey('mosix-glass-outlines'),
-                      icon: Icons.rounded_corner,
-                      title: context.l10n.appearanceGlassOutlines,
-                      subtitle: context.l10n.appearanceGlassOutlinesSubtitle,
-                      value: themeSettings.mosixGlassOutlines,
-                      onChanged: ref
-                          .read(themeProvider.notifier)
-                          .setMosixGlassOutlines,
-                      showDivider: false,
-                    ),
-                  ],
-                ),
-              ),
-            ] else ...[
-              SliverToBoxAdapter(
-                child: SettingsSectionHeader(title: context.l10n.sectionColor),
-              ),
-
-              SliverToBoxAdapter(
-                child: SettingsGroup(
-                  children: [
-                    SettingsSwitchItem(
-                      icon: Icons.wallpaper,
-                      title: context.l10n.appearanceDynamicColor,
-                      subtitle: context.l10n.appearanceDynamicColorSubtitle,
-                      value: themeSettings.useDynamicColor,
-                      onChanged: (value) => ref
-                          .read(themeProvider.notifier)
-                          .setUseDynamicColor(value),
-                      showDivider: false,
-                    ),
-                  ],
-                ),
+            if (themeSettings.style == AppThemeStyle.mosix)
+              ...settingsSectionSlivers(
+                title: context.l10n.sectionColor,
+                children: [
+                  _MosixAccentPicker(
+                    selected: themeSettings.mosixAccent,
+                    onChanged: ref.read(themeProvider.notifier).setMosixAccent,
+                  ),
+                  const _MosixGlassClaritySlider(),
+                  SettingsSwitchItem(
+                    key: const ValueKey('mosix-glass-outlines'),
+                    icon: Icons.rounded_corner,
+                    title: context.l10n.appearanceGlassOutlines,
+                    subtitle: context.l10n.appearanceGlassOutlinesSubtitle,
+                    value: themeSettings.mosixGlassOutlines,
+                    onChanged: ref
+                        .read(themeProvider.notifier)
+                        .setMosixGlassOutlines,
+                    showDivider: false,
+                  ),
+                ],
+              )
+            else ...[
+              ...settingsSectionSlivers(
+                title: context.l10n.sectionColor,
+                children: [
+                  SettingsSwitchItem(
+                    icon: Icons.wallpaper,
+                    title: context.l10n.appearanceDynamicColor,
+                    subtitle: context.l10n.appearanceDynamicColorSubtitle,
+                    value: themeSettings.useDynamicColor,
+                    onChanged: (value) => ref
+                        .read(themeProvider.notifier)
+                        .setUseDynamicColor(value),
+                    showDivider: false,
+                  ),
+                ],
               ),
               if (!themeSettings.useDynamicColor)
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    padding: EdgeInsets.fromLTRB(
+                      16 + wideListInset(context),
+                      12,
+                      16 + wideListInset(context),
+                      0,
+                    ),
                     child: _ColorPalettePicker(
                       currentColor: themeSettings.seedColorValue,
                       onColorSelected: (color) =>
@@ -152,31 +149,27 @@ class AppearanceSettingsPage extends ConsumerWidget {
                 ),
             ],
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(title: context.l10n.sectionTheme),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
-                connected: true,
-                children: [
-                  _ThemeModeSelector(
-                    currentMode: themeSettings.themeMode,
-                    onChanged: (mode) =>
-                        ref.read(themeProvider.notifier).setThemeMode(mode),
+            ...settingsSectionSlivers(
+              title: context.l10n.sectionTheme,
+              connected: true,
+              children: [
+                _ThemeModeSelector(
+                  currentMode: themeSettings.themeMode,
+                  onChanged: (mode) =>
+                      ref.read(themeProvider.notifier).setThemeMode(mode),
+                ),
+                if (themeSettings.style == AppThemeStyle.material &&
+                    Theme.of(context).brightness == Brightness.dark)
+                  SettingsSwitchItem(
+                    icon: Icons.brightness_2,
+                    title: context.l10n.appearanceAmoledDark,
+                    subtitle: context.l10n.appearanceAmoledDarkSubtitle,
+                    value: themeSettings.useAmoled,
+                    onChanged: (value) =>
+                        ref.read(themeProvider.notifier).setUseAmoled(value),
+                    showDivider: false,
                   ),
-                  if (themeSettings.style == AppThemeStyle.material &&
-                      Theme.of(context).brightness == Brightness.dark)
-                    SettingsSwitchItem(
-                      icon: Icons.brightness_2,
-                      title: context.l10n.appearanceAmoledDark,
-                      subtitle: context.l10n.appearanceAmoledDarkSubtitle,
-                      value: themeSettings.useAmoled,
-                      onChanged: (value) =>
-                          ref.read(themeProvider.notifier).setUseAmoled(value),
-                      showDivider: false,
-                    ),
-                ],
-              ),
+              ],
             ),
 
             SliverToBoxAdapter(
@@ -201,6 +194,7 @@ class AppearanceSettingsPage extends ConsumerWidget {
                         .read(settingsProvider.notifier)
                         .setHeroAnimationsEnabled(value),
                   ),
+                  const _AnimationSpeedSlider(),
                   const CustomFontSetting(),
                   SettingsSwitchItem(
                     icon: Icons.blur_on,
@@ -216,37 +210,60 @@ class AppearanceSettingsPage extends ConsumerWidget {
               ),
             ),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(title: context.l10n.sectionLanguage),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
-                connected: true,
-                children: [
-                  _LanguageSelector(
-                    currentLocale: settings.locale,
-                    onChanged: (locale) =>
-                        ref.read(settingsProvider.notifier).setLocale(locale),
-                  ),
-                ],
-              ),
+            ...settingsSectionSlivers(
+              title: context.l10n.sectionLanguage,
+              connected: true,
+              children: [
+                _LanguageSelector(
+                  currentLocale: settings.locale,
+                  onChanged: (locale) =>
+                      ref.read(settingsProvider.notifier).setLocale(locale),
+                ),
+              ],
             ),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(title: context.l10n.sectionLayout),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
-                connected: true,
-                children: [
-                  _HistoryViewSelector(
-                    currentMode: settings.historyViewMode,
-                    onChanged: (mode) => ref
+            ...settingsSectionSlivers(
+              title: context.l10n.sectionLayout,
+              connected: true,
+              children: [
+                const _InterfaceSizeSlider(),
+                _HistoryViewSelector(
+                  currentMode: settings.historyViewMode,
+                  onChanged: (mode) => ref
+                      .read(settingsProvider.notifier)
+                      .setHistoryViewMode(mode),
+                ),
+                if (settings.usesBuiltInPlayer)
+                  SettingsSwitchItem(
+                    key: const ValueKey('home-continue-listening'),
+                    icon: Icons.play_circle_outline,
+                    title: context.l10n.homeContinueListening,
+                    subtitle: context.l10n.appearanceContinueListeningSubtitle,
+                    value: settings.homeContinueListening,
+                    onChanged: ref
                         .read(settingsProvider.notifier)
-                        .setHistoryViewMode(mode),
+                        .setHomeContinueListening,
                   ),
-                ],
-              ),
+                SettingsSwitchItem(
+                  key: const ValueKey('home-recommendations'),
+                  icon: Icons.auto_awesome_outlined,
+                  title: context.l10n.homeRecommendedForYou,
+                  subtitle: context.l10n.appearanceRecommendationsSubtitle,
+                  value: settings.homeRecommendations,
+                  onChanged: ref
+                      .read(settingsProvider.notifier)
+                      .setHomeRecommendations,
+                ),
+                SettingsItem(
+                  key: const ValueKey('home-edit'),
+                  icon: Icons.tune,
+                  title: context.l10n.homeEdit,
+                  subtitle: context.l10n.homeEditSubtitle,
+                  onTap: () =>
+                      pushPage<void>(context, (_) => const HomeLayoutPage()),
+                  showDivider: false,
+                ),
+              ],
             ),
 
             const SliverToBoxAdapter(child: SizedBox(height: 32)),

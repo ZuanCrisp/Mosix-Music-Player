@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:flutter/services.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/services/platform_bridge.dart';
-import 'package:mosix/widgets/settings_group.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Bottom sheet listing every streaming platform song.link resolves for a
@@ -81,12 +81,14 @@ class _OpenOnPlatformSheetState extends State<OpenOnPlatformSheet> {
     'boomplay': 'Boomplay',
   };
 
+  static final _camelBoundary = RegExp(r'([a-z])([A-Z])');
+
   static String _displayName(String platformId) {
     final known = _platformNames[platformId];
     if (known != null) return known;
     // Humanize unknown camelCase IDs ("someNewService" -> "Some New Service").
     final spaced = platformId.replaceAllMapped(
-      RegExp(r'([a-z])([A-Z])'),
+      _camelBoundary,
       (m) => '${m[1]} ${m[2]}',
     );
     return spaced.isEmpty
@@ -137,13 +139,14 @@ class _OpenOnPlatformSheetState extends State<OpenOnPlatformSheet> {
           ..sort((a, b) => _displayName(a.key).compareTo(_displayName(b.key)));
         return SingleChildScrollView(
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              SettingsGroup(
+              AppSheetOptions(
                 children: [
                   for (final entry in entries)
                     AppSheetOption(
                       title: Text(_displayName(entry.key)),
-                      trailing: Icon(
+                      trailing: AppIcon.adaptive(
                         Icons.open_in_new,
                         size: 18,
                         color: colorScheme.onSurfaceVariant,

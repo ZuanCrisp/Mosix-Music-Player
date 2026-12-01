@@ -1,8 +1,10 @@
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/download_item.dart';
 import 'package:mosix/models/settings.dart';
@@ -10,32 +12,43 @@ import 'package:mosix/models/track.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
+import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/screens/mosix_library_screen.dart';
 import 'package:mosix/screens/queue_tab.dart';
+import 'package:mosix/screens/track_metadata_screen.dart';
 import 'package:mosix/services/history_database.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/services/playable_media.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_icon_button.dart';
+import 'package:mosix/widgets/desktop/desktop_selection.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/library_track_selection_bar.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
+import 'package:mosix/widgets/song_row_tap.dart';
 import 'package:mosix/widgets/track_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'support/app_icon_finder.dart';
+import 'support/tooltip_finder.dart';
+
 class _Settings extends SettingsNotifier {
-  _Settings(this.viewMode);
+  _Settings(this.viewMode, {this.filterMode = 'all'});
 
   final String viewMode;
+  final String filterMode;
 
   // The Rewind banner animates for as long as it is shown; keep it off so
   // the page settles.
   @override
   AppSettings build() => AppSettings(
-    defaultLibraryView: 'all',
+    defaultLibraryView: filterMode,
+    historyFilterMode: filterMode,
     historyViewMode: viewMode,
     listeningStatisticsEnabled: false,
   );
@@ -68,8 +81,26 @@ class _Local extends LocalLibraryNotifier {
 }
 
 class _Collections extends LibraryCollectionsNotifier {
+  _Collections({this.withPlaylistTracks = false});
+
+  final bool withPlaylistTracks;
+
   @override
-  LibraryCollectionsState build() => LibraryCollectionsState(isLoaded: true);
+  LibraryCollectionsState build() => LibraryCollectionsState(
+    isLoaded: true,
+    playlists: [
+      if (withPlaylistTracks)
+        UserPlaylistCollection(
+          id: 'playlist',
+          name: 'Playlist',
+          createdAt: DateTime(2026),
+          updatedAt: DateTime(2026),
+          tracks: const [],
+          tracksLoaded: false,
+          trackKeys: {'example-provider:song-0', 'example-provider:song-1'},
+        ),
+    ],
+  );
 }
 
 class _Queue extends DownloadQueueNotifier {
@@ -79,6 +110,8 @@ class _Queue extends DownloadQueueNotifier {
 
 class _Playback extends PlaybackController {
   final started = <String>[];
+  List<PlayableMedia> _queue = [];
+  int? _startIndex;
 
   @override
   Future<void> playMediaQueue(
@@ -87,6 +120,17 @@ class _Playback extends PlaybackController {
     required String externalPath,
   }) async {
     started.add(externalPath);
+    _queue = queue.toList();
+    _startIndex = startIndex;
+  }
+}
+
+class _Player extends MusicPlayerController {
+  final toggles = <bool>[];
+
+  @override
+  Future<void> togglePlayPause(bool isPlaying) async {
+    toggles.add(isPlaying);
   }
 }
 
@@ -94,6 +138,17 @@ class _Playback extends PlaybackController {
 /// settles with bounded pumps.
 Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+/// Opening the details reads the song's file first, which needs real time
+/// between the frames.
+Future<void> _settleDetails(WidgetTester tester) async {
+  for (var i = 0; i < 20; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
     await tester.pump(const Duration(milliseconds: 50));
   }
 }
@@ -150,6 +205,8 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(sqlite, null));
   });
+  // Clicks of one test must not complete a double click of the last one.
+  setUp(DesktopDoubleClick.reset);
   tearDown(() => debugDesktopPlatformOverride = null);
 
   Future<void> pumpLibrary(
@@ -157,10 +214,20 @@ void main() {
     required bool desktop,
     bool mosix = false,
     String viewMode = 'list',
+    String filterMode = 'all',
+    bool withPlaylistTracks = false,
+    bool root = false,
     PlaybackController? playback,
+    MusicPlayerController? player,
+    MediaItem? currentItem,
+    bool playing = false,
+    bool loading = false,
+    bool? tapPlays,
   }) async {
     debugDesktopPlatformOverride = desktop;
-    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.physicalSize = desktop
+        ? const Size(1280, 900)
+        : const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final queue = DownloadQueueLookup.fromItems([
@@ -181,25 +248,43 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          settingsProvider.overrideWith(() => _Settings(viewMode)),
+          settingsProvider.overrideWith(
+            () => _Settings(viewMode, filterMode: filterMode),
+          ),
           downloadHistoryProvider.overrideWith(_History.new),
           localLibraryProvider.overrideWith(_Local.new),
-          libraryCollectionsProvider.overrideWith(_Collections.new),
+          libraryCollectionsProvider.overrideWith(
+            () => _Collections(withPlaylistTracks: withPlaylistTracks),
+          ),
           downloadQueueProvider.overrideWith(_Queue.new),
           downloadQueueLookupProvider.overrideWithValue(queue),
           if (playback != null) playbackProvider.overrideWith(() => playback),
+          if (player != null)
+            musicPlayerControllerProvider.overrideWith((ref) => player),
+          currentMediaItemProvider.overrideWithBuild(
+            (ref, notifier) => Stream.value(currentItem),
+          ),
+          playbackPlayingProvider.overrideWith((ref) => playing),
+          playbackLoadingProvider.overrideWith((ref) => loading),
+          // Without a choice these tests play songs with a tap on the row.
+          librarySongTapPlaysProvider.overrideWithValue(tapPlays ?? true),
         ],
         child: MaterialApp(
-          theme: mosix
-              ? MosixTheme.build(Brightness.light)
-              : AppTheme.light(),
+          theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           // Mosix opens Songs as a section page from its Library root.
-          home: Scaffold(body: QueueTab(librarySection: mosix ? 'all' : null)),
+          home: Scaffold(
+            body: QueueTab(librarySection: mosix && !root ? filterMode : null),
+          ),
         ),
       ),
     );
+    // The app's player bar keeps the current item loaded, which Mosix rows
+    // do not watch themselves.
+    ProviderScope.containerOf(
+      tester.element(find.byType(QueueTab)),
+    ).listen(currentMediaItemProvider, (_, _) {});
     await _settle(tester);
   }
 
@@ -214,6 +299,236 @@ void main() {
       expect(find.text('Bravo'), findsOneWidget);
       // No month sections: the table sorts through its header instead.
       expect(find.text('January 2026'), findsNothing);
+      final l10n = AppLocalizations.of(tester.element(find.byType(QueueTab)));
+      await tester.tap(find.text(l10n.editMetadataFieldTitle));
+      await _settle(tester);
+      final preferences = await SharedPreferences.getInstance();
+      expect(loadBootstrapSettings(preferences).historySortMode, 'a-z');
+    });
+
+    testWidgets(
+      'list play button starts the full queue without opening details '
+      '(mosix: $mosix)',
+      (tester) async {
+        final playback = _Playback();
+        await pumpLibrary(
+          tester,
+          desktop: true,
+          mosix: mosix,
+          playback: playback,
+          tapPlays: false,
+        );
+        final l10n = AppLocalizations.of(tester.element(find.byType(QueueTab)));
+        final button = findByTooltip(
+          l10n.a11yPlayTrackByArtist('Alpha', 'Artist'),
+        );
+        expect(button.hitTestable(), findsOneWidget);
+        expect(
+          find.descendant(
+            of: button,
+            matching: findAppIcon(Icons.play_circle_outline_rounded),
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(button);
+        await _settle(tester);
+        expect(playback.started, ['/music/Alpha.flac']);
+        expect(playback._queue.map((item) => item.source), [
+          '/music/Bravo.flac',
+          '/music/Alpha.flac',
+        ]);
+        expect(playback._startIndex, 1);
+        expect(find.byType(SliverTrackTable), findsOneWidget);
+        expect(find.byType(LibraryTrackSelectionBar), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final playing in [false, true]) {
+      testWidgets('current list play button toggles playback in place '
+          '(mosix: $mosix, playing: $playing)', (tester) async {
+        final playback = _Playback();
+        final player = _Player();
+        await pumpLibrary(
+          tester,
+          desktop: true,
+          mosix: mosix,
+          playback: playback,
+          player: player,
+          currentItem: const MediaItem(
+            id: '/music/Alpha.flac',
+            title: 'Alpha',
+            artist: 'Artist',
+          ),
+          playing: playing,
+          tapPlays: false,
+        );
+        final icon = findAppIcon(
+          playing
+              ? Icons.pause_circle_filled_rounded
+              : Icons.play_circle_fill_rounded,
+        );
+        expect(icon, findsOneWidget);
+        await tester.tap(icon);
+        await _settle(tester);
+        expect(player.toggles, [playing]);
+        expect(playback.started, isEmpty);
+        expect(find.byType(SliverTrackTable), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('current list play button is disabled while loading '
+        '(mosix: $mosix)', (tester) async {
+      final player = _Player();
+      await pumpLibrary(
+        tester,
+        desktop: true,
+        mosix: mosix,
+        player: player,
+        currentItem: const MediaItem(
+          id: '/music/Alpha.flac',
+          title: 'Alpha',
+          artist: 'Artist',
+        ),
+        loading: true,
+        tapPlays: false,
+      );
+      final l10n = AppLocalizations.of(tester.element(find.byType(QueueTab)));
+      final button = find.byWidgetPredicate(
+        (widget) =>
+            widget is AppIconButton &&
+            widget.tooltip == l10n.a11yPlayTrackByArtist('Alpha', 'Artist'),
+      );
+      expect(tester.widget<AppIconButton>(button).onPressed, isNull);
+      expect(player.toggles, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    // By default a click plays as the Play button does, and the button
+    // opens the details instead.
+    testWidgets('a click plays the full queue; the info button opens the '
+        'details (mosix: $mosix)', (tester) async {
+      final playback = _Playback();
+      await pumpLibrary(
+        tester,
+        desktop: true,
+        mosix: mosix,
+        playback: playback,
+      );
+      final l10n = AppLocalizations.of(tester.element(find.byType(QueueTab)));
+      expect(
+        findByTooltip(l10n.a11yPlayTrackByArtist('Alpha', 'Artist')),
+        findsNothing,
+      );
+      expect(findByTooltip('Show details'), findsNWidgets(2));
+
+      await tester.tap(find.text('Alpha'));
+      await _settle(tester);
+      expect(playback.started, ['/music/Alpha.flac']);
+      expect(playback._queue.map((item) => item.source), [
+        '/music/Bravo.flac',
+        '/music/Alpha.flac',
+      ]);
+      expect(playback._startIndex, 1);
+      expect(find.byType(TrackMetadataScreen), findsNothing);
+      expect(find.byType(LibraryTrackSelectionBar), findsNothing);
+
+      // Material extracts the embedded cover before the details open, which
+      // this host test cannot do, so only Mosix follows the route.
+      if (!mosix) return;
+      await tester.tap(findByTooltip('Show details').first);
+      await _settleDetails(tester);
+      expect(find.byType(TrackMetadataScreen), findsOneWidget);
+      expect(playback.started, ['/music/Alpha.flac']);
+    });
+
+    testWidgets('with the details setting a click opens the details '
+        '(mosix: $mosix)', (tester) async {
+      final playback = _Playback();
+      await pumpLibrary(
+        tester,
+        desktop: true,
+        mosix: mosix,
+        playback: playback,
+        tapPlays: false,
+      );
+      expect(findByTooltip('Show details'), findsNothing);
+      await tester.tap(find.text('Alpha'));
+      await _settleDetails(tester);
+      // See above: Material stops at the cover extraction.
+      if (mosix) expect(find.byType(TrackMetadataScreen), findsOneWidget);
+      expect(playback.started, isEmpty);
+    });
+
+    for (final playing in [false, true]) {
+      testWidgets('a click on the current song toggles playback in place '
+          '(mosix: $mosix, playing: $playing)', (tester) async {
+        final playback = _Playback();
+        final player = _Player();
+        await pumpLibrary(
+          tester,
+          desktop: true,
+          mosix: mosix,
+          playback: playback,
+          player: player,
+          currentItem: const MediaItem(
+            id: '/music/Alpha.flac',
+            title: 'Alpha',
+            artist: 'Artist',
+          ),
+          playing: playing,
+        );
+        await tester.tap(find.text('Alpha'));
+        await _settle(tester);
+        expect(player.toggles, [playing]);
+        expect(playback.started, isEmpty);
+        expect(find.byType(TrackMetadataScreen), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('a click on the current song does nothing while it loads '
+        '(mosix: $mosix)', (tester) async {
+      final playback = _Playback();
+      final player = _Player();
+      await pumpLibrary(
+        tester,
+        desktop: true,
+        mosix: mosix,
+        playback: playback,
+        player: player,
+        currentItem: const MediaItem(
+          id: '/music/Alpha.flac',
+          title: 'Alpha',
+          artist: 'Artist',
+        ),
+        loading: true,
+      );
+      await tester.tap(find.text('Alpha'));
+      await _settle(tester);
+      expect(player.toggles, isEmpty);
+      expect(playback.started, isEmpty);
+      expect(find.byType(TrackMetadataScreen), findsNothing);
+    });
+
+    testWidgets('a Shift-click still selects instead of playing '
+        '(mosix: $mosix)', (tester) async {
+      final playback = _Playback();
+      await pumpLibrary(
+        tester,
+        desktop: true,
+        mosix: mosix,
+        playback: playback,
+      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.tap(find.text('Alpha'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await _settle(tester);
+      expect(find.byType(LibraryTrackSelectionBar), findsOneWidget);
+      expect(playback.started, isEmpty);
+      expect(find.byType(TrackMetadataScreen), findsNothing);
     });
 
     testWidgets('a right-click menu leaves the selection toolbar closed '
@@ -227,7 +542,7 @@ void main() {
       );
       final toolbar = find.byType(LibraryTrackSelectionBar);
       Finder menuRow(String label) => find.descendant(
-        of: find.byType(mosix ? MosixContextMenu : MenuItemButton),
+        of: find.byType(mosix ? MosixContextMenu : M3EMenuPopup<int>),
         matching: find.text(label),
       );
 
@@ -252,6 +567,9 @@ void main() {
 
       // A bulk action keeps the selection, so the toolbar returns.
       await _rightClick(tester, find.text('Bravo'));
+      // The long menu scrolls inside the window.
+      await tester.ensureVisible(menuRow('Delete 1 track'));
+      await _settle(tester);
       await tester.tap(menuRow('Delete 1 track'));
       await _settle(tester);
       expect(toolbar, findsOneWidget);
@@ -269,5 +587,159 @@ void main() {
     expect(find.byType(SliverTrackTable), findsNothing);
     expect(find.byType(TrackCard), findsNWidgets(2));
     expect(find.text('January 2026'), findsOneWidget);
+  });
+
+  for (final mosix in [false, true]) {
+    for (final tapPlays in [true, false]) {
+      testWidgets('a phone Songs row ${tapPlays ? 'plays' : 'opens details'} '
+          'on a tap (mosix: $mosix)', (tester) async {
+        final playback = _Playback();
+        await pumpLibrary(
+          tester,
+          desktop: false,
+          mosix: mosix,
+          playback: playback,
+          // Null keeps the default setting.
+          tapPlays: tapPlays ? null : false,
+        );
+        final l10n = AppLocalizations.of(tester.element(find.byType(QueueTab)));
+        final row = find.widgetWithText(TrackCard, 'Alpha');
+        expect(
+          find.descendant(of: row, matching: findByTooltip('Show details')),
+          tapPlays ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: row,
+            matching: findByTooltip(
+              l10n.a11yPlayTrackByArtist('Alpha', 'Artist'),
+            ),
+          ),
+          tapPlays ? findsNothing : findsOneWidget,
+        );
+
+        await tester.tap(find.text('Alpha'));
+        await _settleDetails(tester);
+        if (tapPlays) {
+          expect(playback.started, ['/music/Alpha.flac']);
+          expect(playback._queue.map((item) => item.source), [
+            '/music/Bravo.flac',
+            '/music/Alpha.flac',
+          ]);
+          expect(find.byType(TrackMetadataScreen), findsNothing);
+        } else {
+          expect(playback.started, isEmpty);
+          // Material extracts the embedded cover first; see the desktop test.
+          if (mosix) {
+            expect(find.byType(TrackMetadataScreen), findsOneWidget);
+          }
+        }
+      });
+    }
+
+    testWidgets('a phone Songs row keeps toggling selection on a tap '
+        '(mosix: $mosix)', (tester) async {
+      final playback = _Playback();
+      await pumpLibrary(
+        tester,
+        desktop: false,
+        mosix: mosix,
+        playback: playback,
+      );
+      await tester.longPress(find.text('Alpha'));
+      await _settle(tester);
+      expect(find.byType(LibraryTrackSelectionBar), findsOneWidget);
+      await tester.tap(find.text('Bravo'));
+      await _settle(tester);
+      expect(
+        tester
+            .widget<TrackCard>(find.widgetWithText(TrackCard, 'Bravo'))
+            .isSelected,
+        isTrue,
+      );
+      expect(playback.started, isEmpty);
+      expect(find.byType(TrackMetadataScreen), findsNothing);
+    });
+  }
+
+  testWidgets('a phone Songs row whose file is missing keeps opening its '
+      'details', (tester) async {
+    final playback = _Playback();
+    // Mosix, which opens the details without extracting a cover first.
+    await pumpLibrary(tester, desktop: false, mosix: true, playback: playback);
+    // The test songs have no files; the Library confirms the miss after its
+    // retries.
+    for (var i = 0; i < 14; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    final row = find.widgetWithText(TrackCard, 'Alpha');
+    final l10n = AppLocalizations.of(tester.element(find.byType(QueueTab)));
+    expect(
+      find.descendant(
+        of: row,
+        matching: findByTooltip(l10n.queueDownloadedFileMissing),
+      ),
+      findsOneWidget,
+    );
+    expect(findByTooltip('Show details'), findsNothing);
+
+    await tester.tap(find.text('Alpha'));
+    await _settleDetails(tester);
+    expect(playback.started, isEmpty);
+    expect(find.byType(TrackMetadataScreen), findsOneWidget);
+  });
+
+  for (final desktop in [false, true]) {
+    for (final mosix in [false, true]) {
+      for (final viewMode in mosix ? ['list'] : ['list', 'grid']) {
+        for (final mode in ['all', 'singles']) {
+          testWidgets(
+            'playlist members remain visible '
+            '(desktop: $desktop, mosix: $mosix, view: $viewMode, mode: $mode)',
+            (tester) async {
+              await pumpLibrary(
+                tester,
+                desktop: desktop,
+                mosix: mosix,
+                viewMode: viewMode,
+                filterMode: mode,
+                withPlaylistTracks: true,
+              );
+              expect(find.text('2 tracks'), findsWidgets);
+              expect(find.text('Alpha'), findsOneWidget);
+              expect(find.text('Bravo'), findsOneWidget);
+              expect(tester.takeException(), isNull);
+            },
+          );
+        }
+      }
+    }
+  }
+
+  testWidgets('switching from Mosix to Material keeps playlist songs visible', (
+    tester,
+  ) async {
+    await pumpLibrary(
+      tester,
+      desktop: false,
+      mosix: true,
+      root: true,
+      withPlaylistTracks: true,
+    );
+    expect(find.byType(MosixLibraryScreen), findsOneWidget);
+    await pumpLibrary(
+      tester,
+      desktop: false,
+      viewMode: 'grid',
+      withPlaylistTracks: true,
+    );
+    expect(find.byType(MosixLibraryScreen), findsNothing);
+    expect(find.text('2 tracks'), findsOneWidget);
+    expect(find.text('Alpha'), findsOneWidget);
+    expect(find.text('Bravo'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

@@ -1,12 +1,9 @@
 part of 'home_tab.dart';
 
 extension _HomeTabRecentUI on _HomeTabState {
-  /// The Mosix desktop Search page lays recents out as Music does: one row
-  /// of cards that scrolls sideways.
+  /// The Mosix desktop Search page lays recents out as a horizontal card shelf.
   bool get _recentAccessAsCards =>
-      context.isMosix &&
-      isDesktopPlatform &&
-      widget.mode == HomeTabMode.search;
+      context.isMosix && isDesktopPlatform && widget.mode == HomeTabMode.search;
 
   Widget _buildRecentAccess(_RecentAccessView view, ColorScheme colorScheme) {
     return SliverMainAxisGroup(
@@ -20,7 +17,7 @@ extension _HomeTabRecentUI on _HomeTabState {
           SliverPadding(
             padding:
                 const EdgeInsets.fromLTRB(16, 0, 16, 8) +
-                EdgeInsets.symmetric(horizontal: wideListInset(context)),
+                EdgeInsets.symmetric(horizontal: homeContentInset(context)),
             sliver: SliverList.builder(
               itemCount: view.uniqueItems.length,
               itemBuilder: (context, index) {
@@ -50,7 +47,7 @@ extension _HomeTabRecentUI on _HomeTabState {
     return Padding(
       padding:
           EdgeInsets.fromLTRB(16, 8, 16, uniqueItems.isEmpty ? 8 : 0) +
-          EdgeInsets.symmetric(horizontal: wideListInset(context)),
+          EdgeInsets.symmetric(horizontal: homeContentInset(context)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -232,21 +229,27 @@ extension _HomeTabRecentUI on _HomeTabState {
         2;
     final cardHeight =
         math.max(context.tokens.coverList, textHeight) + 2 * _recentCardPadding;
-    final inset = 16 + wideListInset(context);
+    final inset = 16 + homeContentInset(context);
     return SizedBox(
       height: cardHeight + 20,
       child: DesktopScrollArrows(
-        builder: (context, controller) => ListView.separated(
+        builder: (context, controller) => ListView.builder(
           key: const ValueKey('recent-access-cards'),
           controller: controller,
           scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.fromLTRB(inset, 4, inset, 16),
+          itemExtent: 336,
+          padding: EdgeInsetsDirectional.fromSTEB(
+            inset,
+            4,
+            math.max(0, inset - 16),
+            16,
+          ),
           itemCount: view.uniqueItems.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 16),
           itemBuilder: (context, index) {
             final item = view.uniqueItems[index];
-            return KeyedSubtree(
+            return Padding(
               key: ValueKey('${item.type.name}:${item.id}'),
+              padding: const EdgeInsetsDirectional.only(end: 16),
               child: _buildRecentAccessCard(
                 item,
                 colorScheme,
@@ -454,63 +457,53 @@ extension _HomeTabRecentUI on _HomeTabState {
     switch (item.type) {
       case RecentAccessType.artist:
         if (_isEnabledMetadataExtension(item.providerId)) {
-          Navigator.push(
+          pushPage<void>(
             context,
-            MaterialPageRoute<void>(
-              builder: (context) => ExtensionArtistScreen(
-                extensionId: item.providerId!,
-                artistId: item.id,
-                artistName: item.name,
-                coverUrl: item.imageUrl,
-              ),
+            (context) => ExtensionArtistScreen(
+              extensionId: item.providerId!,
+              artistId: item.id,
+              artistName: item.name,
+              coverUrl: item.imageUrl,
             ),
           );
         } else {
-          Navigator.push(
+          pushPage<void>(
             context,
-            MaterialPageRoute<void>(
-              builder: (context) => ArtistScreen(
-                artistId: item.id,
-                artistName: item.name,
-                coverUrl: item.imageUrl,
-              ),
+            (context) => ArtistScreen(
+              artistId: item.id,
+              artistName: item.name,
+              coverUrl: item.imageUrl,
             ),
           );
         }
         return;
       case RecentAccessType.album:
         if (item.providerId == 'download') {
-          Navigator.push(
+          pushPage<void>(
             context,
-            MaterialPageRoute<void>(
-              builder: (context) => DownloadedAlbumScreen(
-                albumName: item.name,
-                artistName: item.subtitle ?? '',
-                coverUrl: item.imageUrl,
-              ),
+            (context) => DownloadedAlbumScreen(
+              albumName: item.name,
+              artistName: item.subtitle ?? '',
+              coverUrl: item.imageUrl,
             ),
           );
         } else if (_isEnabledMetadataExtension(item.providerId)) {
-          Navigator.push(
+          pushPage<void>(
             context,
-            MaterialPageRoute<void>(
-              builder: (context) => ExtensionAlbumScreen(
-                extensionId: item.providerId!,
-                albumId: item.id,
-                albumName: item.name,
-                coverUrl: item.imageUrl,
-              ),
+            (context) => ExtensionAlbumScreen(
+              extensionId: item.providerId!,
+              albumId: item.id,
+              albumName: item.name,
+              coverUrl: item.imageUrl,
             ),
           );
         } else {
-          Navigator.push(
+          pushPage<void>(
             context,
-            MaterialPageRoute<void>(
-              builder: (context) => AlbumScreen(
-                albumId: item.id,
-                albumName: item.name,
-                coverUrl: item.imageUrl,
-              ),
+            (context) => AlbumScreen(
+              albumId: item.id,
+              albumName: item.name,
+              coverUrl: item.imageUrl,
             ),
           );
         }
@@ -537,28 +530,24 @@ extension _HomeTabRecentUI on _HomeTabState {
         }
 
         if (_isEnabledMetadataExtension(item.providerId)) {
-          Navigator.push(
+          pushPage<void>(
             context,
-            MaterialPageRoute<void>(
-              builder: (context) => ExtensionPlaylistScreen(
-                extensionId: item.providerId!,
-                playlistId: item.id,
-                playlistName: item.name,
-                coverUrl: item.imageUrl,
-              ),
+            (context) => ExtensionPlaylistScreen(
+              extensionId: item.providerId!,
+              playlistId: item.id,
+              playlistName: item.name,
+              coverUrl: item.imageUrl,
             ),
           );
         } else {
-          Navigator.push(
+          pushPage<void>(
             context,
-            MaterialPageRoute<void>(
-              builder: (context) => PlaylistScreen(
-                playlistName: item.name,
-                coverUrl: item.imageUrl,
-                tracks: const [],
-                playlistId: item.id,
-                metadataProviderId: item.providerId,
-              ),
+            (context) => PlaylistScreen(
+              playlistName: item.name,
+              coverUrl: item.imageUrl,
+              tracks: const [],
+              playlistId: item.id,
+              metadataProviderId: item.providerId,
             ),
           );
         }

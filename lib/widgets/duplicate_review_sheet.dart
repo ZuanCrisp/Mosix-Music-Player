@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
@@ -11,10 +11,10 @@ import 'package:path/path.dart' as p;
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/download_history_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
+import 'package:mosix/providers/song_leftovers_provider.dart';
 import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/utils/duplicate_cleanup_policy.dart';
-import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
 import 'package:mosix/widgets/settings_group.dart';
@@ -117,33 +117,21 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
       return Uri.decodeFull(cleaned);
     } on FormatException {
       return cleaned;
+    } on ArgumentError {
+      return cleaned;
     }
   }
 
   Future<bool> _confirmDelete(String message) async {
-    final confirmed = await showAppDialog<bool>(
-      context: context,
-      builder: (ctx) => AppAlertDialog(
-        title: Text(ctx.l10n.dialogDeleteSelectedTitle),
-        content: Text(message),
-        actions: [
-          AppDialogAction(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(ctx.l10n.dialogCancel),
-          ),
-          AppDialogAction(
-            filled: true,
-            isDestructive: true,
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
-            ),
-            child: Text(ctx.l10n.dialogDelete),
-          ),
-        ],
-      ),
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: context.l10n.dialogDeleteSelectedTitle,
+      message: message,
+      confirmLabel: context.l10n.dialogDelete,
+      destructive: true,
+      errorConfirm: true,
     );
-    return confirmed == true && mounted;
+    return confirmed && mounted;
   }
 
   Future<void> _deleteEntries(
@@ -154,7 +142,7 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
     final deleted = await deleteReviewedDuplicateCopies(
       entries: entries,
       retainedEntries: retainedEntries,
-      deleteFile: deleteFile,
+      deleteFile: ref.read(songLeftoversProvider).delete,
       removePhysicalFile: (path) async {
         // A download may also be indexed by a scan. Clear both references so
         // playlist resolution by ISRC finds the surviving file, not a ghost.

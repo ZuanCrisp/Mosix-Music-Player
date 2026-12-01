@@ -1,10 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/editorial_notes.dart';
 import 'package:mosix/widgets/album_description.dart';
+
+import 'support/tooltip_finder.dart';
 
 void main() {
   test(
@@ -204,7 +206,7 @@ void main() {
         ModalRoute.of(tester.element(find.byType(SelectionArea)))!.navigator,
         tester.state<NavigatorState>(find.byType(Navigator).first),
       );
-      expect(find.byTooltip('Close').hitTestable(), findsOneWidget);
+      expect(findByTooltip('Close').hitTestable(), findsOneWidget);
       await tester.drag(
         find.byType(SingleChildScrollView),
         const Offset(0, -600),
@@ -217,11 +219,47 @@ void main() {
         ),
       );
       expect(scroll.position.pixels, greaterThan(0));
-      expect(find.byTooltip('Close').hitTestable(), findsOneWidget);
-      await tester.tap(find.byTooltip('Close'));
+      expect(findByTooltip('Close').hitTestable(), findsOneWidget);
+      await tester.tap(findByTooltip('Close'));
       await tester.pumpAndSettle();
       expect(find.byType(SelectionArea), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('under a sheet edge the text adds no space above itself', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<({double top, double height})> text({required bool edge}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topCenter,
+              child: AlbumDescription(
+                title: 'Album',
+                description: 'A short description.',
+                underSheetEdge: edge,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(find.text('A short description.'));
+      return (top: rect.top, height: rect.height);
+    }
+
+    final plain = await text(edge: false);
+    final tight = await text(edge: true);
+    expect(plain.top, 8);
+    // No padding above, and the first line gives up its own space above.
+    expect(tight.top, 0);
+    expect(tight.height, lessThan(plain.height));
+    expect(tester.takeException(), isNull);
+  });
 }

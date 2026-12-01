@@ -36,7 +36,8 @@ jobs:
           filters: |
             dart:
               - 'third_party/audio_service/**'
-              - 'third_party/mornye_discord/**'
+              - 'third_party/mosix_discord/**'
+              - 'third_party/mosix_symbols/**'
               - 'lib/**'
               - 'test/**'
               - 'integration_test/**'
@@ -45,9 +46,9 @@ jobs:
               - 'pubspec.yaml'
               - 'pubspec.lock'
               - 'analysis_options.yaml'
-              - 'l10n.yaml'
               - '.fvmrc'
               - 'scripts/prepare_flutter_sdk.dart'
+              - 'scripts/gen_l10n.dart'
               - 'patches/flutter/**'
               - '.github/workflows/ci.yml'
             rust:
@@ -60,7 +61,8 @@ jobs:
               - '.github/workflows/ci.yml'
             ios:
               - 'third_party/audio_service/**'
-              - 'third_party/mornye_discord/**'
+              - 'third_party/mosix_discord/**'
+              - 'third_party/mosix_symbols/**'
               - 'scripts/setup_discord_sdk.sh'
               - 'scripts/prepare_discord_sdk.py'
               - 'scripts/test_prepare_discord_sdk.py'
@@ -68,7 +70,10 @@ jobs:
               - 'third_party/discord/*.zip.gpg'
               - 'ios/**'
               - 'scripts/build_ios.sh'
+              - 'scripts/flutter_git_commit.sh'
+              - 'scripts/test_flutter_git_commit.py'
               - 'scripts/prepare_flutter_sdk.dart'
+              - 'scripts/gen_l10n.dart'
               - 'patches/flutter/**'
               - 'scripts/check_backend_ios.py'
               - 'scripts/test_check_backend_ios.py'
@@ -76,12 +81,12 @@ jobs:
               - 'assets/**'
               - 'pubspec.yaml'
               - 'pubspec.lock'
-              - 'l10n.yaml'
               - '.fvmrc'
               - '.github/workflows/ci.yml'
             android:
               - 'third_party/audio_service/**'
-              - 'third_party/mornye_discord/**'
+              - 'third_party/mosix_discord/**'
+              - 'third_party/mosix_symbols/**'
               - 'scripts/setup_discord_sdk.sh'
               - 'scripts/prepare_discord_sdk.py'
               - 'scripts/test_prepare_discord_sdk.py'
@@ -90,7 +95,10 @@ jobs:
               - 'android/**'
               - 'rust_backend/**'
               - 'scripts/build_android.sh'
+              - 'scripts/flutter_git_commit.sh'
+              - 'scripts/test_flutter_git_commit.py'
               - 'scripts/prepare_flutter_sdk.dart'
+              - 'scripts/gen_l10n.dart'
               - 'patches/flutter/**'
               - 'scripts/build_rust_backend.sh'
               - 'scripts/check_backend_apk.py'
@@ -99,9 +107,19 @@ jobs:
               - 'assets/**'
               - 'pubspec.yaml'
               - 'pubspec.lock'
-              - 'l10n.yaml'
               - '.fvmrc'
               - '.github/workflows/ci.yml'
+
+  release-notes:
+    name: Release notes
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Test the release notes script
+        run: python3 -m unittest discover -s scripts -p 'test_release_notes.py'
 
   flutter:
     name: Flutter analyze & test
@@ -131,10 +149,12 @@ jobs:
         run: dart scripts/prepare_flutter_sdk.dart
 
       - name: Get Flutter dependencies
-        run: flutter pub get
+        run: |
+          flutter pub get
+          dart scripts/gen_l10n.dart
 
       - name: Check formatting
-        run: dart format --output=none --set-exit-if-changed lib test integration_test scripts/prepare_flutter_sdk.dart
+        run: dart format --output=none --set-exit-if-changed lib test integration_test scripts/prepare_flutter_sdk.dart scripts/gen_l10n.dart
 
       - name: Analyze
         run: flutter analyze
@@ -185,7 +205,7 @@ jobs:
 
   rust-ios:
     name: Rust iOS libraries & release application
-    runs-on: macos-latest
+    runs-on: xcode-27
     needs: changes
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ios == 'true'
     env:
@@ -232,16 +252,19 @@ jobs:
       - name: Configure Rust application pods
         run: |
           flutter pub get
+          dart scripts/gen_l10n.dart
           cd ios
           pod install
 
       - name: Build and audit Rust iOS release application
         run: |
           python3 -m unittest discover -s scripts -p 'test_check_backend_ios.py'
-          flutter build ios --release --no-codesign --target lib/main.dart
+          python3 -m unittest discover -s scripts -p 'test_flutter_git_commit.py'
+          flutter build ios --release --no-codesign --target lib/main.dart --dart-define=MOSIX_MOBILE=true
+          test -s build/ios/iphoneos/Runner.app/Extensions/LinkNowPlaying.appex/LinkNowPlaying
           if [[ "$MOSIX_DISCORD_SDK" == "1" ]]; then
             test -f build/ios/iphoneos/Runner.app/Frameworks/discord_partner_sdk.framework/discord_partner_sdk
-            test -f build/ios/iphoneos/Runner.app/Frameworks/mornye_discord.framework/Discord-License-Notices.txt
+            test -f build/ios/iphoneos/Runner.app/Frameworks/mosix_discord.framework/Discord-License-Notices.txt
           fi
           python3 scripts/check_backend_ios.py build/ios/iphoneos/Runner.app \
             --backend rust --archs arm64 --platform ios --release
@@ -277,7 +300,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
         with:
-          gradle-version: "9.8.1"
+          gradle-version: "9.8.2"
           # Cache public dependencies, not transforms of the decrypted SDK.
           gradle-home-cache-includes: |
             caches/modules-2
@@ -297,6 +320,7 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_prepare_discord_sdk.py'
           python3 -m unittest discover -s scripts -p 'test_build_android.py'
+          python3 -m unittest discover -s scripts -p 'test_flutter_git_commit.py'
           python3 -m unittest discover -s scripts -p 'test_check_backend_apk.py'
 
       # Fork PRs cannot access repository secrets and exercise the Lite build.
@@ -307,7 +331,9 @@ jobs:
           passphrase: ${{ secrets.DISCORD_MOBILE_SDK_PASSPHRASE }}
 
       - name: Get Flutter dependencies
-        run: flutter pub get
+        run: |
+          flutter pub get
+          dart scripts/gen_l10n.dart
 
       - name: Configure Flutter SDK for Gradle
         run: echo "flutter.sdk=$FLUTTER_ROOT" > android/local.properties

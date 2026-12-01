@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/app_localizations.dart';
@@ -14,6 +16,8 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/track_provider.dart';
 import 'package:mosix/screens/home_tab.dart';
 import 'package:mosix/services/library_search.dart';
+import 'package:mosix/services/music_player_service.dart'
+    show PlayableMedia, PlaybackResumePreview;
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/app_theme.dart';
@@ -23,86 +27,285 @@ import 'package:mosix/widgets/lazy_tab_view.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
 
+import 'support/tooltip_finder.dart';
+
 void main() {
   for (final desktop in [false, true]) {
     for (final mosix in [false, true]) {
-      testWidgets('Home keeps its feed layout through slow startup '
+      testWidgets('Home keeps Resume without a player '
           '(desktop: $desktop, Mosix: $mosix)', (tester) async {
         debugDesktopPlatformOverride = desktop;
         addTearDown(() => debugDesktopPlatformOverride = null);
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
         tester.view.physicalSize = desktop
             ? const Size(1280, 800)
             : const Size(430, 932);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final extensions = _StartupExtensions();
-        final explore = _StartupExplore();
-        await _pumpStartupHome(tester, extensions, explore, mosix: mosix);
-
-        expect(find.text('Shortcuts'), findsNothing);
-        expect(find.byType(ShimmerLoading), findsOneWidget);
-        // Artwork placeholders stay square: a card's side padding narrows
-        // them, so their height must shrink with it.
-        final artwork = find
-            .byType(SkeletonBox)
-            .evaluate()
-            .map((element) => element.size!)
-            .where((size) => size.height > 40)
-            .toList();
-        expect(artwork, isNotEmpty);
-        for (final size in artwork) {
-          expect(size.width, size.height);
-        }
-        final searchRect = mosix
-            ? null
-            : tester.getRect(find.byType(TextField));
-        await tester.pump(const Duration(seconds: 3));
-        expect(find.text('Shortcuts'), findsNothing);
-
-        extensions.update(
-          const ExtensionState(
-            extensions: [_feedExtension],
-            isInitialized: true,
+        final controller = _ResumeController();
+        await _pumpStartupHome(
+          tester,
+          _StartupExtensions(),
+          _StartupExplore(),
+          mosix: mosix,
+          feedDisabled: true,
+          resume: const (
+            media: PlayableMedia(
+              id: 'saved-song',
+              source: '/saved.flac',
+              title: 'Last session',
+              artist: 'Saved artist',
+              duration: Duration(minutes: 3),
+            ),
+            position: Duration(seconds: 23),
           ),
+          controller: controller,
+          recentlyPlayed: Future.value(const <HomeRepeatTrack>[]),
         );
-        await tester.pump();
-        await tester.pump(const Duration(seconds: 3));
-        expect(find.text('Shortcuts'), findsNothing);
-        expect(find.byType(ShimmerLoading), findsOneWidget);
-
-        explore.update(
-          const ExploreState(
-            sections: [
-              ExploreSection(
-                uri: 'example:featured',
-                title: 'Featured albums',
-                items: [],
-              ),
-            ],
-          ),
+        await tester.pumpAndSettle();
+        expect(find.text('Continue listening'), findsOneWidget);
+        expect(find.text('Last session'), findsOneWidget);
+        expect(find.text('Saved artist'), findsOneWidget);
+        expect(
+          tester
+              .widget<LinearProgressIndicator>(
+                find.byType(LinearProgressIndicator),
+              )
+              .value,
+          closeTo(23 / 180, 0.001),
         );
-        await tester.pump();
-        expect(find.text('Featured albums'), findsOneWidget);
-        expect(find.text('Shortcuts'), findsNothing);
-        expect(find.byType(ShimmerLoading), findsNothing);
-        if (searchRect != null) {
-          expect(tester.getRect(find.byType(TextField)), searchRect);
-        }
+        await tester.tap(findByTooltip('Play'));
+        await tester.pumpAndSettle();
+        expect(controller.resumes, 1);
         expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
       });
     }
   }
 
-  for (final result in [
-    'no extensions',
-    'initialization error',
-    'feed error',
-    'empty feed',
+  for (final result in ['nothing played', 'load error']) {
+    testWidgets('Mosix Home holds the card until Recently Played settles '
+        '($result)', (tester) async {
+      tester.view.physicalSize = const Size(430, 932);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final recentlyPlayed = Completer<List<HomeRepeatTrack>>();
+      await _pumpStartupHome(
+        tester,
+        _StartupExtensions(),
+        _StartupExplore(),
+        feedDisabled: true,
+        resume: const (
+          media: PlayableMedia(
+            id: 'saved-song',
+            source: '/saved.flac',
+            title: 'Last session',
+            artist: 'Saved artist',
+            duration: Duration(minutes: 3),
+          ),
+          position: Duration(seconds: 23),
+        ),
+        recentlyPlayed: recentlyPlayed.future,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Continue listening'), findsNothing);
+
+      if (result == 'load error') {
+        recentlyPlayed.completeError(StateError('Unavailable'));
+      } else {
+        recentlyPlayed.complete(const <HomeRepeatTrack>[]);
+      }
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Continue listening'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  testWidgets('Home sections stay in place while Continue listening leaves', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final showPlayer = ValueNotifier(true);
+    addTearDown(showPlayer.dispose);
+    await _pumpStartupHome(
+      tester,
+      _StartupExtensions(),
+      _StartupExplore(),
+      mosix: false,
+      feedDisabled: true,
+      resume: const (
+        media: PlayableMedia(
+          id: 'saved-song',
+          source: '/saved.flac',
+          title: 'Last session',
+          artist: 'Saved artist',
+          duration: Duration(minutes: 3),
+        ),
+        position: Duration(seconds: 23),
+      ),
+      showPlayer: showPlayer,
+    );
+    // Home keeps looping animations, so time passes in fixed steps.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Continue listening'), findsOneWidget);
+
+    showPlayer.value = false;
+    await tester.pump();
+    final resting = tester.getTopLeft(find.text('Shortcuts')).dy;
+    // Midway through the space closing, the sections must not sink.
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(tester.getTopLeft(find.text('Shortcuts')).dy, resting);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Continue listening'), findsNothing);
+    expect(tester.getTopLeft(find.text('Shortcuts')).dy, resting);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  for (final (desktop, mosix) in [
+    (false, false),
+    (false, true),
+    // The Mosix desktop Search shows the feed as Browse tiles instead.
+    (true, false),
   ]) {
-    testWidgets('Home leaves startup loading after $result', (tester) async {
+    testWidgets('Search keeps its feed layout through slow startup '
+        '(desktop: $desktop, Mosix: $mosix)', (tester) async {
+      debugDesktopPlatformOverride = desktop;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      tester.view.physicalSize = desktop
+          ? const Size(1280, 800)
+          : const Size(430, 932);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       final extensions = _StartupExtensions();
       final explore = _StartupExplore();
-      await _pumpStartupHome(tester, extensions, explore);
+      await _pumpStartupHome(
+        tester,
+        extensions,
+        explore,
+        mosix: mosix,
+        mode: HomeTabMode.search,
+      );
+
+      expect(find.text('Recently visited artist'), findsNothing);
+      expect(find.byType(ShimmerLoading), findsOneWidget);
+      // Artwork placeholders stay square: a card's side padding narrows
+      // them, so their height must shrink with it.
+      final artwork = find
+          .byType(SkeletonBox)
+          .evaluate()
+          .map((element) => element.size!)
+          .where((size) => size.height > 40)
+          .toList();
+      expect(artwork, isNotEmpty);
+      for (final size in artwork) {
+        expect(size.width, size.height);
+      }
+      final searchRect = tester.getRect(find.byType(TextField));
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('Recently visited artist'), findsNothing);
+
+      extensions.update(
+        const ExtensionState(extensions: [_feedExtension], isInitialized: true),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('Recently visited artist'), findsNothing);
+      expect(find.byType(ShimmerLoading), findsOneWidget);
+
+      explore.update(
+        const ExploreState(
+          sections: [
+            ExploreSection(
+              uri: 'example:featured',
+              title: 'Featured albums',
+              items: [],
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Featured albums'), findsOneWidget);
+      expect(find.text('Recently visited artist'), findsNothing);
+      expect(find.byType(ShimmerLoading), findsNothing);
+      expect(tester.getRect(find.byType(TextField)), searchRect);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final mosix in [false, true]) {
+    testWidgets('Home shows its own sections whatever the feed does '
+        '(Mosix=$mosix)', (tester) async {
+      final extensions = _StartupExtensions();
+      final explore = _StartupExplore();
+      await _pumpStartupHome(tester, extensions, explore, mosix: mosix);
+      expect(find.byType(ShimmerLoading), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('Shortcuts'), mosix ? findsNothing : findsOneWidget);
+
+      extensions.update(
+        const ExtensionState(extensions: [_feedExtension], isInitialized: true),
+      );
+      // Home never reads the feed, so the test creates it.
+      ProviderScope.containerOf(
+        tester.element(find.byType(HomeTab)),
+      ).read(exploreProvider);
+      explore.update(
+        const ExploreState(
+          sections: [
+            ExploreSection(
+              uri: 'example:featured',
+              title: 'Featured albums',
+              items: [],
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Featured albums'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('Shortcuts'), mosix ? findsNothing : findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  for (final (mosix, result) in [
+    for (final mosix in [false, true])
+      for (final result in [
+        'no extensions',
+        'initialization error',
+        'feed error',
+        'empty feed',
+      ])
+        (mosix, result),
+  ]) {
+    testWidgets('Search leaves startup loading after $result '
+        '(Mosix=$mosix)', (tester) async {
+      final extensions = _StartupExtensions();
+      final explore = _StartupExplore();
+      await _pumpStartupHome(
+        tester,
+        extensions,
+        explore,
+        mosix: mosix,
+        mode: HomeTabMode.search,
+      );
       expect(find.byType(ShimmerLoading), findsOneWidget);
       extensions.update(
         ExtensionState(
@@ -124,30 +327,50 @@ void main() {
       await tester.pump();
       await tester.pumpAndSettle();
       expect(find.byType(ShimmerLoading), findsNothing);
-      expect(find.text('Shortcuts'), findsOneWidget);
+      // Nothing to search with: the page says so. With a provider but no
+      // feed, it opens on recent searches.
+      final showsSetupPrompt =
+          result == 'no extensions' || result == 'initialization error';
+      expect(
+        find.text('No search providers yet'),
+        showsSetupPrompt ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Recently visited artist'),
+        showsSetupPrompt ? findsNothing : findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     });
   }
 
-  testWidgets('Home with its feed disabled shows local sections immediately', (
-    tester,
-  ) async {
+  for (final mosix in [false, true]) {
+    testWidgets(
+      'Search with its feed disabled skips startup loading (Mosix=$mosix)',
+      (tester) async {
+        await _pumpStartupHome(
+          tester,
+          _StartupExtensions(),
+          _StartupExplore(),
+          mosix: mosix,
+          mode: HomeTabMode.search,
+          feedDisabled: true,
+        );
+        expect(find.text('Recently visited artist'), findsOneWidget);
+        expect(find.byType(ShimmerLoading), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('Search can show restored feed content before extensions '
+      'finish', (tester) async {
+    final explore = _StartupExplore();
     await _pumpStartupHome(
       tester,
       _StartupExtensions(),
-      _StartupExplore(),
-      feedDisabled: true,
+      explore,
+      mode: HomeTabMode.search,
     );
-    expect(find.text('Shortcuts'), findsOneWidget);
-    expect(find.byType(ShimmerLoading), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('Home can show restored feed content before extensions finish', (
-    tester,
-  ) async {
-    final explore = _StartupExplore();
-    await _pumpStartupHome(tester, _StartupExtensions(), explore);
     explore.update(
       const ExploreState(
         sections: [
@@ -161,13 +384,12 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Cached albums'), findsOneWidget);
-    expect(find.text('Shortcuts'), findsNothing);
     expect(find.byType(ShimmerLoading), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
   for (final desktop in [false, true]) {
-    testWidgets('first search extension collapses the empty Home prompt '
+    testWidgets('first search extension collapses the empty Search prompt '
         '(desktop: $desktop)', (tester) async {
       debugDesktopPlatformOverride = desktop;
       addTearDown(() => debugDesktopPlatformOverride = null);
@@ -186,12 +408,13 @@ void main() {
         extensions,
         _StartupExplore(),
         mosix: false,
+        mode: HomeTabMode.search,
         homeVisible: homeVisible,
         pages: pages,
       );
       extensions.update(const ExtensionState(isInitialized: true));
       await tester.pumpAndSettle();
-      expect(find.byType(TextField), findsNothing);
+      expect(find.text('No search providers yet'), findsOneWidget);
 
       homeVisible.value = false;
       pages.jumpToPage(1);
@@ -218,8 +441,12 @@ void main() {
       pages.jumpToPage(0);
       await tester.pump();
 
-      expect(find.text('Shortcuts'), findsOneWidget);
-      expect(tester.getTopLeft(find.byType(TextField)).dy, lessThan(300));
+      expect(find.text('No search providers yet'), findsNothing);
+      expect(find.text('Recently visited artist'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Recently visited artist')).dy,
+        lessThan(300),
+      );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
@@ -231,7 +458,7 @@ void main() {
     (const Size(1024, 768), 'featured'),
   ]) {
     testWidgets(
-      'Home $layout menu follows its source after scrolling at $size',
+      'feed $layout menu follows its source after scrolling at $size',
       (tester) async {
         tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
@@ -249,7 +476,7 @@ void main() {
                       uri: 'example:section:$index',
                       title: 'Section $index',
                       isFeatured: layout == 'featured',
-                      isYTMusicQuickPicks: layout.startsWith('quick-pick'),
+                      isQuickPicks: layout.startsWith('quick-pick'),
                       items: [
                         ExploreItem(
                           id: 'track-$index',
@@ -271,7 +498,7 @@ void main() {
               theme: MosixTheme.build(Brightness.dark),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
-              home: const HomeTab(mode: HomeTabMode.browse),
+              home: const HomeTab(mode: HomeTabMode.search),
             ),
           ),
         );
@@ -334,8 +561,83 @@ void main() {
     );
   }
 
+  testWidgets('Material desktop Search runs across a full screen window', (
+    tester,
+  ) async {
+    debugDesktopPlatformOverride = true;
+    addTearDown(() => debugDesktopPlatformOverride = null);
+    const size = Size(2000, 1200);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    ExploreItem item(String section, int index) => ExploreItem(
+      id: '$section-$index',
+      uri: 'example:album:$section-$index',
+      type: 'album',
+      name: '$section album $index',
+      artists: 'Example artist',
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(_Settings.new),
+          extensionProvider.overrideWith(_Extensions.new),
+          exploreProvider.overrideWith(
+            () => _Explore(
+              sections: [
+                ExploreSection(
+                  uri: 'example:new',
+                  title: 'New',
+                  isFeatured: true,
+                  items: [for (var i = 0; i < 6; i++) item('new', i)],
+                ),
+                ExploreSection(
+                  uri: 'example:songs',
+                  title: 'Best New Songs',
+                  items: [for (var i = 0; i < 20; i++) item('songs', i)],
+                ),
+              ],
+            ),
+          ),
+          downloadHistoryProvider.overrideWith(_History.new),
+          recentAccessProvider.overrideWith(_Recent.new),
+          trackProvider.overrideWith(_Search.new),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const HomeTab(mode: HomeTabMode.search),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // M3's 24dp window margin, not the centered reading column.
+    final search = tester.getRect(find.byType(AppSearchField));
+    expect(search.left, 24);
+    expect(search.right, size.width - 24, reason: 'the search runs full');
+    for (final title in ['New', 'Best New Songs']) {
+      expect(tester.getTopLeft(find.text(title)).dx, 24, reason: title);
+    }
+    expect(
+      tester.getTopLeft(find.text('new album 0')).dx,
+      24,
+      reason: 'the first featured card starts under its title',
+    );
+    // Both shelves still scroll to the window's edge.
+    for (final title in ['new album 0', 'songs album 0']) {
+      final shelf = find
+          .ancestor(of: find.text(title), matching: find.byType(ListView))
+          .first;
+      expect(tester.getRect(shelf).left, 0, reason: title);
+      expect(tester.getRect(shelf).right, size.width, reason: title);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
-    'Home keeps its feed while Search retains its query and results',
+    'Home stays personal while Search keeps its feed, query and results',
     (tester) async {
       tester.view.physicalSize = const Size(430, 932);
       tester.view.devicePixelRatio = 1;
@@ -360,14 +662,19 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Featured albums'), findsOneWidget);
+      expect(find.text('Featured albums'), findsNothing);
       expect(find.byType(TextField), findsNothing);
       expect(find.text('Recently visited artist'), findsNothing);
 
+      // Search opens on the feed; recent searches wait for the field.
       await tester.tap(find.text('Open Search'));
       await tester.pumpAndSettle();
       expect(find.text('Search'), findsWidgets);
-      expect(find.text('Featured albums').hitTestable(), findsNothing);
+      expect(find.text('Featured albums'), findsOneWidget);
+      expect(find.text('Recently visited artist'), findsNothing);
+      await tester.tap(find.byType(TextField));
+      await tester.pumpAndSettle();
+      expect(find.text('Featured albums'), findsNothing);
       expect(find.text('Recently visited artist'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'Example');
       expect(
@@ -382,7 +689,7 @@ void main() {
 
       await tester.tap(find.text('Open Home'));
       await tester.pumpAndSettle();
-      expect(find.text('Featured albums'), findsOneWidget);
+      expect(find.text('Featured albums'), findsNothing);
       expect(find.byType(TextField).hitTestable(), findsNothing);
       expect(find.text('Found artist').hitTestable(), findsNothing);
 
@@ -394,11 +701,12 @@ void main() {
       );
       expect(find.text('Found artist'), findsOneWidget);
       expect(search._requests, 1);
-      await tester.tap(find.byTooltip('Clear'));
+      await tester.tap(findByTooltip('Clear'));
       await tester.pumpAndSettle();
+      // An emptied field that is not being typed in returns to the feed.
       expect(find.text('Found artist'), findsNothing);
-      expect(find.text('Recently visited artist'), findsOneWidget);
-      expect(find.text('Featured albums').hitTestable(), findsNothing);
+      expect(find.text('Recently visited artist'), findsNothing);
+      expect(find.text('Featured albums'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -442,6 +750,63 @@ void main() {
     await tester.pumpAndSettle();
     expect(search._requests, 2);
     expect(find.text('Found artist'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Search lists collection sections and guards missing sources', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(_Settings.new),
+          extensionProvider.overrideWith(_Extensions.new),
+          exploreProvider.overrideWith(_Explore.new),
+          downloadHistoryProvider.overrideWith(_History.new),
+          recentAccessProvider.overrideWith(_Recent.new),
+          trackProvider.overrideWith(_CollectionSearch.new),
+        ],
+        child: MaterialApp(
+          theme: MosixTheme.build(Brightness.dark),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: HomeTab(mode: HomeTabMode.search)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Example');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    // The filter chips repeat these labels above the section headers.
+    final headers = [
+      for (final title in ['Artists', 'Albums', 'Playlists'])
+        tester.getTopLeft(find.text(title).last).dy,
+    ];
+    expect(headers, orderedEquals([...headers]..sort()));
+    expect(find.text('Sort'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('Sort')).dy,
+      closeTo(tester.getCenter(find.text('Artists').last).dy, 24),
+    );
+    for (final kind in ['artist', 'album', 'playlist']) {
+      expect(find.byKey(ValueKey('$kind-$kind-0')), findsOneWidget);
+      await tester.tap(find.text('Found $kind'));
+      await tester.pump();
+      expect(
+        find.text('Cannot load $kind: missing extension source'),
+        findsOneWidget,
+      );
+      ScaffoldMessenger.of(
+        tester.element(find.byType(HomeTab)),
+      ).removeCurrentSnackBar();
+      await tester.pumpAndSettle();
+    }
+    expect(find.byType(HomeTab), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -541,7 +906,8 @@ void main() {
         overrides: [
           settingsProvider.overrideWith(_Settings.new),
           extensionProvider.overrideWith(_Extensions.new),
-          exploreProvider.overrideWith(_Explore.new),
+          // Without a feed, Search opens on recent searches.
+          exploreProvider.overrideWith(() => _Explore(sections: const [])),
           downloadHistoryProvider.overrideWith(_History.new),
           recentAccessProvider.overrideWith(() => _Recent(itemCount: 10)),
           trackProvider.overrideWith(_Search.new),
@@ -681,7 +1047,7 @@ void main() {
   });
 
   for (final withSearchExtension in [false, true]) {
-    testWidgets('Mosix Home without a feed shows its sections '
+    testWidgets('Mosix Home without a feed still shows local playback '
         '(search extension: $withSearchExtension)', (tester) async {
       tester.view.physicalSize = const Size(430, 932);
       tester.view.devicePixelRatio = 1;
@@ -697,6 +1063,21 @@ void main() {
             downloadHistoryProvider.overrideWith(_History.new),
             recentAccessProvider.overrideWith(_Recent.new),
             trackProvider.overrideWith(_Search.new),
+            homeRecentlyPlayedProvider.overrideWith((ref) async => const []),
+            currentMediaItemProvider.overrideWithBuild(
+              (ref, notifier) => Stream.value(null),
+            ),
+            playbackResumeProvider.overrideWith(
+              (ref) async => const (
+                media: PlayableMedia(
+                  id: 'local-song',
+                  source: '/local.flac',
+                  title: 'Local song',
+                  artist: 'Local artist',
+                ),
+                position: Duration(seconds: 10),
+              ),
+            ),
           ],
           child: MaterialApp(
             theme: MosixTheme.build(Brightness.dark),
@@ -706,9 +1087,11 @@ void main() {
           ),
         ),
       );
-      await tester.pump();
+      await tester.pumpAndSettle();
 
-      expect(find.text('Shortcuts'), findsOneWidget);
+      expect(find.text('Continue listening'), findsOneWidget);
+      expect(find.text('Local song'), findsOneWidget);
+      expect(find.text('Shortcuts'), findsNothing);
       expect(find.text('No search providers yet'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -780,25 +1163,47 @@ Future<void> _pumpStartupHome(
   _StartupExtensions extensions,
   _StartupExplore explore, {
   bool mosix = true,
+  HomeTabMode mode = HomeTabMode.browse,
   bool feedDisabled = false,
   ValueNotifier<bool>? homeVisible,
   PageController? pages,
+  PlaybackResumePreview? resume,
+  MusicPlayerController? controller,
+  ValueNotifier<bool>? showPlayer,
+  Future<List<HomeRepeatTrack>>? recentlyPlayed,
 }) => tester.pumpWidget(
   ProviderScope(
     overrides: [
       settingsProvider.overrideWith(() => _StartupSettings(feedDisabled)),
+      if (recentlyPlayed != null)
+        homeRecentlyPlayedProvider.overrideWith((ref) => recentlyPlayed),
       extensionProvider.overrideWith(() => extensions),
       exploreProvider.overrideWith(() => explore),
       downloadHistoryProvider.overrideWith(_History.new),
       recentAccessProvider.overrideWith(_Recent.new),
       trackProvider.overrideWith(_Search.new),
+      if (resume != null) ...[
+        currentMediaItemProvider.overrideWithBuild(
+          (ref, notifier) => Stream.value(null),
+        ),
+        playbackResumeProvider.overrideWith((ref) async => resume),
+      ],
+      if (controller != null)
+        musicPlayerControllerProvider.overrideWithValue(controller),
+      if (showPlayer != null)
+        playerUiEnabledProvider.overrideWith((ref) {
+          void changed() => ref.invalidateSelf();
+          showPlayer.addListener(changed);
+          ref.onDispose(() => showPlayer.removeListener(changed));
+          return showPlayer.value;
+        }),
     ],
     child: MaterialApp(
       theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: homeVisible == null
-          ? HomeTab(mode: mosix ? HomeTabMode.browse : HomeTabMode.combined)
+          ? HomeTab(mode: mode)
           : ValueListenableBuilder(
               valueListenable: homeVisible,
               builder: (context, visible, _) => PageView(
@@ -806,10 +1211,7 @@ Future<void> _pumpStartupHome(
                 children: [
                   TickerMode(
                     enabled: visible,
-                    child: HomeTab(
-                      key: const ValueKey('home'),
-                      mode: mosix ? HomeTabMode.browse : HomeTabMode.combined,
-                    ),
+                    child: HomeTab(key: const ValueKey('home'), mode: mode),
                   ),
                   const Scaffold(key: ValueKey('other')),
                 ],
@@ -828,6 +1230,16 @@ class _StartupSettings extends _Settings {
   AppSettings build() => super.build().copyWith(
     homeFeedProvider: feedDisabled ? AppSettings.homeFeedProviderOff : null,
   );
+}
+
+class _ResumeController extends MusicPlayerController {
+  int resumes = 0;
+
+  @override
+  Future<bool> resumeSavedSession() async {
+    resumes++;
+    return true;
+  }
 }
 
 class _StartupExtensions extends ExtensionNotifier {
@@ -916,6 +1328,33 @@ class _Recent extends RecentAccessNotifier {
       ),
     ),
   );
+}
+
+class _CollectionSearch extends TrackNotifier {
+  @override
+  Future<void> customSearch(
+    String extensionId,
+    String query, {
+    Map<String, dynamic>? options,
+    String? selectedFilter,
+    bool allowVerificationRetry = true,
+  }) async {
+    state = TrackState(
+      hasSearchText: true,
+      searchExtensionId: 'example',
+      tracks: [
+        for (final kind in ['playlist', 'album', 'artist'])
+          Track(
+            id: '$kind-0',
+            name: 'Found $kind',
+            artistName: '',
+            albumName: '',
+            duration: 0,
+            itemType: kind,
+          ),
+      ],
+    );
+  }
 }
 
 class _Search extends TrackNotifier {

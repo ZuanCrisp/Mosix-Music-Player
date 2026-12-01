@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +17,8 @@ import 'package:mosix/widgets/desktop/desktop_player_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_shortcuts.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart';
 import 'package:mosix/widgets/desktop/desktop_window_controls.dart';
+
+import 'support/tooltip_finder.dart';
 
 const _channel = MethodChannel('com.zuancrisp.mosix/window');
 
@@ -209,6 +211,12 @@ void main() {
       (mac.trigger, mac.control, mac.meta),
       (LogicalKeyboardKey.keyF, true, true),
     );
+    final macF11 =
+        desktopShortcutBindings(TargetPlatform.macOS)[const SingleActivator(
+              LogicalKeyboardKey.f11,
+            )]
+            as DesktopCommandIntent;
+    expect(macF11.command, DesktopCommand.fullScreen);
   });
 
   Future<void> pumpApp(
@@ -233,9 +241,7 @@ void main() {
         ],
         child: MaterialApp(
           navigatorKey: navigatorKey,
-          theme: mosix
-              ? MosixTheme.build(Brightness.light)
-              : AppTheme.light(),
+          theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           builder: (context, child) => shortcuts
@@ -253,11 +259,7 @@ void main() {
       'window mode changes preserve mounted content and text (Mosix: $mosix)',
       (tester) async {
         var mounts = 0;
-        await pumpApp(
-          tester,
-          mosix: mosix,
-          home: _MountProbe(() => mounts++),
-        );
+        await pumpApp(tester, mosix: mosix, home: _MountProbe(() => mounts++));
         await tester.enterText(find.byType(TextField), 'kept text');
         for (final mode in [
           DesktopWindowMode.borderless,
@@ -287,7 +289,7 @@ void main() {
           'Maximize or restore window',
           'Close',
         ]) {
-          await tester.tap(find.byTooltip(tooltip));
+          await tester.tap(findByTooltip(tooltip));
           await tester.pump();
         }
         expect(
@@ -299,7 +301,7 @@ void main() {
           const Offset(-20, -20),
         );
         expect(calls.last.method, 'startResize');
-        await tester.tap(find.byTooltip('Window mode'));
+        await tester.tap(findByTooltip('Window mode'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Full screen'));
         await tester.pumpAndSettle();
@@ -309,11 +311,12 @@ void main() {
     );
 
     testWidgets(
-      'appearance choice applies fullscreen and offers an exit (Mosix: $mosix)',
+      'fullscreen fills the window and exits with F11 or Escape (Mosix: $mosix)',
       (tester) async {
         await pumpApp(
           tester,
           mosix: mosix,
+          shortcuts: true,
           home: const Scaffold(body: DesktopWindowModeSetting()),
         );
         await tester.tap(find.text('Window mode'));
@@ -321,9 +324,17 @@ void main() {
         await tester.tap(find.text('Full screen'));
         await tester.pumpAndSettle();
         expect(desktopWindowFullScreen.value, isTrue);
-        final exit = find.byTooltip(RegExp(r'^Exit full screen'));
-        expect(exit, findsOneWidget);
-        await tester.tap(exit);
+        expect(findByTooltip(RegExp(r'^Exit full screen')), findsNothing);
+        expect(findByTooltip('Window mode'), findsNothing);
+        expect(tester.getTopLeft(find.byType(Scaffold)), Offset.zero);
+        expect(tester.getSize(find.byType(Scaffold)), const Size(1000, 800));
+        await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+        await tester.pumpAndSettle();
+        expect(desktopWindowMode.value, DesktopWindowMode.windowed);
+        await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+        await tester.pumpAndSettle();
+        expect(desktopWindowFullScreen.value, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(desktopWindowMode.value, DesktopWindowMode.windowed);
       },
@@ -358,6 +369,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(desktopWindowMode.value, DesktopWindowMode.windowed);
   });
+
+  testWidgets('macOS accepts F11 and Escape without fullscreen chrome', (
+    tester,
+  ) async {
+    messenger.setMockMethodCallHandler(SystemChannels.menu, (_) async => null);
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.menu, null),
+    );
+    await pumpApp(
+      tester,
+      mosix: true,
+      shortcuts: true,
+      home: const Scaffold(body: Text('content')),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+    await tester.pumpAndSettle();
+    expect(desktopWindowFullScreen.value, isTrue);
+    expect(find.text('Full screen'), findsNothing);
+    expect(tester.getTopLeft(find.byType(Scaffold)), Offset.zero);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+    await tester.pumpAndSettle();
+    expect(desktopWindowMode.value, DesktopWindowMode.windowed);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f11);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(desktopWindowMode.value, DesktopWindowMode.windowed);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('fullscreen closes the mini player before changing mode', (
     tester,

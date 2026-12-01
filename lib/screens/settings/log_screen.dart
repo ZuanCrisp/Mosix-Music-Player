@@ -1,19 +1,26 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_content_card.dart';
 import 'package:mosix/widgets/app_crash_banner.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/runtime_profile_provider.dart'
+    show mosixGlassLevelProvider;
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/logger.dart';
+import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_menu_button.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/app_search_field.dart';
+import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 import 'package:mosix/utils/ordered_range_selection.dart';
 
 part 'log_screen_widgets.dart';
@@ -34,6 +41,8 @@ class _LogScreenState extends State<LogScreen> {
   bool _selectionMode = false;
   final Set<LogEntry> _selectedEntries = <LogEntry>{};
   LogEntry? _selectionAnchor;
+  int? _logUpdateFrame;
+  int _scrollGeneration = 0;
 
   final List<String> _levels = ['ALL', 'DEBUG', 'INFO', 'WARN', 'ERROR'];
 
@@ -42,19 +51,27 @@ class _LogScreenState extends State<LogScreen> {
     super.initState();
     LogBuffer().addListener(_onLogUpdate);
     LogBuffer().startNativeLogPolling();
+    _scrollController.addListener(_onScroll);
   }
 
   @override
   void dispose() {
     LogBuffer().removeListener(_onLogUpdate);
     LogBuffer().stopNativeLogPolling();
+    final frame = _logUpdateFrame;
+    if (frame != null) WidgetsBinding.instance.cancelFrameCallbackWithId(frame);
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   void _onLogUpdate() {
-    if (mounted) {
+    if (_logUpdateFrame != null) return;
+    // A burst of Dart logs can notify once per entry. Read the final buffer
+    // once before the next frame, including selection pruning and tailing.
+    _logUpdateFrame = WidgetsBinding.instance.scheduleFrameCallback((_) {
+      _logUpdateFrame = null;
+      if (!mounted) return;
       if (_selectionMode) {
         final currentEntries = LogBuffer().entries.toSet();
         _selectedEntries.removeWhere(
@@ -69,16 +86,41 @@ class _LogScreenState extends State<LogScreen> {
       }
       setState(() {});
       if (_autoScroll && _scrollController.hasClients) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_scrollController.hasClients) {
-            _scrollController.animateTo(
-              _scrollController.position.maxScrollExtent,
-              duration: const Duration(milliseconds: 100),
-              curve: Curves.easeOut,
-            );
-          }
-        });
+        _scrollToLatest(++_scrollGeneration);
       }
+    });
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.userScrollDirection !=
+        ScrollDirection.idle) {
+      _scrollGeneration++;
+    }
+  }
+
+  Future<void> _scrollToLatest(int generation) async {
+    // A short follow of the newest row; reduced motion jumps to it.
+    final jump = MediaQuery.disableAnimationsOf(context);
+    await WidgetsBinding.instance.endOfFrame;
+    while (mounted &&
+        generation == _scrollGeneration &&
+        _autoScroll &&
+        !_selectionMode &&
+        _scrollController.hasClients) {
+      final position = _scrollController.position;
+      if (position.extentAfter <= 0.5) return;
+      if (jump) {
+        position.jumpTo(position.maxScrollExtent);
+      } else {
+        await position.animateTo(
+          position.maxScrollExtent,
+          duration: const Duration(milliseconds: 100),
+          curve: Curves.easeOut,
+        );
+      }
+      // A lazy list refines its extent as new multiline rows are laid out.
+      // Follow that estimate until the final row is actually visible.
+      await WidgetsBinding.instance.endOfFrame;
     }
   }
 
@@ -89,8 +131,15 @@ class _LogScreenState extends State<LogScreen> {
     );
   }
 
+  Future<String> _exportLogs() => LogBuffer().exportWithDeviceInfo(
+    glassLevel: ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(mosixGlassLevelProvider).name,
+  );
+
   void _copyLogs() async {
-    final logs = await LogBuffer().exportWithDeviceInfo();
+    final logs = await _exportLogs();
     Clipboard.setData(ClipboardData(text: logs));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -186,7 +235,7 @@ class _LogScreenState extends State<LogScreen> {
 
   void _shareLogs() async {
     final subject = '${context.l10n.appName} Logs';
-    final logs = await LogBuffer().exportWithDeviceInfo();
+    final logs = await _exportLogs();
     SharePlus.instance.share(ShareParams(text: logs, subject: subject));
   }
 
@@ -201,33 +250,20 @@ class _LogScreenState extends State<LogScreen> {
     );
   }
 
-  void _clearLogs() {
-    showAppDialog<void>(
-      context: context,
-      builder: (context) => AppAlertDialog(
-        title: Text(context.l10n.logClearLogsTitle),
-        content: Text(context.l10n.logClearLogsMessage),
-        actions: [
-          AppDialogAction(
-            isDefault: true,
-            onPressed: () => Navigator.pop(context),
-            child: Text(context.l10n.dialogCancel),
-          ),
-          AppDialogAction(
-            filled: true,
-            isDestructive: true,
-            onPressed: () {
-              _selectionMode = false;
-              _selectedEntries.clear();
-              _selectionAnchor = null;
-              LogBuffer().clear();
-              Navigator.pop(context);
-            },
-            child: Text(context.l10n.dialogClear),
-          ),
-        ],
-      ),
+  Future<void> _clearLogs() async {
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: context.l10n.logClearLogsTitle,
+      message: context.l10n.logClearLogsMessage,
+      confirmLabel: context.l10n.dialogClear,
+      cancelIsDefault: true,
+      destructive: true,
     );
+    if (!confirmed) return;
+    _selectionMode = false;
+    _selectedEntries.clear();
+    _selectionAnchor = null;
+    LogBuffer().clear();
   }
 
   Future<void> _showLevelPicker(BuildContext context) async {
@@ -276,116 +312,112 @@ class _LogScreenState extends State<LogScreen> {
     final colorScheme = Theme.of(context).colorScheme;
     final logs = _filteredLogs;
 
-    return PopScope(
-      canPop: !_selectionMode,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && _selectionMode) _exitSelectionMode();
-      },
-      child: Scaffold(
-        body: CustomScrollView(
-          controller: _scrollController,
-          slivers: [
-            AppSliverHeader.page(
-              title: _selectionMode
-                  ? context.l10n.selectionSelected(_selectedEntries.length)
-                  : context.l10n.logTitle,
-              leading: _selectionMode
-                  ? AppIconButton(
-                      tooltip: MaterialLocalizations.of(
-                        context,
-                      ).closeButtonTooltip,
-                      icon: const AppIcon(Icons.close),
-                      onPressed: _exitSelectionMode,
-                    )
-                  : null,
-              actions: _selectionMode
-                  ? [
-                      AppIconButton(
-                        icon: AppIcon(
-                          logs.isNotEmpty &&
-                                  logs.every(_selectedEntries.contains)
-                              ? Icons.deselect
-                              : Icons.select_all,
-                        ),
-                        tooltip:
-                            logs.isNotEmpty &&
-                                logs.every(_selectedEntries.contains)
-                            ? context.l10n.actionDeselect
-                            : context.l10n.actionSelectAll,
-                        onPressed: _toggleSelectAllVisible,
-                      ),
-                      AppIconButton(
-                        icon: const AppIcon(Icons.copy),
-                        tooltip: context.l10n.logCopyLogs,
-                        onPressed: _selectedEntries.isEmpty
-                            ? null
-                            : _copySelectedLogs,
-                      ),
-                      AppIconButton(
-                        icon: const AppIcon(Icons.share),
-                        tooltip: context.l10n.logShareLogs,
-                        onPressed: _selectedEntries.isEmpty
-                            ? null
-                            : _shareSelectedLogs,
-                      ),
-                    ]
-                  : [
-                      AppIconButton(
-                        icon: AppIcon(
-                          _autoScroll
-                              ? Icons.vertical_align_bottom
-                              : Icons.vertical_align_center,
-                        ),
-                        tooltip: _autoScroll
-                            ? context.l10n.logAutoScrollOn
-                            : context.l10n.logAutoScrollOff,
-                        onPressed: () =>
-                            setState(() => _autoScroll = !_autoScroll),
-                      ),
-                      AppIconButton(
-                        icon: const AppIcon(Icons.copy),
-                        tooltip: context.l10n.logCopyLogs,
-                        onPressed: _copyLogs,
-                      ),
-                      AppMenuButton<String>(
-                        icon: const AppIcon(Icons.more_vert),
+    return MosixSettingsTheme(
+      child: PopScope(
+        canPop: !_selectionMode,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop && _selectionMode) _exitSelectionMode();
+        },
+        child: Scaffold(
+          body: CustomScrollView(
+            controller: _scrollController,
+            slivers: [
+              AppSliverHeader.page(
+                title: _selectionMode
+                    ? context.l10n.selectionSelected(_selectedEntries.length)
+                    : context.l10n.logTitle,
+                leading: _selectionMode
+                    ? AppIconButton(
                         tooltip: MaterialLocalizations.of(
                           context,
-                        ).showMenuTooltip,
-                        onSelected: (value) {
-                          switch (value) {
-                            case 'share':
-                              _shareLogs();
-                              break;
-                            case 'clear':
-                              _clearLogs();
-                              break;
-                          }
-                        },
-                        items: [
-                          AppMenuItem(
-                            value: 'share',
-                            label: context.l10n.logShareLogs,
-                            leading: const AppIcon(Icons.share),
+                        ).closeButtonTooltip,
+                        icon: const AppIcon(Icons.close),
+                        onPressed: _exitSelectionMode,
+                      )
+                    : null,
+                actions: _selectionMode
+                    ? [
+                        AppIconButton(
+                          icon: AppIcon(
+                            logs.isNotEmpty &&
+                                    logs.every(_selectedEntries.contains)
+                                ? Icons.deselect
+                                : Icons.select_all,
                           ),
-                          AppMenuItem(
-                            value: 'clear',
-                            label: context.l10n.logClearLogs,
-                            leading: const AppIcon(Icons.delete_outline),
+                          tooltip:
+                              logs.isNotEmpty &&
+                                  logs.every(_selectedEntries.contains)
+                              ? context.l10n.actionDeselect
+                              : context.l10n.actionSelectAll,
+                          onPressed: _toggleSelectAllVisible,
+                        ),
+                        AppIconButton(
+                          icon: const AppIcon(Icons.copy),
+                          tooltip: context.l10n.logCopyLogs,
+                          onPressed: _selectedEntries.isEmpty
+                              ? null
+                              : _copySelectedLogs,
+                        ),
+                        AppIconButton(
+                          icon: const AppIcon(Icons.share),
+                          tooltip: context.l10n.logShareLogs,
+                          onPressed: _selectedEntries.isEmpty
+                              ? null
+                              : _shareSelectedLogs,
+                        ),
+                      ]
+                    : [
+                        AppIconButton(
+                          icon: AppIcon(
+                            _autoScroll
+                                ? Icons.vertical_align_bottom
+                                : Icons.vertical_align_center,
                           ),
-                        ],
-                      ),
-                    ],
-            ),
-
-            const SliverToBoxAdapter(child: AppCrashBanner(diagnostic: true)),
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(
-                title: context.l10n.logFilterSection,
+                          tooltip: _autoScroll
+                              ? context.l10n.logAutoScrollOn
+                              : context.l10n.logAutoScrollOff,
+                          onPressed: () =>
+                              setState(() => _autoScroll = !_autoScroll),
+                        ),
+                        AppIconButton(
+                          icon: const AppIcon(Icons.copy),
+                          tooltip: context.l10n.logCopyLogs,
+                          onPressed: _copyLogs,
+                        ),
+                        AppMenuButton<String>(
+                          icon: const AppIcon(Icons.more_vert),
+                          tooltip: MaterialLocalizations.of(
+                            context,
+                          ).showMenuTooltip,
+                          onSelected: (value) {
+                            switch (value) {
+                              case 'share':
+                                _shareLogs();
+                                break;
+                              case 'clear':
+                                _clearLogs();
+                                break;
+                            }
+                          },
+                          items: [
+                            AppMenuItem(
+                              value: 'share',
+                              label: context.l10n.logShareLogs,
+                              leading: const AppIcon(Icons.share),
+                            ),
+                            AppMenuItem(
+                              value: 'clear',
+                              label: context.l10n.logClearLogs,
+                              leading: const AppIcon(Icons.delete_outline),
+                            ),
+                          ],
+                        ),
+                      ],
               ),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
+
+              const SliverToBoxAdapter(child: AppCrashBanner(diagnostic: true)),
+              ...settingsSectionSlivers(
+                title: context.l10n.logFilterSection,
                 children: [
                   Padding(
                     padding: const EdgeInsets.symmetric(
@@ -439,12 +471,13 @@ class _LogScreenState extends State<LogScreen> {
                       ],
                     ),
                   ),
-                  Divider(
-                    height: 1,
-                    indent: 56,
-                    endIndent: 20,
-                    color: colorScheme.outlineVariant.withValues(alpha: 0.3),
-                  ),
+                  if (context.isMosix)
+                    Divider(
+                      height: 1,
+                      indent: 56,
+                      endIndent: 20,
+                      color: colorScheme.outlineVariant.withValues(alpha: 0.3),
+                    ),
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 20,
@@ -461,65 +494,67 @@ class _LogScreenState extends State<LogScreen> {
                   ),
                 ],
               ),
-            ),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(
-                title: _selectedLevel != 'ALL' || _searchQuery.isNotEmpty
-                    ? context.l10n.logEntriesFiltered(logs.length)
-                    : context.l10n.logEntries(logs.length),
+              SliverToBoxAdapter(
+                child: SettingsSectionHeader(
+                  title: _selectedLevel != 'ALL' || _searchQuery.isNotEmpty
+                      ? context.l10n.logEntriesFiltered(logs.length)
+                      : context.l10n.logEntries(logs.length),
+                ),
               ),
-            ),
 
-            SliverToBoxAdapter(
-              child: _LogSummaryCard(logs: LogBuffer().entries),
-            ),
+              SliverToBoxAdapter(
+                child: _LogSummaryCard(logs: LogBuffer().entries),
+              ),
 
-            logs.isEmpty
-                ? SliverToBoxAdapter(
-                    child: SettingsGroup(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 48),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              AppIcon(
-                                Icons.article_outlined,
-                                size: 48,
-                                color: colorScheme.onSurfaceVariant.withValues(
-                                  alpha: 0.5,
+              logs.isEmpty
+                  ? SliverToBoxAdapter(
+                      child: SettingsGroup(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 48),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                AppIcon(
+                                  Icons.article_outlined,
+                                  size: 48,
+                                  color: colorScheme.onSurfaceVariant
+                                      .withValues(alpha: 0.5),
                                 ),
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                context.l10n.logNoLogsYet,
-                                style: Theme.of(context).textTheme.bodyLarge
-                                    ?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
-                                    ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                context.l10n.logNoLogsYetSubtitle,
-                                style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(
-                                      color: colorScheme.onSurfaceVariant
-                                          .withValues(alpha: 0.7),
-                                    ),
-                              ),
-                            ],
+                                const SizedBox(height: 16),
+                                Text(
+                                  context.l10n.logNoLogsYet,
+                                  style: Theme.of(context).textTheme.bodyLarge
+                                      ?.copyWith(
+                                        color: colorScheme.onSurfaceVariant,
+                                      ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  context.l10n.logNoLogsYetSubtitle,
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(
+                                        color: colorScheme.onSurfaceVariant
+                                            .withValues(alpha: 0.7),
+                                      ),
+                                ),
+                              ],
+                            ),
                           ),
+                        ],
+                      ),
+                    )
+                  : SliverLayoutInfoBuilder<double>(
+                      select: (constraints) => constraints.crossAxisExtent,
+                      builder: (context, width) => SliverSettingsGroup(
+                        margin: EdgeInsets.symmetric(
+                          horizontal: settingsHorizontalInset(context, width),
+                          vertical: 4,
                         ),
-                      ],
-                    ),
-                  )
-                : SliverToBoxAdapter(
-                    child: SettingsGroup(
-                      children: [
-                        ...logs.asMap().entries.map((entry) {
-                          final index = entry.key;
-                          final log = entry.value;
+                        itemCount: logs.length,
+                        itemBuilder: (context, index) {
+                          final log = logs[index];
                           return _LogEntryTile(
                             entry: log,
                             levelColor: _getLevelColor(log.level, colorScheme),
@@ -531,13 +566,13 @@ class _LogScreenState extends State<LogScreen> {
                                 ? _selectRangeTo(log)
                                 : _enterSelectionMode(log),
                           );
-                        }),
-                      ],
+                        },
+                      ),
                     ),
-                  ),
 
-            const SliverToBoxAdapter(child: SizedBox(height: 32)),
-          ],
+              const NavBarSliverSpacer(),
+            ],
+          ),
         ),
       ),
     );

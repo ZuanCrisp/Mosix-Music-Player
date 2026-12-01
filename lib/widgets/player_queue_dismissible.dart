@@ -1,37 +1,119 @@
-import 'package:flutter/cupertino.dart' show CupertinoColors, CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoColors, CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/queue_swipe.dart';
+import 'package:mosix/widgets/swipe_commit_haptic.dart';
 
 /// Removing a row affects the queue only, never the song on disk.
+///
+/// The row swipes toward its start to remove the song. With [playNext] it
+/// also swipes toward its end to play a copy of the song next, as song rows
+/// swipe to play next ([QueueSwipe]), mirrored right to left.
 class PlayerQueueDismissible extends StatefulWidget {
   const PlayerQueueDismissible({
     super.key,
     required this.onRemove,
     required this.child,
     this.enabled = true,
+    this.playNext,
+    this.materialRadius = const BorderRadius.all(Radius.circular(16)),
   });
 
   final VoidCallback onRemove;
   final Widget child;
+
+  /// Corners of the row in the Material style, which the strips under a
+  /// swipe follow.
+  final BorderRadius materialRadius;
+
+  /// False (the current song, a locked queue) turns both swipes off.
   final bool enabled;
+
+  /// The swipe toward the row's end, from [queueEntrySwipe]; null offers
+  /// none.
+  final QueueSwipeActions? playNext;
 
   @override
   State<PlayerQueueDismissible> createState() => _PlayerQueueDismissibleState();
 }
 
-class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible> {
+class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible>
+    with SingleTickerProviderStateMixin {
   final _progress = ValueNotifier<double>(0);
+  final _haptic = SwipeCommitHaptic();
+
+  // Closes the row's gap before the song leaves, so the rows below follow
+  // instead of jumping. Configured per style and pace when removal runs.
+  late final _collapse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+  );
+  late final _heightCurve = CurvedAnimation(
+    parent: _collapse,
+    curve: Easing.standardAccelerate,
+  );
+  late final _height = Tween<double>(begin: 1, end: 0).animate(_heightCurve);
 
   @override
   void dispose() {
+    _heightCurve.dispose();
+    _collapse.dispose();
     _progress.dispose();
     super.dispose();
   }
 
+  // The row never stays dismissed in the tree: Dismissible only ever hears
+  // false, so a row the queue keeps (it became the playing song, or a
+  // remote queue answers late) slides back. The service resolves the entry
+  // by identity, and a row whose song left the queue during the collapse is
+  // disposed before it can remove anything.
+  Future<bool> _confirmRemove() async {
+    if (!MediaQuery.disableAnimationsOf(context)) {
+      if (context.isMosix) {
+        final motion = MosixMotion.fast;
+        _collapse.duration = motion.duration;
+        _heightCurve.curve = motion.curve;
+      } else {
+        _collapse.duration = MotionPace.duration(
+          const Duration(milliseconds: 200),
+        );
+        _heightCurve.curve = Easing.standardAccelerate;
+      }
+      try {
+        await _collapse.forward().orCancel;
+      } on TickerCanceled {
+        return false;
+      }
+      if (!mounted) return false;
+      if (!widget.enabled) {
+        _collapse.reverse();
+        return false;
+      }
+    }
+    widget.onRemove();
+    // A removed row leaves the list on the queue's next rebuild.
+    await SchedulerBinding.instance.endOfFrame;
+    if (mounted) await SchedulerBinding.instance.endOfFrame;
+    if (mounted) _collapse.reverse();
+    return false;
+  }
+
   @override
-  Widget build(BuildContext context) => Dismissible(
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _height,
+    builder: (context, child) => ClipRect(
+      clipBehavior: _collapse.isDismissed ? Clip.none : Clip.hardEdge,
+      child: Align(heightFactor: _height.value, widthFactor: 1, child: child),
+    ),
+    child: _buildDismissible(context),
+  );
+
+  Widget _buildDismissible(BuildContext context) => Dismissible(
     key: const ValueKey('queue-dismiss'),
     direction: widget.enabled
         ? DismissDirection.endToStart
@@ -39,15 +121,11 @@ class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible> {
     dismissThresholds: context.isMosix
         ? const {DismissDirection.endToStart: 0.5}
         : const {},
-    onUpdate: context.isMosix
-        ? (details) => _progress.value = details.progress
-        : null,
-    // Remove before collapsing so a concurrently playing row is never left
-    // dismissed in the tree. The service resolves the entry by identity.
-    confirmDismiss: (_) async {
-      widget.onRemove();
-      return false;
+    onUpdate: (details) {
+      _haptic.update(details.reached);
+      if (context.isMosix) _progress.value = details.progress;
     },
+    confirmDismiss: (_) => _confirmRemove(),
     background: context.isMosix
         ? _buildMosixBackground(context)
         : Container(
@@ -55,8 +133,7 @@ class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible> {
             padding: const EdgeInsets.symmetric(horizontal: 20),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.error,
-              // Matches the queue sheet's row corners.
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: widget.materialRadius,
             ),
             child: AppIcon(
               Icons.delete_outline,
@@ -66,8 +143,32 @@ class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible> {
               ).deleteButtonTooltip,
             ),
           ),
-    child: widget.child,
+    child: _withPlayNext(context, widget.child),
   );
+
+  /// Inside the row, so its recognizer sees a drag first: it takes the
+  /// swipe toward the end and leaves the one toward the start to removal.
+  Widget _withPlayNext(BuildContext context, Widget row) {
+    final actions = widget.playNext;
+    if (actions == null) return row;
+    return QueueSwipe(
+      actions: actions,
+      enabled: widget.enabled,
+      // Matches the row's corners, as the removal strip does.
+      borderRadius: context.isMosix
+          ? BorderRadius.circular(12)
+          : widget.materialRadius,
+      // One node, so screen readers find Play next on the row itself.
+      child: MergeSemantics(
+        child: Stack(
+          children: [
+            const Positioned.fill(child: QueueSwipeSemantics()),
+            row,
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _buildMosixBackground(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(

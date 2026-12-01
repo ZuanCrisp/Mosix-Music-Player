@@ -1,6 +1,52 @@
 // ignore_for_file: invalid_use_of_protected_member
 part of 'artist_screen.dart';
 
+const double _mosixSectionInset = 24;
+
+const double _mosixHighlightGap = 16;
+
+/// Width of a highlight column: two fit the pane, and the right margin shows
+/// the edge of the next one.
+double _mosixHighlightColumn(double paneWidth) => math.max(
+  (paneWidth - _mosixSectionInset * 2 - _mosixHighlightGap) / 2,
+  260,
+);
+
+class _ColumnSnapPhysics extends ScrollPhysics {
+  const _ColumnSnapPhysics({required this.extent, super.parent});
+
+  final double extent;
+
+  @override
+  _ColumnSnapPhysics applyTo(ScrollPhysics? ancestor) =>
+      _ColumnSnapPhysics(extent: extent, parent: buildParent(ancestor));
+
+  @override
+  Simulation? createBallisticSimulation(
+    ScrollMetrics position,
+    double velocity,
+  ) {
+    if (position.outOfRange) {
+      return super.createBallisticSimulation(position, velocity);
+    }
+    final projected = position.pixels + velocity * 0.18;
+    final target = ((projected / extent).round() * extent).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if ((target - position.pixels).abs() < toleranceFor(position).distance) {
+      return null;
+    }
+    return ScrollSpringSimulation(
+      spring,
+      position.pixels,
+      target,
+      velocity,
+      tolerance: toleranceFor(position),
+    );
+  }
+}
+
 extension _ArtistScreenSections on _ArtistScreenState {
   Widget _concertsButton() => ArtistConcertsButton(
     artistName: widget.artistName,
@@ -57,7 +103,7 @@ extension _ArtistScreenSections on _ArtistScreenState {
       ),
     );
 
-    // Mosix keeps its Apple Music hero on desktop, filling the pane.
+    // Mosix keeps the full-pane hero on desktop.
     if (isDesktopPlatform && !context.isMosix) {
       return _buildDesktopHeader(
         context,
@@ -91,23 +137,60 @@ extension _ArtistScreenSections on _ArtistScreenState {
         logoUrl: _headerLogoUrl ?? widget.headerLogoUrl,
         badge: _concerts.isEmpty || isSelectionMode ? null : _concertsButton(),
         listeners: listenersText,
-        showTitle: _showTitleInAppBar,
+        showTitle: false,
+        showTitleListenable: _showTitleInAppBar,
         artwork: hasMotionBanner
             ? MotionHeaderBanner(videoUrl: headerVideoUrl, fallback: artwork)
             : artwork,
-        actions: isSelectionMode
+        toolbarActions: isSelectionMode
             ? const []
             : [
                 HeaderCircleButton(
                   icon: CupertinoIcons.square_arrow_up,
-                  buttonSize: 50,
-                  iconSize: 24,
-                  iconColor: colorScheme.primary,
-                  glassTintColor: Colors.white,
-                  glassTintOpacity: 0.10,
                   tooltip: context.l10n.openInOtherServices,
                   onPressed: () => _showShareSheet(context),
                 ),
+                HeaderMoreButton(
+                  groups: () => [
+                    [
+                      ContextMenuAction(
+                        icon: isFavoriteArtist
+                            ? CupertinoIcons.star_fill
+                            : CupertinoIcons.star,
+                        label: isFavoriteArtist
+                            ? context.l10n.artistOptionRemoveFromFavorites
+                            : context.l10n.artistOptionAddToFavorites,
+                        onSelected: () => _toggleFavoriteArtist(context),
+                      ),
+                      if (hasDiscography)
+                        ContextMenuAction(
+                          icon: CupertinoIcons.arrow_down,
+                          label: context.l10n.discographyDownload,
+                          onSelected: () => _showDiscographyOptions(
+                            context,
+                            colorScheme,
+                            albums,
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ],
+        actions: isSelectionMode
+            ? const []
+            : [
+                // Balances the star, keeping the larger button centered.
+                if (_isLoadingDiscography || hasDiscography)
+                  HeaderCircleButton(
+                    icon: CupertinoIcons.shuffle,
+                    buttonSize: 50,
+                    iconSize: 24,
+                    iconColor: Colors.white,
+                    glassTintColor: Colors.white,
+                    glassTintOpacity: 0.10,
+                    tooltip: context.l10n.actionShuffle,
+                    onPressed: () => _shuffleArtist(context),
+                  ),
                 if (_isLoadingDiscography)
                   const ShimmerLoading(
                     child: SkeletonBox(width: 74, height: 74, borderRadius: 37),
@@ -137,9 +220,11 @@ extension _ArtistScreenSections on _ArtistScreenState {
                       : CupertinoIcons.star,
                   buttonSize: 50,
                   iconSize: 24,
-                  iconColor: colorScheme.primary,
-                  glassTintColor: Colors.white,
-                  glassTintOpacity: 0.10,
+                  iconColor: Colors.white,
+                  glassTintColor: isFavoriteArtist
+                      ? colorScheme.primary
+                      : Colors.white,
+                  glassTintOpacity: isFavoriteArtist ? 0.45 : 0.10,
                   tooltip: isFavoriteArtist
                       ? context.l10n.artistOptionRemoveFromFavorites
                       : context.l10n.artistOptionAddToFavorites,
@@ -204,8 +289,7 @@ extension _ArtistScreenSections on _ArtistScreenState {
                 imageUrl: imageUrl,
                 fit: BoxFit.cover,
                 alignment: Alignment.topCenter,
-                memCacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
-                    .round(),
+                memCacheWidth: detailHeaderCoverCacheWidth(context),
                 errorWidget: (_, _, _) => placeholder,
               ),
             ),
@@ -238,6 +322,7 @@ extension _ArtistScreenSections on _ArtistScreenState {
                           : (mosix
                                 ? CupertinoIcons.star
                                 : Icons.favorite_border),
+                      selected: isFavoriteArtist,
                       iconColor: isFavoriteArtist && !mosix
                           ? headerScheme.error
                           : headerScheme.primary,
@@ -297,10 +382,27 @@ extension _ArtistScreenSections on _ArtistScreenState {
       Curves.linear,
     );
     final titleFade = AppMotion.effects(context, fallbackMotion);
-    Widget toolbarTitle = AnimatedOpacity(
-      duration: titleFade.duration,
-      curve: titleFade.curve,
-      opacity: _showTitleInAppBar ? 1.0 : 0.0,
+    final titleSlide = materialExpressiveEnabled(context)
+        ? AppMotion.spatial(context, fallbackMotion)
+        : null;
+    final toolbarTitle = ValueListenableBuilder(
+      valueListenable: _showTitleInAppBar,
+      builder: (_, showTitle, text) {
+        final Widget title = AnimatedOpacity(
+          duration: titleFade.duration,
+          curve: titleFade.curve,
+          opacity: showTitle ? 1.0 : 0.0,
+          child: text,
+        );
+        return titleSlide == null
+            ? title
+            : AnimatedSlide(
+                duration: titleSlide.duration,
+                curve: titleSlide.curve,
+                offset: showTitle ? Offset.zero : const Offset(0, 0.6),
+                child: title,
+              );
+      },
       child: Text(
         widget.artistName,
         style: TextStyle(
@@ -312,15 +414,6 @@ extension _ArtistScreenSections on _ArtistScreenState {
         overflow: TextOverflow.ellipsis,
       ),
     );
-    if (materialExpressiveEnabled(context)) {
-      final titleSlide = AppMotion.spatial(context, fallbackMotion);
-      toolbarTitle = AnimatedSlide(
-        duration: titleSlide.duration,
-        curve: titleSlide.curve,
-        offset: _showTitleInAppBar ? Offset.zero : const Offset(0, 0.6),
-        child: toolbarTitle,
-      );
-    }
     return SliverAppBar(
       expandedHeight: hasDiscography ? 420 : 380,
       pinned: true,
@@ -567,6 +660,16 @@ extension _ArtistScreenSections on _ArtistScreenState {
     );
   }
 
+  Future<void> _shuffleArtist(BuildContext context) async {
+    final shuffled = await ref
+        .read(musicPlayerControllerProvider)
+        .shuffleLibrary(artist: widget.artistName);
+    if (shuffled || !context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(context.l10n.artistShuffleEmpty)));
+  }
+
   void _showShareSheet(BuildContext context) {
     CrossExtensionShareSheet.show(
       context,
@@ -577,23 +680,126 @@ extension _ArtistScreenSections on _ArtistScreenState {
     );
   }
 
-  Widget _buildMosixFeaturedAlbum(BuildContext context, ArtistAlbum album) {
+  /// Latest Release and Top Songs share one row of equal
+  /// columns that scroll sideways together, each snapping to the left edge.
+  Widget _buildMosixDesktopHighlights(
+    BuildContext context,
+    ColorScheme colorScheme,
+    ArtistAlbum? latest,
+  ) {
+    const rowsPerColumn = 3;
+    const rowExtent = 56.0;
+    const contentExtent = rowsPerColumn * rowExtent;
+    const headingExtent = 44.0;
+    final tracks = _topTracks ?? const <Track>[];
+    _historySnapshot.update(tracks);
+    final historyKeys = _historySnapshot.lookupKeys;
+    final existingHistoryKeys = ref.watch(
+      downloadHistoryVisibleBatchExistsProvider(_historySnapshot.request),
+    );
+    final titleStyle = Theme.of(
+      context,
+    ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold);
+    Widget column({required String? heading, required Widget child}) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          height: headingExtent,
+          child: heading == null
+              ? null
+              : Text(heading, maxLines: 1, style: titleStyle),
+        ),
+        SizedBox(height: contentExtent, child: child),
+      ],
+    );
+    final columns = [
+      if (latest != null)
+        column(
+          heading: context.l10n.artistLatestRelease,
+          child: _buildMosixLatestRelease(context, latest, contentExtent),
+        ),
+      for (var start = 0; start < tracks.length; start += rowsPerColumn)
+        column(
+          heading: start == 0 ? context.l10n.artistTopSongs : null,
+          child: Column(
+            children: [
+              for (
+                var index = start;
+                index < math.min(start + rowsPerColumn, tracks.length);
+                index++
+              )
+                SizedBox(
+                  height: rowExtent,
+                  child: _buildPopularTrackItem(
+                    index + 1,
+                    tracks[index],
+                    colorScheme,
+                    existingHistoryKeys.contains(historyKeys[index]),
+                    compact: true,
+                    separated:
+                        index <
+                        math.min(start + rowsPerColumn, tracks.length) - 1,
+                  ),
+                ),
+            ],
+          ),
+        ),
+    ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 28, 20, 0),
-      child: Material(
-        color: Colors.white.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(14),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => _navigateToAlbum(album),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
+      padding: const EdgeInsets.only(top: 28),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = _mosixHighlightColumn(constraints.maxWidth);
+          return SizedBox(
+            height: headingExtent + contentExtent,
+            child: DesktopScrollArrows(
+              builder: (context, controller) => ListView.separated(
+                key: const ValueKey('artist-highlights'),
+                controller: controller,
+                scrollDirection: Axis.horizontal,
+                physics: _ColumnSnapPhysics(extent: width + _mosixHighlightGap),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: _mosixSectionInset,
+                ),
+                itemCount: columns.length,
+                separatorBuilder: (_, _) =>
+                    const SizedBox(width: _mosixHighlightGap),
+                itemBuilder: (context, index) =>
+                    SizedBox(width: width, child: columns[index]),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildMosixLatestRelease(
+    BuildContext context,
+    ArtistAlbum album,
+    double extent,
+  ) {
+    final textTheme = Theme.of(context).textTheme;
+    final secondary = Theme.of(context).colorScheme.onSurfaceVariant;
+    final released = DateTime.tryParse(album.releaseDate);
+    final date = released == null
+        ? album.releaseDate
+        : DateFormat.yMMMd(
+            Localizations.localeOf(context).toLanguageTag(),
+          ).format(released);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _navigateToAlbum(album),
+        child: Row(
+          children: [
+            Stack(
               children: [
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(5),
+                  borderRadius: BorderRadius.circular(8),
                   child: SizedBox.square(
-                    dimension: 76,
+                    dimension: extent,
                     child: album.coverUrl != null
                         ? CachedCoverImage(
                             imageUrl: album.coverUrl!,
@@ -602,51 +808,40 @@ extension _ArtistScreenSections on _ArtistScreenState {
                         : const Icon(CupertinoIcons.square_stack, size: 32),
                   ),
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (album.releaseDate.isNotEmpty)
-                        Text(
-                          album.releaseDate.split('-').first,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.white.withValues(alpha: 0.7),
-                          ),
-                        ),
-                      const SizedBox(height: 4),
-                      Text(
-                        album.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (album.totalTracks > 0) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          context.l10n.tracksCount(album.totalTracks),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.white.withValues(alpha: 0.7),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Icon(
-                  CupertinoIcons.forward,
-                  size: 14,
-                  color: Colors.white.withValues(alpha: 0.7),
-                ),
+                DesktopCoverHover(borderRadius: BorderRadius.circular(8)),
               ],
             ),
-          ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (date.isNotEmpty)
+                    Text(
+                      date,
+                      maxLines: 1,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: secondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  Text(
+                    album.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodyLarge,
+                  ),
+                  if (album.totalTracks > 0)
+                    Text(
+                      context.l10n.tracksCount(album.totalTracks),
+                      maxLines: 1,
+                      style: textTheme.bodyMedium?.copyWith(color: secondary),
+                    ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -659,18 +854,25 @@ extension _ArtistScreenSections on _ArtistScreenState {
 
     final tracks = _topTracks!;
     _historySnapshot.update(tracks);
-    final historyLookups = _historySnapshot.lookups;
+    final historyKeys = _historySnapshot.lookupKeys;
     final existingHistoryKeys = ref.watch(
       downloadHistoryVisibleBatchExistsProvider(_historySnapshot.request),
     );
     const tracksPerPage = 5;
     final pageCount = (tracks.length / tracksPerPage).ceil();
+    // Material joins a page's rows into one connected list, 2dp apart.
+    final rowGap = context.isMosix ? 0.0 : 2.0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
+          padding: EdgeInsetsDirectional.fromSTEB(
+            context.isMosix ? 16 : connectedRunTitleInset,
+            24,
+            16,
+            12,
+          ),
           child: Text(
             context.l10n.artistPopular,
             style: Theme.of(
@@ -679,7 +881,7 @@ extension _ArtistScreenSections on _ArtistScreenState {
           ),
         ),
         SizedBox(
-          height: tracksPerPage * 64.0,
+          height: tracksPerPage * 64.0 + (tracksPerPage - 1) * rowGap,
           child: PageView.builder(
             controller: _popularPageController,
             itemCount: pageCount,
@@ -703,9 +905,9 @@ extension _ArtistScreenSections on _ArtistScreenState {
                     globalIndex + 1,
                     entry.value,
                     colorScheme,
-                    existingHistoryKeys.contains(
-                      historyLookups[globalIndex].lookupKey,
-                    ),
+                    existingHistoryKeys.contains(historyKeys[globalIndex]),
+                    first: entry.key == 0,
+                    last: entry.key == pageTracks.length - 1,
                   );
                 }).toList(),
               );
@@ -743,8 +945,14 @@ extension _ArtistScreenSections on _ArtistScreenState {
     int rank,
     Track track,
     ColorScheme colorScheme,
-    bool isInHistory,
-  ) {
+    bool isInHistory, {
+    bool compact = false,
+    bool separated = true,
+    bool first = false,
+    bool last = false,
+  }) {
+    // A filled row of a connected list in Material; Mosix rows are plain.
+    final joined = !context.isMosix && !compact;
     return Consumer(
       builder: (context, ref, child) {
         final queueItem = ref.watch(
@@ -796,12 +1004,16 @@ extension _ArtistScreenSections on _ArtistScreenState {
                   hasLocalPlaybackCandidate: isInHistory || isInLocalLibrary,
                 ),
             child: Padding(
-              padding: EdgeInsetsDirectional.fromSTEB(
-                context.isMosix ? 20 : 16,
-                8,
-                10,
-                8,
-              ),
+              padding: compact
+                  ? const EdgeInsets.symmetric(vertical: 4)
+                  : joined
+                  ? const EdgeInsetsDirectional.fromSTEB(12, 8, 6, 8)
+                  : EdgeInsetsDirectional.fromSTEB(
+                      context.isMosix ? 20 : 16,
+                      8,
+                      10,
+                      8,
+                    ),
               child: Row(
                 children: [
                   if (!context.isMosix) ...[
@@ -864,7 +1076,11 @@ extension _ArtistScreenSections on _ArtistScreenState {
                           track.name,
                           style: Theme.of(context).textTheme.bodyMedium
                               ?.copyWith(
-                                fontSize: context.isMosix ? 17 : null,
+                                fontSize: compact
+                                    ? 14
+                                    : context.isMosix
+                                    ? 17
+                                    : null,
                                 fontWeight: context.isMosix
                                     ? FontWeight.w400
                                     : FontWeight.w500,
@@ -888,7 +1104,9 @@ extension _ArtistScreenSections on _ArtistScreenState {
                                     style: Theme.of(context).textTheme.bodySmall
                                         ?.copyWith(
                                           color: colorScheme.onSurfaceVariant,
-                                          fontSize: context.isMosix
+                                          fontSize: compact
+                                              ? 13
+                                              : context.isMosix
                                               ? 15
                                               : null,
                                         ),
@@ -915,13 +1133,30 @@ extension _ArtistScreenSections on _ArtistScreenState {
             ),
           ),
         );
-        if (!context.isMosix) return row;
+        if (joined) {
+          return Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, last ? 0 : 2),
+            child: Material(
+              color: settingsGroupColor(context),
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: connectedRowRadius(
+                  context,
+                  first: first,
+                  last: last,
+                ),
+              ),
+              child: row,
+            ),
+          );
+        }
+        if (!context.isMosix || !separated) return row;
         return Stack(
           children: [
             row,
             PositionedDirectional(
-              start: 80,
-              end: 20,
+              start: compact ? 60 : 80,
+              end: compact ? 0 : 20,
               bottom: 0,
               child: Divider(
                 height: 1,
@@ -999,22 +1234,132 @@ extension _ArtistScreenSections on _ArtistScreenState {
     String title,
     List<ArtistAlbum> albums,
     ColorScheme colorScheme, {
+    required List<ArtistAlbum> Function() listing,
     bool showTypeBadge = false,
   }) {
-    final sectionHeight = artistAlbumSectionHeight(context);
-    final tileSize = artistAlbumTileSize(context);
+    void showAll() => pushPage<void>(
+      context,
+      (_) => _ArtistAlbumsPage(
+        title: title,
+        albums: listing,
+        loadingMore: () => _isLoadingMoreAlbums,
+        changes: _albumsChanged,
+        onLoadMore: _requestMoreAlbums,
+        onOpen: _navigateToAlbum,
+        showTypeBadge: showTypeBadge,
+      ),
+    );
+    if (isDesktopPlatform && context.isMosix) {
+      // Four covers to the pane's width: two line up under each highlight
+      // column above.
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final column = _mosixHighlightColumn(constraints.maxWidth);
+          final tile = (column - _mosixHighlightGap) / 2;
+          return _albumShelf(
+            context,
+            title,
+            albums,
+            colorScheme,
+            label: title,
+            onShowAll: showAll,
+            showTypeBadge: showTypeBadge,
+            tileSize: tile,
+            sectionHeight:
+                tile +
+                artistAlbumSectionHeight(context) -
+                artistAlbumTileSize(context),
+            headingStyle: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+            headingPadding: const EdgeInsets.fromLTRB(
+              _mosixSectionInset,
+              28,
+              _mosixSectionInset,
+              12,
+            ),
+            listPadding: _mosixSectionInset - 4,
+          );
+        },
+      );
+    }
+    return _albumShelf(
+      context,
+      '$title (${albums.length})',
+      albums,
+      colorScheme,
+      label: title,
+      onShowAll: showAll,
+      showTypeBadge: showTypeBadge,
+      tileSize: artistAlbumTileSize(context),
+      sectionHeight: artistAlbumSectionHeight(context),
+      headingStyle: Theme.of(
+        context,
+      ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+      headingPadding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
+      listPadding: 12,
+    );
+  }
 
+  Widget _albumShelf(
+    BuildContext context,
+    String title,
+    List<ArtistAlbum> albums,
+    ColorScheme colorScheme, {
+    required String label,
+    required VoidCallback onShowAll,
+    required bool showTypeBadge,
+    required double tileSize,
+    required double sectionHeight,
+    required TextStyle? headingStyle,
+    required EdgeInsets headingPadding,
+    required double listPadding,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
-          child: Text(
-            '$title (${albums.length})',
-            style: Theme.of(
-              context,
-            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-          ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final heading = Text(title, style: headingStyle);
+            final overflows =
+                albums.length * (tileSize + 8) + listPadding * 2 >
+                constraints.maxWidth;
+            final offersAll =
+                !isSelectionMode &&
+                (overflows || (_albumsNext?.isNotEmpty ?? false));
+            return Padding(
+              padding: headingPadding,
+              child: !offersAll
+                  ? heading
+                  : context.isMosix
+                  ? Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: _AlbumShelfChevronHeading(
+                        label: label,
+                        onTap: onShowAll,
+                        child: heading,
+                      ),
+                    )
+                  : Row(
+                      children: [
+                        Expanded(child: heading),
+                        ExpressiveButton(
+                          text: true,
+                          onPressed: onShowAll,
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          child: Text(
+                            context.l10n.searchShowAll,
+                            semanticsLabel: context.l10n.searchShowAllCategory(
+                              label,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            );
+          },
         ),
         NotificationListener<ScrollNotification>(
           onNotification: _onAlbumsScroll,
@@ -1029,7 +1374,7 @@ extension _ArtistScreenSections on _ArtistScreenState {
                 builder: (context, controller) => ListView.builder(
                   controller: controller,
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  padding: EdgeInsets.symmetric(horizontal: listPadding),
                   itemCount: albums.length,
                   itemBuilder: (context, index) {
                     final album = albums[index];
@@ -1152,6 +1497,11 @@ extension _ArtistScreenSections on _ArtistScreenState {
     required double sectionHeight,
     required bool showTypeBadge,
   }) {
+    // The selection overlay is a tint, on the fast effects spring.
+    final selectionTint = AppMotion.effectsFast(
+      context,
+      const AppMotionSpec(Duration(milliseconds: 200), Curves.linear),
+    );
     return Semantics(
       button: true,
       selected: isSelectionMode && isSelected,
@@ -1195,48 +1545,17 @@ extension _ArtistScreenSections on _ArtistScreenState {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    DownloadableCover(
-                      coverUrl: album.coverUrl,
-                      baseName: '${album.artists} - ${album.name}',
+                    _ArtistAlbumCover(
+                      album: album,
+                      size: tileSize,
                       enabled: !isSelectionMode,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: album.coverUrl != null
-                            ? CachedCoverImage(
-                                imageUrl: album.coverUrl!,
-                                width: tileSize,
-                                height: tileSize,
-                                fit: BoxFit.cover,
-                                memCacheWidth: (tileSize * 2).round(),
-                                memCacheHeight: (tileSize * 2).round(),
-                                placeholder: (context, url) => ShimmerLoading(
-                                  child: Container(
-                                    color: colorScheme.surfaceContainerHighest,
-                                  ),
-                                ),
-                                errorWidget: (context, url, error) => Container(
-                                  color: colorScheme.surfaceContainerHighest,
-                                  child: Icon(
-                                    Icons.album,
-                                    color: colorScheme.onSurfaceVariant,
-                                    size: 40,
-                                  ),
-                                ),
-                              )
-                            : Container(
-                                color: colorScheme.surfaceContainerHighest,
-                                child: Icon(
-                                  Icons.album,
-                                  color: colorScheme.onSurfaceVariant,
-                                  size: 40,
-                                ),
-                              ),
-                      ),
                     ),
+                    DesktopCoverHover(borderRadius: BorderRadius.circular(8)),
                     if (isSelected || showsSelectionBar)
                       Positioned.fill(
                         child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
+                          duration: selectionTint.duration,
+                          curve: selectionTint.curve,
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(8),
                             color: isSelected
@@ -1256,7 +1575,6 @@ extension _ArtistScreenSections on _ArtistScreenState {
                         top: 8,
                         end: 8,
                         child: AnimatedSelectionCheckbox(
-                          visible: true,
                           selected: isSelected,
                           colorScheme: colorScheme,
                           size: 28,
@@ -1265,66 +1583,12 @@ extension _ArtistScreenSections on _ArtistScreenState {
                           ),
                         ),
                       ),
-                    if (showTypeBadge)
-                      PositionedDirectional(
-                        start: 6,
-                        bottom: 6,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.7),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            album.albumType == 'ep'
-                                ? context.l10n.releaseTypeEp
-                                : context.l10n.releaseTypeSingle,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
+                    if (showTypeBadge) _ArtistAlbumTypeBadge(album: album),
                   ],
                 ),
               ),
               const SizedBox(height: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        album.name,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w500,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      album.totalTracks > 0
-                          ? '${album.releaseDate.length >= 4 ? album.releaseDate.substring(0, 4) : album.releaseDate} ${context.l10n.tracksCount(album.totalTracks)}'
-                          : album.releaseDate.length >= 4
-                          ? album.releaseDate.substring(0, 4)
-                          : album.releaseDate,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
+              Expanded(child: _ArtistAlbumCaption(album: album)),
             ],
           ),
         ),
@@ -1332,32 +1596,30 @@ extension _ArtistScreenSections on _ArtistScreenState {
     );
   }
 
-  void _navigateToAlbum(ArtistAlbum album) {
+  Future<void> _navigateToAlbum(ArtistAlbum album) async {
+    if (_savedCopy && await _openLibraryAlbum(album)) return;
+    if (!mounted) return;
     ref.read(settingsProvider.notifier).setHasSearchedBefore();
 
     if (album.providerId != null && album.providerId!.isNotEmpty) {
-      Navigator.push(
+      pushPage<void>(
         context,
-        MaterialPageRoute<void>(
-          builder: (context) => ExtensionAlbumScreen(
-            extensionId: album.providerId!,
-            albumId: album.id,
-            albumName: album.name,
-            coverUrl: album.coverUrl,
-            initialAlbumType: album.albumType,
-            initialTotalTracks: album.totalTracks,
-          ),
+        (context) => ExtensionAlbumScreen(
+          extensionId: album.providerId!,
+          albumId: album.id,
+          albumName: album.name,
+          coverUrl: album.coverUrl,
+          initialAlbumType: album.albumType,
+          initialTotalTracks: album.totalTracks,
         ),
       );
     } else {
-      Navigator.push(
+      pushPage<void>(
         context,
-        MaterialPageRoute<void>(
-          builder: (context) => AlbumScreen(
-            albumId: album.id,
-            albumName: album.name,
-            coverUrl: album.coverUrl,
-          ),
+        (context) => AlbumScreen(
+          albumId: album.id,
+          albumName: album.name,
+          coverUrl: album.coverUrl,
         ),
       );
     }

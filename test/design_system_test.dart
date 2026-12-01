@@ -5,10 +5,11 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/source/line_info.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -18,6 +19,7 @@ import 'package:mosix/widgets/app_content_card.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/app_search_field.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/mosix_selection_pill.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/collection_scaffold.dart';
 import 'package:mosix/widgets/selection_action_button.dart';
@@ -26,6 +28,7 @@ import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/track_card.dart';
 
 import 'support/app_icon_finder.dart';
+import 'support/tooltip_finder.dart';
 
 /// Every Dart source file under `lib/`, used by the source-level contracts
 /// below. Those contracts exist because the duplication they guard against was
@@ -92,7 +95,7 @@ void main() {
       );
       expect(
         MosixTheme.build(Brightness.dark).colorScheme.primary,
-        MosixTheme.darkAccent,
+        MosixTheme.accentColor(MosixAccent.blue, Brightness.dark),
       );
     });
 
@@ -292,14 +295,13 @@ void main() {
           ),
         ),
       );
-      expect(
-        tester.widget<AnimatedAlign>(find.byType(AnimatedAlign)).duration,
-        Duration.zero,
-      );
+      expect(find.byType(MosixSelectionPill), findsOneWidget);
       expect(find.text('Dark'), findsOneWidget);
       await tester.tap(find.text('Dark'));
       await tester.pump();
       expect(selected, 2);
+      // The pill is at the new selection at once: nothing is left to draw.
+      expect(tester.binding.hasScheduledFrame, isFalse);
       expect(
         tester.getCenter(find.text('System')).dx <
             tester.getCenter(find.text('Dark')).dx,
@@ -341,7 +343,7 @@ void main() {
       await tester.pump();
       expect(changes, ['Album']);
       expect(submitted, 'Album');
-      await tester.tap(find.byTooltip('Clear search'));
+      await tester.tap(findByTooltip('Clear search'));
       await tester.pump();
       expect(controller.text, isEmpty);
       expect(cleared, isTrue);
@@ -562,6 +564,75 @@ void main() {
       );
     }
 
+    testWidgets('title trailing button stays on the title line', (
+      tester,
+    ) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      var taps = 0;
+      const title = 'Good afternoon, someone with a long name';
+      const avatar = Key('avatar');
+      await tester.binding.setSurfaceSize(const Size(430, 932));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: MosixTheme.build(
+            Brightness.light,
+          ).copyWith(platform: TargetPlatform.iOS),
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(430, 932),
+              padding: EdgeInsets.only(top: 59),
+            ),
+            child: Scaffold(
+              body: CustomScrollView(
+                controller: controller,
+                slivers: [
+                  AppSliverHeader.tabRoot(
+                    title: title,
+                    titleTrailing: IconButton(
+                      key: avatar,
+                      constraints: const BoxConstraints(
+                        minWidth: 56,
+                        minHeight: 56,
+                      ),
+                      onPressed: () => taps++,
+                      icon: const SizedBox.square(dimension: 44),
+                    ),
+                  ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 1200)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      void expectOnTitleLine() {
+        final text = tester.getRect(find.text(title));
+        final button = tester.getRect(find.byKey(avatar));
+        expect(button.center.dy, moreOrLessEquals(text.center.dy, epsilon: 1));
+        expect(button.right, 430 - 12);
+        expect(text.right, lessThanOrEqualTo(button.left));
+      }
+
+      expectOnTitleLine();
+      await tester.tap(find.byKey(avatar));
+      expect(taps, 1);
+
+      controller.jumpTo(AppTokens.standard.headerExpandedHeight);
+      await tester.pump();
+      expectOnTitleLine();
+      final bar = tester.getRect(find.byKey(avatar));
+      expect(
+        bar.center.dy,
+        moreOrLessEquals(59 + kToolbarHeight / 2, epsilon: 2),
+      );
+      await tester.tap(find.byKey(avatar));
+      expect(taps, 2);
+    });
+
     test('is the only collapsing header implementation left', () {
       final offenders = _libSources()
           .where(
@@ -710,6 +781,19 @@ void main() {
       expect(findAppIcon(Icons.check), findsOneWidget);
     });
 
+    testWidgets('a filled row takes the fill of the other connected lists', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        host(const TrackCard(leading: SizedBox.shrink(), title: 'Song')),
+      );
+
+      final context = tester.element(find.text('Song'));
+      final card = tester.widget<AppContentCard>(find.byType(AppContentCard));
+      expect(card.color, settingsGroupColor(context));
+      expect(card.color, isNot(Theme.of(context).colorScheme.surface));
+    });
+
     testWidgets('flat style keeps the row transparent', (tester) async {
       await tester.pumpWidget(
         host(
@@ -721,8 +805,15 @@ void main() {
         ),
       );
 
+      // Transparent, in the current-row fill's hue so that fill fades in.
       final card = tester.widget<AppContentCard>(find.byType(AppContentCard));
-      expect(card.color, Colors.transparent);
+      expect(card.color?.a, 0);
+      expect(
+        card.color?.withValues(alpha: 1),
+        Theme.of(
+          tester.element(find.text('Song')),
+        ).colorScheme.primaryContainer,
+      );
     });
 
     testWidgets('flat style keeps trailing actions near the card edge', (
@@ -821,6 +912,7 @@ void main() {
         const overlayHosts = {
           'selection_bottom_bar.dart',
           'app_menu_button.dart',
+          'context_menu.dart',
         };
         final offenders = _libSources()
             .where(

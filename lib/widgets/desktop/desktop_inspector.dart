@@ -2,12 +2,16 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/lyrics_translation_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
@@ -15,17 +19,21 @@ import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart'
     show desktopWindowFullScreen;
+import 'package:mosix/widgets/lyrics_options_button.dart';
+import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/mosix_player_background.dart';
 import 'package:mosix/widgets/mosix_player_queue.dart';
 import 'package:mosix/widgets/player_lyrics_section.dart';
 import 'package:mosix/widgets/player_queue_sheet.dart';
 import 'package:mosix/widgets/no_scrollbars.dart';
 
-/// A panel of the desktop trailing inspector.
 enum DesktopInspectorPanel { lyrics, upNext }
 
 /// Width of the trailing inspector.
 const double desktopInspectorWidth = 340;
+
+/// Width of Mosix's floating glass inspector.
+const double mosixGlassInspectorWidth = 260;
 
 /// Window width from which the inspector sits beside the content pane.
 /// Narrower windows show it as a panel over the content.
@@ -50,8 +58,7 @@ DesktopInspectorPanel? _lastPanel;
 bool _fullScreenLyricsBound = false;
 
 /// Opens Now Playing when lyrics open in a full screen window, or when the
-/// window enters full screen with lyrics open, as Music shows lyrics in its
-/// player there rather than in a panel. Call once at startup.
+/// window enters full screen with lyrics open. Call once at startup.
 void bindDesktopFullScreenLyrics() {
   if (_fullScreenLyricsBound) return;
   _fullScreenLyricsBound = true;
@@ -80,27 +87,37 @@ void closeDesktopNowPlaying() {
 }
 
 /// Whether the inspector floats over the content in a window [windowWidth]
-/// wide.
-bool desktopInspectorOverlays(double windowWidth) =>
-    windowWidth < desktopInspectorBesideBreakpoint;
+/// wide. Mosix's floats at any width until the window goes full screen.
+bool desktopInspectorOverlays(double windowWidth, {required bool mosix}) =>
+    desktopInspectorOverlaysWhen(
+      besideFits: windowWidth >= desktopInspectorBesideBreakpoint,
+      mosix: mosix,
+    );
+
+/// [desktopInspectorOverlays] for a window known only by whether it is at
+/// least [desktopInspectorBesideBreakpoint] wide ([besideFits]).
+bool desktopInspectorOverlaysWhen({
+  required bool besideFits,
+  required bool mosix,
+}) => !besideFits || (mosix && !desktopWindowFullScreen.value);
 
 /// Whether Escape or Back has a player layer to close in a window
 /// [windowWidth] wide.
-bool canDismissDesktopPlayerLayer(double windowWidth) =>
+bool canDismissDesktopPlayerLayer(double windowWidth, {required bool mosix}) =>
     desktopNowPlayingOpen.value ||
     (desktopInspectorPanel.value != null &&
-        desktopInspectorOverlays(windowWidth));
+        desktopInspectorOverlays(windowWidth, mosix: mosix));
 
 /// Closes the top player layer: Now Playing, which covers the window, then
 /// the inspector while it floats over the content. Returns whether a layer
 /// closed.
-bool dismissDesktopPlayerLayer(double windowWidth) {
+bool dismissDesktopPlayerLayer(double windowWidth, {required bool mosix}) {
   if (desktopNowPlayingOpen.value) {
     closeDesktopNowPlaying();
     return true;
   }
   if (desktopInspectorPanel.value != null &&
-      desktopInspectorOverlays(windowWidth)) {
+      desktopInspectorOverlays(windowWidth, mosix: mosix)) {
     desktopInspectorPanel.value = null;
     return true;
   }
@@ -138,8 +155,16 @@ class DesktopInspector extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mosix = context.isMosix;
+    final glass = mosix && overlay;
     final l10n = context.l10n;
-    final mediaItem = ref.watch(currentMediaItemProvider).value;
+    final (:hasTrack, :artUri) = ref.watch(
+      currentMediaItemProvider.select(
+        (s) => (
+          hasTrack: s.value != null,
+          artUri: mosix && !overlay ? s.value?.artUri : null,
+        ),
+      ),
+    );
     final title = switch (panel) {
       DesktopInspectorPanel.lyrics => l10n.nowPlayingTabLyrics,
       DesktopInspectorPanel.upNext => l10n.nowPlayingUpNext,
@@ -175,7 +200,7 @@ class DesktopInspector extends ConsumerWidget {
         ),
       );
       final Widget body;
-      if (mediaItem == null) {
+      if (!hasTrack) {
         body = Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -199,6 +224,10 @@ class DesktopInspector extends ConsumerWidget {
                 : DesktopMaterialQueue(colorScheme: colorScheme),
         };
       }
+      // The player capsule's toggles close the glass panel.
+      if (glass) {
+        return Padding(padding: const EdgeInsets.only(top: 12), child: body);
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -216,18 +245,28 @@ class DesktopInspector extends ConsumerWidget {
         context,
         brightness: Brightness.dark,
       );
+      final blur = ref.watch(mosixBlurEnabledProvider);
+      final overlayContent = Material(
+        type: MaterialType.transparency,
+        child: Builder(builder: content),
+      );
       panelSurface = Theme(
         data: theme,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            MosixPlayerBackground(artUri: mediaItem?.artUri),
-            Material(
-              type: MaterialType.transparency,
-              child: Builder(builder: content),
-            ),
-          ],
-        ),
+        child: overlay
+            ? MosixGlassPanel.overlay(
+                radius: 0,
+                blurEnabled: blur,
+                tintColor: const Color(0xff363636),
+                tintOpacity: blur ? 0.74 : 0.97,
+                child: overlayContent,
+              )
+            : Stack(
+                fit: StackFit.expand,
+                children: [
+                  MosixPlayerBackground(artUri: artUri),
+                  overlayContent,
+                ],
+              ),
       );
     } else {
       final colorScheme = Theme.of(context).colorScheme;
@@ -248,12 +287,19 @@ class DesktopInspector extends ConsumerWidget {
       label: title,
       child: Container(
         key: ValueKey('desktop-inspector-${panel.name}'),
-        width: desktopInspectorWidth,
+        width: glass ? mosixGlassInspectorWidth : desktopInspectorWidth,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          border: overlay ? null : BorderDirectional(start: divider),
-          // The shadow falls toward the content the pane floats over.
-          boxShadow: overlay
+          border: overlay && !mosix
+              ? null
+              : BorderDirectional(
+                  start: overlay
+                      ? BorderSide(color: Colors.white.withValues(alpha: 0.1))
+                      : divider,
+                ),
+          // The shadow falls toward the content the Mosix glass pane floats
+          // over; Material relies on its container tier.
+          boxShadow: overlay && mosix
               ? [
                   BoxShadow(
                     color: Colors.black.withValues(alpha: 0.18),
@@ -273,12 +319,18 @@ class DesktopInspector extends ConsumerWidget {
   }
 }
 
-/// Motion for opening the inspector: the Material spatial spring, or an
-/// iOS-like ease for Mosix.
+/// Motion for opening the inspector: the default spatial spring of the
+/// style, Material's expressive one or Mosix's standard one.
 AppMotionSpec desktopInspectorMotion(BuildContext context) => AppMotion.spatial(
   context,
-  const AppMotionSpec(Duration(milliseconds: 380), Curves.easeOutCubic),
+  const AppMotionSpec(Duration(milliseconds: 300), Curves.easeOutCubic),
 );
+
+/// [desktopInspectorMotion]'s spring, for an opening that goes on from the
+/// pane's own velocity.
+SpringDescription _inspectorSpring(BuildContext context) => context.isMosix
+    ? MosixMotion.standardSpring
+    : MotionPace.spring(M3EMotion.expressiveSpatialDefault.toDescription());
 
 /// Opens and closes [panel] with motion, keeping the last panel on screen
 /// while it leaves. Beside the content the pane grows from the trailing
@@ -293,6 +345,8 @@ class DesktopInspectorTransition extends StatefulWidget {
   });
 
   final DesktopInspectorPanel? panel;
+
+  /// Called once per panel shown; it must depend on nothing but the panel.
   final Widget Function(BuildContext context, DesktopInspectorPanel panel)
   builder;
   final bool overlay;
@@ -304,12 +358,25 @@ class DesktopInspectorTransition extends StatefulWidget {
 
 class _DesktopInspectorTransitionState extends State<DesktopInspectorTransition>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    value: widget.panel == null ? 0 : 1,
-  );
+  // Created up front: a lazy controller first read when the panel opens
+  // would start at the open value and skip the first opening. Its value is
+  // the pane's openness on screen, which the open spring may carry past 1,
+  // so a reversal always goes on from where the pane is.
+  late final AnimationController _controller;
   late DesktopInspectorPanel? _shown = widget.panel;
-  Curve _curve = Curves.linear;
+
+  /// The shown panel as last built, kept through the parent's rebuilds (a
+  /// resize frame) so the lyrics or queue are not built again for each.
+  Widget? _panelView;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController.unbounded(
+      vsync: this,
+      value: widget.panel == null ? 0 : 1,
+    );
+  }
 
   @override
   void didUpdateWidget(DesktopInspectorTransition oldWidget) {
@@ -321,30 +388,62 @@ class _DesktopInspectorTransitionState extends State<DesktopInspectorTransition>
     }
     final reduce = MediaQuery.disableAnimationsOf(context);
     if (panel != null) {
-      final motion = desktopInspectorMotion(context);
       _shown = panel;
-      _curve = motion.curve;
-      _controller.animateTo(
-        1,
-        duration: reduce ? Duration.zero : motion.duration,
-      );
+      if (reduce) {
+        _controller.value = 1;
+      } else {
+        // A pane closing when it opens again turns on its own velocity.
+        _controller.animateWith(
+          SpringSimulation(
+            _inspectorSpring(context),
+            _controller.value,
+            1,
+            _controller.velocity,
+            snapToEnd: true,
+          ),
+        );
+      }
     } else {
-      // Leaving uses a short ease without overshoot, so the pane never
-      // grows again on its way out.
-      _curve = Curves.easeInCubic;
-      _controller
-          .animateBack(
-            0,
-            duration: reduce
-                ? Duration.zero
-                : const Duration(milliseconds: 220),
-          )
-          .whenCompleteOrCancel(() {
-            if (mounted && widget.panel == null && _controller.value == 0) {
-              setState(() => _shown = null);
-            }
-          });
+      void finish() {
+        if (mounted && widget.panel == null && _controller.value == 0) {
+          setState(() => _shown = null);
+        }
+      }
+
+      if (reduce) {
+        _controller.value = 0;
+        finish();
+      } else if (context.isMosix) {
+        // Mosix retreats on Apple's critically damped fast spring from the
+        // panel's current velocity, with no bounce back into the content.
+        _controller
+            .animateWith(
+              SpringSimulation(
+                MosixMotion.fastSpring,
+                _controller.value,
+                0,
+                _controller.velocity,
+                snapToEnd: true,
+              ),
+            )
+            .whenCompleteOrCancel(finish);
+      } else {
+        // Material exits on M3's standard accelerate curve with no overshoot.
+        _controller
+            .animateBack(
+              0,
+              duration: MotionPace.duration(const Duration(milliseconds: 220)),
+              curve: Easing.standardAccelerate,
+            )
+            .whenCompleteOrCancel(finish);
+      }
     }
+  }
+
+  @override
+  void reassemble() {
+    super.reassemble();
+    _panelView = null;
   }
 
   @override
@@ -357,32 +456,49 @@ class _DesktopInspectorTransitionState extends State<DesktopInspectorTransition>
   Widget build(BuildContext context) {
     final shown = _shown;
     if (shown == null) return const SizedBox.shrink();
+    // Switching panels cross-fades on the effects spring of the style.
+    final crossFade = AppMotion.effects(
+      context,
+      const AppMotionSpec(Duration.zero, Curves.linear),
+      mosix: MosixMotion.effects,
+    );
     final content = AnimatedSwitcher(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 180),
+      duration: crossFade.duration,
+      switchInCurve: crossFade.curve,
+      switchOutCurve: crossFade.leaving,
       // Panels keep their fixed width while they cross-fade.
       layoutBuilder: (current, previous) => Stack(
         alignment: AlignmentDirectional.topStart,
         children: [...previous, ?current],
       ),
-      child: KeyedSubtree(
-        key: ValueKey(shown),
-        child: widget.builder(context, shown),
-      ),
+      child: _panelView?.key == ValueKey(shown)
+          ? _panelView
+          : _panelView = KeyedSubtree(
+              key: ValueKey(shown),
+              child: widget.builder(context, shown),
+            ),
     );
     final rtl = Directionality.of(context) == TextDirection.rtl;
     return AnimatedBuilder(
       animation: _controller,
-      child: content,
+      child: RepaintBoundary(child: content),
       builder: (context, child) {
-        // The open spring may overshoot; the pane can briefly grow past its
-        // width, but never below nothing.
-        final value = math.max(0.0, _curve.transform(_controller.value));
+        // The open spring may overshoot. A floating panel can slide a little
+        // past its place, but the pane beside the content stops at its
+        // width: growing past it would narrow the content below its final
+        // size, flip its layout breakpoints and flip them back.
+        final spring = _controller.value;
+        final value = widget.overlay
+            ? math.max(0.0, spring)
+            : spring.clamp(0.0, 1.0);
         if (widget.overlay) {
+          final translation = Offset((1 - value) * (rtl ? -1 : 1), 0);
+          // An opacity layer would hide the backdrop from Mosix's glass.
           return FractionalTranslation(
-            translation: Offset((1 - value) * (rtl ? -1 : 1), 0),
-            child: Opacity(opacity: value.clamp(0.0, 1.0), child: child),
+            translation: translation,
+            child: context.isMosix
+                ? child
+                : Opacity(opacity: value.clamp(0.0, 1.0), child: child),
           );
         }
         return ClipRect(
@@ -412,10 +528,12 @@ class _InspectorLyricsState extends ConsumerState<_InspectorLyrics> {
   final _metadata = PlayerMetadataController();
   final _seekPreview = PlaybackSeekPreview();
   ProviderSubscription<AsyncValue<MediaItem?>>? _mediaItemSub;
+  late final LyricsTranslationController _lyricsTranslation;
 
   @override
   void initState() {
     super.initState();
+    _lyricsTranslation = ref.read(lyricsTranslationProvider.notifier);
     _mediaItemSub = ref.listenManual<AsyncValue<MediaItem?>>(
       currentMediaItemProvider,
       (previous, next) {
@@ -431,6 +549,7 @@ class _InspectorLyricsState extends ConsumerState<_InspectorLyrics> {
   @override
   void dispose() {
     _mediaItemSub?.close();
+    _lyricsTranslation.cancel(owner: this);
     _metadata.dispose();
     _seekPreview.dispose();
     super.dispose();
@@ -442,10 +561,14 @@ class _InspectorLyricsState extends ConsumerState<_InspectorLyrics> {
     seekPreview: _seekPreview,
     colorScheme: widget.colorScheme,
     isActive: true,
+    options: LyricsOptionsButton(
+      metadata: _metadata,
+      colorScheme: widget.colorScheme,
+      translationOwner: this,
+    ),
   );
 }
 
-/// The Material Up Next list in a desktop panel.
 class DesktopMaterialQueue extends StatefulWidget {
   const DesktopMaterialQueue({super.key, required this.colorScheme});
 

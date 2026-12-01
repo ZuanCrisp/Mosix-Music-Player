@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:mosix/services/ffmpeg_service.dart';
+import 'package:mosix/services/ffmpeg_metadata.dart';
+import 'package:mosix/services/ffmpeg_probe.dart';
+import 'package:mosix/services/network_metadata_service.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/logger.dart';
 
@@ -70,7 +72,7 @@ class MetadataCoverResources {
 
   Future<MetadataCoverDetails?> readDetails(String path) async {
     try {
-      final dimensions = await FFmpegService.probeImageDimensions(path);
+      final dimensions = await FFmpegProbe.imageDimensions(path);
       if (dimensions == null) return null;
       return (
         width: dimensions.width,
@@ -113,10 +115,19 @@ class MetadataCoverResources {
     }
   }
 
-  Future<MetadataCoverPreview?> download(String url) async {
+  /// Downloads the cover at [url], scaled down to [maxDimension] like an
+  /// embedded cover when it is above zero.
+  Future<MetadataCoverPreview?> download(
+    String url, {
+    int maxDimension = 0,
+  }) async {
     try {
       return await _create('metadata_cover_', 'cover.jpg', (path) async {
-        final result = await PlatformBridge.downloadCoverToFile(url, path);
+        final result = await PlatformBridge.downloadCoverToFile(
+          url,
+          path,
+          maxDimension: maxDimension,
+        );
         if (result['error'] != null || result['success'] == false) {
           throw StateError(
             result['error']?.toString() ?? 'Cover download failed',
@@ -131,6 +142,12 @@ class MetadataCoverResources {
 
   Future<MetadataCoverPreview?> extract(String filePath) async {
     try {
+      if (filePath.startsWith('network://')) {
+        final metadata = await NetworkMetadataService.instance.read(filePath);
+        final cover = metadata['cover_path'];
+        if (cover is! String || cover.isEmpty) return null;
+        return await copyPicked(extension: 'jpg', sourcePath: cover);
+      }
       return await _create('metadata_embedded_cover_', 'cover.jpg', (
         path,
       ) async {
@@ -164,7 +181,7 @@ class MetadataCoverResources {
 
   Future<MetadataCoverPreview> resize(String source, int maxDimension) {
     return _create('metadata_resized_cover_', 'cover.jpg', (path) async {
-      final resized = await FFmpegService.resizeCoverArt(
+      final resized = await FFmpegMetadata.resizeCoverArt(
         inputPath: source,
         outputPath: path,
         maxDimension: maxDimension,

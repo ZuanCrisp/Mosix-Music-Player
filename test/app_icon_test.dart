@@ -1,8 +1,8 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
-import 'package:material_symbols_icons/symbols.dart';
+import 'package:mosix_symbols/symbols.dart';
 import 'package:mosix/theme/material_symbols.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
@@ -33,8 +33,12 @@ void main() {
     ));
     expect(materialSymbolFor(Icons.delete_outline)?.filled, isFalse);
     expect(materialSymbolFor(Icons.home_outlined)?.filled, isFalse);
-    expect(materialSymbolFor(Icons.home_rounded)?.filled, isTrue);
+    expect(materialSymbolFor(Icons.album_rounded)?.filled, isTrue);
     expect(materialSymbolFor(Icons.warning_amber_rounded)?.filled, isFalse);
+    expect(materialSymbolFor(Icons.drive_file_move_outlined), (
+      icon: Symbols.drive_file_move_rounded,
+      filled: false,
+    ));
   });
 
   test('unmapped and non-Material icons have no symbol', () {
@@ -93,7 +97,20 @@ void main() {
       ),
     );
     expect(find.byType(M3EIconButton), findsOneWidget);
-    expect(find.byType(IconButton), findsNothing);
+    // M3EIconButton builds its own IconButton; no other may be built.
+    expect(
+      find.byType(IconButton),
+      findsExactly(
+        tester
+            .widgetList(
+              find.descendant(
+                of: find.byType(M3EIconButton),
+                matching: find.byType(IconButton),
+              ),
+            )
+            .length,
+      ),
+    );
     expect(_drawnIcon(tester).icon, Symbols.close_rounded);
     await tester.tap(find.byType(M3EIconButton));
     await tester.pumpAndSettle();
@@ -117,7 +134,7 @@ void main() {
     await tester.pumpWidget(_host(button(), mosix: true));
     await tester.pumpAndSettle();
     expect(find.byType(IconButton), findsOneWidget);
-    expect(_drawnIcon(tester).icon, Icons.close);
+    expect(_drawnIcon(tester).icon, CupertinoIcons.xmark);
 
     await tester.pumpWidget(_host(button(), reduceMotion: true));
     await tester.pumpAndSettle();

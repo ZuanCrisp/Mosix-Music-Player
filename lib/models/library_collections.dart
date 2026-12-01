@@ -3,6 +3,8 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:mosix/models/track.dart';
 
+enum LibraryTracksFolderMode { wishlist, loved, playlist }
+
 /// Shared identity for catalog, downloaded, and local playlist entries.
 String libraryTrackCollectionKey({
   required String id,
@@ -77,15 +79,6 @@ class CollectionTrackEntry {
     'track': track.toJson(),
     'addedAt': addedAt.toIso8601String(),
   };
-
-  factory CollectionTrackEntry.fromJson(Map<String, dynamic> json) {
-    final addedAtRaw = json['addedAt'] as String?;
-    return CollectionTrackEntry(
-      key: json['key'] as String,
-      track: Track.fromJson(Map<String, dynamic>.from(json['track'] as Map)),
-      addedAt: DateTime.tryParse(addedAtRaw ?? '') ?? DateTime.now(),
-    );
-  }
 }
 
 class CollectionArtistEntry {
@@ -163,9 +156,11 @@ class UserPlaylistCollection {
     List<CollectionTrackEntry>? tracks,
     String? previewCover,
     bool? tracksLoaded,
+    Set<String>? trackKeys,
+    bool keepTrackKeys = false,
   }) {
     final nextTracks = tracks ?? this.tracks;
-    final keepTrackIndex = identical(nextTracks, this.tracks);
+    final keepTrackIndex = keepTrackKeys || identical(nextTracks, this.tracks);
     return UserPlaylistCollection(
       id: id ?? this.id,
       name: name ?? this.name,
@@ -179,7 +174,7 @@ class UserPlaylistCollection {
       tracksLoaded:
           tracksLoaded ??
           (identical(nextTracks, this.tracks) ? this.tracksLoaded : true),
-      trackKeys: keepTrackIndex ? _trackKeys : null,
+      trackKeys: trackKeys ?? (keepTrackIndex ? _trackKeys : null),
     );
   }
 
@@ -220,27 +215,6 @@ class UserPlaylistCollection {
     'updatedAt': updatedAt.toIso8601String(),
     'tracks': tracks.map((e) => e.toJson()).toList(),
   };
-
-  factory UserPlaylistCollection.fromJson(Map<String, dynamic> json) {
-    final createdAtRaw = json['createdAt'] as String?;
-    final updatedAtRaw = json['updatedAt'] as String?;
-    final createdAt = DateTime.tryParse(createdAtRaw ?? '') ?? DateTime.now();
-    final updatedAt = DateTime.tryParse(updatedAtRaw ?? '') ?? createdAt;
-    final tracksRaw = (json['tracks'] as List?) ?? const [];
-    return UserPlaylistCollection(
-      id: json['id'] as String,
-      name: json['name'] as String? ?? '',
-      coverImagePath: json['coverImagePath'] as String?,
-      createdAt: createdAt,
-      updatedAt: updatedAt,
-      tracks: tracksRaw
-          .whereType<Map<Object?, Object?>>()
-          .map(
-            (e) => CollectionTrackEntry.fromJson(Map<String, dynamic>.from(e)),
-          )
-          .toList(growable: false),
-    );
-  }
 }
 
 /// A bounded database projection shared directly with playlist picker UI.
@@ -249,8 +223,6 @@ class PlaylistPickerSummary {
   final String name;
   final String? coverImagePath;
   final String? previewCover;
-  final DateTime createdAt;
-  final DateTime updatedAt;
   final int trackCount;
   final bool containsAllRequestedTracks;
 
@@ -259,8 +231,6 @@ class PlaylistPickerSummary {
     required this.name,
     this.coverImagePath,
     this.previewCover,
-    required this.createdAt,
-    required this.updatedAt,
     required this.trackCount,
     required this.containsAllRequestedTracks,
   });
@@ -384,6 +354,10 @@ class LibraryCollectionsState {
     List<UserPlaylistCollection>? playlists,
     List<CollectionArtistEntry>? favoriteArtists,
     bool? isLoaded,
+    Set<String>? wishlistKeys,
+    Set<String>? lovedKeys,
+    Set<String>? favoriteArtistKeys,
+    Set<String>? allPlaylistTrackKeys,
   }) {
     final nextWishlist = wishlist ?? this.wishlist;
     final nextLoved = loved ?? this.loved;
@@ -403,16 +377,26 @@ class LibraryCollectionsState {
       playlists: nextPlaylists,
       favoriteArtists: nextFavoriteArtists,
       isLoaded: isLoaded ?? this.isLoaded,
-      wishlistKeys: keepWishlistIndex ? _wishlistKeys : null,
-      lovedKeys: keepLovedIndex ? _lovedKeys : null,
-      favoriteArtistKeys: keepFavoriteArtistIndex ? _favoriteArtistKeys : null,
+      wishlistKeys: wishlistKeys ?? (keepWishlistIndex ? _wishlistKeys : null),
+      lovedKeys: lovedKeys ?? (keepLovedIndex ? _lovedKeys : null),
+      favoriteArtistKeys:
+          favoriteArtistKeys ??
+          (keepFavoriteArtistIndex ? _favoriteArtistKeys : null),
       playlistsById: keepPlaylistIndex ? _playlistsById : null,
       allPlaylistTrackKeys:
-          keepPlaylistIndex || _hasSamePlaylistMembership(nextPlaylists)
-          ? _allPlaylistTrackKeys
-          : null,
+          allPlaylistTrackKeys ??
+          (keepPlaylistIndex || _hasSamePlaylistMembership(nextPlaylists)
+              ? _allPlaylistTrackKeys
+              : null),
     );
   }
+
+  /// Exposes the loved key set for incremental updates without rescanning.
+  Set<String> get lovedKeysView => UnmodifiableSetView(_lovedKeys);
+
+  /// Exposes all playlist track keys for incremental updates.
+  Set<String> get allPlaylistTrackKeysView =>
+      UnmodifiableSetView(_allPlaylistTrackKeys);
 
   bool _hasSamePlaylistMembership(List<UserPlaylistCollection> nextPlaylists) {
     if (nextPlaylists.length != playlists.length ||
@@ -437,42 +421,6 @@ class LibraryCollectionsState {
     'playlists': playlists.map((e) => e.toJson()).toList(),
     'favoriteArtists': favoriteArtists.map((e) => e.toJson()).toList(),
   };
-
-  factory LibraryCollectionsState.fromJson(Map<String, dynamic> json) {
-    final wishlistRaw = (json['wishlist'] as List?) ?? const [];
-    final lovedRaw = (json['loved'] as List?) ?? const [];
-    final playlistsRaw = (json['playlists'] as List?) ?? const [];
-    final favoriteArtistsRaw = (json['favoriteArtists'] as List?) ?? const [];
-
-    return LibraryCollectionsState(
-      wishlist: wishlistRaw
-          .whereType<Map<Object?, Object?>>()
-          .map(
-            (e) => CollectionTrackEntry.fromJson(Map<String, dynamic>.from(e)),
-          )
-          .toList(growable: false),
-      loved: lovedRaw
-          .whereType<Map<Object?, Object?>>()
-          .map(
-            (e) => CollectionTrackEntry.fromJson(Map<String, dynamic>.from(e)),
-          )
-          .toList(growable: false),
-      playlists: playlistsRaw
-          .whereType<Map<Object?, Object?>>()
-          .map(
-            (e) =>
-                UserPlaylistCollection.fromJson(Map<String, dynamic>.from(e)),
-          )
-          .toList(growable: false),
-      favoriteArtists: favoriteArtistsRaw
-          .whereType<Map<Object?, Object?>>()
-          .map(
-            (e) => CollectionArtistEntry.fromJson(Map<String, dynamic>.from(e)),
-          )
-          .toList(growable: false),
-      isLoaded: true,
-    );
-  }
 }
 
 Set<String> _buildPlaylistTrackKeys(List<UserPlaylistCollection> playlists) {

@@ -3,8 +3,9 @@
 
 use super::{CallGraph, CallNode, Check, LyricsError, cache::LyricsCache};
 use crate::coalescer::{Coalescer, Flight, Waiter};
-use mosix_core::lyrics::{LyricsResponse, config, config::FetchOptions, matching};
+use mosix_core::lyrics::{LyricsResponse, config, config::FetchOptions, lrc, matching};
 use mosix_core::matching::lowercase;
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -14,9 +15,46 @@ use std::time::{Duration, Instant, SystemTime};
 
 const POLL: Duration = Duration::from_millis(25);
 const NEGATIVE_TTL: Duration = Duration::from_secs(5 * 60);
-const UNAVAILABLE_COOLDOWN: Duration = Duration::from_secs(10 * 60);
+// Share a short recovery window across downloads, then retry the lookup once.
+// A transient outage must not disable lyrics for the rest of an album.
+const UNAVAILABLE_COOLDOWN: Duration = Duration::from_secs(2);
+const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(60);
+// After each better result, the longest wait for a provider that could still
+// beat it: an earlier one, or with the timing choice a later one too.
 const PRIORITY_GRACE: Duration = Duration::from_secs(5);
 const MAX_NEGATIVE: usize = 500;
+
+/// How closely a provider's result follows the song, worst first. With
+/// [`FetchOptions::prefer_best_timing`] a later provider's better result
+/// replaces an earlier one; provider order decides between equals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Timing {
+    /// Text without a line of lyrics, such as tags or an instrumental
+    /// marker alone.
+    Empty,
+    Instrumental,
+    Plain,
+    Line,
+    Word,
+}
+
+impl Timing {
+    fn of(lyrics: &LyricsResponse) -> Self {
+        if lyrics.instrumental {
+            Self::Instrumental
+        } else if lyrics.is_word_synced() {
+            Self::Word
+        } else if lyrics.is_synced() {
+            Self::Line
+        } else if lyrics.lines().iter().any(|line| {
+            !lrc::is_instrumental_marker(&line.words) && lrc::has_usable_content(&line.words)
+        }) {
+            Self::Plain
+        } else {
+            Self::Empty
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct SearchRequest {
@@ -176,7 +214,7 @@ impl LyricsService {
     pub fn fetch(&self, mut request: SearchRequest, check: &Check<'_>) -> FetchResult {
         self.inner.check(check)?;
         let extensions = self.inner.fetcher.extensions();
-        let (flight, start, flight_key, providers, _dependency) = {
+        let (flight, start, flight_key, providers, _dependency, _waiter) = {
             let mut state = self.inner.state.lock().expect("lyrics service lock");
             self.inner.check(check)?;
             request.options = state.options.clone();
@@ -195,8 +233,42 @@ impl LyricsService {
                 return Err(LyricsError::NotFound("lyrics not found (cached)".into()));
             }
             state.negative.remove(&key);
-            let flight_key = (state.generation, key);
-            let existing = state.flights.existing(&flight_key);
+            let generation = state.generation;
+            let cache_key = config::cache_key(
+                "",
+                &request.track,
+                &request.artist,
+                request.duration,
+                &providers,
+                &extensions,
+                &request.options,
+            );
+            // Answer instrumental heuristic and warm cache hits on the calling
+            // thread without spawning a dedicated "lyrics-search" OS thread.
+            if matching::is_likely_instrumental(&request.track) {
+                drop(state);
+                let result = LyricsResponse {
+                    instrumental: true,
+                    source: "Heuristic: Instrumental".into(),
+                    ..LyricsResponse::default()
+                };
+                self.inner.store(generation, cache_key, &result, check)?;
+                return Ok(result);
+            }
+            let resolved = config::resolve_order(&providers, &extensions);
+            if let Some(mut cached) = self.inner.cache.get(&cache_key, SystemTime::now()) {
+                let extension = cached.source.strip_prefix("Extension:");
+                let selected = extension.is_some_and(|id| {
+                    resolved.contains(&format!("extension:{}", lowercase(id.trim())))
+                });
+                let has_extensions = resolved.iter().any(|name| name.starts_with("extension:"));
+                if (extension.is_none() && !has_extensions) || selected {
+                    cached.source.push_str(" (cached)");
+                    return Ok(cached);
+                }
+            }
+            let flight_key = (generation, key);
+            let existing = state.flights.try_join(&flight_key);
             let (flight, start) = if let Some(flight) = existing {
                 (flight, false)
             } else {
@@ -205,8 +277,13 @@ impl LyricsService {
                         "too many concurrent lyrics searches".into(),
                     ));
                 }
-                (Flight::new(self.inner.calls.node()), true)
+                let flight = Flight::new(self.inner.calls.node());
+                flight.join();
+                (flight, true)
             };
+            // Dependency validation can reject a joined flight. Release that
+            // registration too, including when it was the final live waiter.
+            let waiter = Waiter::new(Arc::clone(&flight));
             let dependency = request
                 .caller
                 .as_ref()
@@ -219,10 +296,8 @@ impl LyricsService {
                     .insert(flight_key.clone(), Arc::clone(&flight));
             }
             request.caller = Some(flight.tag().clone());
-            flight.join();
-            (flight, start, flight_key, providers, dependency)
+            (flight, start, flight_key, providers, dependency, waiter)
         };
-        let _waiter = Waiter::new(Arc::clone(&flight));
         if start {
             let inner = Arc::clone(&self.inner);
             let worker_flight = Arc::clone(&flight);
@@ -296,6 +371,14 @@ impl LyricsService {
         }))
         .unwrap_or_else(|_| Err(LyricsError::Other("lyrics provider panicked".into())));
         self.inner.check(&check)?;
+        if result.as_ref().is_ok_and(LyricsResponse::has_usable_text) {
+            self.inner
+                .state
+                .lock()
+                .expect("lyrics service lock")
+                .health
+                .remove(&provider);
+        }
         result
     }
 
@@ -337,9 +420,8 @@ impl Inner {
     fn finish(&self, key: &(u64, String), flight: &Arc<LyricsFlight>, result: FetchResult) {
         let mut state = self.state.lock().expect("lyrics service lock");
         if state.generation == key.0 && !self.closed.load(Ordering::Acquire) {
-            if result.as_ref().is_err_and(|error| {
-                !matches!(error, LyricsError::Cancelled(_) | LyricsError::Recursive(_))
-            }) {
+            // Network and malformed-response failures do not prove absence.
+            if matches!(&result, Err(LyricsError::NotFound(_))) {
                 let now = Instant::now();
                 state.negative.retain(|_, expiry| now < *expiry);
                 while state.negative.len() >= MAX_NEGATIVE {
@@ -396,31 +478,42 @@ impl Inner {
                 fallback = Some(cached);
             }
         }
-        let result = self.search(&providers, request, generation, check, PRIORITY_GRACE);
-        self.check(check)?;
-        if let Err(error @ LyricsError::Cancelled(_)) = result {
-            return Err(error);
-        }
-        let recursive = match &result {
-            Err(error @ LyricsError::Recursive(_)) => Some(error.clone()),
-            _ => None,
-        };
-        if let Ok(lyrics) = result
-            && lyrics.has_usable_text()
+        let mut result = self.search(&providers, request, generation, check, PRIORITY_GRACE);
+        if fallback.is_none()
+            && matches!(
+                &result,
+                Err(LyricsError::Unavailable(_) | LyricsError::Other(_))
+            )
         {
-            self.store(generation, key, &lyrics, check)?;
-            return Ok(lyrics);
+            let deadline = Instant::now() + UNAVAILABLE_COOLDOWN;
+            loop {
+                self.check(check)?;
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                std::thread::sleep(POLL.min(remaining));
+            }
+            result = self.search(&providers, request, generation, check, PRIORITY_GRACE);
         }
+        self.check(check)?;
+        let result = match result {
+            Err(error @ LyricsError::Cancelled(_)) => return Err(error),
+            Ok(lyrics) if lyrics.has_usable_text() => {
+                self.store(generation, key, &lyrics, check)?;
+                return Ok(lyrics);
+            }
+            other => other,
+        };
         if let Some(mut cached) = fallback {
             cached.source.push_str(" (cached fallback)");
             return Ok(cached);
         }
-        if let Some(error) = recursive {
-            return Err(error);
-        }
-        Err(LyricsError::Other(
-            "lyrics not found from any source".into(),
-        ))
+        result.and_then(|_| {
+            Err(LyricsError::NotFound(
+                "lyrics not found from any source".into(),
+            ))
+        })
     }
 
     fn store(
@@ -446,15 +539,17 @@ impl Inner {
         check: &Check<'_>,
         grace: Duration,
     ) -> FetchResult {
-        let candidates: Vec<_> = {
+        let (candidates, cooling): (Vec<_>, bool) = {
             let mut state = self.state.lock().expect("lyrics service lock");
             let now = Instant::now();
             state.health.retain(|_, expiry| now < *expiry);
-            providers
+            let candidates: Vec<_> = providers
                 .iter()
                 .enumerate()
                 .filter(|(_, name)| !state.health.contains_key(*name))
-                .collect()
+                .collect();
+            let cooling = candidates.len() < providers.len();
+            (candidates, cooling)
         };
         let stopped = AtomicBool::new(false);
         let next = AtomicUsize::new(0);
@@ -495,11 +590,17 @@ impl Inner {
                                     Ok(lyrics) if lyrics.has_usable_text() => {
                                         state.health.remove(name);
                                     }
-                                    Err(LyricsError::Unavailable(_)) => {
-                                        state.health.insert(
-                                            name.clone(),
-                                            Instant::now() + UNAVAILABLE_COOLDOWN,
-                                        );
+                                    Err(LyricsError::Unavailable(message)) => {
+                                        // The HTTP client reports status failures in this form.
+                                        // A rate limit needs a longer pause than a transport failure.
+                                        let cooldown = if message == "HTTP 429" {
+                                            RATE_LIMIT_COOLDOWN
+                                        } else {
+                                            UNAVAILABLE_COOLDOWN
+                                        };
+                                        state
+                                            .health
+                                            .insert(name.clone(), Instant::now() + cooldown);
                                     }
                                     _ => {}
                                 }
@@ -512,21 +613,31 @@ impl Inner {
                 });
             }
             drop(sender);
+            let prefer_timing = request.options.prefer_best_timing;
             let mut completed = vec![false; providers.len()];
-            let mut best: Option<(usize, LyricsResponse)> = None;
+            // Without the timing choice every result ranks alike (None), so
+            // the first provider in order with lyrics wins.
+            let mut best: Option<(Option<Timing>, usize, LyricsResponse)> = None;
             let mut deadline = None;
             let mut last_error = None;
+            let mut other_error = None;
             let mut recursive = None;
+            let mut unavailable = cooling.then(|| {
+                LyricsError::Unavailable("lyrics providers are temporarily unavailable".into())
+            });
             let result = loop {
                 if let Err(error) = self.check(check) {
                     break Err(error);
                 }
-                if let Some((index, _)) = &best {
+                if let Some((timing, index, _)) = &best {
+                    // An earlier provider wins a tie, so it can still replace
+                    // the result; a later one only with better timing.
+                    let later_can_win = timing.is_some_and(|timing| timing < Timing::Word);
                     let pending = candidates
                         .iter()
-                        .any(|(earlier, _)| earlier < index && !completed[*earlier]);
+                        .any(|(other, _)| !completed[*other] && (other < index || later_can_win));
                     if !pending || deadline.is_some_and(|limit| Instant::now() >= limit) {
-                        break Ok(best.take().expect("best lyrics result").1);
+                        break Ok(best.take().expect("best lyrics result").2);
                     }
                 }
                 match receiver.recv_timeout(POLL) {
@@ -535,23 +646,39 @@ impl Inner {
                         if let Err(error @ LyricsError::Recursive(_)) = &result {
                             recursive = Some(error.clone());
                         }
+                        if let Err(error @ LyricsError::Unavailable(_)) = &result {
+                            unavailable = Some(error.clone());
+                        }
+                        if let Err(error @ (LyricsError::Other(_) | LyricsError::Cancelled(_))) =
+                            &result
+                        {
+                            other_error = Some(error.clone());
+                        }
                         if let Err(error) = &result {
                             last_error = Some(error.clone());
                         }
                         if let Ok(lyrics) = result
                             && lyrics.has_usable_text()
-                            && best.as_ref().is_none_or(|(current, _)| index < *current)
                         {
-                            best = Some((index, lyrics));
-                            deadline = Some(Instant::now() + grace);
+                            let timing = prefer_timing.then(|| Timing::of(&lyrics));
+                            if best.as_ref().is_none_or(|(current, earlier, _)| {
+                                (timing, Reverse(index)) > (*current, Reverse(*earlier))
+                            }) {
+                                best = Some((timing, index, lyrics));
+                                deadline = Some(Instant::now() + grace);
+                            }
                         }
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        break best.map(|(_, lyrics)| lyrics).ok_or_else(|| {
-                            recursive.or(last_error).unwrap_or_else(|| {
-                                LyricsError::Other("lyrics not found from any source".into())
-                            })
+                        break best.map(|(_, _, lyrics)| lyrics).ok_or_else(|| {
+                            recursive
+                                .or(unavailable)
+                                .or(other_error)
+                                .or(last_error)
+                                .unwrap_or_else(|| {
+                                    LyricsError::NotFound("lyrics not found from any source".into())
+                                })
                         });
                     }
                 }

@@ -4,7 +4,7 @@ mod index;
 
 use crate::auth::{AuthRegistry, ExtensionAuth, PendingAuthRequest};
 use crate::manifest::{ExtensionManifest, ManifestError};
-use crate::runtime::LoadMode;
+use crate::runtime::{CompiledSource, LoadMode};
 use crate::signed_session::SignedRegistry;
 use crate::storage::{
     ExtensionStore, StorageError, StorageMasterKey, StoreKind, valid_extension_id,
@@ -40,6 +40,7 @@ pub(crate) static SUPPORTED_RUNTIME_FEATURES: LazyLock<BTreeMap<String, isize>> 
             ("accountForms", 1),
             ("accountDownloadMode", 1),
             ("directMedia", 1),
+            ("deferredPreview", 1),
         ]
         .into_iter()
         .map(|(name, version)| (name.to_owned(), version))
@@ -288,6 +289,7 @@ impl ExtensionEnvironment {
             LoadMode::Initialize,
             None,
             None,
+            None,
         )
     }
 
@@ -298,8 +300,9 @@ impl ExtensionEnvironment {
         limits: RuntimeLimits,
         mode: LoadMode,
         lease: Option<Arc<mosix_core::cancellation::RequestLease>>,
+        compiled: Option<Arc<CompiledSource>>,
     ) -> Result<Arc<ExtensionRuntime>, EnvironmentError> {
-        self.load_internal(manifest_json, source, limits, mode, None, lease)
+        self.load_internal(manifest_json, source, limits, mode, None, lease, compiled)
     }
 
     pub(crate) fn load_isolated(
@@ -316,9 +319,12 @@ impl ExtensionEnvironment {
             LoadMode::Register,
             Some(primary),
             None,
+            None,
         )
     }
 
+    // A compiled source is used only when its text matches `source`.
+    #[allow(clippy::too_many_arguments)]
     fn load_internal(
         &self,
         manifest_json: &str,
@@ -327,6 +333,7 @@ impl ExtensionEnvironment {
         load_mode: LoadMode,
         primary: Option<&ExtensionRuntime>,
         startup_lease: Option<Arc<mosix_core::cancellation::RequestLease>>,
+        compiled: Option<Arc<CompiledSource>>,
     ) -> Result<Arc<ExtensionRuntime>, EnvironmentError> {
         let _operation = self.enter()?;
         if manifest_json.len() > 1024 * 1024 {
@@ -345,7 +352,9 @@ impl ExtensionEnvironment {
         let mut settings = store.all(StoreKind::Settings)?;
         settings.retain(|key, _| !key.starts_with('_'));
         let isolated = primary.is_some();
-        let compiled_source = primary.map(|runtime| Arc::clone(&runtime.compiled_source));
+        let compiled_source = primary
+            .map(|runtime| Arc::clone(&runtime.compiled_source))
+            .or(compiled);
         let network = primary
             .and_then(ExtensionRuntime::network_session)
             .unwrap_or_else(|| {
@@ -357,6 +366,7 @@ impl ExtensionEnvironment {
                     network_timeout(manifest.capabilities.get("networkTimeoutSeconds")),
                 )
             });
+        network.set_grants(manifest.network_grants(&settings));
         // Legacy metadata helpers do not require the general file permission.
         // They receive read access to this sandbox and native-granted roots.
         let legacy_files = self
@@ -720,5 +730,26 @@ pub fn compare_versions(first: &str, second: &str) -> Comparison {
         if !result.is_eq() {
             return result;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deferred_preview_extensions_require_this_app_build() {
+        let manifest = ExtensionManifest::parse(
+            &serde_json::json!({
+                "name":"generic-media","version":"1.0.0","description":"Generic fixture",
+                "type":["metadata_provider"],"minAppVersion":"5.3.0",
+                "requiredRuntimeFeatures":["deferredPreview@1"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(validate_gates(&manifest, "5.3.0", &SUPPORTED_RUNTIME_FEATURES).is_ok());
+        let without = BTreeMap::new();
+        assert!(validate_gates(&manifest, "5.3.0", &without).is_err());
     }
 }

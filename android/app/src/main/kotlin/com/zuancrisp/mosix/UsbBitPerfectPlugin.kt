@@ -1,6 +1,7 @@
 package com.zuancrisp.mosix
 
 import android.content.Context
+import android.hardware.usb.UsbManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
@@ -25,6 +26,8 @@ class UsbBitPerfectPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Even
     private lateinit var methods: MethodChannel
     private lateinit var events: EventChannel
     private lateinit var route: MethodChannel
+    private lateinit var spatialAudio: EventChannel
+    private var spatialAudioEvents: SpatialAudioEvents? = null
     private var engine: UsbPcmPlayback? = null
     private var direct: UsbDirectPlayback? = null
     private var useDirect = false
@@ -53,9 +56,46 @@ class UsbBitPerfectPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Even
                 }
             }.start()
         }
+        spatialAudio = EventChannel(binding.binaryMessenger, "com.zuancrisp.mosix/spatial_audio")
+        spatialAudio.setStreamHandler(SpatialAudioEvents(appContext).also { spatialAudioEvents = it })
+    }
+
+    /** Whether a USB audio output is attached, by either view Android offers. */
+    private fun usbOutputPresent(): Boolean {
+        val audio = appContext.getSystemService(AudioManager::class.java)
+        if (audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+                it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            }) return true
+        return appContext.getSystemService(UsbManager::class.java).deviceList.values.any { device ->
+            (0 until device.interfaceCount).any {
+                device.getInterface(it).interfaceClass == 1 && device.getInterface(it).interfaceSubclass == 2
+            }
+        }
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "outputPresent") {
+            // AAudio exclusive opens the phone's own output; an unreadable answer counts as present.
+            val phoneOutput = call.argument<Boolean>("direct") != true && call.argument<Boolean>("dapExclusive") == true
+            result.success(phoneOutput || runCatching { usbOutputPresent() }.getOrDefault(true))
+            return
+        }
+        if (call.method == "callActive") {
+            // Ringing, a phone call or a voice/video call in another app.
+            val mode = appContext.getSystemService(AudioManager::class.java).mode
+            result.success(
+                mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL ||
+                    mode == AudioManager.MODE_IN_COMMUNICATION || mode == AudioManager.MODE_CALL_SCREENING,
+            )
+            return
+        }
+        if (call.method == "endSession") {
+            // Only Direct USB changes the DAC's own level.
+            val playback = direct
+            if (playback == null) result.success(null)
+            else playback.command(call) { _, _ -> main.post { result.success(null) } }
+            return
+        }
         if (call.method == "prepare") {
             if (useHiRes) hiRes?.command(MethodCall("stop", null)) { _, _ -> }
             else if (useDirect) direct?.command(MethodCall("stop", null)) { _, _ -> }
@@ -112,6 +152,9 @@ class UsbBitPerfectPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Even
         methods.setMethodCallHandler(null)
         events.setStreamHandler(null)
         route.setMethodCallHandler(null)
+        spatialAudio.setStreamHandler(null)
+        spatialAudioEvents?.onCancel(null)
+        spatialAudioEvents = null
         sink = null
         direct?.dispose()
         direct = null
@@ -177,9 +220,17 @@ private class UsbPcmPlayback(context: Context, private val emit: (Map<String, An
                         try {
                             prepare(requireNotNull(call.argument<String>("path")), commandRevision)
                         } catch (error: Exception) {
+                            val info = (error as? UsbDirectException)?.info ?: source?.info
                             closeSource()
-                            android.util.Log.i("UsbPcm", "Using normal output: ${error.message}")
-                            mapOf("reason" to (error as? Unavailable)?.reason.orEmpty().ifEmpty { "format" })
+                            val reason = (error as? Unavailable)?.reason ?: (error as? UsbDirectException)?.reason ?: "format"
+                            val detail = listOfNotNull(info?.describe(), error.message ?: "USB preparation failed").joinToString(": ")
+                            android.util.Log.i("UsbPcm", "Using normal output ($reason): $detail")
+                            buildMap {
+                                info?.let { putAll(it.toMap()) }
+                                put("reason", reason)
+                                put("detail", detail)
+                                if (reason == UsbDirectFormats.DAC_FORMAT && sourceBits > 0) put("bitDepth", sourceBits)
+                            }
                         }
                     }
                     "resume" -> { resume(); null }
@@ -187,6 +238,12 @@ private class UsbPcmPlayback(context: Context, private val emit: (Map<String, An
                     "seek" -> { seek((call.argument<Number>("position")?.toLong() ?: 0) * 1000); null }
                     "stop" -> { closeSource(); null }
                     "position" -> positionUs() / 1000
+                    "status" -> mapOf("token" to token, "reason" to when {
+                        invalidRoute -> "route_changed"
+                        track == null -> "idle"
+                        playing -> "active"
+                        else -> "ready"
+                    })
                     else -> error("Unknown USB PCM command")
                 }
                 done(value, null)
@@ -211,8 +268,9 @@ private class UsbPcmPlayback(context: Context, private val emit: (Map<String, An
         durationUs = pcm.durationUs
         val mask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
         val matching = supported.filter { it.format.sampleRate == rate && it.format.channelMask == mask }
+        // Android offers this DAC no bit-perfect mixer at the song's rate and depth.
         outputBits = BitPerfectPcm.outputBits(sourceBits, matching.map { bits(it.format.encoding) })
-            ?: throw Unavailable("format")
+            ?: throw Unavailable(UsbDirectFormats.DAC_FORMAT)
         val selected = matching.first { bits(it.format.encoding) == outputBits }
         device = usb
         mixer = selected
@@ -232,7 +290,7 @@ private class UsbPcmPlayback(context: Context, private val emit: (Map<String, An
         val deadline = android.os.SystemClock.elapsedRealtime() + 5000
         while (pending == null && !outputEnded) {
             if (revision != expectedRevision) throw Unavailable("cancelled")
-            if (android.os.SystemClock.elapsedRealtime() > deadline) throw Unavailable("format")
+            if (android.os.SystemClock.elapsedRealtime() > deadline) throw Unavailable(UsbDirectFormats.TIMEOUT)
             decode()
             if (pending == null) Thread.sleep(2)
         }

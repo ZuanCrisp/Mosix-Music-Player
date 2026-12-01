@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -6,6 +6,8 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/collection_scaffold.dart';
 import 'package:mosix/widgets/selection_bottom_bar.dart';
+
+import 'support/tooltip_finder.dart';
 
 Widget _app(ThemeData theme, GlobalKey<NavigatorState> navigator) {
   return ProviderScope(
@@ -28,9 +30,7 @@ Widget _app(ThemeData theme, GlobalKey<NavigatorState> navigator) {
 void main() {
   for (final mosix in [false, true]) {
     final name = mosix ? 'Mosix' : 'Material';
-    final theme = mosix
-        ? MosixTheme.build(Brightness.light)
-        : AppTheme.light();
+    final theme = mosix ? MosixTheme.build(Brightness.light) : AppTheme.light();
 
     testWidgets('$name: leaving a collection removes its selection bar', (
       tester,
@@ -119,11 +119,11 @@ void main() {
           expect(find.byType(SelectionBottomBar), findsOneWidget);
 
           if (visit == 1) {
-            await tester.tap(find.byTooltip('Close'));
+            await tester.tap(findByTooltip('Close'));
             await tester.pumpAndSettle();
             expect(find.byType(SelectionBottomBar), findsNothing);
           }
-          await tester.tap(find.byTooltip('Back'));
+          await tester.tap(findByTooltip('Back'));
           await tester.pumpAndSettle();
 
           expect(tester.takeException(), isNull);

@@ -1,14 +1,18 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_easy/liquid_glass_easy.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassBackdropGroup;
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/mini_player.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/mosix_glass_press.dart';
 
 /// Deliberate vertical drags minimize the chrome until the page returns to its
 /// top. Horizontal rows, programmatic scrolling and bounce must not minimize it.
@@ -35,6 +39,10 @@ class MosixChromeController extends ValueNotifier<bool> {
     if (notification is! ScrollUpdateNotification) return false;
     final metrics = notification.metrics;
     if (metrics.pixels <= metrics.minScrollExtent + 12) {
+      if (!value) {
+        _distance = 0;
+        return false;
+      }
       // The Library list can reach its start while its outer header is still
       // collapsed. Restore the tabs only when both scroll positions return.
       final outer = notification.context
@@ -58,6 +66,15 @@ class MosixChromeController extends ValueNotifier<bool> {
     }
     return false;
   }
+}
+
+/// The tabs' foreground leaves early, before the glass under it narrows past
+/// the outer tabs, and stays bounded while the spring overshoots.
+class _TabOpacity extends Animatable<double> {
+  const _TabOpacity();
+
+  @override
+  double transform(double t) => (1 - t / 0.45).clamp(0.0, 1.0);
 }
 
 /// A single mini-player survives the transition, preserving its artwork Hero,
@@ -88,24 +105,71 @@ class MosixBottomBar extends ConsumerStatefulWidget {
 
 class _MosixBottomBarState extends ConsumerState<MosixBottomBar>
     with SingleTickerProviderStateMixin {
-  late final _controller = AnimationController(
+  /// Runs past 0 and 1 by the Liquid Glass morph spring's subtle overshoot.
+  late final _controller = AnimationController.unbounded(
     vsync: this,
-    duration: const Duration(milliseconds: 380),
     value: widget.collapsed ? 1 : 0,
   );
-  late final _collapse = CurvedAnimation(
-    parent: _controller,
-    curve: Curves.easeInOutCubic,
-  );
-  late final _tabOpacity = ReverseAnimation(_collapse);
+  late double _target = widget.collapsed ? 1 : 0;
+  late final _tabOpacity = _controller.drive(const _TabOpacity());
+  static const double _compactSize = 52;
+  // Side capsules move between backdrop batches; keep their lenses mounted.
+  final _leadingSurfaceKey = GlobalKey();
+  final _searchSurfaceKey = GlobalKey();
+  Widget? _player;
+  bool? _playerCompact;
+  String? _cachedLabelText;
+  TextStyle? _cachedLabelStyle;
+  TextDirection? _cachedLabelDirection;
+  TextScaler? _cachedLabelScaler;
+  double _cachedLabelHeight = 0;
+
+  double _measureLabelHeight(
+    String text,
+    TextStyle style,
+    TextDirection direction,
+    TextScaler scaler,
+  ) {
+    if (_cachedLabelText == text &&
+        _cachedLabelStyle == style &&
+        _cachedLabelDirection == direction &&
+        _cachedLabelScaler == scaler) {
+      return _cachedLabelHeight;
+    }
+    final labelPainter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: direction,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    final height = labelPainter.height;
+    labelPainter.dispose();
+    _cachedLabelText = text;
+    _cachedLabelStyle = style;
+    _cachedLabelDirection = direction;
+    _cachedLabelScaler = scaler;
+    _cachedLabelHeight = height;
+    return height;
+  }
 
   void _updateCollapse() {
     final target = widget.collapsed ? 1.0 : 0.0;
     if (MediaQuery.disableAnimationsOf(context)) {
+      _target = target;
       _controller.value = target;
-    } else {
-      _controller.animateTo(target);
+      return;
     }
+    if (target == _target) return;
+    _target = target;
+    _controller.animateWith(
+      SpringSimulation(
+        MosixMotion.glassMorphSpring,
+        _controller.value,
+        target,
+        _controller.velocity,
+        snapToEnd: true,
+      ),
+    );
   }
 
   @override
@@ -121,8 +185,13 @@ class _MosixBottomBarState extends ConsumerState<MosixBottomBar>
   }
 
   @override
+  void reassemble() {
+    super.reassemble();
+    _player = null;
+  }
+
+  @override
   void dispose() {
-    _collapse.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -136,9 +205,11 @@ class _MosixBottomBarState extends ConsumerState<MosixBottomBar>
     final onHome = widget.onHome;
     final onSearch = widget.onSearch;
     final blurEnabled = widget.blurEnabled;
-    final hasPlayer = ref.watch(
-      currentMediaItemProvider.select((item) => item.value != null),
-    );
+    final hasPlayer =
+        ref.watch(playerUiEnabledProvider) &&
+        ref.watch(
+          currentMediaItemProvider.select((item) => item.value != null),
+        );
     final liquidGlass = ref.watch(mosixLiquidGlassProvider);
     // Animated glass tabs already reserve 8px above their visible capsule.
     final glassTabs = MosixTabBar.usesLiquidGlass(
@@ -153,25 +224,29 @@ class _MosixBottomBarState extends ConsumerState<MosixBottomBar>
     // These contents do not depend on animation progress. Retain their widget
     // instances so folding only updates geometry and foreground opacity. A
     // backdrop inside a fading layer loses access to the page behind the bar.
-    Widget sideSurface() => ScaleTransition(
-      scale: _collapse,
-      child: RepaintBoundary(
-        child: MosixGlass.navigation(
-          blurEnabled: blurEnabled,
-          strongTint: true,
-          tintOpacity: MosixTheme.navigationOpacity(context),
-          radius: 26,
-          child: const SizedBox.expand(),
-        ),
+    Widget sideSurface(Key key) => RepaintBoundary(
+      key: key,
+      child: MosixGlass.navigation(
+        blurEnabled: blurEnabled,
+        tintOpacity: MosixTheme.navigationOpacity(context),
+        radius: 26,
+        child: const SizedBox.expand(),
       ),
     );
-    final leadingSurface = sideSurface();
-    final searchSurface = sideSurface();
+    final leadingSurface = sideSurface(_leadingSurfaceKey);
+    final searchSurface = sideSurface(_searchSurfaceKey);
     final searchSelected = selectedIndex == destinations.length - 1;
     final leadingIndex = searchSelected ? 0 : selectedIndex;
     final scheme = Theme.of(context).colorScheme;
     final inactiveIconColor = scheme.onSurface;
-    final player = MiniPlayer(compact: collapsed, bottomPadding: 0);
+    // Only the fold changes the player; a tab switch keeps it as made.
+    if (_player == null || _playerCompact != collapsed) {
+      _playerCompact = collapsed;
+      _player = RepaintBoundary(
+        child: MiniPlayer(compact: collapsed, bottomPadding: 0),
+      );
+    }
+    final player = _player!;
     Widget tabs({required bool hideMovingIcons}) => TickerMode(
       enabled: !collapsed,
       child: RepaintBoundary(
@@ -183,6 +258,7 @@ class _MosixBottomBarState extends ConsumerState<MosixBottomBar>
           blurEnabled: blurEnabled,
           liquidGlass: liquidGlass,
           contentOpacity: _tabOpacity,
+          fold: _controller,
           hiddenIconIndices: hideMovingIcons
               ? {leadingIndex, destinations.length - 1}
               : const {},
@@ -194,6 +270,39 @@ class _MosixBottomBarState extends ConsumerState<MosixBottomBar>
     // to the moving overlays only while folding, at the same coordinates.
     final fullTabs = tabs(hideMovingIcons: false);
     final foldingTabs = tabs(hideMovingIcons: true);
+    // The compact buttons stay the same through a fold; only their place,
+    // size and glass follow it, so each frame keeps the made button.
+    final compactButtons = <(bool, bool), Widget>{};
+    Widget compactButton({required bool leading, required bool shown}) {
+      final index = leading ? leadingIndex : destinations.length - 1;
+      return Material(
+        color: Colors.transparent,
+        child: IconButton(
+          key: ValueKey(
+            leading ? 'mosix-compact-leading' : 'mosix-compact-search',
+          ),
+          tooltip: leading
+              ? destinations[leadingIndex].label
+              : context.l10n.mosixSearch,
+          iconSize: 25,
+          constraints: const BoxConstraints.tightFor(
+            width: _compactSize,
+            height: _compactSize,
+          ),
+          color: index == selectedIndex ? scheme.primary : inactiveIconColor,
+          icon: Opacity(
+            opacity: shown ? 1 : 0,
+            child: destinations[index].icon,
+          ),
+          onPressed: leading
+              ? leadingIndex == 0
+                    ? onHome
+                    : () => onSelected(leadingIndex)
+              : onSearch,
+        ),
+      );
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         // Match the tab's actual label height, including accessibility scaling.
@@ -202,14 +311,12 @@ class _MosixBottomBarState extends ConsumerState<MosixBottomBar>
           fontSize: glassTabs ? 11 : null,
           fontWeight: FontWeight.w600,
         );
-        final labelPainter = TextPainter(
-          text: TextSpan(text: destinations.first.label, style: labelStyle),
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-          maxLines: 1,
-        )..layout();
-        final labelHeight = labelPainter.height;
-        labelPainter.dispose();
+        final labelHeight = _measureLabelHeight(
+          destinations.first.label,
+          labelStyle,
+          Directionality.of(context),
+          MediaQuery.textScalerOf(context),
+        );
         final fullIconBottom = glassTabs
             ? 8 + math.max(64, 37 + labelHeight) / 2 + (labelHeight + 2) / 2
             : math.max(64.0, 49 + labelHeight) - 23.5;
@@ -220,9 +327,30 @@ class _MosixBottomBarState extends ConsumerState<MosixBottomBar>
                 destinations.length *
                 (index + 0.5);
         return AnimatedBuilder(
-          animation: _collapse,
+          animation: _controller,
           builder: (context, _) {
-            final amount = _collapse.value;
+            final fold = _controller.value;
+            // Layout stops at the ends; only the capsules take the overshoot.
+            // The snap keeps the wobble around 1 from reopening the tab bar.
+            final clamped = fold.clamp(0.0, 1.0);
+            final amount = clamped > 0.995
+                ? 1.0
+                : clamped < 0.005
+                ? 0.0
+                : clamped;
+            // A capsule grows quickly out of the bar, and stretches along its
+            // path with its speed, as a drop of glass does.
+            final grown =
+                math.pow(clamped, 0.6) * (1 + (fold - clamped).abs() * 2);
+            final stretch = (_controller.velocity.abs() * 0.045).clamp(
+              0.0,
+              0.28,
+            );
+            final drop = Matrix4.diagonal3Values(
+              grown * (1 + stretch),
+              grown * (1 - stretch * 0.6),
+              1,
+            );
             Widget movingIcon({
               required bool leading,
               required Widget surface,
@@ -232,7 +360,8 @@ class _MosixBottomBarState extends ConsumerState<MosixBottomBar>
               final offset =
                   ((leading ? origin : constraints.maxWidth - origin) - 26) *
                   (1 - amount);
-              const size = 52.0;
+              const size = _compactSize;
+              final shown = amount != 0;
               return PositionedDirectional(
                 start: leading ? offset : null,
                 end: leading ? null : offset,
@@ -243,63 +372,72 @@ class _MosixBottomBarState extends ConsumerState<MosixBottomBar>
                   ignoring: amount < 0.5,
                   child: ExcludeSemantics(
                     excluding: amount < 0.5,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Positioned.fill(
-                          child: Offstage(
-                            offstage: amount == 0,
-                            child: surface,
+                    child: MosixGlassPress(
+                      radius: size / 2,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Positioned.fill(
+                            child: Offstage(
+                              // The tab bar's own glass becomes the leading
+                              // circle and hands over only once it is one.
+                              offstage: leading ? amount < 1 : amount == 0,
+                              child: Transform(
+                                alignment: Alignment.center,
+                                transform: drop,
+                                transformHitTests: false,
+                                // While folding, a capsule crosses the tab bar
+                                // and needs a backdrop sample of its own.
+                                child: amount == 1
+                                    ? surface
+                                    : GlassBackdropGroup(child: surface),
+                              ),
+                            ),
                           ),
-                        ),
-                        Material(
-                          color: Colors.transparent,
-                          child: IconButton(
-                            key: ValueKey(
-                              leading
-                                  ? 'mosix-compact-leading'
-                                  : 'mosix-compact-search',
-                            ),
-                            tooltip: leading
-                                ? destinations[leadingIndex].label
-                                : context.l10n.mosixSearch,
-                            iconSize: 25,
-                            constraints: BoxConstraints.tightFor(
-                              width: size,
-                              height: size,
-                            ),
-                            color: index == selectedIndex
-                                ? scheme.primary
-                                : inactiveIconColor,
-                            icon: Opacity(
-                              opacity: amount == 0 ? 0 : 1,
-                              child: destinations[index].icon,
-                            ),
-                            onPressed: leading
-                                ? leadingIndex == 0
-                                      ? onHome
-                                      : () => onSelected(leadingIndex)
-                                : onSearch,
+                          compactButtons[(leading, shown)] ??= compactButton(
+                            leading: leading,
+                            shown: shown,
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               );
             }
 
-            return Stack(
-              clipBehavior: Clip.none,
-              children: [
-                // Only the non-overlapping player and tab surfaces share a
-                // backdrop. Moving side capsules stay outside this group: they
-                // cross the tab bar while folding and need separate samples.
-                LiquidGlassBatch(
-                  child: BackdropGroup(
+            // Only non-overlapping surfaces share a backdrop: the player, the
+            // tabs and, at rest, the side capsules. Frosted capsules stay out
+            // of the blur group, since they cross the tab bar while folding.
+            return GlassBackdropGroup(
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  BackdropGroup(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
+                      // Laid out top to bottom, but painted bottom first: the
+                      // player settles in front of the shrinking tab bar.
+                      verticalDirection: VerticalDirection.up,
                       children: [
+                        Offstage(
+                          // Retain tab state, but drop its backdrop layers only
+                          // after the last visible frame of the fold.
+                          offstage: amount == 1,
+                          // Unclipped: the bar's glass narrows and shortens
+                          // into the leading circle as one shape.
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            heightFactor: 1 - amount,
+                            child: IgnorePointer(
+                              ignoring: amount > 0.5,
+                              child: ExcludeSemantics(
+                                excluding: amount > 0.5,
+                                child: amount == 0 ? fullTabs : foldingTabs,
+                              ),
+                            ),
+                          ),
+                        ),
                         if (hasPlayer || amount > 0)
                           Align(
                             alignment: Alignment.bottomCenter,
@@ -327,34 +465,13 @@ class _MosixBottomBarState extends ConsumerState<MosixBottomBar>
                               ),
                             ),
                           ),
-                        Offstage(
-                          // Retain tab state, but drop its backdrop layers only
-                          // after the last visible frame of the fold.
-                          offstage: amount == 1,
-                          child: ClipRect(
-                            clipBehavior: amount == 0
-                                ? Clip.none
-                                : Clip.hardEdge,
-                            child: Align(
-                              alignment: Alignment.bottomCenter,
-                              heightFactor: 1 - amount,
-                              child: IgnorePointer(
-                                ignoring: amount > 0.5,
-                                child: ExcludeSemantics(
-                                  excluding: amount > 0.5,
-                                  child: amount == 0 ? fullTabs : foldingTabs,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
                       ],
                     ),
                   ),
-                ),
-                movingIcon(leading: true, surface: leadingSurface),
-                movingIcon(leading: false, surface: searchSurface),
-              ],
+                  movingIcon(leading: true, surface: leadingSurface),
+                  movingIcon(leading: false, surface: searchSurface),
+                ],
+              ),
             );
           },
         );

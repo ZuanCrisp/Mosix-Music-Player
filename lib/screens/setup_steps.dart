@@ -54,6 +54,10 @@ extension _SetupScreenSteps on _SetupScreenState {
                     'assets/images/logo-transparent.png',
                     width: logoSize,
                     height: logoSize,
+                    cacheWidth:
+                        (logoSize * MediaQuery.devicePixelRatioOf(context))
+                            .ceil()
+                            .clamp(64, 512),
                     color: colorScheme.primary,
                     fit: BoxFit.contain,
                   ),
@@ -123,7 +127,7 @@ extension _SetupScreenSteps on _SetupScreenState {
                       color: colorScheme.surfaceContainerHighest,
                       shape: BoxShape.circle,
                     ),
-                    child: Icon(
+                    child: AppIcon.adaptive(
                       Icons.translate,
                       size: iconSize,
                       color: colorScheme.primary,
@@ -325,6 +329,33 @@ extension _SetupScreenSteps on _SetupScreenState {
     );
   }
 
+  Widget _buildNearbyStep(ColorScheme colorScheme) {
+    return _StepLayout(
+      title: context.l10n.setupNearbyEnable,
+      description: context.l10n.setupNearbyDescription,
+      icon: Icons.devices,
+      // No Skip: Android 17 blocks Link and network storage without it.
+      // A refusal still enables Next, so nobody is stuck here.
+      child: _nearbyGranted
+          ? _SuccessCard(
+              text: context.l10n.setupNearbyGranted,
+              colorScheme: colorScheme,
+            )
+          : ExpressiveButton(
+              tonal: true,
+              onPressed: _requestNearbyDevices,
+              icon: const Icon(Icons.wifi_find),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 16,
+                ),
+              ),
+              child: Text(context.l10n.setupNearbyEnable),
+            ),
+    );
+  }
+
   Widget _buildDirectoryStep(ColorScheme colorScheme) {
     return _StepLayout(
       title: context.l10n.setupFolderChoose,
@@ -368,6 +399,7 @@ extension _SetupScreenSteps on _SetupScreenState {
               ),
               child: Text(context.l10n.setupSelectFolder),
             ),
+          const ExtensionStorageSetting(),
         ],
       ),
     );

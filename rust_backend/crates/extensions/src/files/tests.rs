@@ -129,6 +129,26 @@ fn exclusive_publication_preserves_racing_output_and_cleans_cancelled_stage() {
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
 }
 
+#[test]
+fn stage_names_have_no_leading_dot_and_a_partial_suffix() {
+    let root = tempfile::tempdir().unwrap();
+    let files = Arc::new(FileRegistry::default())
+        .extension(root.path())
+        .unwrap();
+    let path = files.resolve("track.flac").unwrap();
+    let _stage = path.stage().unwrap();
+    let names: Vec<_> = std::fs::read_dir(root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    // A dot name can become a hidden attribute that the rename keeps.
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(
+        names[0].starts_with("mosix-") && names[0].ends_with(".partial"),
+        "{names:?}"
+    );
+}
+
 fn check_directory_operations(root: &Path) {
     let files = Arc::new(FileRegistry::default()).extension(root).unwrap();
     let album = files.resolve("音乐 collection").unwrap();
@@ -200,6 +220,42 @@ fn windows_network_share_directory_operations() {
     // from Windows, just as the desktop directory grants do.
     check_directory_operations(root.path());
     check_directory_operations(&std::fs::canonicalize(root.path()).unwrap());
+}
+
+#[test]
+fn batched_publication_keeps_each_folder_once_until_the_flush() {
+    let root = tempfile::tempdir().unwrap();
+    let files = Arc::new(FileRegistry::default())
+        .extension(root.path())
+        .unwrap();
+    let batch = SyncBatch::default();
+    for name in ["covers/a.jpg", "covers/b.jpg", "other/c.jpg"] {
+        let output = files.resolve(name).unwrap();
+        let mut stage = output.stage().unwrap();
+        stage.file.write_all(name.as_bytes()).unwrap();
+        stage.publish_batched(&batch, &|| Ok(())).unwrap();
+        assert_eq!(std::fs::read(&output.absolute).unwrap(), name.as_bytes());
+    }
+    let output = files.resolve("covers/cancelled.jpg").unwrap();
+    let stage = output.stage().unwrap();
+    assert_eq!(
+        stage
+            .publish_batched(&batch, &|| Err("cancelled".into()))
+            .unwrap_err(),
+        "cancelled"
+    );
+    assert!(!output.absolute.exists());
+    assert_eq!(
+        std::fs::read_dir(root.path().join("covers"))
+            .unwrap()
+            .count(),
+        2
+    );
+    #[cfg(target_vendor = "apple")]
+    assert_eq!(batch.folders.lock().unwrap().len(), 2);
+    batch.flush();
+    #[cfg(target_vendor = "apple")]
+    assert!(batch.folders.lock().unwrap().is_empty());
 }
 
 #[cfg(unix)]

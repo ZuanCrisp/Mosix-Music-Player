@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/services/music_player_runtime.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -29,7 +29,7 @@ void main() {
             playbackStateProvider.overrideWith((_) => states.stream),
           ],
           child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            localizationsDelegates: appLocalizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
             builder: (_, child) =>
@@ -45,6 +45,8 @@ void main() {
         errorMessage: 'Audio output failed',
       );
       states.add(failed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(
         find.text('Cannot open file: Audio output failed'),
@@ -61,6 +63,63 @@ void main() {
       expect(find.text('Cannot open file: Audio output failed'), findsNothing);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'superseded errors do not linger after playback recovers ($mosix)',
+      (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        final runtime = MusicPlayerRuntime();
+        addTearDown(runtime.dispose);
+        final states = StreamController<PlaybackState>();
+        addTearDown(states.close);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              musicPlayerRuntimeProvider.overrideWithValue(runtime),
+              playbackStateProvider.overrideWith((_) => states.stream),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: appLocalizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
+              builder: (_, child) =>
+                  AppScaffoldMessenger(child: PlaybackFeedback(child: child!)),
+              home: const Scaffold(body: SizedBox.expand()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final failed = PlaybackState(
+          processingState: AudioProcessingState.error,
+          errorCode: 1,
+          errorMessage: 'Cancelled source',
+        );
+        final ready = PlaybackState(
+          processingState: AudioProcessingState.ready,
+          playing: true,
+        );
+        states.add(failed);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        states.add(ready);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('Cannot open file: Cancelled source'), findsNothing);
+
+        // A lasting failure is still visible, then clears when playback works.
+        states.add(failed);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
+        expect(find.text('Cannot open file: Cancelled source'), findsOneWidget);
+        states.add(ready);
+        await tester.pumpAndSettle();
+        expect(find.text('Cannot open file: Cancelled source'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('muted feedback is transient and themed (Mosix: $mosix)', (
       tester,
@@ -83,7 +142,7 @@ void main() {
           overrides: [musicPlayerRuntimeProvider.overrideWithValue(runtime)],
           child: MaterialApp(
             locale: Locale(mosix ? 'id' : 'en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            localizationsDelegates: appLocalizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
             builder: (_, child) =>
@@ -119,4 +178,58 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('an unplayable format is named instead of the raw error', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final runtime = MusicPlayerRuntime();
+    addTearDown(runtime.dispose);
+    final states = StreamController<PlaybackState>();
+    addTearDown(states.close);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          musicPlayerRuntimeProvider.overrideWithValue(runtime),
+          playbackStateProvider.overrideWith((_) => states.stream),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (_, child) =>
+              AppScaffoldMessenger(child: PlaybackFeedback(child: child!)),
+          home: const Scaffold(body: SizedBox.expand()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    const skipped =
+        "This format can't be played on this device: APE. "
+        'Playing the next song.';
+    runtime.notifyUnplayableSong('APE', skipped: true);
+    await tester.pumpAndSettle();
+    expect(find.text(skipped), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.text(skipped), findsNothing);
+
+    // Playback stops on the last song; its error needs no second notice.
+    runtime.notifyUnplayableSong('WavPack', skipped: false);
+    states.add(
+      PlaybackState(
+        processingState: AudioProcessingState.error,
+        errorCode: 1,
+        errorMessage: 'Cannot Open',
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(
+      find.text("This format can't be played on this device: WavPack"),
+      findsOneWidget,
+    );
+    expect(find.text('Cannot open file: Cannot Open'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

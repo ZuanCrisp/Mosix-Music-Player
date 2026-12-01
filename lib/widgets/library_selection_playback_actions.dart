@@ -1,11 +1,19 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/hires_batch_check_sheet.dart';
+import 'package:mosix/widgets/link/link_actions.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
 import 'package:mosix/widgets/selection_action_button.dart';
+import 'package:mosix/services/network_offline_saver.dart';
+import 'package:mosix/widgets/network_offline_actions.dart';
+import 'package:mosix/providers/network_upload_provider.dart';
+import 'package:mosix/widgets/network_upload_actions.dart';
 
 /// Collection actions stay separate from actions that modify audio files.
 class LibrarySelectionPlaybackActions extends ConsumerWidget {
@@ -21,7 +29,33 @@ class LibrarySelectionPlaybackActions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = Theme.of(context).colorScheme;
+    final showPlayer = ref.watch(playerUiEnabledProvider);
     final actions = <Widget>[
+      if (items.any((item) => networkOfflineOrigin(item) != null))
+        SelectionActionButton(
+          icon: Icons.download_for_offline_outlined,
+          label: context.l10n.offlineSave,
+          colorScheme: colors,
+          onPressed: () {
+            final root = Navigator.of(context, rootNavigator: true).context;
+            unawaited(saveNetworkOffline(root, ref, items));
+            onClose();
+          },
+        ),
+      if (networkUploadOffered(
+        ref.watch(networkUploadConnectionsProvider).value,
+        items,
+      ))
+        SelectionActionButton(
+          icon: Icons.cloud_upload_outlined,
+          label: context.l10n.networkUpload,
+          colorScheme: colors,
+          onPressed: () {
+            final root = Navigator.of(context, rootNavigator: true).context;
+            unawaited(uploadToNetworkStorage(root, ref, items));
+            onClose();
+          },
+        ),
       SelectionActionButton(
         icon: Icons.playlist_add,
         label: context.l10n.collectionAddToPlaylist,
@@ -38,7 +72,7 @@ class LibrarySelectionPlaybackActions extends ConsumerWidget {
                 showAddTracksToPlaylistSheet(navigatorContext, ref, tracks);
               },
       ),
-      for (final next in [true, false])
+      for (final next in showPlayer ? [true, false] : const <bool>[])
         SelectionActionButton(
           icon: next ? Icons.playlist_play : Icons.queue_music,
           label: next
@@ -52,6 +86,19 @@ class LibrarySelectionPlaybackActions extends ConsumerWidget {
                   await controller.enqueueLibraryItems(items, playNext: next);
                   if (context.mounted) onClose();
                 },
+        ),
+      // Copying songs to or from the paired computer (Mosix Link).
+      ...linkTransferSelectionActions(context, ref, items, onClose: onClose),
+      if (hiResCheckableItems(items).isNotEmpty)
+        SelectionActionButton(
+          icon: Icons.verified_outlined,
+          label: context.l10n.hiResBatchAction,
+          colorScheme: colors,
+          onPressed: () {
+            final root = Navigator.of(context, rootNavigator: true).context;
+            onClose();
+            unawaited(showHiResBatchCheckSheet(root, items));
+          },
         ),
     ];
     return LayoutBuilder(

@@ -1,12 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kPrimaryButton;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:material_3_expressive/material_3_expressive.dart';
+import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_menu_button.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
 
@@ -40,15 +46,21 @@ const double _mosixMenuWidth = 280;
 
 /// Shows [groups] as a context menu at [position], in global coordinates.
 ///
-/// Material opens a [MenuAnchor] with the M3 Expressive menu container;
-/// Mosix opens the dense [MosixContextMenu]. Empty groups are dropped and
-/// the remaining ones are separated by dividers. The chosen action runs after
-/// the menu closes, so it can open its own dialog or sheet. The future
-/// completes after that action has started, with whether a row was chosen.
+/// Material opens the M3E menu popup of More buttons, or under reduced
+/// motion a [MenuAnchor] with the M3 Expressive menu container; Mosix
+/// opens the dense [MosixContextMenu]. Empty groups are dropped and a
+/// divider sets the remaining ones apart, inside the one menu surface. The
+/// chosen action runs once the menu has been dismissed, so it can open its
+/// own dialog or sheet. The future completes after that action has started,
+/// with whether a row was chosen.
+///
+/// The Mosix menu opens out of [origin], the control that asked for it,
+/// or else out of [position].
 Future<bool> showContextMenu(
   BuildContext context, {
   required Offset position,
   required List<List<ContextMenuAction>> groups,
+  Offset? origin,
 }) async {
   final visible = [
     for (final group in groups)
@@ -63,6 +75,8 @@ Future<bool> showContextMenu(
       // The layout aligns the menu's trailing edge with the anchor's, so a
       // menu-wide anchor puts its leading edge at the pointer.
       anchor: Rect.fromLTWH(position.dx, position.dy - 8, _mosixMenuWidth, 0),
+      // That anchor is as wide as the menu, so its center is not the control.
+      origin: origin ?? position,
       maxWidth: _mosixMenuWidth,
       builder: (menuContext) => MosixContextMenu(
         dense: true,
@@ -86,6 +100,9 @@ Future<bool> showContextMenu(
     chosen?.onSelected?.call();
     return chosen != null;
   }
+  if (materialExpressiveEnabled(context)) {
+    return _showExpressiveContextMenu(context, position, visible);
+  }
   var chosen = false;
   await navigator.push(
     _MaterialContextMenuRoute(
@@ -99,6 +116,116 @@ Future<bool> showContextMenu(
   // The menu pops first and runs the chosen row after that frame.
   await SchedulerBinding.instance.endOfFrame;
   return chosen;
+}
+
+/// The expressive Material context menu: the M3E menu popup that More
+/// buttons open (`AppMenuButton`), anchored at [position], so right-click
+/// and More menus share one skin and one spring. It grows from the pointer
+/// on the spatial spring, takes clicks from its first frame, focuses its
+/// first enabled row, and handles the arrow keys, type-ahead and Escape;
+/// Back closes it through the page route's local history. Reduced motion
+/// keeps the instant [MenuAnchor] route.
+Future<bool> _showExpressiveContextMenu(
+  BuildContext context,
+  Offset position,
+  List<List<ContextMenuAction>> groups,
+) {
+  final overlay = Overlay.of(context, rootOverlay: true);
+  final overlayBox = overlay.context.findRenderObject();
+  final point = overlayBox is RenderBox
+      ? overlayBox.globalToLocal(position)
+      : position;
+  final themes = InheritedTheme.capture(from: context, to: overlay.context);
+  final route = ModalRoute.of(context);
+  final actions = groups.expand((group) => group).toList(growable: false);
+  final result = Completer<bool>();
+  void finish(bool chosen) {
+    if (!result.isCompleted) result.complete(chosen);
+  }
+
+  var index = 0;
+  // One surface, as a menu is one object: a divider sets the groups apart.
+  final children = <M3EMenuNode>[
+    for (final (position, group) in groups.indexed) ...[
+      if (position > 0) const M3EMenuDivider(),
+      for (final action in group)
+        if (action.checked)
+          M3EMenuSelectable(
+            label: action.label,
+            value: index++,
+            leading: AppIcon(action.icon, size: 20),
+            selected: true,
+            enabled: action.onSelected != null,
+          )
+        else
+          M3EMenuEntry(
+            label: action.label,
+            value: index++,
+            leading: AppIcon(action.icon, size: 20),
+            isDestructive: action.destructive,
+            enabled: action.onSelected != null,
+          ),
+    ],
+  ];
+  final anchor = Rect.fromLTWH(point.dx, point.dy, 0, 0);
+  // A point anchor gives the narrowest menu, which cuts longer labels.
+  final fit = menuFittingLabels(context, [
+    for (final action in actions) (label: action.label, leading: true),
+  ], anchor);
+  late final OverlayEntry entry;
+  // Once dismissed, the closing menu lets clicks through to the page.
+  var closing = false;
+  void close() {
+    closing = true;
+    entry.markNeedsBuild();
+  }
+
+  entry = OverlayEntry(
+    builder: (context) => IgnorePointer(
+      ignoring: closing,
+      child: themes.wrap(
+        MaterialExpressiveScope(
+          // The popup draws its own scrollbar; the app's desktop scroll
+          // behavior would stack a second one beside it.
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(
+              context,
+            ).copyWith(scrollbars: false),
+            child: M3EMenuPopup<int>(
+              anchor: anchor,
+              historyRoute: route,
+              position: M3EMenuAnchorPosition.bottomStart,
+              preferredWidth: fit.width,
+              themeOverride: fit.theme,
+              children: children,
+              onSelected: (value) {
+                close();
+                if (value is! int) return finish(false);
+                // As a menu item does, run the row once the popup has
+                // started closing and the frame has settled focus.
+                SchedulerBinding.instance.addPostFrameCallback((_) {
+                  FocusManager.instance.applyFocusChangesIfNeeded();
+                  actions[value].onSelected?.call();
+                  finish(true);
+                });
+              },
+              onDismiss: () {
+                close();
+                finish(false);
+              },
+              onRemove: () {
+                entry.remove();
+                entry.dispose();
+                finish(false);
+              },
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  overlay.insert(entry);
+  return result.future;
 }
 
 /// The center of [context]'s render box, where keyboard-opened menus appear.
@@ -119,16 +246,21 @@ Offset? contextMenuPositionBelow(BuildContext context) {
 /// Opens [onContextMenu] on desktop on a right-click, a Control-click on
 /// macOS, or Shift+F10 and the Menu key while the item or its
 /// [DesktopListScope] has focus. Phones and tablets get [child] unchanged;
-/// their long press keeps the same actions.
+/// their long press keeps the same actions, or opens this menu with [touch].
 class DesktopContextMenuRegion extends StatefulWidget {
   const DesktopContextMenuRegion({
     super.key,
     required this.onContextMenu,
     required this.child,
+    this.touch = false,
   });
 
   /// Opens the item's menu at a global position. Null turns the region off.
   final ValueChanged<Offset>? onContextMenu;
+
+  /// Whether a long press opens the menu on phones and tablets, for items
+  /// with no long press of their own.
+  final bool touch;
   final Widget child;
 
   @override
@@ -156,7 +288,16 @@ class _DesktopContextMenuRegionState extends State<DesktopContextMenuRegion>
   @override
   Widget build(BuildContext context) {
     final onContextMenu = widget.onContextMenu;
-    if (!isDesktopPlatform || onContextMenu == null) return widget.child;
+    if ((!isDesktopPlatform && !isAndroidTv) || onContextMenu == null) {
+      if (!widget.touch || onContextMenu == null) return widget.child;
+      return GestureDetector(
+        onLongPressStart: (details) {
+          HapticFeedback.mediumImpact();
+          onContextMenu(details.globalPosition);
+        },
+        child: widget.child,
+      );
+    }
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,

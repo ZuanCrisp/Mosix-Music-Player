@@ -1,6 +1,5 @@
 import 'dart:io';
-
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,19 +7,25 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:mosix/controllers/library_re_enrich_all.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/library_scan_failure.dart';
-import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/models/unified_library_item.dart';
+import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/download_history_provider.dart';
+import 'package:mosix/providers/library_album_artwork_provider.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/services/library_database.dart';
+import 'package:mosix/services/link/link_source_names.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
+import 'package:mosix/utils/desktop_folders.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/duplicate_review_sheet.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
@@ -31,6 +36,8 @@ import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/ios_library_folder_sheet.dart';
+import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/queue_swipe.dart';
 
 part 'library_settings_page_widgets.dart';
 
@@ -46,6 +53,8 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
   int _androidSdkVersion = 0;
   bool _hasStoragePermission = false;
   bool _isCleaningMissingFiles = false;
+  bool _isFindingMovedDownloads = false;
+  bool _isLoadingReEnrich = false;
 
   String _getDisplayPath(String path) {
     if (!path.startsWith('content://')) return path;
@@ -102,31 +111,15 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
     if (status.isGranted) {
       setState(() => _hasStoragePermission = true);
       return true;
-    } else if (status.isPermanentlyDenied) {
-      if (mounted) {
-        final shouldOpen = await showAppDialog<bool>(
-          context: context,
-          builder: (context) => AppAlertDialog(
-            title: Text(context.l10n.libraryStorageAccessRequired),
-            content: Text(context.l10n.libraryStorageAccessMessage),
-            actions: [
-              AppDialogAction(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(context.l10n.dialogCancel),
-              ),
-              AppDialogAction(
-                filled: true,
-                isDefault: true,
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(context.l10n.setupOpenSettings),
-              ),
-            ],
-          ),
-        );
-        if (shouldOpen == true) {
-          await openAppSettings();
-        }
-      }
+    } else if (status.isPermanentlyDenied && mounted) {
+      final shouldOpen = await showAppConfirmDialog(
+        context,
+        title: context.l10n.libraryStorageAccessRequired,
+        message: context.l10n.libraryStorageAccessMessage,
+        confirmLabel: context.l10n.setupOpenSettings,
+        confirmIsDefault: true,
+      );
+      if (shouldOpen) await openAppSettings();
     }
     return false;
   }
@@ -193,7 +186,11 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
       }
       String? result;
       try {
-        result = await FilePicker.getDirectoryPath();
+        result = Platform.isAndroid
+            // Android 9 and older scan by path; pickDirectory gives a tree URI.
+            // ignore: deprecated_member_use
+            ? await FilePicker.getDirectoryPath()
+            : await pickDesktopDirectoryPath();
       } catch (e) {
         // Linux reaches the picker through the desktop portal, which a
         // session may not run.
@@ -247,6 +244,7 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
         if (Platform.isAndroid && !_hasStoragePermission) {
           if (!await _requestStoragePermission()) return;
         }
+        // ignore: deprecated_member_use
         folderPath = await FilePicker.getDirectoryPath();
         if (folderPath == null) return;
         displayName = p.basename(folderPath);
@@ -268,7 +266,16 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
       final folderPrefix = folderPath
           .replaceAll('\\', '/')
           .replaceAll(RegExp(r'/+$'), '');
-      final rows = await LibraryDatabase.instance.getAll();
+      final rows = <Map<String, dynamic>>[];
+      for (var offset = 0; ; offset += 500) {
+        final page = await LibraryDatabase.instance.getPage(
+          limit: 500,
+          offset: offset,
+        );
+        rows.addAll(page);
+        if (page.length < 500) break;
+      }
+      if (!mounted) return;
       final tracks = <Track>[];
       for (final row in rows) {
         final item = LocalLibraryItem.fromJson(row);
@@ -338,31 +345,17 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
   }
 
   Future<void> _clearLibrary() async {
-    final confirmed = await showAppDialog<bool>(
-      context: context,
-      builder: (context) => AppAlertDialog(
-        title: Text(context.l10n.libraryClearConfirmTitle),
-        content: Text(context.l10n.libraryClearConfirmMessage),
-        actions: [
-          AppDialogAction(
-            isDefault: true,
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(context.l10n.dialogCancel),
-          ),
-          AppDialogAction(
-            filled: true,
-            isDestructive: true,
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
-            child: Text(context.l10n.dialogClear),
-          ),
-        ],
-      ),
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: context.l10n.libraryClearConfirmTitle,
+      message: context.l10n.libraryClearConfirmMessage,
+      confirmLabel: context.l10n.dialogClear,
+      cancelIsDefault: true,
+      destructive: true,
+      errorConfirm: true,
     );
 
-    if (confirmed == true) {
+    if (confirmed) {
       await ref.read(localLibraryProvider.notifier).clearLibrary();
       if (mounted) {
         ScaffoldMessenger.of(
@@ -373,7 +366,9 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
   }
 
   Future<void> _cleanupMissingFiles() async {
-    if (_isCleaningMissingFiles || ref.read(localLibraryProvider).isScanning) {
+    if (_isCleaningMissingFiles ||
+        _isFindingMovedDownloads ||
+        ref.read(localLibraryProvider).isScanning) {
       return;
     }
     final library = ref.read(localLibraryProvider.notifier);
@@ -406,31 +401,127 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
     }
   }
 
-  Future<void> _removeSource(LocalLibrarySource source) async {
-    final confirmed = await showAppDialog<bool>(
-      context: context,
-      builder: (context) => AppAlertDialog(
-        title: Text(context.l10n.libraryRemoveFolder),
-        content: Text(context.l10n.libraryRemoveFolderMessage),
-        actions: [
-          AppDialogAction(
-            isDefault: true,
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(context.l10n.dialogCancel),
-          ),
-          AppDialogAction(
-            filled: true,
-            isDestructive: true,
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
+  Future<void> _reEnrichAll() async {
+    if (_isLoadingReEnrich) return;
+    setState(() => _isLoadingReEnrich = true);
+    try {
+      await reEnrichWholeLibrary(context, ref, isActive: () => mounted);
+    } finally {
+      if (mounted) setState(() => _isLoadingReEnrich = false);
+    }
+  }
+
+  Future<void> _findArtwork() async {
+    if (ref.read(libraryAlbumArtworkProvider).running) return;
+    final l10n = context.l10n;
+    final messenger = ScaffoldMessenger.of(context);
+    if (!ref.read(libraryAlbumArtworkProvider.notifier).canLookUp()) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.libraryFindArtworkNoProvider)),
+      );
+      return;
+    }
+    var motion = false;
+    // Animated covers mean a lookup for every album, so they are a choice,
+    // offered only where the players and album pages show them.
+    if (context.isMosix && ref.read(settingsProvider).motionArtworkEnabled) {
+      final choice = await showAppBottomSheet<bool>(
+        context: context,
+        useRootNavigator: true,
+        title: l10n.libraryFindArtwork,
+        builder: (context) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppSheetOption(
+              leading: const AppIcon(Icons.image_outlined),
+              title: Text(context.l10n.libraryFindArtworkCovers),
+              subtitle: Text(context.l10n.libraryFindArtworkCoversSubtitle),
+              onTap: () => Navigator.pop(context, false),
             ),
-            child: Text(context.l10n.dialogRemove),
+            AppSheetOption(
+              leading: const AppIcon(Icons.motion_photos_on_outlined),
+              title: Text(context.l10n.libraryFindArtworkMotion),
+              subtitle: Text(context.l10n.libraryFindArtworkMotionSubtitle),
+              onTap: () => Navigator.pop(context, true),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      );
+      if (choice == null || !mounted) return;
+      motion = choice;
+    }
+    try {
+      final summary = await ref
+          .read(libraryAlbumArtworkProvider.notifier)
+          .findMissing(covers: true, motion: motion);
+      if (summary == null) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            summary.albums == 0
+                ? l10n.libraryFindArtworkNothing
+                : l10n.libraryFindArtworkResult(
+                    summary.covers,
+                    summary.motion,
+                    summary.failed,
+                  ),
           ),
-        ],
-      ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(l10n.snackbarError(context.friendlyError(error))),
+        ),
+      );
+    }
+  }
+
+  Future<void> _findMovedDownloads() async {
+    if (_isFindingMovedDownloads || _isCleaningMissingFiles) return;
+    setState(() => _isFindingMovedDownloads = true);
+    try {
+      final result = await ref
+          .read(downloadHistoryProvider.notifier)
+          .findMovedDownloads();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.l10n.libraryFindMovedDownloadsResult(
+              result.relinked,
+              result.missing,
+            ),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.l10n.snackbarError(context.friendlyError(error)),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isFindingMovedDownloads = false);
+    }
+  }
+
+  Future<void> _removeSource(LocalLibrarySource source) async {
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: context.l10n.libraryRemoveFolder,
+      message: context.l10n.libraryRemoveFolderMessage,
+      confirmLabel: context.l10n.dialogRemove,
+      cancelIsDefault: true,
+      destructive: true,
+      errorConfirm: true,
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     await ref.read(localLibraryProvider.notifier).removeSource(source.id);
     final settings = ref.read(settingsProvider);
     if (settings.localLibraryPath == source.path) {
@@ -453,67 +544,29 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
     }
   }
 
-  void _showAutoScanPicker(BuildContext context, String current) {
-    showAppScrollableBottomSheet<void>(
-      context: context,
-      title: context.l10n.libraryAutoScan,
-      subtitle: context.l10n.libraryAutoScanSubtitle,
-      builder: (context, controller) => SingleChildScrollView(
-        controller: controller,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _AutoScanOption(
-              icon: Icons.block,
-              title: context.l10n.libraryAutoScanOff,
-              selected: current == 'off',
-              onTap: () {
-                ref
-                    .read(settingsProvider.notifier)
-                    .setLocalLibraryAutoScan('off');
-                Navigator.pop(context);
-              },
-            ),
-            _AutoScanOption(
-              icon: Icons.open_in_new,
-              title: context.l10n.libraryAutoScanOnOpen,
-              selected: current == 'on_open',
-              onTap: () {
-                ref
-                    .read(settingsProvider.notifier)
-                    .setLocalLibraryAutoScan('on_open');
-                Navigator.pop(context);
-              },
-            ),
-            _AutoScanOption(
-              icon: Icons.today,
-              title: context.l10n.libraryAutoScanDaily,
-              selected: current == 'daily',
-              onTap: () {
-                ref
-                    .read(settingsProvider.notifier)
-                    .setLocalLibraryAutoScan('daily');
-                Navigator.pop(context);
-              },
-            ),
-            _AutoScanOption(
-              icon: Icons.date_range,
-              title: context.l10n.libraryAutoScanWeekly,
-              selected: current == 'weekly',
-              onTap: () {
-                ref
-                    .read(settingsProvider.notifier)
-                    .setLocalLibraryAutoScan('weekly');
-                Navigator.pop(context);
-              },
-            ),
-            const SizedBox(height: 16),
-          ],
-        ),
-      ),
-    );
-  }
+  void _showAutoScanPicker(BuildContext context, String current) =>
+      showAppChoiceSheet(
+        context: context,
+        title: context.l10n.libraryAutoScan,
+        subtitle: context.l10n.libraryAutoScanSubtitle,
+        selected: current,
+        choices: [
+          AppChoice('off', Icons.block, context.l10n.libraryAutoScanOff),
+          AppChoice(
+            'on_open',
+            Icons.open_in_new,
+            context.l10n.libraryAutoScanOnOpen,
+          ),
+          AppChoice('daily', Icons.today, context.l10n.libraryAutoScanDaily),
+          AppChoice(
+            'weekly',
+            Icons.date_range,
+            context.l10n.libraryAutoScanWeekly,
+          ),
+        ],
+        onSelected: (mode) =>
+            ref.read(settingsProvider.notifier).setLocalLibraryAutoScan(mode),
+      );
 
   String _getDefaultViewLabel(BuildContext context, String view) {
     switch (view) {
@@ -525,53 +578,45 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
         return context.l10n.historyFilterSingles;
       case 'artists':
         return context.l10n.searchArtists;
+      case 'genres':
+        return context.l10n.libraryGenres;
       case 'playlists':
         return context.l10n.searchPlaylists;
+      case 'folders':
+        return context.l10n.libraryFolders;
       default:
         return context.l10n.libraryDefaultViewLastUsed;
     }
   }
 
-  void _showDefaultViewPicker(BuildContext context, String current) {
-    final options = [
-      ('last', Icons.history, context.l10n.libraryDefaultViewLastUsed),
-      ('all', Icons.music_note, context.l10n.searchSongs),
-      ('albums', Icons.album, context.l10n.historyFilterAlbums),
-      ('singles', Icons.audiotrack, context.l10n.historyFilterSingles),
-      ('artists', Icons.person, context.l10n.searchArtists),
-      ('playlists', Icons.queue_music, context.l10n.searchPlaylists),
-    ];
-    showAppScrollableBottomSheet<void>(
-      context: context,
-      title: context.l10n.libraryDefaultView,
-      builder: (context, controller) => SingleChildScrollView(
-        controller: controller,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final (value, icon, label) in options)
-              _AutoScanOption(
-                icon: icon,
-                title: label,
-                selected: current == value,
-                onTap: () {
-                  ref
-                      .read(settingsProvider.notifier)
-                      .setDefaultLibraryView(value);
-                  Navigator.pop(context);
-                },
-              ),
-            const SizedBox(height: 16),
-          ],
-        ),
-      ),
-    );
-  }
+  void _showDefaultViewPicker(BuildContext context, String current) =>
+      showAppChoiceSheet(
+        context: context,
+        title: context.l10n.libraryDefaultView,
+        selected: current,
+        choices: [
+          for (final (value, icon) in const [
+            ('last', Icons.history),
+            ('all', Icons.music_note),
+            ('albums', Icons.album),
+            ('singles', Icons.audiotrack),
+            ('artists', Icons.person),
+            ('genres', Icons.category_outlined),
+            ('playlists', Icons.queue_music),
+            ('folders', Icons.folder_outlined),
+          ])
+            AppChoice(value, icon, _getDefaultViewLabel(context, value)),
+        ],
+        onSelected: (view) =>
+            ref.read(settingsProvider.notifier).setDefaultLibraryView(view),
+      );
 
   String _getQualityLabelModeLabel(BuildContext context, String mode) {
     if (mode == AppSettings.libraryQualityLabelFileFormat) {
       return context.l10n.libraryQualityLabelFileFormat;
+    }
+    if (mode == AppSettings.libraryQualityLabelSimple) {
+      return context.l10n.libraryQualityLabelSimple;
     }
     if (mode == AppSettings.libraryQualityLabelBitDepthOnly) {
       return context.l10n.audioAnalysisBitDepth;
@@ -587,63 +632,35 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
     return context.l10n.trackConvertBitrate;
   }
 
-  void _showQualityLabelModePicker(BuildContext context, String current) {
-    final options = [
-      (
-        AppSettings.libraryQualityLabelBitrate,
-        Icons.speed_rounded,
-        context.l10n.trackConvertBitrate,
-      ),
-      (
-        AppSettings.libraryQualityLabelBitDepthOnly,
-        Icons.tune_rounded,
-        context.l10n.audioAnalysisBitDepth,
-      ),
-      (
-        AppSettings.libraryQualityLabelBitDepth,
-        Icons.graphic_eq_rounded,
-        '${context.l10n.audioAnalysisBitDepth} & '
-            '${context.l10n.audioAnalysisSampleRate}',
-      ),
-      (
-        AppSettings.libraryQualityLabelBitDepthBitrate,
-        Icons.multiline_chart_rounded,
-        '${context.l10n.audioAnalysisBitDepth} & '
-            '${context.l10n.trackConvertBitrate}',
-      ),
-      (
-        AppSettings.libraryQualityLabelFileFormat,
-        Icons.audio_file_rounded,
-        context.l10n.libraryQualityLabelFileFormat,
-      ),
-    ];
-    showAppScrollableBottomSheet<void>(
-      context: context,
-      title: context.l10n.trackAudioQuality,
-      builder: (context, controller) => SingleChildScrollView(
-        controller: controller,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final (value, icon, label) in options)
-              _AutoScanOption(
-                icon: icon,
-                title: label,
-                selected: current == value,
-                onTap: () {
-                  ref
-                      .read(settingsProvider.notifier)
-                      .setLibraryQualityLabelMode(value);
-                  Navigator.pop(context);
-                },
-              ),
-            const SizedBox(height: 16),
-          ],
+  void _showQualityLabelModePicker(
+    BuildContext context,
+    String current,
+  ) => showAppChoiceSheet(
+    context: context,
+    title: context.l10n.trackAudioQuality,
+    selected: current,
+    choices: [
+      for (final (value, icon) in const [
+        (AppSettings.libraryQualityLabelBitrate, Icons.speed_rounded),
+        (AppSettings.libraryQualityLabelBitDepthOnly, Icons.tune_rounded),
+        (AppSettings.libraryQualityLabelBitDepth, Icons.graphic_eq_rounded),
+        (
+          AppSettings.libraryQualityLabelBitDepthBitrate,
+          Icons.multiline_chart_rounded,
         ),
+        (AppSettings.libraryQualityLabelFileFormat, Icons.audio_file_rounded),
+      ])
+        AppChoice(value, icon, _getQualityLabelModeLabel(context, value)),
+      AppChoice(
+        AppSettings.libraryQualityLabelSimple,
+        Icons.short_text_rounded,
+        context.l10n.libraryQualityLabelSimple,
+        subtitle: context.l10n.libraryQualityLabelSimpleSubtitle,
       ),
-    );
-  }
+    ],
+    onSelected: (mode) =>
+        ref.read(settingsProvider.notifier).setLibraryQualityLabelMode(mode),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -683,6 +700,7 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
 
           SliverToBoxAdapter(
             child: SettingsGroup(
+              connected: true,
               children: [
                 SettingsItem(
                   icon: Icons.grid_view_rounded,
@@ -707,7 +725,22 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
                     context,
                     settings.libraryQualityLabelMode,
                   ),
-                  showDivider: false,
+                ),
+                if (queueSwipeOffered && settings.usesBuiltInPlayer)
+                  SettingsSwitchItem(
+                    icon: Icons.queue_music,
+                    title: context.l10n.swipeToQueue,
+                    subtitle: context.l10n.swipeToQueueSubtitle,
+                    value: settings.swipeToQueue,
+                    onChanged: (value) => ref
+                        .read(settingsProvider.notifier)
+                        .setSwipeToQueue(value),
+                  ),
+                _LibrarySongTapChoice(
+                  mode: settings.librarySongTap,
+                  onChanged: (mode) => ref
+                      .read(settingsProvider.notifier)
+                      .setLibrarySongTap(mode),
                 ),
               ],
             ),
@@ -792,6 +825,12 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
                       );
                       return _LibrarySourceSettingsItem(
                         source: source,
+                        link:
+                            linkSourceName(
+                              ref.watch(linkSourceNamesProvider),
+                              source.path,
+                            ) !=
+                            null,
                         failures: scan.failures,
                         isScanning: scan.active,
                         isFinalizing: scan.finalizing,
@@ -875,7 +914,12 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
             ))
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  padding: EdgeInsets.fromLTRB(
+                    16 + wideListInset(context),
+                    8,
+                    16 + wideListInset(context),
+                    4,
+                  ),
                   child: Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -928,32 +972,71 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
             SliverToBoxAdapter(
               child: Consumer(
                 builder: (context, ref, _) {
-                  final libraryState = ref.watch(localLibraryProvider);
+                  final (:isScanning, :hasLibraryItems) = ref.watch(
+                    localLibraryProvider.select(
+                      (s) => (
+                        isScanning: s.isScanning,
+                        hasLibraryItems: s.totalCount > 0,
+                      ),
+                    ),
+                  );
                   final hasDownloads = ref.watch(
                     downloadHistoryProvider.select(
                       (state) => state.totalCount > 0,
                     ),
                   );
+                  final canFindMoved =
+                      !_isFindingMovedDownloads &&
+                      !_isCleaningMissingFiles &&
+                      hasDownloads;
                   final canCleanup =
                       !_isCleaningMissingFiles &&
-                      !libraryState.isScanning &&
-                      (libraryState.totalCount > 0 ||
+                      !_isFindingMovedDownloads &&
+                      !isScanning &&
+                      (hasLibraryItems ||
                           hasDownloads ||
                           librarySources.isNotEmpty);
+                  final canReEnrich =
+                      !_isLoadingReEnrich && (hasLibraryItems || hasDownloads);
+                  final (:artworkRunning, :bulkArtworkRunning) = ref.watch(
+                    libraryAlbumArtworkProvider.select(
+                      (s) => (
+                        artworkRunning: s.running,
+                        bulkArtworkRunning: s.running && s.albumKey == null,
+                      ),
+                    ),
+                  );
+                  final canFindArtwork = !artworkRunning && hasLibraryItems;
                   return SettingsGroup(
                     connected: true,
                     children: [
-                      if (libraryState.isScanning)
-                        _ScanProgressTile(
-                          isFinalizing: libraryState.scanIsFinalizing,
-                          isPaused: libraryState.scanIsPaused,
-                          progress: libraryState.scanProgress,
-                          currentFile: libraryState.scanCurrentFile,
-                          scannedFiles: libraryState.scannedFiles,
-                          totalFiles: libraryState.scanTotalFiles,
-                          onPause: _pauseScan,
-                          onResume: _resumeScan,
-                          onCancel: _cancelScan,
+                      if (isScanning)
+                        Consumer(
+                          builder: (context, ref, _) {
+                            final scan = ref.watch(
+                              localLibraryProvider.select(
+                                (s) => (
+                                  isFinalizing: s.scanIsFinalizing,
+                                  isPaused: s.scanIsPaused,
+                                  progress: s.scanProgress,
+                                  currentFile: s.scanCurrentFile,
+                                  scannedFiles: s.scannedFiles,
+                                  totalFiles: s.scanTotalFiles,
+                                ),
+                              ),
+                            );
+                            return _ScanProgressTile(
+                              isFinalizing: scan.isFinalizing,
+                              isPaused: scan.isPaused,
+                              progress: scan.progress,
+                              currentFile: scan.currentFile,
+                              scannedFiles: scan.scannedFiles,
+                              totalFiles: scan.totalFiles,
+                              onPause: _pauseScan,
+                              onResume: _resumeScan,
+                              onCancel: _cancelScan,
+                            );
+                          },
                         )
                       else ...[
                         Opacity(
@@ -980,7 +1063,80 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
                                 : null,
                           ),
                         ),
+                        Opacity(
+                          opacity: canReEnrich || _isLoadingReEnrich
+                              ? 1.0
+                              : 0.5,
+                          child: SettingsItem(
+                            icon: Icons.travel_explore,
+                            title: context.l10n.libraryReEnrichAll,
+                            subtitle: context.l10n.libraryReEnrichAllSubtitle,
+                            trailing: _isLoadingReEnrich
+                                ? const AppLoadingIndicator(
+                                    size: 20,
+                                    strokeWidth: 2,
+                                  )
+                                : null,
+                            onTap: canReEnrich ? _reEnrichAll : null,
+                          ),
+                        ),
+                        if (bulkArtworkRunning)
+                          Consumer(
+                            builder: (context, ref, _) {
+                              final artwork = ref.watch(
+                                libraryAlbumArtworkProvider.select(
+                                  (s) => (
+                                    done: s.done,
+                                    total: s.total,
+                                    cancelling: s.cancelling,
+                                  ),
+                                ),
+                              );
+                              return _ArtworkProgressTile(
+                                done: artwork.done,
+                                total: artwork.total,
+                                stopping: artwork.cancelling,
+                                onStop: ref
+                                    .read(libraryAlbumArtworkProvider.notifier)
+                                    .cancel,
+                              );
+                            },
+                          )
+                        else
+                          Opacity(
+                            opacity: canFindArtwork ? 1.0 : 0.5,
+                            child: SettingsItem(
+                              icon: Icons.image_search_outlined,
+                              title: context.l10n.libraryFindArtwork,
+                              subtitle: context.l10n.libraryFindArtworkSubtitle,
+                              trailing: artworkRunning
+                                  ? const AppLoadingIndicator(
+                                      size: 20,
+                                      strokeWidth: 2,
+                                    )
+                                  : null,
+                              onTap: canFindArtwork ? _findArtwork : null,
+                            ),
+                          ),
                       ],
+                      Opacity(
+                        opacity: canFindMoved || _isFindingMovedDownloads
+                            ? 1.0
+                            : 0.5,
+                        child: SettingsItem(
+                          icon: Icons.manage_search,
+                          title: context.l10n.libraryFindMovedDownloads,
+                          subtitle:
+                              context.l10n.libraryFindMovedDownloadsSubtitle,
+                          trailing: _isFindingMovedDownloads
+                              ? const AppLoadingIndicator(
+                                  size: 20,
+                                  strokeWidth: 2,
+                                )
+                              : null,
+                          onTap: canFindMoved ? _findMovedDownloads : null,
+                        ),
+                      ),
                       Opacity(
                         opacity: canCleanup || _isCleaningMissingFiles
                             ? 1.0
@@ -1000,14 +1156,12 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
                         ),
                       ),
                       Opacity(
-                        opacity: libraryState.totalCount > 0 ? 1.0 : 0.5,
+                        opacity: hasLibraryItems ? 1.0 : 0.5,
                         child: SettingsItem(
                           icon: Icons.delete_outline,
                           title: context.l10n.libraryClear,
                           subtitle: context.l10n.libraryClearSubtitle,
-                          onTap: libraryState.totalCount > 0
-                              ? _clearLibrary
-                              : null,
+                          onTap: hasLibraryItems ? _clearLibrary : null,
                           showDivider: false,
                         ),
                       ),
@@ -1033,5 +1187,92 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
         ],
       ),
     );
+  }
+}
+
+/// What a tap on a Library song row does ([AppSettings.librarySongTap]): a
+/// two-way choice under its title and the current choice's description.
+class _LibrarySongTapChoice extends StatelessWidget {
+  const _LibrarySongTapChoice({required this.mode, required this.onChanged});
+
+  final String mode;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final title = l10n.librarySongTap;
+    final details = mode != AppSettings.librarySongTapPlay;
+    final selected = details
+        ? AppSettings.librarySongTapDetails
+        : AppSettings.librarySongTapPlay;
+    // The default comes first. Each names what the tap does: a bare
+    // "Details" or "Play" read as the button on the row, which holds the
+    // other action.
+    final labels = {
+      AppSettings.librarySongTapDetails: l10n.librarySongTapOpenDetails,
+      AppSettings.librarySongTapPlay: l10n.librarySongTapPlaySong,
+    };
+    final choice = context.isMosix
+        ? MosixSegmentedControl(
+            labels: labels.values.toList(),
+            selectedIndex: labels.keys.toList().indexOf(selected),
+            onChanged: (index) => onChanged(labels.keys.elementAt(index)),
+            samplesBackdrop: false,
+          )
+        : SettingsSegmentedChoice<String>(
+            selected: selected,
+            onChanged: onChanged,
+            semanticLabel: title,
+            options: [
+              for (final MapEntry(:key, :value) in labels.entries)
+                SettingsSegmentOption(value: key, label: value),
+            ],
+          );
+    final content = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: context.tokens.rowPaddingH,
+        vertical: context.tokens.rowPaddingVCompact,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (!context.isMosix) ...[
+                AppIcon(
+                  Icons.play_circle_outline,
+                  color: colorScheme.onSurfaceVariant,
+                  size: 24,
+                ),
+                SizedBox(width: context.tokens.rowIconGap),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: textTheme.bodyLarge),
+                    const SizedBox(height: 2),
+                    Text(
+                      details
+                          ? l10n.librarySongTapDetailsDescription
+                          : l10n.librarySongTapPlayDescription,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          choice,
+        ],
+      ),
+    );
+    return SettingsSearchTarget(label: title, child: content);
   }
 }

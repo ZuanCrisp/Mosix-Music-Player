@@ -1,10 +1,11 @@
-import 'package:flutter/cupertino.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
@@ -19,6 +20,8 @@ import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
 import 'package:mosix/widgets/selection_bottom_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/tooltip_finder.dart';
 
 class _Player extends MusicPlayerController {
   @override
@@ -51,10 +54,15 @@ final _tracks = [
     ),
 ];
 
-Future<_Playback> _pumpAlbum(WidgetTester tester, {bool mosix = false}) async {
+Future<_Playback> _pumpAlbum(
+  WidgetTester tester, {
+  bool mosix = false,
+  String? coverPath,
+  double pixelRatio = 1,
+}) async {
   SharedPreferences.setMockInitialValues({});
-  tester.view.physicalSize = const Size(1280, 900);
-  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(1280, 900) * pixelRatio;
+  tester.view.devicePixelRatio = pixelRatio;
   addTearDown(tester.view.reset);
   final playback = _Playback();
   final navigator = GlobalKey<NavigatorState>();
@@ -84,6 +92,7 @@ Future<_Playback> _pumpAlbum(WidgetTester tester, {bool mosix = false}) async {
         albumName: 'Album',
         artistName: 'Artist',
         tracks: _tracks,
+        coverPath: coverPath,
       ),
     ),
   );
@@ -103,6 +112,26 @@ Future<void> _click(WidgetTester tester, Finder finder, {int buttons = 1}) =>
 void main() {
   setUp(DesktopDoubleClick.reset);
   tearDown(() => debugDesktopPlatformOverride = null);
+
+  testWidgets('a desktop header cover decodes once at its largest size', (
+    tester,
+  ) async {
+    debugDesktopPlatformOverride = true;
+    await _pumpAlbum(tester, coverPath: '/music/cover.jpg', pixelRatio: 2);
+    final cover = find.byWidgetPredicate(
+      (widget) => widget is Image && widget.image is ResizeImage,
+    );
+    int decodeWidth() =>
+        (tester.widget<Image>(cover).image as ResizeImage).width!;
+    // 300 dp at 2x, wide enough for a 16:9 cover to fill the square.
+    expect(decodeWidth(), 1067);
+    // A pane that narrows, as when a panel opens beside it, keeps the decode.
+    for (final width in [1180.0, 1060.0, 940.0]) {
+      tester.view.physicalSize = Size(width, 900) * 2;
+      await tester.pump();
+      expect(decodeWidth(), 1067, reason: '$width');
+    }
+  });
 
   testWidgets('phones keep the album track tiles', (tester) async {
     debugDesktopPlatformOverride = false;
@@ -124,12 +153,7 @@ void main() {
       // a menu on the row, without the bar under it.
       await _click(tester, find.text('Charlie'), buttons: kSecondaryButton);
       await tester.pumpAndSettle();
-      final menu = mosix
-          ? find.byType(MosixContextMenu)
-          : find.ancestor(
-              of: find.byType(MenuItemButton).first,
-              matching: find.byType(MenuAnchor),
-            );
+      final menu = find.byType(mosix ? MosixContextMenu : M3EMenuPopup<int>);
       expect(menu, findsOneWidget);
       expect(
         find.descendant(of: menu, matching: find.text('Play next')),
@@ -143,10 +167,7 @@ void main() {
 
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(
-        find.byType(mosix ? MosixContextMenu : MenuItemButton),
-        findsNothing,
-      );
+      expect(menu, findsNothing);
       expect(find.byType(SelectionBottomBar), findsNothing);
       expect(find.text('Play next'), findsNothing);
 
@@ -161,12 +182,7 @@ void main() {
 
       await _click(tester, find.text('Charlie'), buttons: kSecondaryButton);
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(mosix ? MosixContextMenu : MenuItemButton),
-          matching: find.text('Play'),
-        ),
-      );
+      await tester.tap(find.descendant(of: menu, matching: find.text('Play')));
       await tester.pumpAndSettle();
       expect(playback.started, ['2', '3']);
       expect(find.byType(SelectionBottomBar), findsNothing);
@@ -190,7 +206,7 @@ void main() {
       final close = tester.getRect(
         find.descendant(
           of: find.byType(SelectionBottomBar),
-          matching: find.byTooltip(
+          matching: findByTooltip(
             const DefaultMaterialLocalizations().closeButtonTooltip,
           ),
         ),
@@ -209,7 +225,7 @@ void main() {
       // No hero: the back control sits at the top of the pane and the
       // details start beside the artwork, at the list's left edge.
       expect(find.byType(FlexibleSpaceBar), findsNothing);
-      final back = find.byTooltip(
+      final back = findByTooltip(
         const DefaultMaterialLocalizations().backButtonTooltip,
       );
       expect(back, findsOneWidget);
@@ -261,7 +277,7 @@ void main() {
         );
         final rowPlay = find.descendant(
           of: row,
-          matching: find.byTooltip('Play'),
+          matching: findByTooltip('Play'),
         );
         await tester.tap(rowPlay);
         await tester.pumpAndSettle();

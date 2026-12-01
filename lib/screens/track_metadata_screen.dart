@@ -1,45 +1,71 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
-import 'package:flutter/cupertino.dart' show CupertinoButton, CupertinoIcons;
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/app_content_card.dart';
+import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/expressive_button.dart';
+import 'package:mosix/providers/extension_provider.dart';
+import 'package:mosix/services/batch_metadata_re_enrich.dart';
+import 'package:mosix/widgets/re_enrich_candidate_sheet.dart';
 import 'package:mosix/widgets/re_enrich_review_sheet.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:mosix/services/deleted_library_files.dart';
 import 'package:mosix/services/file_access_check.dart';
+import 'package:mosix/services/network_file_editor.dart';
 import 'package:mosix/services/network_storage_service.dart';
+import 'package:mosix/services/network_library_scanner.dart';
+import 'package:mosix/services/metadata_cover_resources.dart';
+import 'package:mosix/services/metadata_persistence_service.dart';
 import 'package:mosix/services/library_database.dart';
+import 'package:mosix/services/lyrics_sidecar.dart';
+import 'package:mosix/services/cue_split_library_service.dart';
+import 'package:mosix/services/link/features/link_save_offline.dart';
+import 'package:mosix/widgets/network_offline_actions.dart';
+import 'package:mosix/widgets/network_upload_actions.dart';
+import 'package:mosix/providers/network_upload_provider.dart';
+import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/re_enrich_result.dart';
+import 'package:mosix/utils/service_track_link.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:mosix/providers/deleted_library_files.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/player_motion_artwork_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/providers/song_leftovers_provider.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/services/music_player_service.dart'
     show readPlaybackFileMetadataWithRetry;
 import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
-import 'package:mosix/services/ffmpeg_service.dart';
+import 'package:mosix/services/ffmpeg_conversion.dart';
+import 'package:mosix/services/ffmpeg_metadata.dart';
+import 'package:mosix/services/ffmpeg_models.dart';
+import 'package:mosix/services/ffmpeg_probe.dart';
 import 'package:mosix/services/replaygain_service.dart';
+import 'package:mosix/services/source_deletion_events.dart';
+import 'package:mosix/services/source_metadata_events.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/audio_conversion_utils.dart';
 import 'package:mosix/utils/audio_format_utils.dart';
 import 'package:mosix/utils/artist_utils.dart';
 import 'package:mosix/utils/cover_art_utils.dart';
+import 'package:mosix/utils/desktop_folders.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/lyrics_metadata_helper.dart';
@@ -55,33 +81,54 @@ import 'package:mosix/utils/re_enrich_release_policy.dart';
 import 'package:mosix/utils/saf_display_path.dart';
 import 'package:mosix/theme/cover_palette.dart' show HeaderPalette;
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/widgets/album_detail_header.dart'
-    show HeaderMetaRow, HeaderMetaItem, HeaderCircleButton, HeaderFilledButton;
+    show
+        AlbumDetailHeader,
+        HeaderMetaRow,
+        HeaderMetaItem,
+        HeaderCircleButton,
+        HeaderFilledButton;
 import 'package:mosix/widgets/desktop/context_menu.dart';
+import 'package:mosix/widgets/desktop/detail_header.dart'
+    show desktopDetailSubtitleStyle;
+import 'package:mosix/widgets/error_card.dart';
+import 'package:mosix/widgets/expressive_button_group.dart';
+import 'package:mosix/widgets/link/link_actions.dart';
+import 'package:mosix/widgets/link/link_library_actions.dart';
+import 'package:mosix/services/link/features/link_track_refs.dart';
+import 'package:mosix/services/link/link_library_jobs.dart';
+import 'package:mosix/services/link/link_protocol.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
 import 'package:mosix/widgets/mosix_metadata_row.dart';
-import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/audio_analysis_widget.dart';
+import 'package:mosix/widgets/audio_quality_badges.dart' show ExplicitBadge;
 import 'package:mosix/widgets/hires_check_card.dart';
-import 'package:mosix/widgets/audio_quality_badges.dart';
 import 'package:mosix/widgets/batch_convert_sheet.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/open_on_platform_sheet.dart';
 import 'package:mosix/widgets/metadata_barcode.dart';
 import 'package:mosix/widgets/scroll_edge_fade.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/track_card.dart' show connectedRunTitleInset;
 import 'package:mosix/constants/music_services.dart';
 import 'package:mosix/controllers/batch_track_actions.dart'
     show convertLibraryTrack;
-import 'package:mosix/screens/collapsing_header_scroll_mixin.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
+import 'package:mosix/controllers/local_track_batch_actions.dart'
+    show BatchReEnrichRunner;
+import 'package:mosix/controllers/track_redownload.dart';
+import 'package:mosix/services/local_track_redownload_service.dart';
+import 'package:mosix/services/re_enrich_undo.dart'
+    show ReEnrichUndo, ReEnrichUndoOutcome;
+import 'package:mosix/controllers/collapsing_header_scroll_mixin.dart';
 import 'package:mosix/screens/track_metadata_edit_sheet.dart';
-import 'package:mosix/utils/clickable_metadata.dart';
 
 part 'track_metadata_screen_cover.dart';
 part 'track_metadata_screen_display.dart';
 part 'track_metadata_screen_menu.dart';
-part 'track_metadata_mosix.dart';
+part 'track_metadata_header.dart';
 
 part 'track_metadata_cards.dart';
 part 'track_metadata_lyrics.dart';
@@ -95,8 +142,15 @@ class _MetadataItem {
   final String value;
   final String rawValue;
 
-  _MetadataItem(this.label, this.value, {String? rawValue})
-    : rawValue = rawValue ?? value;
+  /// Whether a tap copies the value, for identifiers people paste elsewhere.
+  final bool copyable;
+
+  _MetadataItem(
+    this.label,
+    this.value, {
+    String? rawValue,
+    this.copyable = false,
+  }) : rawValue = rawValue ?? value;
 }
 
 class _EmbeddedCoverPreviewCacheEntry {
@@ -168,6 +222,12 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
   bool get _isNetworkItem => cleanFilePath.startsWith('network://');
   bool _networkFileDeletable = false;
   bool get _canDeleteFile => !_isNetworkItem || _networkFileDeletable;
+  bool get _canEditMetadataFile =>
+      _fileExists && (!_isNetworkItem || _networkFileDeletable);
+
+  /// Save Cover Art and Save Lyrics write beside the song, so a NAS song
+  /// needs a connection that accepts writes (SMB or WebDAV).
+  bool get _canSaveSidecarFiles => !_isNetworkItem || _networkFileDeletable;
   bool _isDeleting = false;
   int? get _fileSize => switch (_fileAccess) {
     FileAccessFound(:final stat) => stat.size,
@@ -190,10 +250,15 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
   bool _embeddedLyricsChecked = false;
   bool _isConverting = false;
   bool _hasMetadataChanges = false;
+
+  /// The song has a state saved before its last re-enrich.
+  bool _reEnrichUndoAvailable = false;
   bool _hasLoadedResolvedAudioMetadata = false;
   bool _isTrackSwipeNavigationInFlight = false;
   int _metadataLoadGeneration = 0;
   int _metadataTransitionDirection = 0;
+  late final void Function() _unsubscribeMetadata;
+  late final void Function() _unsubscribeDeletion;
   late DownloadHistoryItem? _currentDownloadItem;
   late LocalLibraryItem? _currentLocalLibraryItem;
   late int? _currentNavigationIndex;
@@ -206,8 +271,25 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
   static final RegExp _leadingOrTrailingDots = RegExp(r'^\.+|\.+$');
   String get _coverCacheKey => _itemId;
 
+  /// The picture of the list row the cover flew in from, and its song.
+  Widget? _flownCover;
+  String? _flownCoverItem;
+
+  /// What the header's cover shows until its own picture is decoded.
+  Widget? get _landedCover => _flownCoverItem == _itemId ? _flownCover : null;
+
+  /// The header's backdrop, kept while its picture stays the same: a new
+  /// widget would make the header blur it again, mid-flight on opening.
+  Widget? _backdrop;
+  Object? _backdropKey;
+
   /// Shared by the lyrics box and its scrollbar.
   final _lyricsScrollController = ScrollController();
+
+  /// The page's way in. What the file check finds waits for it to end: it
+  /// rebuilds the whole page, frames the flying cover would miss.
+  Animation<double>? _entrance;
+  final _entered = Completer<void>();
 
   @override
   void initState() {
@@ -215,11 +297,65 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
     _currentDownloadItem = widget.item;
     _currentLocalLibraryItem = widget.localItem;
     _currentNavigationIndex = widget.navigationIndex;
+    _unsubscribeMetadata = SourceMetadataEvents.instance.subscribe((
+      source,
+    ) async {
+      if (!mounted || source != cleanFilePath) return;
+      setState(() {
+        _metadataLoadGeneration++;
+        _hasLoadedResolvedAudioMetadata = false;
+        _editedMetadata = null;
+        _embeddedLyricsChecked = false;
+        _lyrics = null;
+        _rawLyrics = null;
+        _lyricsError = null;
+        _lyricsLoading = false;
+      });
+      await _checkFile();
+      if (mounted && source == cleanFilePath && !_isNetworkItem) {
+        unawaited(_refreshEmbeddedCoverPreview(force: true));
+      }
+    });
+    _unsubscribeDeletion = SourceDeletionEvents.instance.subscribe((
+      source,
+    ) async {
+      if (!mounted || source != cleanFilePath) return;
+      setState(() {
+        _metadataLoadGeneration++;
+        _fileAccess = const FileAccessMissing();
+      });
+    });
+    // Read after the first frame: Hero lays the page out offstage in it,
+    // where the route reports its entrance as already done.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _watchEntrance());
     unawaited(_checkFile());
+  }
+
+  void _watchEntrance() {
+    if (!mounted) return;
+    final entrance = ModalRoute.of(context)?.animation;
+    if (entrance == null || !entrance.isAnimating) {
+      _endEntrance();
+      return;
+    }
+    _entrance = entrance..addStatusListener(_entranceChanged);
+  }
+
+  void _entranceChanged(AnimationStatus status) {
+    if (!status.isAnimating) _endEntrance();
+  }
+
+  void _endEntrance() {
+    _entrance?.removeStatusListener(_entranceChanged);
+    _entrance = null;
+    if (!_entered.isCompleted) _entered.complete();
   }
 
   @override
   void dispose() {
+    _endEntrance();
+    _unsubscribeMetadata();
+    _unsubscribeDeletion();
     unawaited(_cleanupTempFileAndParentIfNotCached(_embeddedCoverPreviewPath));
     _lyricsScrollController.dispose();
     super.dispose();
@@ -227,17 +363,14 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
 
   /// setState is @protected, so the extension part files route rebuilds
   /// through this forwarder.
-  void _setState(VoidCallback fn) => setState(fn);
+  void _setState(VoidCallback fn) {
+    if (mounted) setState(fn);
+  }
 
   @override
   double calculateExpandedHeight(BuildContext context) {
-    final mediaSize = MediaQuery.sizeOf(context);
-    // Desktop windows are wide and short, so the header takes more of the
-    // height to leave the cover room (see _buildHeaderBackground).
-    if (isDesktopPlatform) {
-      return (mediaSize.height * 0.62).clamp(440.0, 640.0);
-    }
-    return (mediaSize.height * 0.55).clamp(360.0, 520.0);
+    // The header of an album, plus the line that names the song's album.
+    return collectionHeaderExpandedHeight(context) + 20;
   }
 
   Future<void> _checkFile() async {
@@ -248,6 +381,7 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
     final networkFileDeletable =
         filePath.startsWith('network://') &&
         await NetworkStorageService.instance.canDeleteFile(filePath);
+    if (!_entered.isCompleted) await _entered.future;
     if (!mounted ||
         generation != _metadataLoadGeneration ||
         filePath != cleanFilePath) {
@@ -260,6 +394,7 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
       _fileAccess = check;
       _networkFileDeletable = networkFileDeletable;
     });
+    unawaited(_refreshReEnrichUndo());
     if (!_fileExists) return;
 
     if (_lyrics == null && !_lyricsLoading) {
@@ -348,6 +483,9 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
       );
       final resolvedDuration = readPositiveInt(metadata['duration']);
       final resolvedAlbum = metadata['album']?.toString();
+      final resolvedCover = normalizeOptionalString(
+        metadata['cover_path']?.toString(),
+      );
       final resolvedTitle = metadata['title']?.toString();
       final resolvedArtist = metadata['artist']?.toString();
       final resolvedAlbumArtist = metadata['album_artist']?.toString();
@@ -516,6 +654,7 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
           _editedMetadata = {
             ...?_editedMetadata,
             ...replayGainMetadata,
+            'cover_path': ?resolvedCover,
             'bpm': ?resolvedBpm,
             'mood': ?resolvedMood,
             // ignore: use_null_aware_elements
@@ -629,7 +768,7 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
             );
           });
         }
-        await ref.read(localLibraryProvider.notifier).reloadFromStorage();
+        ref.read(localLibraryProvider.notifier).notifyTrackMetadataChanged();
       }
     } catch (e) {
       _log.w('Failed to resolve audio metadata from file: $e');
@@ -683,7 +822,7 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
         _lyricsLoading = false;
         _lyricsError = null;
         _lyricsSource = null;
-        showTitleInAppBar = false;
+        showTitleNotifier.value = false;
         _lyricsEmbedded = false;
         _isInstrumental = false;
         _embeddedLyricsChecked = false;
@@ -711,11 +850,8 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
 
   @override
   Widget build(BuildContext context) {
-    if (context.isMosix) return _buildMosixPage(context);
     final colorScheme = Theme.of(context).colorScheme;
-    final expandedHeight = calculateExpandedHeight(context);
     final bottomInset = context.navBarBottomInset;
-    final edgeInset = detailHeaderEdgeInset(context);
 
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
@@ -724,77 +860,7 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
         body: CustomScrollView(
           controller: scrollController,
           slivers: [
-            SliverAppBar(
-              expandedHeight: expandedHeight,
-              pinned: true,
-              stretch: true,
-              backgroundColor: colorScheme.surface,
-              surfaceTintColor: Colors.transparent,
-              title: AnimatedOpacity(
-                duration: const Duration(milliseconds: 200),
-                opacity: showTitleInAppBar ? 1.0 : 0.0,
-                child: ExplicitTrackTitle(
-                  title: trackName,
-                  explicit: isExplicit,
-                  style: TextStyle(
-                    color: colorScheme.onSurface,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 16,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              flexibleSpace: LayoutBuilder(
-                builder: (context, constraints) {
-                  final collapseRatio =
-                      (constraints.maxHeight - kToolbarHeight) /
-                      (expandedHeight - kToolbarHeight);
-                  final showContent = collapseRatio > 0.3;
-
-                  return FlexibleSpaceBar(
-                    collapseMode: CollapseMode.pin,
-                    background: _buildHeaderBackground(
-                      context,
-                      colorScheme,
-                      expandedHeight,
-                      showContent,
-                    ),
-                    stretchModes: const [StretchMode.zoomBackground],
-                  );
-                },
-              ),
-              leadingWidth: kToolbarHeight + edgeInset,
-              leading: Padding(
-                padding: EdgeInsetsDirectional.only(start: edgeInset),
-                // Centered so the tight leading slot cannot stretch it.
-                child: Center(
-                  child: HeaderCircleButton(
-                    icon: Icons.arrow_back,
-                    tooltip: MaterialLocalizations.of(
-                      context,
-                    ).backButtonTooltip,
-                    onPressed: _popWithMetadataResult,
-                  ),
-                ),
-              ),
-              actionsPadding: EdgeInsetsDirectional.only(end: edgeInset),
-              actions: [
-                Builder(
-                  builder: (buttonContext) => HeaderCircleButton(
-                    icon: Icons.more_vert,
-                    tooltip: MaterialLocalizations.of(context).showMenuTooltip,
-                    onPressed: () => _showOptionsMenu(
-                      context,
-                      ref,
-                      colorScheme,
-                      anchor: mosixMenuAnchor(buttonContext),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-
+            ..._buildHeader(context, colorScheme),
             SliverToBoxAdapter(
               child: Center(
                 child: ConstrainedBox(
@@ -842,82 +908,6 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
       ),
     );
   }
-
-  Widget _buildActionButtons(
-    BuildContext context,
-    WidgetRef ref,
-    ColorScheme colorScheme,
-    bool fileExists,
-  ) {
-    if (context.isMosix) {
-      return Row(
-        children: [
-          Expanded(
-            child: HeaderFilledButton(
-              icon: CupertinoIcons.play_fill,
-              label: context.l10n.trackMetadataPlay,
-              onPressed: fileExists
-                  ? () => _openFile(context, rawFilePath)
-                  : null,
-            ),
-          ),
-          if (_canDeleteFile) ...[
-            const SizedBox(width: 12),
-            Expanded(
-              child: HeaderFilledButton(
-                icon: CupertinoIcons.trash,
-                label: context.l10n.trackMetadataDelete,
-                onPressed: () => _confirmDelete(context, ref, colorScheme),
-              ),
-            ),
-          ],
-        ],
-      );
-    }
-    return Row(
-      children: [
-        Expanded(
-          flex: 2,
-          child: ExpressiveButton(
-            onPressed: fileExists
-                ? () => _openFile(context, rawFilePath)
-                : null,
-            icon: const Icon(Icons.play_arrow),
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-            ),
-            child: Text(context.l10n.trackMetadataPlay),
-          ),
-        ),
-        if (_canDeleteFile) ...[
-          const SizedBox(width: 12),
-          Expanded(
-            child: ExpressiveButton(
-              outlined: true,
-              onPressed: () => _confirmDelete(context, ref, colorScheme),
-              icon: Icon(Icons.delete_outline, color: colorScheme.error),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                side: BorderSide(
-                  color: colorScheme.error.withValues(alpha: 0.5),
-                ),
-              ),
-              child: Text(
-                context.l10n.trackMetadataDelete,
-                style: TextStyle(color: colorScheme.error),
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
 }
 
 class _MetadataOption {
@@ -934,68 +924,4 @@ class _MetadataOption {
     this.destructive = false,
     this.dividerAbove = false,
   });
-}
-
-class _MetadataOptionTile extends StatelessWidget {
-  final _MetadataOption option;
-  final ColorScheme colorScheme;
-  final VoidCallback onTap;
-
-  const _MetadataOptionTile({
-    required this.option,
-    required this.colorScheme,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final iconColor = option.destructive
-        ? colorScheme.error
-        : colorScheme.onSurfaceVariant;
-    final titleColor = option.destructive ? colorScheme.error : null;
-
-    if (context.isMosix) {
-      return CupertinoButton(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        onPressed: onTap,
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                option.label,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: titleColor ?? colorScheme.onSurface,
-                ),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Icon(mosixIconFor(option.icon), color: iconColor, size: 22),
-          ],
-        ),
-      );
-    }
-
-    return InkWell(
-      onTap: onTap,
-      splashColor: colorScheme.primary.withValues(alpha: 0.12),
-      highlightColor: Colors.transparent,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        child: Row(
-          children: [
-            Icon(option.icon, color: iconColor, size: 24),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Text(
-                option.label,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyLarge?.copyWith(color: titleColor),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }

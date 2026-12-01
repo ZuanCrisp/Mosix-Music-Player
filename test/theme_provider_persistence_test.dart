@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,6 +9,25 @@ import 'package:mosix/providers/theme_provider.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('a stored red moves to blue once, and red picked later stays', () async {
+    SharedPreferences.setMockInitialValues({kMosixAccentKey: 'red'});
+    final prefs = await SharedPreferences.getInstance();
+    expect(loadBootstrapThemeSettings(prefs).mosixAccent, MosixAccent.blue);
+    expect(prefs.getString(kMosixAccentKey), 'blue');
+
+    await prefs.setString(kMosixAccentKey, 'red');
+    expect(loadBootstrapThemeSettings(prefs).mosixAccent, MosixAccent.red);
+    expect(prefs.getString(kMosixAccentKey), 'red');
+  });
+
+  test('the move leaves any other accent alone', () async {
+    SharedPreferences.setMockInitialValues({kMosixAccentKey: 'pink'});
+    final prefs = await SharedPreferences.getInstance();
+    expect(loadBootstrapThemeSettings(prefs).mosixAccent, MosixAccent.pink);
+    expect(prefs.getString(kMosixAccentKey), 'pink');
+    expect(prefs.getBool(kMosixAccentMovedToBlueKey), isTrue);
+  });
 
   test(
     'legacy Mornye appearance preferences migrate to Mosix fields',

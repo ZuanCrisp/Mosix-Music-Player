@@ -1,6 +1,7 @@
 #include "flutter_window.h"
 
 #include <flutter/standard_method_codec.h>
+#include <shellapi.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <variant>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "utils.h"
 
 namespace {
 
@@ -19,6 +21,11 @@ constexpr int kMinimumClientHeight = 600;
 
 // Gap, in logical pixels, between a new mini player and the screen corner.
 constexpr int kMiniPlayerScreenInset = 16;
+
+// Frames asked for after the window first shows, and the time between them.
+constexpr UINT_PTR kStartupRedrawTimer = 0x4D52;
+constexpr UINT kStartupRedrawIntervalMs = 250;
+constexpr int kStartupRedraws = 8;
 
 // Reads a number from the call arguments, or |fallback| when it is missing.
 double NumberArgument(const flutter::EncodableValue* arguments,
@@ -51,6 +58,29 @@ std::string StringArgument(const flutter::EncodableValue* arguments,
   return value == nullptr ? std::string() : *value;
 }
 
+bool BoolArgument(const flutter::EncodableValue* arguments, const char* key) {
+  if (arguments == nullptr) return false;
+  const auto* map = std::get_if<flutter::EncodableMap>(arguments);
+  if (map == nullptr) return false;
+  const auto entry = map->find(flutter::EncodableValue(key));
+  if (entry == map->end()) return false;
+  const auto* value = std::get_if<bool>(&entry->second);
+  return value != nullptr && *value;
+}
+
+std::wstring TaskbarLabel(const flutter::EncodableValue* arguments,
+                         const char* key) {
+  const auto text = StringArgument(arguments, key);
+  const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                       text.c_str(), -1, nullptr, 0);
+  if (length <= 1) return {};
+  std::wstring result(length, L'\0');
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1,
+                     result.data(), length);
+  result.pop_back();
+  return result;
+}
+
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -73,6 +103,20 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  audio_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "com.zuancrisp.mosix/open_audio",
+          &flutter::StandardMethodCodec::GetInstance());
+  audio_channel_->SetMethodCallHandler(
+      [this](const auto& call, auto result) {
+        if (call.method_name() != "takePending") {
+          result->NotImplemented();
+          return;
+        }
+        audio_ready_ = true;
+        result->Success(flutter::EncodableValue(pending_audio_));
+        pending_audio_.clear();
+      });
   window_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(), "com.zuancrisp.mosix/window",
@@ -81,10 +125,46 @@ bool FlutterWindow::OnCreate() {
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
                  result) { HandleWindowCall(call, std::move(result)); });
+  taskbar_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "com.zuancrisp.mosix/taskbar",
+          &flutter::StandardMethodCodec::GetInstance());
+  taskbar_controls_ = std::make_unique<TaskbarControls>(
+      GetHandle(), [this](const char* action) {
+        taskbar_channel_->InvokeMethod(
+            "button",
+            std::make_unique<flutter::EncodableValue>(std::string(action)));
+      });
+  taskbar_channel_->SetMethodCallHandler(
+      [this](const auto& call, auto result) {
+        if (call.method_name() != "update") {
+          result->NotImplemented();
+          return;
+        }
+        const auto* args = call.arguments();
+        TaskbarPlaybackState state;
+        state.visible = BoolArgument(args, "visible");
+        state.playing = BoolArgument(args, "playing");
+        state.toggle = BoolArgument(args, "toggle");
+        state.previous = BoolArgument(args, "previous");
+        state.next = BoolArgument(args, "next");
+        state.toggle_label = TaskbarLabel(args, "toggleLabel");
+        state.previous_label = TaskbarLabel(args, "previousLabel");
+        state.next_label = TaskbarLabel(args, "nextLabel");
+        taskbar_controls_->Update(std::move(state));
+        result->Success();
+      });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
+    // The engine calls this once it has drawn the first frame, also when
+    // that frame could not reach the window (surface not ready, or a size
+    // change in between). An idle app draws nothing more, so the window
+    // would stay blank: ask for a few more frames while it is visible.
+    startup_redraws_left_ = kStartupRedraws;
+    SetTimer(GetHandle(), kStartupRedrawTimer, kStartupRedrawIntervalMs,
+             nullptr);
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -95,7 +175,30 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+void FlutterWindow::OpenAudioFiles(const std::vector<std::string>& paths) {
+  flutter::EncodableList files;
+  for (const auto& path : paths) {
+    // Keep protocol callbacks in app_links, and reject command-line flags.
+    if (path.rfind("file:", 0) == 0 || path.rfind("\\\\", 0) == 0 ||
+        (path.size() >= 3 && path[1] == ':' &&
+         (path[2] == '\\' || path[2] == '/'))) {
+      files.emplace_back(path);
+    }
+  }
+  if (files.empty()) return;
+  if (audio_ready_) {
+    audio_channel_->InvokeMethod(
+        "open", std::make_unique<flutter::EncodableValue>(files));
+  } else {
+    if (pending_audio_.size() >= 32) pending_audio_.erase(pending_audio_.begin());
+    pending_audio_.emplace_back(files);
+  }
+}
+
 void FlutterWindow::OnDestroy() {
+  taskbar_controls_ = nullptr;
+  taskbar_channel_ = nullptr;
+  audio_channel_ = nullptr;
   window_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -108,6 +211,34 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_TIMER && wparam == kStartupRedrawTimer) {
+    if (flutter_controller_) flutter_controller_->ForceRedraw();
+    if (--startup_redraws_left_ <= 0) KillTimer(hwnd, kStartupRedrawTimer);
+    return 0;
+  }
+  if (taskbar_controls_ && taskbar_controls_->HandleMessage(message, wparam)) {
+    return 0;
+  }
+  if (message == WM_COPYDATA && lparam != 0) {
+    const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+    if (data->dwData == kOpenAudioMessage) {
+      if (data->lpData == nullptr || data->cbData < sizeof(wchar_t) ||
+          data->cbData > 65536 || data->cbData % sizeof(wchar_t) != 0) {
+        return FALSE;
+      }
+      const auto* text = static_cast<const wchar_t*>(data->lpData);
+      const size_t length = data->cbData / sizeof(wchar_t);
+      if (text[length - 1] != L'\0') return FALSE;
+      int count = 0;
+      auto** args = ::CommandLineToArgvW(text, &count);
+      if (args == nullptr) return FALSE;
+      std::vector<std::string> files;
+      for (int i = 1; i < count; ++i) files.push_back(Utf8FromUtf16(args[i]));
+      ::LocalFree(args);
+      OpenAudioFiles(files);
+      return TRUE;
+    }
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

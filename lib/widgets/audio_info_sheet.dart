@@ -1,15 +1,18 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/cupertino.dart' show CupertinoButton;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoButton;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/equalizer_settings.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/services/audio_route_info.dart';
+import 'package:mosix/services/link/link_source_names.dart';
 import 'package:mosix/services/music_playback_deck.dart';
+import 'package:mosix/services/playback_deck.dart';
 import 'package:mosix/services/music_player_service.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/services/playback_equalizer.dart';
@@ -17,6 +20,7 @@ import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/int_utils.dart';
 import 'package:mosix/utils/string_utils.dart';
+import 'package:mosix/utils/usb_output_status_label.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/audio_analysis_widget.dart';
@@ -25,51 +29,121 @@ import 'package:mosix/widgets/hires_check_card.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
 /// Technical details of the playing track, from the file through the
-/// processing chain to the output device.
+/// processing chain to the output device. [linkSources] names the Mosix
+/// Link devices behind network sources (`linkSourceNamesProvider`).
 Future<void> showAudioInfoSheet(
   BuildContext context, {
   required PlayerMetadataController metadata,
-}) => showAppScrollableBottomSheet<void>(
-  context: context,
-  title: context.l10n.audioInfoTitle,
-  subtitle: metadata.qualityLabel,
-  builder: (context, controller) =>
-      _AudioInfoSheet(metadata: metadata, controller: controller),
-);
+  Map<String, String> linkSources = const {},
+}) {
+  unawaited(metadata.ensureFileMetadata());
+  return showAppModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    builder: (context) => AppScrollableSheet(
+      builder: (context, controller) => ListenableBuilder(
+        listenable: metadata,
+        builder: (context, child) => AppBottomSheet(
+          title: context.l10n.audioInfoTitle,
+          subtitle: metadata.qualityLabel,
+          child: child!,
+        ),
+        child: _AudioInfoSheet(
+          metadata: metadata,
+          controller: controller,
+          linkSources: linkSources,
+        ),
+      ),
+    ),
+  );
+}
 
 class _AudioInfoSheet extends StatefulWidget {
-  const _AudioInfoSheet({required this.metadata, required this.controller});
+  const _AudioInfoSheet({
+    required this.metadata,
+    required this.controller,
+    required this.linkSources,
+  });
 
   final PlayerMetadataController metadata;
   final ScrollController controller;
+  final Map<String, String> linkSources;
 
   @override
   State<_AudioInfoSheet> createState() => _AudioInfoSheetState();
 }
 
-class _AudioInfoSheetState extends State<_AudioInfoSheet> {
+class _AudioInfoSheetState extends State<_AudioInfoSheet>
+    with WidgetsBindingObserver {
   AudioRouteInfo? _route;
   int? _fileSize;
   String? _loadedPath;
   int _loadGeneration = 0;
   bool _loading = false;
+  Timer? _statusTimer;
+  (bool?, double?, double?) _processingSnapshot = (null, null, null);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.metadata.addListener(_load);
+    usbAudioStatus.addListener(_usbChanged);
+    playbackExclusiveStatus.addListener(_usbChanged);
+    _refreshStatus();
+    _scheduleStatusRefresh();
     _load();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.metadata.removeListener(_load);
+    usbAudioStatus.removeListener(_usbChanged);
+    playbackExclusiveStatus.removeListener(_usbChanged);
+    _statusTimer?.cancel();
     super.dispose();
   }
 
-  Future<void> _load() async {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _scheduleStatusRefresh();
+    if (state == AppLifecycleState.resumed) {
+      _refreshStatus();
+      unawaited(_load(force: true));
+    }
+  }
+
+  void _refreshStatus() {
+    final handler = musicPlayerRuntime.handler;
+    unawaited(handler?.refreshOutputStatus());
+    final processing = handler?.processing;
+    final snapshot = (
+      processing?.direct,
+      processing?.normalizationGain,
+      processing?.autoMixRate,
+    );
+    if (snapshot != _processingSnapshot) {
+      setState(() => _processingSnapshot = snapshot);
+    }
+  }
+
+  void _scheduleStatusRefresh() {
+    _statusTimer?.cancel();
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _statusTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      _refreshStatus();
+    });
+  }
+
+  void _usbChanged() => unawaited(_load(force: true));
+
+  Future<void> _load({bool force = false}) async {
     final path = widget.metadata.filePath;
-    if (path == _loadedPath && (_loading || _route != null)) return;
+    if (!force && path == _loadedPath && (_loading || _route != null)) return;
     final generation = ++_loadGeneration;
     _loadedPath = path;
     _loading = true;
@@ -101,17 +175,35 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet> {
     }
   }
 
+  late Listenable _factsListenable = _buildFactsListenable();
+
+  Listenable _buildFactsListenable() => Listenable.merge([
+    widget.metadata,
+    usbAudioStatus,
+    playbackEqualizer,
+    playbackExclusiveStatus,
+    playbackExclusiveOutput,
+    playbackOutputVolume,
+  ]);
+
+  @override
+  void didUpdateWidget(covariant _AudioInfoSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.metadata, widget.metadata)) {
+      oldWidget.metadata.removeListener(_load);
+      widget.metadata.addListener(_load);
+      _factsListenable = _buildFactsListenable();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([
-      widget.metadata,
-      usbAudioStatus,
-      playbackEqualizer,
-    ]),
+    listenable: _factsListenable,
     builder: (context, _) {
       final facts = _AudioFacts(
         l10n: context.l10n,
         metadata: widget.metadata.metadata ?? const {},
+        loading: widget.metadata.loading,
         path: widget.metadata.filePath,
         fileSize: _fileSize,
         route: _route,
@@ -119,6 +211,12 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet> {
         equalizer: playbackEqualizer.value,
         processing: musicPlayerRuntime.handler?.processing,
         settings: musicPlayerRuntime.settings,
+        exclusiveStatus: playbackExclusiveStatus.value,
+        softwareVolume: playbackOutputVolume.value,
+        linkDevice: linkSourceName(
+          widget.linkSources,
+          widget.metadata.filePath,
+        ),
       );
       final sections = facts.sections();
       final path = widget.metadata.filePath;
@@ -203,6 +301,7 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet> {
         ..writeln(section.title);
       for (final fact in section.facts) {
         report.writeln('${fact.label}: ${fact.value}');
+        if (fact.detail case final detail?) report.writeln(detail);
       }
     }
     await Clipboard.setData(ClipboardData(text: report.toString().trim()));
@@ -266,27 +365,39 @@ class _FactRow extends StatelessWidget {
                 horizontal: inset,
                 vertical: tokens.rowPaddingVCompact,
               ),
-              child: LayoutBuilder(
-                // The value keeps its natural width up to just over half the
-                // row, so short values never squeeze long labels onto two lines.
-                builder: (context, constraints) => Row(
-                  children: [
-                    Expanded(
-                      child: Text(fact.label, style: theme.textTheme.bodyLarge),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  LayoutBuilder(
+                    // The value keeps its natural width up to just over half the
+                    // row, so short values never squeeze long labels onto two lines.
+                    builder: (context, constraints) => Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            fact.label,
+                            style: theme.textTheme.bodyLarge,
+                          ),
+                        ),
+                        SizedBox(width: tokens.gapMd),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: constraints.maxWidth * 0.55,
+                          ),
+                          child: Text(
+                            fact.value,
+                            textAlign: TextAlign.end,
+                            style: valueStyle,
+                          ),
+                        ),
+                      ],
                     ),
-                    SizedBox(width: tokens.gapMd),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: constraints.maxWidth * 0.55,
-                      ),
-                      child: Text(
-                        fact.value,
-                        textAlign: TextAlign.end,
-                        style: valueStyle,
-                      ),
-                    ),
+                  ),
+                  if (fact.detail case final detail?) ...[
+                    SizedBox(height: tokens.gapSm),
+                    Text(detail, style: theme.textTheme.bodySmall),
                   ],
-                ),
+                ],
               ),
             ),
           ),
@@ -313,11 +424,12 @@ class _Section {
 }
 
 class _Fact {
-  const _Fact(this.label, this.value, {this.emphasis = false});
+  const _Fact(this.label, this.value, {this.emphasis = false, this.detail});
 
   final String label;
   final String value;
   final bool emphasis;
+  final String? detail;
 }
 
 const _losslessFormats = {'flac', 'alac', 'wav', 'aiff', 'ape', 'wv', 'pcm'};
@@ -328,6 +440,7 @@ class _AudioFacts {
   _AudioFacts({
     required this.l10n,
     required this.metadata,
+    required this.loading,
     required this.path,
     required this.fileSize,
     required this.route,
@@ -335,10 +448,14 @@ class _AudioFacts {
     required this.equalizer,
     required this.processing,
     required this.settings,
+    required this.exclusiveStatus,
+    required this.softwareVolume,
+    this.linkDevice,
   });
 
   final AppLocalizations l10n;
   final Map<String, dynamic> metadata;
+  final bool loading;
   final String? path;
   final int? fileSize;
   final AudioRouteInfo? route;
@@ -346,6 +463,11 @@ class _AudioFacts {
   final EqualizerSettings equalizer;
   final PlaybackProcessing? processing;
   final AppSettings settings;
+  final ExclusiveOutputStatus exclusiveStatus;
+  final double softwareVolume;
+
+  /// The paired computer or phone the network song plays from.
+  final String? linkDevice;
 
   late final String format = (metadata['format'] ?? '').toString().trim();
   late final String codec = (metadata['audio_codec'] ?? '').toString().trim();
@@ -358,7 +480,7 @@ class _AudioFacts {
   late final int? bitrateKbps =
       readPositiveInt(metadata['bitrate']) ??
       ((route?.stream?.bitrate ?? 0) > 0
-          ? (route!.stream!.bitrate! / 1000).round()
+          ? route!.stream!.bitrate! ~/ 1000
           : null);
   late final int? durationSeconds = readPositiveInt(metadata['duration']);
   late final bool lossless =
@@ -366,6 +488,7 @@ class _AudioFacts {
       _losslessFormats.contains(codec.toLowerCase());
   late final bool direct =
       (processing?.direct ?? false) && usb.reason == 'active';
+  late final bool exclusive = exclusiveStatus == ExclusiveOutputStatus.active;
 
   List<_Section> sections() => [
     _Section(l10n.audioInfoSource, _source()),
@@ -429,7 +552,12 @@ class _AudioFacts {
   String? get _location {
     final path = this.path;
     if (path == null || path.isEmpty) return null;
-    if (path.startsWith('network://')) return l10n.audioInfoLocationNetwork;
+    if (path.startsWith('network://')) {
+      final device = linkDevice;
+      return device == null
+          ? l10n.audioInfoLocationNetwork
+          : l10n.audioInfoLocationLink(device);
+    }
     if (path.startsWith('content://')) return l10n.audioInfoLocationShared;
     if (path.startsWith('/')) return l10n.audioInfoLocationLocal;
     return null;
@@ -474,7 +602,10 @@ class _AudioFacts {
     }
     return [
       if (facts.isEmpty)
-        _Fact(l10n.audioInfoTrackGain, l10n.audioInfoNoGainTags),
+        _Fact(
+          l10n.audioInfoTrackGain,
+          loading ? l10n.linkFileReading : l10n.audioInfoNoGainTags,
+        ),
       ...facts,
       _Fact(l10n.libraryPlaybackNormalization, normalization),
     ];
@@ -485,7 +616,7 @@ class _AudioFacts {
     final String signalPath;
     if (direct && usb.driver == 'usb_direct') {
       signalPath = l10n.audioInfoPathDirect;
-    } else if (direct && usb.driver == 'aaudio_exclusive') {
+    } else if ((direct && usb.driver == 'aaudio_exclusive') || exclusive) {
       signalPath = l10n.audioInfoPathExclusive;
     } else {
       signalPath = l10n.audioInfoPathSystem;
@@ -496,7 +627,9 @@ class _AudioFacts {
         ? l10n.audioInfoBypassed
         : [
             l10n.audioInfoOn,
-            l10n.audioInfoBands(equalizer.gains.length),
+            equalizer.parametric
+                ? l10n.equalizerFilterCount(equalizer.filters.length)
+                : l10n.audioInfoBands(equalizer.gains.length),
             if (equalizer.inputGain != 0)
               '${l10n.equalizerPreamp} ${_db(equalizer.inputGain)}',
             if (equalizer.compressor) l10n.equalizerCompressor,
@@ -506,6 +639,8 @@ class _AudioFacts {
     return [
       _Fact(l10n.audioInfoPlayer, l10n.audioInfoPlayerValue),
       _Fact(l10n.audioInfoSignalPath, signalPath),
+      if (settings.usbBitPerfect || usb.reason != 'idle')
+        _Fact(l10n.usbBitPerfect, usbOutputStatusLabel(l10n, usb)),
       if (!direct && decoder != null)
         _Fact(
           l10n.audioInfoDecoder,
@@ -518,35 +653,61 @@ class _AudioFacts {
       _Fact(l10n.equalizerTitle, eq),
       _Fact(
         'AutoMix',
-        settings.autoMix && !settings.usbBitPerfect
+        settings.autoMix &&
+                !settings.usbBitPerfect &&
+                !playbackExclusiveOutput.value
             ? l10n.audioInfoOn
             : l10n.audioInfoOff,
       ),
       if ((rate - 1).abs() > 0.001)
         _Fact(l10n.audioInfoTempo, '${rate.toStringAsFixed(3)}×'),
       if (_resampling case final value?) _Fact(l10n.audioInfoResampling, value),
-      _Fact(
-        l10n.audioInfoBitPerfect,
-        _bitPerfect
-            ? l10n.audioInfoBitPerfectActive
-            : l10n.audioInfoBitPerfectNo,
-        emphasis: _bitPerfect,
-      ),
+      _Fact(l10n.audioInfoBitPerfect, switch (_bitPerfect) {
+        AudioBitPerfectStatus.verified => l10n.audioInfoBitPerfectActive,
+        // iOS offers apps no direct or exclusive output, so no setting
+        // changes this there.
+        AudioBitPerfectStatus.systemMixed =>
+          route?.platform == 'ios'
+              ? l10n.audioInfoBitPerfectNoIos
+              : l10n.audioInfoBitPerfectNo,
+        AudioBitPerfectStatus.processed => l10n.audioInfoBitPerfectProcessed,
+        AudioBitPerfectStatus.unverified => l10n.audioInfoBitPerfectUnverified,
+        AudioBitPerfectStatus.lossySource => l10n.audioInfoBitPerfectLossy,
+        AudioBitPerfectStatus.resampled => l10n.audioInfoBitPerfectResampled,
+      }, emphasis: _bitPerfect == AudioBitPerfectStatus.verified),
     ];
   }
 
-  // A preferred mixer format is configuration, not proof of active playback.
-  bool get _bitPerfect => direct;
+  // EQ settings alone do not confirm which filters the engine applied.
+  AudioBitPerfectStatus get _bitPerfect => audioBitPerfectStatus(
+    directActive: direct,
+    exclusiveActive: exclusive,
+    normalizationGain: processing?.normalizationGain ?? 1,
+    tempo: processing?.autoMixRate ?? 1,
+    softwareVolume: softwareVolume,
+    lossySource: usb.lossy,
+    resampled: usb.outputSampleRate != null,
+  );
+
+  bool get _bluetoothFormatUnreported =>
+      !direct && route?.bluetoothFormatUnreported == true;
+
+  bool get _androidOutputUnreported => !direct && route?.platform == 'android';
 
   int? get _outputRate {
-    if (direct) return usb.sampleRate;
+    if (direct) return usb.outputSampleRate ?? usb.sampleRate;
+    // Shared mixer properties cannot describe an exclusive engine's output.
+    if (exclusive || _androidOutputUnreported) return null;
     return route?.device?.mixerSampleRate ?? route?.mixerSampleRate;
   }
 
   String? get _resampling {
+    if (_androidOutputUnreported) return l10n.audioInfoAndroidNotReported;
     final source = sampleRate, output = _outputRate;
     if (source == null || output == null) return null;
-    if (_bitPerfect || source == output) return l10n.audioInfoResamplingNone;
+    if (_bitPerfect == AudioBitPerfectStatus.verified || source == output) {
+      return l10n.audioInfoResamplingNone;
+    }
     return '${_khz(source)} → ${_khz(output)}';
   }
 
@@ -569,6 +730,19 @@ class _AudioFacts {
         ),
       if (_outputRate case final rate?)
         _Fact(l10n.audioInfoOutputRate, _khz(rate)),
+      if (_bluetoothFormatUnreported) ...[
+        _Fact(
+          l10n.audioInfoBluetoothFormat,
+          l10n.audioInfoBluetoothUnavailable,
+          detail: l10n.audioInfoBluetoothUnavailableHint,
+        ),
+      ],
+      if (_androidOutputUnreported) ...[
+        if (!_bluetoothFormatUnreported)
+          _Fact(l10n.audioInfoOutputRate, l10n.audioInfoAndroidNotReported),
+        if (route?.mixerSampleRate case final rate?)
+          _Fact(l10n.audioInfoSystemDefaultRate, _khz(rate)),
+      ],
       if (direct && usb.bitDepth != null)
         _Fact(
           l10n.audioInfoOutputFormat,
@@ -577,18 +751,23 @@ class _AudioFacts {
             if (usb.transport != 'pcm') usb.transport.toUpperCase(),
           ].join(' · '),
         )
-      else if (device?.mixerBitDepth case final bits?)
+      else if (device?.mixerBitDepth case final bits?
+          when !exclusive && !_androidOutputUnreported)
         _Fact(l10n.audioInfoOutputFormat, '$bits-bit'),
       if (device != null && route?.platform == 'android')
         _Fact(
-          l10n.audioInfoDeviceRates,
+          _bluetoothFormatUnreported
+              ? l10n.audioInfoAndroidPcmRates
+              : l10n.audioInfoDeviceRates,
           device.sampleRates.isEmpty
               ? l10n.audioInfoAnyRate
               : device.sampleRates.map(_khz).join(', '),
         ),
       if (device != null && (device.bitDepths.isNotEmpty || device.floatOutput))
         _Fact(
-          l10n.audioInfoDeviceFormats,
+          _bluetoothFormatUnreported
+              ? l10n.audioInfoAndroidPcmFormats
+              : l10n.audioInfoDeviceFormats,
           [
             for (final bits in device.bitDepths)
               if (bits != 32 || !device.floatOutput) '$bits-bit',
@@ -599,7 +778,9 @@ class _AudioFacts {
         _Fact(l10n.audioInfoChannels, l10n.audioInfoChannelCount(count)),
       if (bufferMs != null)
         _Fact(
-          l10n.audioInfoBuffer,
+          _bluetoothFormatUnreported
+              ? l10n.audioInfoSystemDefaultBuffer
+              : l10n.audioInfoBuffer,
           [
             '${bufferMs.toStringAsFixed(1)} ms',
             if (route?.framesPerBuffer case final frames?) '$frames frames',

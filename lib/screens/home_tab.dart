@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoButton, CupertinoIcons;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
-import 'package:mosix/screens/track_history_snapshot.dart';
+import 'package:mosix/widgets/tv_navigation.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -20,17 +22,28 @@ import 'package:mosix/widgets/app_shape.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_menu_button.dart';
+import 'package:mosix/widgets/tool_button_group.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
+import 'package:mosix/widgets/mosix_album_pick.dart';
+import 'package:mosix/widgets/mosix_mix_banner.dart';
+import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/decorative_phase.dart';
+import 'package:mosix/widgets/on_screen_listener.dart';
+import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/library_search_results.dart';
-import 'package:mosix/screens/mosix_library_screen.dart';
+import 'package:mosix/screens/library_artist_screen.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassBackdropGroup;
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/track.dart';
@@ -40,24 +53,56 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/recent_access_provider.dart';
 import 'package:mosix/providers/explore_provider.dart';
+import 'package:mosix/providers/home_context_provider.dart';
+import 'package:mosix/providers/home_recommendations_provider.dart';
+import 'package:mosix/providers/home_status_provider.dart';
+import 'package:mosix/providers/home_top_picks_provider.dart';
+import 'package:mosix/providers/home_unfinished_provider.dart';
 import 'package:mosix/providers/user_profile_provider.dart';
+import 'package:mosix/providers/weekly_releases_provider.dart';
+import 'package:mosix/screens/weekly_releases_screen.dart';
+import 'package:mosix/services/weekly_releases.dart';
 import 'package:mosix/widgets/desktop/desktop_scroll_arrows.dart';
+import 'package:mosix/widgets/desktop/hover_play_button.dart';
 import 'package:mosix/widgets/explore_featured_section.dart';
+import 'package:mosix/providers/library_browse_provider.dart';
+import 'package:mosix/providers/library_counts_provider.dart';
+import 'package:mosix/providers/library_mixes_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/models/unified_library_item.dart';
+import 'package:mosix/models/home_layout.dart';
+import 'package:mosix/models/home_shortcut.dart';
 import 'package:mosix/screens/equalizer_screen.dart';
+import 'package:mosix/screens/favorite_artists_screen.dart';
+import 'package:mosix/screens/library_mix_screen.dart';
+import 'package:mosix/screens/library_tracks_folder_screen.dart';
 import 'package:mosix/screens/listening_statistics_screen.dart';
+import 'package:mosix/screens/settings/home_layout_page.dart';
+import 'package:mosix/screens/settings/link_desktop_settings_page.dart';
+import 'package:mosix/screens/settings/link_settings_page.dart';
+import 'package:mosix/screens/music_recognition_screen.dart';
 import 'package:mosix/screens/network_storage_screen.dart';
 import 'package:mosix/screens/now_playing_screen.dart';
+import 'package:mosix/screens/queue_tab.dart';
+import 'package:mosix/services/album_completeness.dart';
+import 'package:mosix/services/home_recommendations.dart'
+    show homeRecommendationShelvesApart;
 import 'package:mosix/services/library_database.dart';
+import 'package:mosix/services/library_mixes.dart'
+    show LibraryMixKind, stableTextHash;
 import 'package:mosix/services/listening_statistics.dart';
 import 'package:mosix/services/music_player_service.dart' show PlayableMedia;
+import 'package:mosix/services/suggestion_outcomes.dart';
 import 'package:mosix/screens/track_metadata_screen.dart';
 import 'package:mosix/screens/album_screen.dart';
 import 'package:mosix/screens/artist_screen.dart';
 import 'package:mosix/screens/extension_collection_screens.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/controllers/home_search_logic.dart';
+import 'package:mosix/controllers/local_playback.dart';
+import 'package:mosix/controllers/track_history_snapshot.dart';
 import 'package:mosix/services/csv_import_service.dart';
 import 'package:mosix/services/cover_download_service.dart';
 import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
@@ -71,13 +116,17 @@ import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/home_greeting.dart';
 import 'package:mosix/screens/playlist_screen.dart';
 import 'package:mosix/screens/downloaded_album_screen.dart';
+import 'package:mosix/screens/local_album_screen.dart';
 import 'package:mosix/widgets/download_service_picker.dart';
 import 'package:mosix/widgets/track_collection_quick_actions.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/animation_utils.dart';
-import 'package:mosix/utils/clickable_metadata.dart';
+import 'package:mosix/widgets/loaded_sliver_fade_in.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/extension_icon_image.dart';
+import 'package:mosix/widgets/library_mix_cover.dart';
+import 'package:mosix/widgets/local_library_artwork_builder.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/in_library_badge.dart';
@@ -88,21 +137,40 @@ import 'package:mosix/widgets/view_queue_snackbar_action.dart';
 import 'package:mosix/widgets/profile_avatar.dart';
 import 'package:mosix/widgets/downloadable_cover.dart';
 import 'package:mosix/widgets/app_crash_banner.dart';
+import 'package:mosix/widgets/desktop/desktop_link_devices_sheet.dart'
+    show showDesktopLinkDevicesSheet;
+import 'package:mosix/widgets/link/link_devices_sheet.dart'
+    show showLinkDevicesSheet;
+import 'package:mosix/models/home_pin.dart';
+import 'package:mosix/providers/home_pins_provider.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
+import 'package:mosix/providers/library_genres_provider.dart';
+import 'package:mosix/screens/library_directory_screen.dart';
 
 export 'package:mosix/screens/extension_collection_screens.dart';
 
+part 'home_tab_context.dart';
 part 'home_tab_helpers.dart';
 part 'home_tab_explore.dart';
 part 'home_tab_recent.dart';
 part 'home_tab_import.dart';
 part 'home_tab_intro.dart';
+part 'home_tab_pins.dart';
+part 'home_tab_quick.dart';
 part 'home_tab_search_results.dart';
+part 'home_tab_search_wide.dart';
+part 'home_tab_shelf_pages.dart';
+part 'home_tab_status.dart';
+part 'home_tab_unfinished.dart';
 part 'home_tab_widgets.dart';
 
-enum HomeTabMode { combined, browse, search }
+/// Home is the person's own page ([browse]): the player, shortcuts and
+/// Library shelves. Search ([search]) finds music and, before anything is
+/// typed, shows the chosen extension's feed.
+enum HomeTabMode { browse, search }
 
 class HomeTab extends ConsumerStatefulWidget {
-  const HomeTab({super.key, this.mode = HomeTabMode.combined});
+  const HomeTab({super.key, this.mode = HomeTabMode.browse});
 
   final HomeTabMode mode;
 
@@ -112,8 +180,8 @@ class HomeTab extends ConsumerStatefulWidget {
 
 class _HomeTabState extends ConsumerState<HomeTab>
     with AutomaticKeepAliveClientMixin, SingleTickerProviderStateMixin {
-  bool get _showsSearch => widget.mode != HomeTabMode.browse;
-  bool get _showsHome => widget.mode != HomeTabMode.search;
+  bool get _showsSearch => widget.mode == HomeTabMode.search;
+  bool get _showsHome => widget.mode == HomeTabMode.browse;
   final _historySnapshot = TrackHistorySnapshot();
   final _urlController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
@@ -131,16 +199,17 @@ class _HomeTabState extends ConsumerState<HomeTab>
   static const int _minLiveSearchChars = 3;
   static const Duration _liveSearchDelay = Duration(milliseconds: 800);
 
-  /// The Mosix desktop Search page can search the library instead of the
-  /// online provider, as the scope control in Music does.
+  /// The Mosix desktop Search page can switch between the library and the
+  /// selected online provider.
   bool get _offersLibraryScope =>
-      widget.mode == HomeTabMode.search &&
-      context.isMosix &&
-      isDesktopPlatform;
+      widget.mode == HomeTabMode.search && context.isMosix && isDesktopPlatform;
   bool _searchesLibrary = false;
   String _libraryQuery = '';
   Timer? _libraryQueryDebounce;
   bool get _searchingLibrary => _searchesLibrary && _offersLibraryScope;
+
+  /// Mosix's desktop field uses the compact toolbar size.
+  bool get _compactSearchField => context.isMosix && isDesktopPlatform;
 
   bool _embeddedCoverRefreshScheduled = false;
   List<Extension>? _thumbnailSizesExtensionsCache;
@@ -167,19 +236,36 @@ class _HomeTabState extends ConsumerState<HomeTab>
   HomeSearchSortOption? _sortedTracksMode;
   List<Track>? _sortedTracksCache;
   List<int>? _sortedTrackIndexesCache;
+  HomeSearchSortOption? _sortedCollectionsMode;
+  final Map<List<Track>, List<Track>> _sortedCollectionsCache =
+      Map<List<Track>, List<Track>>.identity();
 
   double _exploreCardSize(BuildContext context) {
     // Six phone-sized cards across an iPad made the feed look like a desktop
     // page zoomed out. A higher tablet cap gives roughly five generous cards
-    // in portrait while leaving all phone sizes unchanged.
-    final scale = responsiveScale(context: context, min: 0.82, max: 1.32);
+    // in portrait while leaving all phone sizes unchanged. A desktop pane is
+    // always wider than the 515 that reaches the cap, and one shorter than
+    // that takes the height cap below, so desktop skips the size read and
+    // width-only resizes do not rebuild Home.
+    final scale = isDesktopPlatform
+        ? 1.32
+        : responsiveScale(context: context, min: 0.82, max: 1.32);
     final textScale = effectiveTextScale(context);
     final size = 145 * scale * (1 + (textScale - 1) * 0.12);
     // Landscape tablets are short: one carousel row should not take over a
     // third of the screen. Portrait and phone heights never reach this cap.
-    final heightCap = MediaQuery.sizeOf(context).height * 0.24;
+    final heightCap = MediaQuery.heightOf(context) * 0.24;
     return size < heightCap ? size : heightCap;
   }
+
+  /// Whether Home takes its tablet type sizes (a shortest side of at least
+  /// 600). A Material desktop pane is always wider than that (an 800 window
+  /// less the collapsed rail, or a 1200 window less the expanded rail and
+  /// the inspector beside it), so only its height counts there.
+  bool _usesTabletSizes(BuildContext context) =>
+      isDesktopPlatform && !context.isMosix
+      ? MediaQuery.heightOf(context) >= 600
+      : MediaQuery.sizeOf(context).shortestSide >= 600;
 
   /// The square artwork of an explore card. Each card pads 6 on both sides,
   /// so the artwork takes the width that is left rather than the full card.
@@ -240,7 +326,7 @@ class _HomeTabState extends ConsumerState<HomeTab>
       (previous, next) {
         if (next == true && previous != true) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _showsHome) {
+            if (mounted && _showsSearch) {
               ref
                   .read(exploreProvider.notifier)
                   .fetchHomeFeed(forceRefresh: true);
@@ -252,8 +338,8 @@ class _HomeTabState extends ConsumerState<HomeTab>
   }
 
   void _fetchExploreIfNeeded() {
-    // The desktop Mosix Search page browses the feed too.
-    if (!_showsHome && !_offersLibraryScope) return;
+    // Only Search shows the feed; Home never asks for it.
+    if (!_showsSearch) return;
     if (ref.read(settingsProvider).homeFeedProvider ==
         AppSettings.homeFeedProviderOff) {
       ref.read(exploreProvider.notifier).clear();
@@ -378,10 +464,10 @@ class _HomeTabState extends ConsumerState<HomeTab>
   }
 
   void _onSearchFocusChanged() {
-    // The dedicated Search tab already shows recent items independently of
+    // The Mosix desktop Search page shows recent items independently of
     // focus. Let TextField handle its cursor/keyboard without rebuilding the
     // entire results page each time navigation focuses or unfocuses it.
-    if (widget.mode == HomeTabMode.search) return;
+    if (_offersLibraryScope) return;
     if (mounted) {
       setState(() {});
     }
@@ -664,17 +750,15 @@ class _HomeTabState extends ConsumerState<HomeTab>
         trackState.albumName != null &&
         trackState.tracks.isNotEmpty) {
       final extensionId = trackState.searchExtensionId;
-      Navigator.push(
+      pushPage<void>(
         context,
-        MaterialPageRoute<void>(
-          builder: (context) => AlbumScreen(
-            albumId: trackState.albumId!,
-            albumName: trackState.albumName!,
-            description: trackState.albumDescription,
-            coverUrl: trackState.coverUrl,
-            tracks: trackState.tracks,
-            extensionId: extensionId,
-          ),
+        (context) => AlbumScreen(
+          albumId: trackState.albumId!,
+          albumName: trackState.albumName!,
+          description: trackState.albumDescription,
+          coverUrl: trackState.coverUrl,
+          tracks: trackState.tracks,
+          extensionId: extensionId,
         ),
       );
       ref.read(trackProvider.notifier).clear();
@@ -693,18 +777,16 @@ class _HomeTabState extends ConsumerState<HomeTab>
             providerId: playlistProviderId,
           );
 
-      Navigator.push(
+      pushPage<void>(
         context,
-        MaterialPageRoute<void>(
-          builder: (context) => PlaylistScreen(
-            playlistName: trackState.playlistName!,
-            coverUrl: trackState.coverUrl,
-            tracks: trackState.tracks,
-            playlistId: trackState.playlistId,
-            metadataProviderId: playlistProviderId,
-            recommendedService:
-                trackState.searchExtensionId ?? trackState.searchSource,
-          ),
+        (context) => PlaylistScreen(
+          playlistName: trackState.playlistName!,
+          coverUrl: trackState.coverUrl,
+          tracks: trackState.tracks,
+          playlistId: trackState.playlistId,
+          metadataProviderId: playlistProviderId,
+          recommendedService:
+              trackState.searchExtensionId ?? trackState.searchSource,
         ),
       );
       ref.read(trackProvider.notifier).clear();
@@ -716,22 +798,20 @@ class _HomeTabState extends ConsumerState<HomeTab>
         trackState.artistName != null &&
         trackState.artistAlbums != null) {
       final extensionId = trackState.searchExtensionId;
-      Navigator.push(
+      pushPage<void>(
         context,
-        MaterialPageRoute<void>(
-          builder: (context) => ArtistScreen(
-            artistId: trackState.artistId!,
-            artistName: trackState.artistName!,
-            coverUrl: trackState.coverUrl,
-            headerImageUrl: trackState.headerImageUrl,
-            headerVideoUrl: trackState.headerVideoUrl,
-            headerLogoUrl: trackState.headerLogoUrl,
-            concerts: trackState.artistConcerts,
-            albumsNext: trackState.artistAlbumsNext,
-            albums: trackState.artistAlbums!,
-            topTracks: trackState.artistTopTracks,
-            extensionId: extensionId,
-          ),
+        (context) => ArtistScreen(
+          artistId: trackState.artistId!,
+          artistName: trackState.artistName!,
+          coverUrl: trackState.coverUrl,
+          headerImageUrl: trackState.headerImageUrl,
+          headerVideoUrl: trackState.headerVideoUrl,
+          headerLogoUrl: trackState.headerLogoUrl,
+          concerts: trackState.artistConcerts,
+          albumsNext: trackState.artistAlbumsNext,
+          albums: trackState.artistAlbums!,
+          topTracks: trackState.artistTopTracks,
+          extensionId: extensionId,
         ),
       );
       ref.read(trackProvider.notifier).clear();
@@ -767,33 +847,38 @@ class _HomeTabState extends ConsumerState<HomeTab>
     final searchError = _showsSearch
         ? ref.watch(trackProvider.select((s) => s.error))
         : null;
-    final explicitSearchProvider = ref.watch(
-      settingsProvider.select((s) => s.searchProvider),
-    );
-    final defaultSearchTab = ref.watch(
-      settingsProvider.select((s) => s.defaultSearchTab),
-    );
-    final extensions = ref.watch(extensionProvider.select((s) => s.extensions));
-    final extensionReadiness = ref.watch(
-      extensionProvider.select(
-        (s) => (isInitialized: s.isInitialized, error: s.error),
-      ),
-    );
+    final explicitSearchProvider = _showsSearch
+        ? ref.watch(settingsProvider.select((s) => s.searchProvider))
+        : null;
+    final defaultSearchTab = _showsSearch
+        ? ref.watch(settingsProvider.select((s) => s.defaultSearchTab))
+        : '';
+    final extensions = _showsSearch
+        ? ref.watch(extensionProvider.select((s) => s.extensions))
+        : const <Extension>[];
+    final extensionReadiness = _showsSearch
+        ? ref.watch(
+            extensionProvider.select(
+              (s) => (isInitialized: s.isInitialized, error: s.error),
+            ),
+          )
+        : (isInitialized: true, error: null);
 
+    // The feed belongs to Search: Home is the person's own page.
     final hasExploreContent =
-        _showsHome &&
+        _showsSearch &&
         ref.watch(exploreProvider.select((s) => s.sections.isNotEmpty));
     final explorePending =
-        _showsHome &&
+        _showsSearch &&
         ref.watch(
           exploreProvider.select(
             (s) => s.isLoading || (s.lastFetched == null && s.error == null),
           ),
         );
     final hasHomeFeedExtension =
-        _showsHome && ref.watch(homeFeedExtensionProvider) != null;
+        _showsSearch && ref.watch(homeFeedExtensionProvider) != null;
     final homeFeedDisabled =
-        _showsHome &&
+        _showsSearch &&
         ref.watch(
           settingsProvider.select(
             (s) => s.homeFeedProvider == AppSettings.homeFeedProviderOff,
@@ -821,12 +906,39 @@ class _HomeTabState extends ConsumerState<HomeTab>
     final isShowingRecentAccess =
         _showsSearch &&
         ref.watch(trackProvider.select((s) => s.isShowingRecentAccess));
-    final screenHeight = MediaQuery.sizeOf(context).height;
+    final screenHeight = MediaQuery.heightOf(context);
 
+    final isSearchProviderLoading =
+        !extensionReadiness.isInitialized && extensionReadiness.error == null;
+    final hasSearchProvider = HomeSearchProviderPolicy.hasProvider(
+      explicitSearchProvider,
+      extensions,
+    );
+    final searchToolbar = _offersLibraryScope;
+    // Search opens on the feed when one shows or may still arrive. The
+    // Mosix desktop page turns it into Browse tiles instead.
+    final feedExpected =
+        _showsSearch &&
+        !searchToolbar &&
+        !homeFeedDisabled &&
+        (hasExploreContent ||
+            isSearchProviderLoading ||
+            (hasHomeFeedExtension && explorePending));
+    // Nothing to search with and nothing to browse: the page says so.
+    final nothingToSearch =
+        _showsSearch &&
+        !searchToolbar &&
+        !isSearchProviderLoading &&
+        !hasSearchProvider &&
+        !hasHomeFeedExtension &&
+        !hasExploreContent;
+    // Recent searches wait for the field while a feed fills the page; without
+    // one, and on the Mosix desktop page, they are what Search opens on.
     final recentModeRequested =
-        widget.mode == HomeTabMode.search ||
+        searchToolbar ||
         isShowingRecentAccess ||
-        isSearchFocused;
+        isSearchFocused ||
+        (_showsSearch && !feedExpected && !nothingToSearch);
     final showRecentAccess =
         recentModeRequested &&
         (!hasSearchInput ||
@@ -835,69 +947,38 @@ class _HomeTabState extends ConsumerState<HomeTab>
                 !hasSearchError &&
                 !hasActiveSearchSurface)) &&
         !isLoading;
-    final isSearchProviderLoading =
-        !extensionReadiness.isInitialized && extensionReadiness.error == null;
-    final hasSearchProvider = HomeSearchProviderPolicy.hasProvider(
-      explicitSearchProvider,
-      extensions,
-    );
-    final showSearchBar =
-        _showsSearch &&
-        (widget.mode == HomeTabMode.search ||
-            HomeSearchProviderPolicy.shouldShowSearchBar(
-              hasSearchProvider: hasSearchProvider,
-              isSearchProviderLoading: isSearchProviderLoading,
-              hasHomeFeedExtension: hasHomeFeedExtension,
-              hasExploreContent: hasExploreContent,
-              hasSearchInput: hasSearchInput,
-            ));
     final hasResults =
         hasSearchInput || hasActualResults || isLoading || showRecentAccess;
     final showExplore =
-        _showsHome &&
+        feedExpected &&
         !hasActualResults &&
         !isLoading &&
         !hasActiveSearchSurface &&
         !showRecentAccess &&
-        !homeFeedDisabled &&
-        (hasHomeFeedExtension || hasExploreContent) &&
         hasExploreContent;
     // Unknown extensions and an unresolved first feed are loading states,
-    // not evidence that Home should mount its local-only fallback.
+    // not evidence that Search has nothing to open on.
     final showExploreLoading =
-        _showsHome &&
+        feedExpected &&
         !hasActualResults &&
         !isLoading &&
         !hasActiveSearchSurface &&
         !showRecentAccess &&
-        !homeFeedDisabled &&
-        !hasExploreContent &&
-        (isSearchProviderLoading || (hasHomeFeedExtension && explorePending));
-    final showFeedSurface = showExplore || showExploreLoading;
-    // Only a surface with a search field asks for a search provider. The
-    // Mosix Home browses without one, so it never stops at this prompt.
-    final showEmptyHomeState =
-        _showsSearch &&
-        !isSearchProviderLoading &&
-        !hasSearchProvider &&
-        !hasHomeFeedExtension &&
-        !hasExploreContent &&
-        !hasResults;
-    final searchToolbar = _offersLibraryScope;
+        !hasExploreContent;
+    // Only Search asks for a search provider. Home works without one, so
+    // it never stops at this prompt.
+    final showEmptyHomeState = nothingToSearch && !hasResults;
     final showLibraryResults = _searchingLibrary && hasSearchInput;
-    // As in Music, the library scope waits for words without recents or
-    // Browse.
+    // The library scope waits for input before showing local matches.
     final showLibraryPrompt = _searchingLibrary && !hasSearchInput;
-    final sectionMotion = AppMotion.spatial(
-      context,
-      const AppMotionSpec(Duration(milliseconds: 250), Curves.easeOut),
-    );
-    // Without a feed, Home gathers the player, shortcuts and Library shelves.
-    final showHomeSections =
-        _showsHome && !showFeedSurface && !showEmptyHomeState;
-    // The Material Home also greets in its header. A feed brings its own
-    // greeting, and the Mosix style keeps its navigation title.
-    final greetsInHeader = showHomeSections && !context.isMosix;
+    // A section opening or closing moves everything below it, as much as a
+    // screen at a time, so it stops at its size: Material's standard spatial
+    // spring, whose overshoot is a thousandth of the travel, and Mosix's
+    // spring. Reduced motion resizes at once.
+    final sectionMotion = AppMotion.surface(context);
+    // The Material Home greets in its header; the Mosix style keeps its
+    // navigation title.
+    final greetsInHeader = _showsHome && !context.isMosix;
     final greeting = greetsInHeader
         ? homeGreeting(
             context.l10n,
@@ -946,6 +1027,10 @@ class _HomeTabState extends ConsumerState<HomeTab>
         if (_searchFocusNode.hasFocus) {
           _searchFocusNode.unfocus();
         }
+        // A tap beside an empty field leaves recent searches for the feed.
+        if (_showsSearch && _urlController.text.trim().isEmpty) {
+          ref.read(trackProvider.notifier).setShowingRecentAccess(false);
+        }
       },
       behavior: HitTestBehavior.translucent,
       child: Scaffold(
@@ -960,24 +1045,19 @@ class _HomeTabState extends ConsumerState<HomeTab>
                 _buildDesktopSearchToolbarSliver()
               else
                 _buildHeaderSliver(greeting: greeting),
+              if (_showsHome)
+                const SliverToBoxAdapter(child: _HomeStatusLine()),
+              AppRefreshIndicator.sliver(enabled: showExplore),
               if (_showsHome) const SliverToBoxAdapter(child: AppCrashBanner()),
+              if (_showsSearch && !searchToolbar) _buildSearchBarSliver(),
               _buildHomeIntroSliver(
                 sectionMotion: sectionMotion,
-                hasResults: hasResults,
-                showExplore: showFeedSurface,
                 colorScheme: colorScheme,
                 screenHeight: screenHeight,
                 showEmptyHomeState: showEmptyHomeState,
               ),
-              if (showSearchBar && !searchToolbar)
-                _buildSearchBarSliver(
-                  hasResults: hasResults,
-                  showExplore: showFeedSurface,
-                  greetsInHeader: greetsInHeader,
-                ),
               if (hasActiveSearchSurface &&
                   !showRecentAccess &&
-                  !showEmptySearchResult &&
                   !showLibraryResults)
                 _buildSearchFilterSliver(
                   colorScheme: colorScheme,
@@ -992,13 +1072,7 @@ class _HomeTabState extends ConsumerState<HomeTab>
                   !_searchingLibrary &&
                   !homeFeedDisabled)
                 _buildBrowseSliver(),
-              _buildHomeSectionsSliver(
-                sectionMotion: sectionMotion,
-                hasResults: hasResults,
-                showRecentAccess: showRecentAccess,
-                showExplore: showFeedSurface,
-                showEmptyHomeState: showEmptyHomeState,
-              ),
+              _buildHomeSectionsSliver(sectionMotion),
               if (showExplore) _buildExploreSliver(colorScheme: colorScheme),
               if (showExploreLoading) _buildExploreLoadingSliver(),
               if (_showsSearch && !showLibraryResults)
@@ -1037,8 +1111,7 @@ class _HomeTabState extends ConsumerState<HomeTab>
     }
   }
 
-  /// Music on the Mac keeps its search field centered in the toolbar, with
-  /// the scope control at the trailing edge.
+  /// Centers the search field with the scope control at the trailing edge.
   Widget _buildDesktopSearchToolbarSliver() {
     final extensions = ref.watch(extensionProvider.select((s) => s.extensions));
     final providerId = HomeSearchProviderPolicy.resolveProvider(
@@ -1051,12 +1124,36 @@ class _HomeTabState extends ConsumerState<HomeTab>
             .firstOrNull
             ?.displayName ??
         context.l10n.librarySourceOnline;
-    const scopeWidth = 260.0;
+    // Equal segments, each hugging the longer label.
+    final labelStyle = Theme.of(
+      context,
+    ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600);
+    double labelWidth(String label) {
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: labelStyle),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
+    }
+
+    final scopeWidth =
+        (2 *
+                    (math.max(
+                          labelWidth(online),
+                          labelWidth(context.l10n.navLibrary),
+                        ) +
+                        24) +
+                6)
+            .clamp(150.0, 260.0);
     const gap = 16.0;
     final scope = SizedBox(
       width: scopeWidth,
       child: MosixSegmentedControl(
         key: const ValueKey('search-scope'),
+        compact: true,
         labels: [online, context.l10n.navLibrary],
         selectedIndex: _searchesLibrary ? 1 : 0,
         onChanged: (index) => _setSearchScope(library: index == 1),
@@ -1065,7 +1162,7 @@ class _HomeTabState extends ConsumerState<HomeTab>
     return SliverAppBar(
       pinned: true,
       automaticallyImplyLeading: false,
-      toolbarHeight: 88,
+      toolbarHeight: 60,
       backgroundColor: Theme.of(context).colorScheme.surface,
       surfaceTintColor: Colors.transparent,
       titleSpacing: 0,
@@ -1135,77 +1232,58 @@ class _HomeTabState extends ConsumerState<HomeTab>
     return LibrarySearchResults(
       query: _libraryQuery,
       shelves: true,
-      onOpenArtist: (artist) => Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => Scaffold(
-            body: MosixLibraryScreen(
-              page: MosixLibraryPage.albums,
-              artist: artist,
-              onOpenSection: (_) {},
-            ),
-          ),
-        ),
-      ),
+      onOpenArtist: (artist) =>
+          pushPage<void>(context, (_) => LibraryArtistScreen(artist: artist)),
     );
   }
 
   Widget _buildHeaderSliver({required String? greeting}) {
     return AppSliverHeader.tabRoot(
       alignToContent: true,
+      contentInset: homeContentInset(context),
       title: widget.mode == HomeTabMode.search
           ? context.l10n.mosixSearch
           : greeting ?? context.l10n.homeTitle,
       // The desktop sidebar's account row already opens the profile.
-      actions: context.isMosix && _showsHome && !isDesktopPlatform
-          ? const [HomeProfileButton()]
+      titleTrailing: context.isMosix && _showsHome && !isDesktopPlatform
+          ? const HomeProfileButton()
           : null,
     );
   }
 
   Widget _buildHomeIntroSliver({
     required AppMotionSpec sectionMotion,
-    required bool hasResults,
-    required bool showExplore,
     required ColorScheme colorScheme,
     required double screenHeight,
     required bool showEmptyHomeState,
   }) {
     return SliverToBoxAdapter(
-      child: AnimatedSize(
+      child: _resizeSection(
         // A provider installed offscreen replaces the empty panel without
-        // carrying its height into the compact intro on the first frame.
+        // carrying its height into the first frame after it.
         key: ValueKey(showEmptyHomeState),
-        alignment: AlignmentDirectional.topStart,
-        duration: sectionMotion.duration,
-        curve: sectionMotion.curve,
-        child: (hasResults || showExplore || !_showsHome)
+        sectionMotion,
+        // The greeting leads straight into Home's sections; only a Search
+        // page with nothing to search explains itself here.
+        !showEmptyHomeState
             ? const SizedBox.shrink()
-            : _buildHomeIntro(
+            : _buildEmptyHomeState(
                 colorScheme: colorScheme,
                 screenHeight: screenHeight,
-                showEmptyHomeState: showEmptyHomeState,
               ),
       ),
     );
   }
 
-  Widget _buildSearchBarSliver({
-    required bool hasResults,
-    required bool showExplore,
-    required bool greetsInHeader,
-  }) {
+  Widget _buildSearchBarSliver() {
     return SliverToBoxAdapter(
       child: Padding(
         // Centered with the search results on tablets.
         padding: EdgeInsets.fromLTRB(
-          16 + wideListInset(context),
-          (hasResults || showExplore)
-              ? 8
-              : greetsInHeader
-              ? 20
-              : 32,
-          16 + wideListInset(context),
-          (hasResults || showExplore) ? 8 : 16,
+          16 + homeContentInset(context),
+          8,
+          16 + homeContentInset(context),
+          8,
         ),
         child: _buildSearchBar(),
       ),
@@ -1216,38 +1294,72 @@ class _HomeTabState extends ConsumerState<HomeTab>
     required ColorScheme colorScheme,
     required String defaultSearchTab,
   }) {
-    return Consumer(
-      builder: (context, ref, _) {
-        final currentSearchProvider = ref.watch(
-          settingsProvider.select((s) => s.searchProvider),
-        );
-        final extensions = ref.watch(
-          extensionProvider.select((s) => s.extensions),
-        );
-        final selectedSearchFilter = ref.watch(
-          trackProvider.select((s) => s.selectedSearchFilter),
-        );
-        final searchFilters = _resolveSearchFilters(
-          context,
-          currentSearchProvider,
-          extensions,
-        );
-        if (searchFilters.isEmpty) {
-          return const SliverToBoxAdapter(child: SizedBox.shrink());
-        }
-        return SliverToBoxAdapter(
-          child: _buildSearchFilterBar(
-            searchFilters,
-            HomeSearchProviderPolicy.displayFilterSelection(
-              selectedSearchFilter,
-              defaultSearchTab,
-              currentSearchProvider,
-              extensions,
-            ),
-            colorScheme,
-          ),
-        );
-      },
+    return _buildSearchWidthSliver(
+      (context, wide) => Consumer(
+        builder: (context, ref, _) {
+          final currentSearchProvider = ref.watch(
+            settingsProvider.select((s) => s.searchProvider),
+          );
+          final extensions = ref.watch(
+            extensionProvider.select((s) => s.extensions),
+          );
+          final selectedSearchFilter = ref.watch(
+            trackProvider.select((s) => s.selectedSearchFilter),
+          );
+          // Wide results keep Sort and the view button here, clear of each
+          // section's Show all.
+          final showTools =
+              wide &&
+              ref.watch(trackProvider.select((s) => s.tracks.isNotEmpty));
+          final grid =
+              ref.watch(settingsProvider.select((s) => s.searchViewMode)) ==
+              'grid';
+          final searchFilters = _resolveSearchFilters(
+            context,
+            currentSearchProvider,
+            extensions,
+          );
+          final displayFilter = HomeSearchProviderPolicy.displayFilterSelection(
+            selectedSearchFilter,
+            defaultSearchTab,
+            currentSearchProvider,
+            extensions,
+          );
+          // Section headers are shortcuts; the compact filter menu keeps
+          // every extension-declared filter reachable, even without results.
+          final noChips = wide && isDesktopPlatform && context.isMosix;
+          final showBack = noChips && displayFilter != 'all';
+          if (!showTools && !showBack && searchFilters.isEmpty) {
+            return const SliverToBoxAdapter(child: SizedBox.shrink());
+          }
+          final tools = showTools
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: _buildSearchResultTools(
+                    colorScheme,
+                    showSortButton: true,
+                    viewToggle: _buildSearchViewToggle(grid: grid),
+                  ),
+                )
+              : null;
+          return SliverToBoxAdapter(
+            child: noChips
+                ? _buildSearchBackBar(
+                    colorScheme,
+                    showBack: showBack,
+                    filters: searchFilters,
+                    selectedFilter: displayFilter,
+                    tools: tools,
+                  )
+                : _buildSearchFilterBar(
+                    searchFilters,
+                    displayFilter,
+                    colorScheme,
+                    tools: tools,
+                  ),
+          );
+        },
+      ),
     );
   }
 
@@ -1260,26 +1372,32 @@ class _HomeTabState extends ConsumerState<HomeTab>
     );
   }
 
-  Widget _buildHomeSectionsSliver({
-    required AppMotionSpec sectionMotion,
-    required bool hasResults,
-    required bool showRecentAccess,
-    required bool showExplore,
-    required bool showEmptyHomeState,
-  }) {
+  Widget _buildHomeSectionsSliver(AppMotionSpec sectionMotion) {
     return SliverToBoxAdapter(
-      child: AnimatedSize(
-        duration: sectionMotion.duration,
-        curve: sectionMotion.curve,
-        child:
-            (!_showsHome ||
-                hasResults ||
-                showRecentAccess ||
-                showExplore ||
-                showEmptyHomeState)
+      child: _resizeSection(
+        sectionMotion,
+        !_showsHome
             ? const SizedBox.shrink()
-            : _HomeSections(inset: 16 + wideListInset(context)),
+            : _HomeSections(inset: 16 + homeContentInset(context)),
       ),
+    );
+  }
+
+  /// Opens or closes the space a Home section takes. Sections stay where
+  /// they are while the space below them opens or closes; centered, they
+  /// would sink and rise as a section comes or goes (such as Continue
+  /// listening when the player hides).
+  static Widget _resizeSection(AppMotionSpec motion, Widget child, {Key? key}) {
+    // A zero-length AnimatedSize re-dirties itself during layout.
+    if (motion.duration == Duration.zero) {
+      return KeyedSubtree(key: key, child: child);
+    }
+    return AnimatedSize(
+      key: key,
+      alignment: AlignmentDirectional.topStart,
+      duration: motion.duration,
+      curve: motion.curve,
+      child: child,
     );
   }
 
@@ -1289,19 +1407,9 @@ class _HomeTabState extends ConsumerState<HomeTab>
         final exploreSections = ref.watch(
           exploreProvider.select((s) => s.sections),
         );
-        // The feed decides whether a greeting shows; its words
-        // are localized here and address the profile name.
-        final showGreeting =
-            ref.watch(exploreProvider.select((s) => s.greeting)) != null;
-        final profileName = ref.watch(
-          userProfileProvider.select((p) => p.value?.name ?? ''),
-        );
+        // Home greets; the feed on Search opens with its first section.
         return SliverMainAxisGroup(
-          slivers: _buildExploreSections(
-            exploreSections,
-            showGreeting ? homeGreeting(context.l10n, name: profileName) : null,
-            colorScheme,
-          ),
+          slivers: _buildExploreSections(exploreSections, colorScheme),
         );
       },
     );
@@ -1326,8 +1434,49 @@ class _HomeTabState extends ConsumerState<HomeTab>
     required bool hasActiveSearchSurface,
     required bool showEmptySearchResult,
   }) {
+    return _buildSearchWidthSliver(
+      (context, wide) => _buildSearchResultsConsumer(
+        colorScheme: colorScheme,
+        hasActiveSearchSurface: hasActiveSearchSurface,
+        showEmptySearchResult: showEmptySearchResult,
+        wide: wide,
+      ),
+    );
+  }
+
+  /// Builds a search sliver with whether the results are wide enough for
+  /// covers, where Sort and the view button sit beside the filters.
+  Widget _buildSearchWidthSliver(
+    Widget Function(BuildContext context, bool wide) builder,
+  ) {
+    // Phones keep their rows in landscape too. Read here, since the select
+    // below runs during layout.
+    final coverLayoutAllowed =
+        isDesktopPlatform || MediaQuery.sizeOf(context).shortestSide >= 600;
+    final inset = homeContentInset(context);
+    // Rebuilds only when the layout crosses the breakpoint, not on every
+    // scroll frame.
+    return SliverLayoutInfoBuilder<bool>(
+      select: (constraints) =>
+          coverLayoutAllowed &&
+          constraints.crossAxisExtent - 2 * inset >= searchCoverLayoutMinWidth,
+      builder: builder,
+    );
+  }
+
+  /// [wide] offers the cover layout; the user's view mode picks it.
+  Widget _buildSearchResultsConsumer({
+    required ColorScheme colorScheme,
+    required bool hasActiveSearchSurface,
+    required bool showEmptySearchResult,
+    required bool wide,
+  }) {
     return Consumer(
       builder: (context, ref, _) {
+        final coverLayout =
+            wide &&
+            ref.watch(settingsProvider.select((s) => s.searchViewMode)) ==
+                'grid';
         final tracks = ref.watch(trackProvider.select((s) => s.tracks));
         final isLoading = ref.watch(trackProvider.select((s) => s.isLoading));
         final error = ref.watch(trackProvider.select((s) => s.error));
@@ -1354,78 +1503,74 @@ class _HomeTabState extends ConsumerState<HomeTab>
             hasActiveSearchSurface;
 
         return SliverMainAxisGroup(
-          slivers: _buildSearchResults(
-            resultsRef: ref,
-            tracks: tracks,
-            isLoading: isLoading,
-            error: error,
-            colorScheme: colorScheme,
-            hasResults: hasResults,
-            showEmptySearchResult: showEmptySearchResult,
-            searchExtensionId: searchExtensionId,
-            showLocalLibraryIndicator: showLocalLibraryIndicator,
-            thumbnailSizesByExtensionId: thumbnailSizesByExtensionId,
-          ),
+          slivers: coverLayout
+              ? _buildWideSearchResults(
+                  resultsRef: ref,
+                  tracks: tracks,
+                  isLoading: isLoading,
+                  error: error,
+                  colorScheme: colorScheme,
+                  hasResults: hasResults,
+                  showEmptySearchResult: showEmptySearchResult,
+                  showLocalLibraryIndicator: showLocalLibraryIndicator,
+                  extensions: extensions,
+                )
+              : _buildSearchResults(
+                  resultsRef: ref,
+                  tracks: tracks,
+                  isLoading: isLoading,
+                  error: error,
+                  colorScheme: colorScheme,
+                  hasResults: hasResults,
+                  showEmptySearchResult: showEmptySearchResult,
+                  searchExtensionId: searchExtensionId,
+                  showLocalLibraryIndicator: showLocalLibraryIndicator,
+                  thumbnailSizesByExtensionId: thumbnailSizesByExtensionId,
+                  toolsBesideFilters: wide,
+                ),
         );
       },
     );
   }
 
-  Widget _buildHomeIntro({
+  Widget _buildEmptyHomeState({
     required ColorScheme colorScheme,
     required double screenHeight,
-    required bool showEmptyHomeState,
   }) {
-    if (showEmptyHomeState) {
-      final emptyHeight = (screenHeight - 220).clamp(280.0, 520.0).toDouble();
-      return SizedBox(
-        height: emptyHeight,
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.extension_outlined,
-                  size: 56,
+    final emptyHeight = (screenHeight - 220).clamp(280.0, 520.0).toDouble();
+    return SizedBox(
+      height: emptyHeight,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.extension_outlined,
+                size: 56,
+                color: colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                context.l10n.homeEmptyTitle,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                context.l10n.homeEmptySubtitle,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  context.l10n.homeEmptyTitle,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  context.l10n.homeEmptySubtitle,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-      );
-    }
-
-    // The Mosix style uses the navigation title as the page identity. Keep
-    // the search surface directly beneath it instead of repeating app branding
-    // in the content area.
-    if (context.isMosix) return const SizedBox.shrink();
-
-    // The header carries the greeting; prompts take turns beneath it.
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: 24 + wideListInset(context)),
-      child: const Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: _HomeTagline(),
       ),
     );
   }

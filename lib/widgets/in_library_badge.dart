@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/l10n/l10n.dart';
 

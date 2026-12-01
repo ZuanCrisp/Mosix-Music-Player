@@ -1,26 +1,34 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:mosix/widgets/app_text_field.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_choice_chip.dart';
+import 'package:mosix/theme/mosix_icons.dart' show mosixArrowForward;
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/screens/network_storage_screen.dart';
 import 'package:mosix/models/settings.dart';
+import 'package:mosix/providers/download_queue_provider.dart';
+import 'package:mosix/providers/local_library_provider.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
+import 'package:mosix/providers/music_player_provider.dart'
+    show playbackResumeProvider;
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/services/folder_path_template.dart';
+import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_folders.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
@@ -30,8 +38,11 @@ import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/app_loading_indicator.dart';
+import 'package:mosix/widgets/batch_progress_dialog.dart';
 
 part 'files_settings_page_widgets.dart';
+part 'files_settings_page_reorganize.dart';
 
 class FilesSettingsPage extends ConsumerStatefulWidget {
   const FilesSettingsPage({super.key});
@@ -90,29 +101,15 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
     if (status.isGranted) {
       ref.read(settingsProvider.notifier).setUseAllFilesAccess(true);
       if (mounted) setState(() => _hasAllFilesAccess = true);
-    } else if (status.isPermanentlyDenied) {
-      if (mounted) {
-        final shouldOpen = await showAppDialog<bool>(
-          context: context,
-          builder: (context) => AppAlertDialog(
-            title: Text(context.l10n.setupStorageAccessRequired),
-            content: Text(context.l10n.allFilesAccessDeniedMessage),
-            actions: [
-              AppDialogAction(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(context.l10n.dialogCancel),
-              ),
-              AppDialogAction(
-                filled: true,
-                isDefault: true,
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(context.l10n.setupOpenSettings),
-              ),
-            ],
-          ),
-        );
-        if (shouldOpen == true) await openAppSettings();
-      }
+    } else if (status.isPermanentlyDenied && mounted) {
+      final shouldOpen = await showAppConfirmDialog(
+        context,
+        title: context.l10n.setupStorageAccessRequired,
+        message: context.l10n.allFilesAccessDeniedMessage,
+        confirmLabel: context.l10n.setupOpenSettings,
+        confirmIsDefault: true,
+      );
+      if (shouldOpen) await openAppSettings();
     }
   }
 
@@ -137,51 +134,44 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
           slivers: [
             AppSliverHeader.page(title: context.l10n.settingsFiles),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(
-                title: context.l10n.setupDownloadLocationTitle,
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
-                children: [
+            ...settingsSectionSlivers(
+              title: context.l10n.setupDownloadLocationTitle,
+              children: [
+                SettingsItem(
+                  icon: Icons.folder_outlined,
+                  title: context.l10n.downloadDirectory,
+                  subtitle: settings.downloadDirectory.isEmpty
+                      ? (Platform.isIOS
+                            ? context.l10n.setupAppDocumentsFolder
+                            : isDesktopPlatform
+                            ? 'Music/$desktopOutputFolderName'
+                            : 'Download/Mosix')
+                      : settings.downloadDirectory,
+                  onTap: () => _pickDirectory(context, ref),
+                  showDivider: false,
+                ),
+                SettingsItem(
+                  icon: Icons.dns_outlined,
+                  title: context.l10n.networkDownloadDestination,
+                  subtitle: settings.networkDownloadFolder.isEmpty
+                      ? context.l10n.networkUseForDownloads
+                      : settings.networkDownloadLabel,
+                  onTap: () => pushPage<void>(
+                    context,
+                    (_) => const NetworkStorageScreen(),
+                  ),
+                  showDivider: settings.networkDownloadFolder.isNotEmpty,
+                ),
+                if (settings.networkDownloadFolder.isNotEmpty)
                   SettingsItem(
-                    icon: Icons.folder_outlined,
-                    title: context.l10n.downloadDirectory,
-                    subtitle: settings.downloadDirectory.isEmpty
-                        ? (Platform.isIOS
-                              ? context.l10n.setupAppDocumentsFolder
-                              : isDesktopPlatform
-                              ? 'Music/$desktopOutputFolderName'
-                              : 'Download/Mosix')
-                        : settings.downloadDirectory,
-                    onTap: () => _pickDirectory(context, ref),
+                    icon: Icons.phone_android_outlined,
+                    title: context.l10n.networkUseLocalDownloads,
+                    onTap: () => ref
+                        .read(settingsProvider.notifier)
+                        .setNetworkDownloadFolder('', ''),
                     showDivider: false,
                   ),
-                  SettingsItem(
-                    icon: Icons.dns_outlined,
-                    title: context.l10n.networkDownloadDestination,
-                    subtitle: settings.networkDownloadFolder.isEmpty
-                        ? context.l10n.networkUseForDownloads
-                        : settings.networkDownloadLabel,
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const NetworkStorageScreen(),
-                      ),
-                    ),
-                    showDivider: settings.networkDownloadFolder.isNotEmpty,
-                  ),
-                  if (settings.networkDownloadFolder.isNotEmpty)
-                    SettingsItem(
-                      icon: Icons.phone_android_outlined,
-                      title: context.l10n.networkUseLocalDownloads,
-                      onTap: () => ref
-                          .read(settingsProvider.notifier)
-                          .setNetworkDownloadFolder('', ''),
-                      showDivider: false,
-                    ),
-                ],
-              ),
+              ],
             ),
             if (Platform.isAndroid &&
                 _safAccessLost &&
@@ -205,206 +195,245 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
                 ),
               ),
 
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(
-                title: context.l10n.sectionFileSettings,
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
-                children: [
+            ...settingsSectionSlivers(
+              title: context.l10n.sectionFileSettings,
+              children: [
+                SettingsItem(
+                  icon: Icons.text_fields,
+                  title: context.l10n.downloadFilenameFormat,
+                  subtitle: settings.filenameFormat,
+                  onTap: () =>
+                      _showFormatEditor(context, ref, settings.filenameFormat),
+                ),
+                SettingsItem(
+                  icon: Icons.music_note_outlined,
+                  title: context.l10n.downloadSingleFilenameFormat,
+                  subtitle: settings.singleFilenameFormat,
+                  onTap: () => _showFormatEditor(
+                    context,
+                    ref,
+                    settings.singleFilenameFormat,
+                    onSave: ref
+                        .read(settingsProvider.notifier)
+                        .setSingleFilenameFormat,
+                    title: context.l10n.downloadSingleFilenameFormat,
+                    description:
+                        context.l10n.downloadSingleFilenameFormatDescription,
+                  ),
+                ),
+                SettingsSwitchItem(
+                  icon: Icons.image_outlined,
+                  title: context.l10n.downloadSaveFolderCover,
+                  subtitle: context.l10n.downloadSaveFolderCoverSubtitle,
+                  value: settings.saveFolderCover,
+                  onChanged: ref
+                      .read(settingsProvider.notifier)
+                      .setSaveFolderCover,
+                ),
+                if (settings.saveFolderCover)
                   SettingsItem(
-                    icon: Icons.text_fields,
-                    title: context.l10n.downloadFilenameFormat,
-                    subtitle: settings.filenameFormat,
-                    onTap: () => _showFormatEditor(
+                    icon: Icons.photo_size_select_large_outlined,
+                    title: context.l10n.downloadFolderCoverSize,
+                    subtitle: _folderCoverSizeLabel(
+                      context,
+                      settings.folderCoverMaxDimension,
+                    ),
+                    onTap: () => _showFolderCoverSizePicker(
                       context,
                       ref,
-                      settings.filenameFormat,
+                      settings.folderCoverMaxDimension,
                     ),
                   ),
+                SettingsSwitchItem(
+                  icon: Icons.motion_photos_on_outlined,
+                  title: context.l10n.downloadSaveMotionArtwork,
+                  subtitle: context.l10n.downloadSaveMotionArtworkSubtitle,
+                  value: settings.saveMotionArtworkFile,
+                  onChanged: ref
+                      .read(settingsProvider.notifier)
+                      .setSaveMotionArtworkFile,
+                  showDivider: false,
+                ),
+              ],
+            ),
+
+            ...settingsSectionSlivers(
+              title: context.l10n.downloadFolderOrganization,
+              children: [
+                SettingsSwitchItem(
+                  icon: Icons.library_music_outlined,
+                  title: context.l10n.downloadSeparateSinglesFolder,
+                  subtitle: settings.separateSingles
+                      ? context.l10n.downloadSeparateSinglesEnabled
+                      : context.l10n.downloadSeparateSinglesDisabled,
+                  value: settings.separateSingles,
+                  onChanged: (value) => ref
+                      .read(settingsProvider.notifier)
+                      .setSeparateSingles(value),
+                ),
+                SettingsItem(
+                  icon: Icons.folder_copy_outlined,
+                  title: context.l10n.downloadFolderTemplate,
+                  subtitle:
+                      !settings.separateSingles &&
+                          settings.folderOrganization == 'custom'
+                      ? settings.folderPathTemplate
+                      : context.l10n.downloadFolderTemplateDescription,
+                  onTap: () => _showFolderTemplateEditor(context, ref),
+                ),
+                if (settings.separateSingles)
                   SettingsItem(
-                    icon: Icons.music_note_outlined,
-                    title: context.l10n.downloadSingleFilenameFormat,
-                    subtitle: settings.singleFilenameFormat,
-                    onTap: () => _showFormatEditor(
+                    icon: Icons.folder_outlined,
+                    title: context.l10n.downloadAlbumFolderStructure,
+                    subtitle: _getAlbumFolderStructureLabel(
+                      context,
+                      settings.albumFolderStructure,
+                    ),
+                    onTap: () => _showAlbumFolderStructurePicker(
                       context,
                       ref,
-                      settings.singleFilenameFormat,
-                      onSave: ref
-                          .read(settingsProvider.notifier)
-                          .setSingleFilenameFormat,
-                      title: context.l10n.downloadSingleFilenameFormat,
-                      description:
-                          context.l10n.downloadSingleFilenameFormatDescription,
+                      settings.albumFolderStructure,
                     ),
+                  ),
+                if (!settings.separateSingles)
+                  SettingsItem(
+                    icon: Icons.create_new_folder_outlined,
+                    title: context.l10n.downloadFolderOrganization,
+                    subtitle: _getFolderOrganizationLabel(
+                      context,
+                      settings.folderOrganization,
+                    ),
+                    onTap: () => _showFolderOrganizationPicker(
+                      context,
+                      ref,
+                      settings.folderOrganization,
+                    ),
+                  ),
+                SettingsSwitchItem(
+                  icon: Icons.playlist_play_outlined,
+                  title: context.l10n.downloadCreatePlaylistSourceFolder,
+                  subtitle: _getPlaylistFolderSubtitle(settings),
+                  value: settings.createPlaylistFolder,
+                  onChanged: (value) => ref
+                      .read(settingsProvider.notifier)
+                      .setCreatePlaylistFolder(value),
+                ),
+                SettingsSwitchItem(
+                  icon: Icons.person_search_outlined,
+                  title: context.l10n.downloadUseAlbumArtistForFolders,
+                  subtitle: settings.useAlbumArtistForFolders
+                      ? context
+                            .l10n
+                            .downloadUseAlbumArtistForFoldersAlbumSubtitle
+                      : context
+                            .l10n
+                            .downloadUseAlbumArtistForFoldersTrackSubtitle,
+                  value: settings.useAlbumArtistForFolders,
+                  onChanged: (value) => ref
+                      .read(settingsProvider.notifier)
+                      .setUseAlbumArtistForFolders(value),
+                ),
+                SettingsItem(
+                  icon: Icons.filter_alt_outlined,
+                  title: context.l10n.downloadArtistNameFilters,
+                  subtitle: _getArtistFolderFilterSubtitle(
+                    context,
+                    usePrimaryArtistOnly: settings.usePrimaryArtistOnly,
+                    filterAlbumArtistContributors:
+                        settings.filterContributingArtistsInAlbumArtist,
+                  ),
+                  trailing: AppIcon(
+                    _artistFolderFiltersExpanded
+                        ? Icons.expand_less
+                        : Icons.expand_more,
+                  ),
+                  onTap: () => setState(() {
+                    _artistFolderFiltersExpanded =
+                        !_artistFolderFiltersExpanded;
+                  }),
+                  showDivider: !_artistFolderFiltersExpanded,
+                ),
+                if (_artistFolderFiltersExpanded) ...[
+                  SettingsSwitchItem(
+                    icon: Icons.person_outline,
+                    title: context.l10n.downloadUsePrimaryArtistOnly,
+                    subtitle: settings.usePrimaryArtistOnly
+                        ? context.l10n.downloadUsePrimaryArtistOnlyEnabled
+                        : context.l10n.downloadUsePrimaryArtistOnlyDisabled,
+                    value: settings.usePrimaryArtistOnly,
+                    onChanged: (value) => ref
+                        .read(settingsProvider.notifier)
+                        .setUsePrimaryArtistOnly(value),
+                  ),
+                  SettingsSwitchItem(
+                    icon: Icons.group_remove_outlined,
+                    title: context.l10n.downloadFilterContributing,
+                    subtitle: settings.filterContributingArtistsInAlbumArtist
+                        ? context.l10n.downloadFilterContributingEnabled
+                        : context.l10n.downloadFilterContributingDisabled,
+                    value: settings.filterContributingArtistsInAlbumArtist,
+                    onChanged: (value) => ref
+                        .read(settingsProvider.notifier)
+                        .setFilterContributingArtistsInAlbumArtist(value),
+                    showDivider: false,
+                  ),
+                ],
+              ],
+            ),
+
+            ...settingsSectionSlivers(
+              title: context.l10n.sectionExistingDownloads,
+              children: [
+                SettingsItem(
+                  icon: Icons.drive_file_move_outlined,
+                  title: context.l10n.reorganizeLibraryTitle,
+                  subtitle: context.l10n.reorganizeLibrarySubtitle,
+                  onTap: () => _reorganizeExistingDownloads(context, ref),
+                ),
+                SettingsSwitchItem(
+                  key: const ValueKey('remove-empty-folders'),
+                  icon: Icons.folder_delete_outlined,
+                  title: context.l10n.removeEmptyFoldersTitle,
+                  subtitle: context.l10n.removeEmptyFoldersSubtitle,
+                  value: settings.removeEmptyFolders,
+                  onChanged: ref
+                      .read(settingsProvider.notifier)
+                      .setRemoveEmptyFolders,
+                  showDivider: false,
+                ),
+              ],
+            ),
+
+            if (Platform.isAndroid && _androidSdkVersion >= 33) ...[
+              ...settingsSectionSlivers(
+                title: context.l10n.sectionStorageAccess,
+                children: [
+                  SettingsSwitchItem(
+                    icon: Icons.folder_special_outlined,
+                    title: context.l10n.allFilesAccess,
+                    subtitle: _hasAllFilesAccess
+                        ? context.l10n.allFilesAccessEnabledSubtitle
+                        : context.l10n.allFilesAccessDisabledSubtitle,
+                    value: _hasAllFilesAccess && settings.useAllFilesAccess,
+                    onChanged: (value) {
+                      if (value) {
+                        _requestAllFilesAccess();
+                      } else {
+                        _disableAllFilesAccess();
+                      }
+                    },
                     showDivider: false,
                   ),
                 ],
               ),
-            ),
-
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(
-                title: context.l10n.downloadFolderOrganization,
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
-                children: [
-                  SettingsSwitchItem(
-                    icon: Icons.library_music_outlined,
-                    title: context.l10n.downloadSeparateSinglesFolder,
-                    subtitle: settings.separateSingles
-                        ? context.l10n.downloadSeparateSinglesEnabled
-                        : context.l10n.downloadSeparateSinglesDisabled,
-                    value: settings.separateSingles,
-                    onChanged: (value) => ref
-                        .read(settingsProvider.notifier)
-                        .setSeparateSingles(value),
-                  ),
-                  SettingsItem(
-                    icon: Icons.folder_copy_outlined,
-                    title: context.l10n.downloadFolderTemplate,
-                    subtitle:
-                        !settings.separateSingles &&
-                            settings.folderOrganization == 'custom'
-                        ? settings.folderPathTemplate
-                        : context.l10n.downloadFolderTemplateDescription,
-                    onTap: () => _showFolderTemplateEditor(context, ref),
-                  ),
-                  if (settings.separateSingles)
-                    SettingsItem(
-                      icon: Icons.folder_outlined,
-                      title: context.l10n.downloadAlbumFolderStructure,
-                      subtitle: _getAlbumFolderStructureLabel(
-                        context,
-                        settings.albumFolderStructure,
-                      ),
-                      onTap: () => _showAlbumFolderStructurePicker(
-                        context,
-                        ref,
-                        settings.albumFolderStructure,
-                      ),
-                    ),
-                  if (!settings.separateSingles)
-                    SettingsItem(
-                      icon: Icons.create_new_folder_outlined,
-                      title: context.l10n.downloadFolderOrganization,
-                      subtitle: _getFolderOrganizationLabel(
-                        context,
-                        settings.folderOrganization,
-                      ),
-                      onTap: () => _showFolderOrganizationPicker(
-                        context,
-                        ref,
-                        settings.folderOrganization,
-                      ),
-                    ),
-                  SettingsSwitchItem(
-                    icon: Icons.playlist_play_outlined,
-                    title: context.l10n.downloadCreatePlaylistSourceFolder,
-                    subtitle: _getPlaylistFolderSubtitle(settings),
-                    value: settings.createPlaylistFolder,
-                    onChanged: (value) => ref
-                        .read(settingsProvider.notifier)
-                        .setCreatePlaylistFolder(value),
-                  ),
-                  SettingsSwitchItem(
-                    icon: Icons.person_search_outlined,
-                    title: context.l10n.downloadUseAlbumArtistForFolders,
-                    subtitle: settings.useAlbumArtistForFolders
-                        ? context
-                              .l10n
-                              .downloadUseAlbumArtistForFoldersAlbumSubtitle
-                        : context
-                              .l10n
-                              .downloadUseAlbumArtistForFoldersTrackSubtitle,
-                    value: settings.useAlbumArtistForFolders,
-                    onChanged: (value) => ref
-                        .read(settingsProvider.notifier)
-                        .setUseAlbumArtistForFolders(value),
-                  ),
-                  SettingsItem(
-                    icon: Icons.filter_alt_outlined,
-                    title: context.l10n.downloadArtistNameFilters,
-                    subtitle: _getArtistFolderFilterSubtitle(
-                      context,
-                      usePrimaryArtistOnly: settings.usePrimaryArtistOnly,
-                      filterAlbumArtistContributors:
-                          settings.filterContributingArtistsInAlbumArtist,
-                    ),
-                    trailing: AppIcon(
-                      _artistFolderFiltersExpanded
-                          ? Icons.expand_less
-                          : Icons.expand_more,
-                    ),
-                    onTap: () => setState(() {
-                      _artistFolderFiltersExpanded =
-                          !_artistFolderFiltersExpanded;
-                    }),
-                    showDivider: !_artistFolderFiltersExpanded,
-                  ),
-                  if (_artistFolderFiltersExpanded) ...[
-                    SettingsSwitchItem(
-                      icon: Icons.person_outline,
-                      title: context.l10n.downloadUsePrimaryArtistOnly,
-                      subtitle: settings.usePrimaryArtistOnly
-                          ? context.l10n.downloadUsePrimaryArtistOnlyEnabled
-                          : context.l10n.downloadUsePrimaryArtistOnlyDisabled,
-                      value: settings.usePrimaryArtistOnly,
-                      onChanged: (value) => ref
-                          .read(settingsProvider.notifier)
-                          .setUsePrimaryArtistOnly(value),
-                    ),
-                    SettingsSwitchItem(
-                      icon: Icons.group_remove_outlined,
-                      title: context.l10n.downloadFilterContributing,
-                      subtitle: settings.filterContributingArtistsInAlbumArtist
-                          ? context.l10n.downloadFilterContributingEnabled
-                          : context.l10n.downloadFilterContributingDisabled,
-                      value: settings.filterContributingArtistsInAlbumArtist,
-                      onChanged: (value) => ref
-                          .read(settingsProvider.notifier)
-                          .setFilterContributingArtistsInAlbumArtist(value),
-                      showDivider: false,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-
-            if (Platform.isAndroid && _androidSdkVersion >= 33) ...[
-              SliverToBoxAdapter(
-                child: SettingsSectionHeader(
-                  title: context.l10n.sectionStorageAccess,
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: SettingsGroup(
-                  children: [
-                    SettingsSwitchItem(
-                      icon: Icons.folder_special_outlined,
-                      title: context.l10n.allFilesAccess,
-                      subtitle: _hasAllFilesAccess
-                          ? context.l10n.allFilesAccessEnabledSubtitle
-                          : context.l10n.allFilesAccessDisabledSubtitle,
-                      value: _hasAllFilesAccess && settings.useAllFilesAccess,
-                      onChanged: (value) {
-                        if (value) {
-                          _requestAllFilesAccess();
-                        } else {
-                          _disableAllFilesAccess();
-                        }
-                      },
-                      showDivider: false,
-                    ),
-                  ],
-                ),
-              ),
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  padding: EdgeInsets.fromLTRB(
+                    16 + wideListInset(context),
+                    8,
+                    16 + wideListInset(context),
+                    0,
+                  ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -515,7 +544,7 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
     final current = ref.read(settingsProvider).downloadDirectory;
     String? picked;
     try {
-      picked = await FilePicker.getDirectoryPath(
+      picked = await pickDesktopDirectoryPath(
         dialogTitle: title,
         initialDirectory: await resolveDesktopPickerInitialDirectory(current),
       );
@@ -577,33 +606,40 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AppSheetOption.choice(
-              leading: AppIcon(
-                Icons.folder_special,
-                color: colorScheme.primary,
-              ),
-              title: Text(context.l10n.storageAutomaticFolder),
-              subtitle: Text(context.l10n.storageAutomaticDownloadFolder),
-              selected: !isSafMode,
-              onTap: () async {
-                Navigator.pop(ctx);
-                final defaultDir = await _getDefaultAndroidDirectory();
-                final notifier = ref.read(settingsProvider.notifier);
-                notifier.setStorageMode('app');
-                notifier.setDownloadDirectory(defaultDir);
-                notifier.setDownloadTreeUri('');
-              },
-            ),
-            AppSheetOption.choice(
-              leading: AppIcon(Icons.folder_open, color: colorScheme.primary),
-              title: Text(context.l10n.storageSafRecommended),
-              subtitle: Text(context.l10n.storageDownloadFolderHint),
-              selected: isSafMode,
-              onTap: () async {
-                Navigator.pop(ctx);
-                await _pickSafTreeAndSave();
-                await _checkSafAccess();
-              },
+            AppSheetOptions(
+              children: [
+                AppSheetOption.choice(
+                  leading: AppIcon(
+                    Icons.folder_special,
+                    color: colorScheme.primary,
+                  ),
+                  title: Text(context.l10n.storageAutomaticFolder),
+                  subtitle: Text(context.l10n.storageAutomaticDownloadFolder),
+                  selected: !isSafMode,
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    final defaultDir = await _getDefaultAndroidDirectory();
+                    final notifier = ref.read(settingsProvider.notifier);
+                    notifier.setStorageMode('app');
+                    notifier.setDownloadDirectory(defaultDir);
+                    notifier.setDownloadTreeUri('');
+                  },
+                ),
+                AppSheetOption.choice(
+                  leading: AppIcon(
+                    Icons.folder_open,
+                    color: colorScheme.primary,
+                  ),
+                  title: Text(context.l10n.storageSafRecommended),
+                  subtitle: Text(context.l10n.storageDownloadFolderHint),
+                  selected: isSafMode,
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    await _pickSafTreeAndSave();
+                    await _checkSafAccess();
+                  },
+                ),
+              ],
             ),
             const SizedBox(height: 8),
           ],
@@ -624,82 +660,95 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AppSheetOption(
-              leading: AppIcon(
-                Icons.folder_special,
-                color: colorScheme.primary,
-              ),
-              title: Text(context.l10n.setupAppDocumentsFolder),
-              subtitle: Text(context.l10n.setupAppDocumentsFolderSubtitle),
-              trailing: AppIcon(Icons.check_circle, color: colorScheme.primary),
-              onTap: () async {
-                final dir = await getApplicationDocumentsDirectory();
-                ref
-                    .read(settingsProvider.notifier)
-                    .setDownloadDirectory(dir.path);
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-            ),
-            AppSheetOption(
-              leading: AppIcon(
-                Icons.cloud,
-                color: context.isMosix
-                    ? colorScheme.primary
-                    : colorScheme.onSurfaceVariant,
-              ),
-              title: Text(context.l10n.setupChooseFromFiles),
-              subtitle: Text(context.l10n.setupChooseFromFilesSubtitle),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await Future<void>.delayed(const Duration(milliseconds: 250));
-                IosPickedDirectory? picked;
-                try {
-                  picked = await PlatformBridge.pickIosDirectory();
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          context.l10n.snackbarFolderPickerFailed(
-                            context.friendlyError(e),
+            AppSheetOptions(
+              children: [
+                AppSheetOption(
+                  leading: AppIcon(
+                    Icons.folder_special,
+                    color: colorScheme.primary,
+                  ),
+                  title: Text(context.l10n.setupAppDocumentsFolder),
+                  subtitle: Text(context.l10n.setupAppDocumentsFolderSubtitle),
+                  trailing: AppIcon(
+                    Icons.check_circle,
+                    color: colorScheme.primary,
+                  ),
+                  onTap: () async {
+                    final dir = await getApplicationDocumentsDirectory();
+                    ref
+                        .read(settingsProvider.notifier)
+                        .setDownloadDirectory(dir.path);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                ),
+                AppSheetOption(
+                  leading: AppIcon(
+                    Icons.cloud,
+                    color: context.isMosix
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant,
+                  ),
+                  title: Text(context.l10n.setupChooseFromFiles),
+                  subtitle: Text(context.l10n.setupChooseFromFilesSubtitle),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    await Future<void>.delayed(
+                      const Duration(milliseconds: 250),
+                    );
+                    IosPickedDirectory? picked;
+                    try {
+                      picked = await PlatformBridge.pickIosDirectory();
+                    } catch (e) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              context.l10n.snackbarFolderPickerFailed(
+                                context.friendlyError(e),
+                              ),
+                            ),
+                            backgroundColor: Theme.of(
+                              context,
+                            ).colorScheme.error,
+                            duration: const Duration(seconds: 4),
                           ),
-                        ),
-                        backgroundColor: Theme.of(context).colorScheme.error,
-                        duration: const Duration(seconds: 4),
-                      ),
-                    );
-                  }
-                  return;
-                }
-                if (picked == null || !context.mounted) return;
+                        );
+                      }
+                      return;
+                    }
+                    if (picked == null || !context.mounted) return;
 
-                final validation = validateIosPath(
-                  picked.path,
-                  bookmark: picked.bookmark,
-                );
-                if (!validation.isValid) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          validation.errorReason ??
-                              context.l10n.setupIcloudNotSupported,
-                        ),
-                        backgroundColor: Theme.of(context).colorScheme.error,
-                        duration: const Duration(seconds: 4),
-                      ),
-                    );
-                  }
-                  return;
-                }
-
-                ref
-                    .read(settingsProvider.notifier)
-                    .setDownloadDirectory(
+                    final validation = validateIosPath(
                       picked.path,
-                      iosBookmark: picked.bookmark,
+                      bookmark: picked.bookmark,
                     );
-              },
+                    if (!validation.isValid) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              validation.errorReason ??
+                                  context.l10n.setupIcloudNotSupported,
+                            ),
+                            backgroundColor: Theme.of(
+                              context,
+                            ).colorScheme.error,
+                            duration: const Duration(seconds: 4),
+                          ),
+                        );
+                      }
+                      return;
+                    }
+
+                    ref
+                        .read(settingsProvider.notifier)
+                        .setDownloadDirectory(
+                          picked.path,
+                          iosBookmark: picked.bookmark,
+                        );
+                  },
+                ),
+              ],
             ),
             SettingsInfoCard(
               icon: Icons.info_outline,
@@ -761,76 +810,82 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
     );
   }
 
+  String _folderCoverSizeLabel(BuildContext context, int maxDimension) =>
+      maxDimension <= 0
+      ? context.l10n.optionsEmbeddedCoverSizeOriginal
+      : '$maxDimension × $maxDimension px';
+
+  void _showFolderCoverSizePicker(
+    BuildContext context,
+    WidgetRef ref,
+    int current,
+  ) => showAppChoiceSheet(
+    context: context,
+    title: context.l10n.downloadFolderCoverSize,
+    subtitle: context.l10n.downloadFolderCoverSizeDescription,
+    selected: current,
+    choices: [
+      for (final maxDimension in const [0, 500, 1000, 1500, 2000])
+        AppChoice(
+          maxDimension,
+          maxDimension == 0 ? Icons.image_outlined : Icons.compress_outlined,
+          _folderCoverSizeLabel(context, maxDimension),
+        ),
+    ],
+    onSelected: ref.read(settingsProvider.notifier).setFolderCoverMaxDimension,
+  );
+
   void _showAlbumFolderStructurePicker(
     BuildContext context,
     WidgetRef ref,
     String current,
-  ) {
-    showAppScrollableBottomSheet<void>(
-      context: context,
-      title: context.l10n.downloadAlbumFolderStructure,
-      subtitle: context.l10n.albumFolderStructureDescription,
-      builder: (context, controller) => SingleChildScrollView(
-        controller: controller,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final option in [
-              (
-                'artist_album',
-                context.l10n.albumFolderArtistAlbum,
-                context.l10n.albumFolderArtistAlbumSubtitle,
-                Icons.folder_outlined,
-              ),
-              (
-                'artist_year_album',
-                context.l10n.albumFolderArtistYearAlbum,
-                context.l10n.albumFolderArtistYearAlbumSubtitle,
-                Icons.calendar_today_outlined,
-              ),
-              (
-                'album_only',
-                context.l10n.albumFolderAlbumOnly,
-                context.l10n.albumFolderAlbumOnlySubtitle,
-                Icons.album_outlined,
-              ),
-              (
-                'year_album',
-                context.l10n.albumFolderYearAlbum,
-                context.l10n.albumFolderYearAlbumSubtitle,
-                Icons.event_outlined,
-              ),
-              (
-                'artist_album_singles',
-                context.l10n.albumFolderArtistAlbumSingles,
-                context.l10n.albumFolderArtistAlbumSinglesSubtitle,
-                Icons.person_outlined,
-              ),
-              (
-                'artist_album_flat',
-                context.l10n.albumFolderArtistAlbumFlat,
-                context.l10n.albumFolderArtistAlbumFlatSubtitle,
-                Icons.person_outline_outlined,
-              ),
-            ])
-              AppSheetOption.choice(
-                leading: AppIcon(option.$4),
-                title: Text(option.$2),
-                subtitle: Text(option.$3),
-                selected: current == option.$1,
-                onTap: () {
-                  ref
-                      .read(settingsProvider.notifier)
-                      .setAlbumFolderStructure(option.$1);
-                  Navigator.pop(context);
-                },
-              ),
-          ],
-        ),
+  ) => showAppChoiceSheet(
+    context: context,
+    title: context.l10n.downloadAlbumFolderStructure,
+    subtitle: context.l10n.albumFolderStructureDescription,
+    selected: current,
+    bottomSpacing: 0,
+    choices: [
+      AppChoice(
+        'artist_album',
+        Icons.folder_outlined,
+        context.l10n.albumFolderArtistAlbum,
+        subtitle: context.l10n.albumFolderArtistAlbumSubtitle,
       ),
-    );
-  }
+      AppChoice(
+        'artist_year_album',
+        Icons.calendar_today_outlined,
+        context.l10n.albumFolderArtistYearAlbum,
+        subtitle: context.l10n.albumFolderArtistYearAlbumSubtitle,
+      ),
+      AppChoice(
+        'album_only',
+        Icons.album_outlined,
+        context.l10n.albumFolderAlbumOnly,
+        subtitle: context.l10n.albumFolderAlbumOnlySubtitle,
+      ),
+      AppChoice(
+        'year_album',
+        Icons.event_outlined,
+        context.l10n.albumFolderYearAlbum,
+        subtitle: context.l10n.albumFolderYearAlbumSubtitle,
+      ),
+      AppChoice(
+        'artist_album_singles',
+        Icons.person_outlined,
+        context.l10n.albumFolderArtistAlbumSingles,
+        subtitle: context.l10n.albumFolderArtistAlbumSinglesSubtitle,
+      ),
+      AppChoice(
+        'artist_album_flat',
+        Icons.person_outline_outlined,
+        context.l10n.albumFolderArtistAlbumFlat,
+        subtitle: context.l10n.albumFolderArtistAlbumFlatSubtitle,
+      ),
+    ],
+    onSelected: (structure) =>
+        ref.read(settingsProvider.notifier).setAlbumFolderStructure(structure),
+  );
 
   void _showFolderOrganizationPicker(
     BuildContext context,
@@ -847,61 +902,66 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final option in [
-              (
-                'none',
-                context.l10n.folderOrganizationNone,
-                context.l10n.folderOrganizationNoneSubtitle,
-                'Mosix/Track.flac',
-              ),
-              (
-                'playlist',
-                context.l10n.folderOrganizationByPlaylist,
-                context.l10n.folderOrganizationByPlaylistSubtitle,
-                'Mosix/Playlist Name/Track.flac',
-              ),
-              (
-                'artist',
-                context.l10n.folderOrganizationByArtist,
-                context.l10n.folderOrganizationByArtistSubtitle,
-                'Mosix/Artist Name/Track.flac',
-              ),
-              (
-                'album',
-                context.l10n.folderOrganizationByAlbum,
-                context.l10n.folderOrganizationByAlbumSubtitle,
-                'Mosix/Album Name/Track.flac',
-              ),
-              (
-                'artist_album',
-                context.l10n.folderOrganizationByArtistAlbum,
-                context.l10n.folderOrganizationByArtistAlbumSubtitle,
-                'Mosix/Artist/Album/Track.flac',
-              ),
-              (
-                'custom',
-                context.l10n.folderOrganizationCustom,
-                context.l10n.downloadFolderTemplateDescription,
-                ref.read(settingsProvider).folderPathTemplate,
-              ),
-            ])
-              _FolderOption(
-                title: option.$2,
-                subtitle: option.$3,
-                example: option.$4,
-                isSelected: current == option.$1,
-                onTap: () {
-                  if (option.$1 == 'custom') {
-                    Navigator.pop(context);
-                    _showFolderTemplateEditor(this.context, ref);
-                    return;
-                  }
-                  ref
-                      .read(settingsProvider.notifier)
-                      .setFolderOrganization(option.$1);
-                  Navigator.pop(context);
-                },
-              ),
+            AppSheetOptions(
+              children: [
+                for (final option in [
+                  (
+                    'none',
+                    context.l10n.folderOrganizationNone,
+                    context.l10n.folderOrganizationNoneSubtitle,
+                    'Mosix/Track.flac',
+                  ),
+                  (
+                    'playlist',
+                    context.l10n.folderOrganizationByPlaylist,
+                    context.l10n.folderOrganizationByPlaylistSubtitle,
+                    'Mosix/Playlist Name/Track.flac',
+                  ),
+                  (
+                    'artist',
+                    context.l10n.folderOrganizationByArtist,
+                    context.l10n.folderOrganizationByArtistSubtitle,
+                    'Mosix/Artist Name/Track.flac',
+                  ),
+                  (
+                    'album',
+                    context.l10n.folderOrganizationByAlbum,
+                    context.l10n.folderOrganizationByAlbumSubtitle,
+                    'Mosix/Album Name/Track.flac',
+                  ),
+                  (
+                    'artist_album',
+                    context.l10n.folderOrganizationByArtistAlbum,
+                    context.l10n.folderOrganizationByArtistAlbumSubtitle,
+                    'Mosix/Artist/Album/Track.flac',
+                  ),
+                  (
+                    'custom',
+                    context.l10n.folderOrganizationCustom,
+                    context.l10n.downloadFolderTemplateDescription,
+                    ref.read(settingsProvider).folderPathTemplate,
+                  ),
+                ])
+                  _FolderOption(
+                    title: option.$2,
+                    subtitle: option.$3,
+                    example: option.$4,
+                    isSelected: current == option.$1,
+                    onTap: () {
+                      if (option.$1 == 'custom') {
+                        Navigator.pop(context);
+                        _showFolderTemplateEditor(this.context, ref);
+                        return;
+                      }
+                      ref
+                          .read(settingsProvider.notifier)
+                          .setFolderOrganization(option.$1);
+                      Navigator.pop(context);
+                    },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
           ],
         ),
       ),

@@ -18,18 +18,22 @@ class WordTimedLyricLine extends StatelessWidget {
   final TextStyle style;
   final int? maxLines;
 
+  /// The line reads and sweeps in its own direction.
   @override
-  Widget build(BuildContext context) => _WordHighlightedLyricLine(
-    line: line,
-    colorScheme: Theme.of(context).colorScheme,
-    animate: true,
-    initialPosition: initialPosition,
-    seekPreview: seekPreview,
-    supplementVisibility: Offset.zero,
-    pronunciationLayout: null,
-    textAlign: TextAlign.start,
-    textStyle: style,
-    maxLines: maxLines,
+  Widget build(BuildContext context) => Directionality(
+    textDirection: strongTextDirection(line.text) ?? Directionality.of(context),
+    child: _WordHighlightedLyricLine(
+      line: line,
+      colorScheme: Theme.of(context).colorScheme,
+      animate: true,
+      initialPosition: initialPosition,
+      seekPreview: seekPreview,
+      supplementVisibility: Offset.zero,
+      pronunciationLayout: null,
+      textAlign: TextAlign.start,
+      textStyle: style,
+      maxLines: maxLines,
+    ),
   );
 }
 
@@ -71,14 +75,21 @@ class _WordHighlightedLyricLineState
   ProviderSubscription<Duration>? _positionSubscription;
   ProviderSubscription<bool>? _playingSubscription;
   ProviderSubscription<bool>? _loadingSubscription;
+  ProviderSubscription<double>? _speedSubscription;
 
   late Duration _anchorPosition;
   Duration _anchorElapsed = Duration.zero;
   bool _playing = false;
   bool _loading = false;
+  double _speed = 1;
+
+  /// Runs the clock a little fast or slow toward the reported position;
+  /// see [_follow].
+  double _catchUp = 1;
   bool _tickerEnabled = true;
   bool _useInitialPosition = true;
   Duration _visualEnd = Duration.zero;
+  Duration _displayLead = Duration.zero;
 
   // An inactive app is still on screen, as in [SyncedLyricsView]: the sweep
   // keeps pace with the lines behind another app's window.
@@ -91,14 +102,24 @@ class _WordHighlightedLyricLineState
       };
 
   bool get _advancing =>
-      _visible && _playing && !_loading && widget.seekPreview.value == null;
+      _visible &&
+      _playing &&
+      !_loading &&
+      _speed > 0 &&
+      widget.seekPreview.value == null;
 
   bool get _shouldAnimate => _advancing && _currentPosition() < _visualEnd;
 
   Duration _positionAt({required bool advance}) {
+    final elapsed = (_elapsedClock.elapsed - _anchorElapsed).inMicroseconds;
+    // The catch-up pace has closed its gap after the window. Reports come
+    // every half second; without one the clock keeps playback's pace.
+    final paced = elapsed.clamp(0, syncedLyricsCatchUpWindow.inMicroseconds);
     return interpolatedSyncedLyricsPosition(
       anchorPosition: _anchorPosition,
-      elapsedSinceAnchor: _elapsedClock.elapsed - _anchorElapsed,
+      elapsedSinceAnchor: Duration(
+        microseconds: ((elapsed + paced * (_catchUp - 1)) * _speed).round(),
+      ),
       isPlaying: advance,
     );
   }
@@ -123,6 +144,9 @@ class _WordHighlightedLyricLineState
   void didChangeDependencies() {
     super.didChangeDependencies();
     _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _displayLead = lyricsDisplayLead(
+      displayOf(View.maybeOf(context))?.refreshRate,
+    );
     _updateVisualEnd();
     _syncSubscriptions();
   }
@@ -133,9 +157,11 @@ class _WordHighlightedLyricLineState
       _positionSubscription?.close();
       _playingSubscription?.close();
       _loadingSubscription?.close();
+      _speedSubscription?.close();
       _positionSubscription = null;
       _playingSubscription = null;
       _loadingSubscription = null;
+      _speedSubscription = null;
       _animationClock.stop();
       return;
     }
@@ -145,6 +171,8 @@ class _WordHighlightedLyricLineState
     }
     _playing = ref.read(playbackPlayingProvider);
     _loading = ref.read(playbackLoadingProvider);
+    final speed = ref.read(playbackStateProvider).value?.speed ?? 1;
+    _speed = speed.isFinite && speed > 0 ? speed : 0;
     if (!_useInitialPosition) {
       _anchorAt(widget.seekPreview.value ?? ref.read(playbackPositionProvider));
     }
@@ -160,6 +188,10 @@ class _WordHighlightedLyricLineState
     _loadingSubscription = ref.listenManual<bool>(
       playbackLoadingProvider,
       (previous, next) => _updateTransportState(loading: next),
+    );
+    _speedSubscription = ref.listenManual<double>(
+      playbackStateProvider.select((state) => state.value?.speed ?? 1),
+      (previous, next) => _updateTransportState(speed: next),
     );
     _syncAnimationClock();
   }
@@ -178,10 +210,15 @@ class _WordHighlightedLyricLineState
       widget.seekPreview.addListener(_previewChanged);
       _previewChanged();
     }
-    if (oldWidget.line != widget.line ||
-        oldWidget.initialPosition != widget.initialPosition) {
+    if (oldWidget.line != widget.line) {
       _anchorAt(widget.initialPosition);
       _updateVisualEnd();
+      _syncAnimationClock();
+    } else if (oldWidget.initialPosition != widget.initialPosition &&
+        widget.seekPreview.value == null) {
+      // A parent rebuilding passes the position again, like a playback
+      // report.
+      _follow(widget.initialPosition);
       _syncAnimationClock();
     }
     if (oldWidget.animate != widget.animate) {
@@ -189,8 +226,16 @@ class _WordHighlightedLyricLineState
     }
   }
 
-  Duration _currentPosition() =>
+  /// The audio position, which anchors and playback reports are kept in.
+  Duration _audioPosition() =>
       widget.seekPreview.value ?? _positionAt(advance: _advancing);
+
+  /// The position the sweep is drawn for: while it advances, the audio
+  /// position plus the time a frame takes to reach the screen.
+  Duration _currentPosition() {
+    final position = _audioPosition();
+    return _advancing ? position + _displayLead * _speed : position;
+  }
 
   void _previewChanged() {
     if (!mounted || !_visible) return;
@@ -202,19 +247,28 @@ class _WordHighlightedLyricLineState
   void _anchorAt(Duration position) {
     _anchorPosition = position;
     _anchorElapsed = _elapsedClock.elapsed;
+    _catchUp = 1;
+  }
+
+  /// Brings the clock to [reported]: at once for a seek or while it stands
+  /// still, else from where it is at a slightly different pace, so the
+  /// sweep never steps back.
+  void _follow(Duration reported) {
+    final predicted = _audioPosition();
+    final rate = _advancing
+        ? syncedLyricsCatchUpRate(
+            predictedPosition: predicted,
+            reportedPosition: reported,
+          )
+        : null;
+    _anchorAt(rate == null ? reported : predicted);
+    if (rate != null) _catchUp = rate;
   }
 
   void _updateReportedPosition(Duration position) {
     if (!mounted || widget.seekPreview.value != null) return;
     final predicted = _currentPosition();
-    _anchorAt(
-      _advancing
-          ? reconcileSyncedLyricsPosition(
-              predictedPosition: predicted,
-              reportedPosition: position,
-            )
-          : position,
-    );
+    _follow(position);
     _syncAnimationClock();
     // A held line stays visible through an instrumental/outro. Once every
     // envelope has settled, later position reports cannot change its pixels.
@@ -224,11 +278,12 @@ class _WordHighlightedLyricLineState
     }
   }
 
-  void _updateTransportState({bool? playing, bool? loading}) {
+  void _updateTransportState({bool? playing, bool? loading, double? speed}) {
     if (!mounted) return;
-    final position = _currentPosition();
+    final position = _audioPosition();
     if (playing != null) _playing = playing;
     if (loading != null) _loading = loading;
+    if (speed != null) _speed = speed.isFinite && speed > 0 ? speed : 0;
     _anchorAt(
       widget.seekPreview.value ??
           (_advancing ? position : ref.read(playbackPositionProvider)),
@@ -253,15 +308,21 @@ class _WordHighlightedLyricLineState
 
   void _updateVisualEnd() {
     final decorativeMotion =
-        context.isMosix && !MediaQuery.disableAnimationsOf(context);
+        !MediaQuery.disableAnimationsOf(context) &&
+        !ref.read(lowEndDeviceProvider);
+    final glow = context.isMosix && ref.read(mosixLiquidGlassProvider);
     var end = Duration.zero;
-    for (final words in [widget.line.words, widget.line.romanizationWords]) {
+    for (final words in [
+      widget.line.words,
+      widget.line.romanizationWords,
+      widget.line.translationWords,
+    ]) {
       for (var index = 0; index < words.length; index++) {
         var wordEnd = _segmentEnd(words, index);
-        if (decorativeMotion) {
+        if (decorativeMotion && identical(words, widget.line.words)) {
           // Glow fades for 500ms after a held word; short-word lift may finish
           // later than the color sweep (start + 540ms).
-          wordEnd += const Duration(milliseconds: 500);
+          if (glow) wordEnd += const Duration(milliseconds: 500);
           final liftEnd = words[index].time + const Duration(milliseconds: 540);
           if (liftEnd > wordEnd) wordEnd = liftEnd;
         }
@@ -291,6 +352,7 @@ class _WordHighlightedLyricLineState
     _positionSubscription?.close();
     _playingSubscription?.close();
     _loadingSubscription?.close();
+    _speedSubscription?.close();
     _animationClock.dispose();
     _elapsedClock.stop();
     super.dispose();
@@ -298,6 +360,8 @@ class _WordHighlightedLyricLineState
 
   @override
   Widget build(BuildContext context) {
+    // The line's own direction, which its row is laid out in.
+    final lineDirection = Directionality.of(context);
     final style =
         widget.textStyle ??
         _primaryLyricStyle(context, background: widget.line.isBackground);
@@ -317,9 +381,23 @@ class _WordHighlightedLyricLineState
       widget.line,
       primary,
       widget.colorScheme.onSurface,
+      direction: lineDirection,
       timedText: _buildTimedText,
-      timedSupplementText: (text, words, style) =>
-          _buildTimedText(text, words, style, lift: false),
+      timedSupplementText: (text, words, style) {
+        final direction = strongTextDirection(text) ?? lineDirection;
+        return _buildTimedText(
+          text,
+          words,
+          style,
+          lift: false,
+          textDirection: direction,
+          textAlign: _supplementTextAlign(
+            widget.textAlign,
+            lineDirection,
+            direction,
+          ),
+        );
+      },
       visibility: widget.supplementVisibility,
       pronunciationLayout: widget.pronunciationLayout,
       textAlign: widget.textAlign,
@@ -331,6 +409,8 @@ class _WordHighlightedLyricLineState
     List<LyricWord> words,
     TextStyle style, {
     bool lift = true,
+    TextDirection? textDirection,
+    TextAlign? textAlign,
   }) {
     final highlightedColor = widget.colorScheme.onSurface;
     final mosix = context.isMosix;
@@ -347,11 +427,21 @@ class _WordHighlightedLyricLineState
       currentPosition: _currentPosition,
       repaint: _animationClock,
       style: style,
-      textAlign: widget.textAlign,
+      textDirection: textDirection,
+      textAlign: textAlign ?? widget.textAlign,
       pendingColor: pendingColor,
       highlightedColor: highlightedColor,
       semanticsLabel: text,
-      liftEnabled: lift && mosix && !MediaQuery.disableAnimationsOf(context),
+      // Sung words rise in both styles; the glow behind held words belongs
+      // to Mosix's look. Each risen word paints the line again on every
+      // frame and the glow filters it, so a low-end device skips the rise,
+      // and the glow needs a device that draws filtered lyrics (like the
+      // blur of the lines around the current one).
+      liftEnabled:
+          lift &&
+          !MediaQuery.disableAnimationsOf(context) &&
+          !ref.watch(lowEndDeviceProvider),
+      glowEnabled: mosix && ref.watch(mosixLiquidGlassProvider),
       maxLines: widget.maxLines,
     );
   }
@@ -364,11 +454,18 @@ class _SweepingTimedLyricText extends StatefulWidget {
   final Duration Function() currentPosition;
   final Listenable repaint;
   final TextStyle style;
+
+  /// The text's direction when it differs from its row's: a translation
+  /// under a line in another script.
+  final TextDirection? textDirection;
   final TextAlign textAlign;
   final Color pendingColor;
   final Color highlightedColor;
   final String semanticsLabel;
   final bool liftEnabled;
+
+  /// Glows behind held words while [liftEnabled].
+  final bool glowEnabled;
   final int? maxLines;
 
   const _SweepingTimedLyricText({
@@ -378,11 +475,13 @@ class _SweepingTimedLyricText extends StatefulWidget {
     required this.currentPosition,
     required this.repaint,
     required this.style,
+    this.textDirection,
     required this.textAlign,
     required this.pendingColor,
     required this.highlightedColor,
     required this.semanticsLabel,
     required this.liftEnabled,
+    required this.glowEnabled,
     this.maxLines,
   });
 
@@ -405,6 +504,7 @@ class _SweepingTimedLyricTextState extends State<_SweepingTimedLyricText> {
   int? _cachedMaxLines;
   List<String>? _cachedSegments;
   List<List<Rect>>? _cachedSegmentBoxes;
+  List<List<TextDirection>>? _cachedSegmentDirections;
   double? _cachedMinWidth;
   double? _cachedMaxWidth;
 
@@ -429,6 +529,7 @@ class _SweepingTimedLyricTextState extends State<_SweepingTimedLyricText> {
     _pendingPainter?.dispose();
     _highlightedPainter?.dispose();
     _cachedSegmentBoxes = null;
+    _cachedSegmentDirections = null;
     _pendingPainter = TextPainter(
       text: TextSpan(
         text: text,
@@ -464,32 +565,50 @@ class _SweepingTimedLyricTextState extends State<_SweepingTimedLyricText> {
     _cachedHighlightedColor = widget.highlightedColor;
   }
 
-  List<List<Rect>> _segmentBoxes(double minWidth, double maxWidth) {
+  (List<List<Rect>>, List<List<TextDirection>>) _segmentBoxes(
+    double minWidth,
+    double maxWidth,
+  ) {
     if (_cachedSegmentBoxes != null &&
+        _cachedSegmentDirections != null &&
         _cachedMinWidth == minWidth &&
         _cachedMaxWidth == maxWidth &&
         listEquals(_cachedSegments, widget.segments)) {
-      return _cachedSegmentBoxes!;
+      return (_cachedSegmentBoxes!, _cachedSegmentDirections!);
     }
 
     final segmentBoxes = <List<Rect>>[];
+    final segmentDirections = <List<TextDirection>>[];
+    // Each run sweeps in the direction it is laid out in: a Latin word or a
+    // number in an Arabic line reads left to right, an Arabic word in a
+    // Latin line right to left. A word split into several runs on one row
+    // (a font change) takes them in its own reading order, else in the
+    // line's.
+    final lineRightToLeft = _cachedDirection == TextDirection.rtl;
     var segmentOffset = 0;
     for (final segment in widget.segments) {
       final segmentEnd = segmentOffset + segment.length;
       // Select the whole timed word, keeping paragraph shaping and wrapping
       // intact. All of its text runs share the same vertical movement.
-      final boxes = _highlightedPainter!
+      final textBoxes = _highlightedPainter!
           .getBoxesForSelection(
             TextSelection(baseOffset: segmentOffset, extentOffset: segmentEnd),
             boxHeightStyle: BoxHeightStyle.max,
           )
-          .map((box) => box.toRect())
           .toList();
-      boxes.sort((a, b) {
+      final direction = textBoxes.firstOrNull?.direction;
+      final rightToLeft = textBoxes.every((box) => box.direction == direction)
+          ? direction == TextDirection.rtl
+          : lineRightToLeft;
+      textBoxes.sort((a, b) {
         final row = a.top.compareTo(b.top);
-        return row == 0 ? a.left.compareTo(b.left) : row;
+        if (row != 0) return row;
+        return rightToLeft
+            ? b.left.compareTo(a.left)
+            : a.left.compareTo(b.left);
       });
-      segmentBoxes.add(boxes);
+      segmentBoxes.add([for (final box in textBoxes) box.toRect()]);
+      segmentDirections.add([for (final box in textBoxes) box.direction]);
       segmentOffset = segmentEnd;
     }
     // Snapshot contents: callers can rebuild equal lists or mutate boundaries
@@ -497,7 +616,9 @@ class _SweepingTimedLyricTextState extends State<_SweepingTimedLyricText> {
     _cachedSegments = List<String>.of(widget.segments);
     _cachedMinWidth = minWidth;
     _cachedMaxWidth = maxWidth;
-    return _cachedSegmentBoxes = segmentBoxes;
+    _cachedSegmentBoxes = segmentBoxes;
+    _cachedSegmentDirections = segmentDirections;
+    return (segmentBoxes, segmentDirections);
   }
 
   @override
@@ -509,7 +630,7 @@ class _SweepingTimedLyricTextState extends State<_SweepingTimedLyricText> {
 
   @override
   Widget build(BuildContext context) {
-    final textDirection = Directionality.of(context);
+    final textDirection = widget.textDirection ?? Directionality.of(context);
     final textScaler = MediaQuery.textScalerOf(context);
     final locale = Localizations.maybeLocaleOf(context);
     final text = widget.segments.join();
@@ -529,27 +650,33 @@ class _SweepingTimedLyricTextState extends State<_SweepingTimedLyricText> {
             ? constraints.maxWidth
             : pendingPainter.width;
         final height = pendingPainter.height;
-        final segmentBoxes = _segmentBoxes(minWidth, maxWidth);
+        final (segmentBoxes, segmentDirections) = _segmentBoxes(
+          minWidth,
+          maxWidth,
+        );
 
-        return Semantics(
-          label: widget.semanticsLabel,
-          child: CustomPaint(
-            size: Size(width, height),
-            painter: _TimedLyricSweepPainter(
-              segmentBoxes: segmentBoxes,
-              starts: widget.starts,
-              ends: widget.ends,
-              currentPosition: widget.currentPosition,
-              repaint: widget.repaint,
-              pendingPainter: pendingPainter,
-              highlightedPainter: highlightedPainter,
-              highlightLift: widget.liftEnabled
-                  ? (textScaler.scale(widget.style.fontSize ?? 24) * 0.05)
-                        .clamp(0.0, 2.0)
-                  : 0,
-              glowSigma: widget.liftEnabled
-                  ? textScaler.scale(widget.style.fontSize ?? 24) * 0.2
-                  : 0,
+        return RepaintBoundary(
+          child: Semantics(
+            label: widget.semanticsLabel,
+            child: CustomPaint(
+              size: Size(width, height),
+              painter: _TimedLyricSweepPainter(
+                segmentBoxes: segmentBoxes,
+                segmentDirections: segmentDirections,
+                starts: widget.starts,
+                ends: widget.ends,
+                currentPosition: widget.currentPosition,
+                repaint: widget.repaint,
+                pendingPainter: pendingPainter,
+                highlightedPainter: highlightedPainter,
+                highlightLift: widget.liftEnabled
+                    ? (textScaler.scale(widget.style.fontSize ?? 24) * 0.05)
+                          .clamp(0.0, 2.0)
+                    : 0,
+                glowSigma: widget.liftEnabled && widget.glowEnabled
+                    ? textScaler.scale(widget.style.fontSize ?? 24) * 0.2
+                    : 0,
+              ),
             ),
           ),
         );
@@ -560,6 +687,7 @@ class _SweepingTimedLyricTextState extends State<_SweepingTimedLyricText> {
 
 class _TimedLyricSweepPainter extends CustomPainter {
   final List<List<Rect>> segmentBoxes;
+  final List<List<TextDirection>> segmentDirections;
   final List<Duration> starts;
   final List<Duration> ends;
   final Duration Function() currentPosition;
@@ -569,9 +697,13 @@ class _TimedLyricSweepPainter extends CustomPainter {
 
   /// Blur radius of the glow behind held words; 0 disables it.
   final double glowSigma;
+  late final ImageFilter? _glowFilter = glowSigma > 0
+      ? ImageFilter.blur(sigmaX: glowSigma, sigmaY: glowSigma)
+      : null;
 
   _TimedLyricSweepPainter({
     required this.segmentBoxes,
+    required this.segmentDirections,
     required this.starts,
     required this.ends,
     required this.currentPosition,
@@ -582,13 +714,16 @@ class _TimedLyricSweepPainter extends CustomPainter {
     required this.glowSigma,
   }) : super(repaint: repaint);
 
+  static final Paint _layerPaint = Paint();
+
   @override
   void paint(Canvas canvas, Size size) {
     final pendingPaths = <double, Path>{};
     final completedPaths = <double, Path>{};
-    final partialBoxes = <(Rect, double, double, double)>[];
+    final partialBoxes = <(Rect, double, double, double, bool)>[];
     final glows = <(Path, double, double)>[];
     final position = currentPosition();
+    var hasLift = false;
     for (var index = 0; index < segmentBoxes.length; index++) {
       final timed = index < starts.length && index < ends.length;
       final value = timed
@@ -599,8 +734,11 @@ class _TimedLyricSweepPainter extends CustomPainter {
             )
           : 0.0;
       final boxes = segmentBoxes[index];
+      final directions = index < segmentDirections.length
+          ? segmentDirections[index]
+          : const <TextDirection>[];
       final width = boxes.fold<double>(0, (sum, box) => sum + box.width);
-      final lift = highlightLift > 0 && timed
+      final rawLift = highlightLift > 0 && timed
           ? highlightLift *
                 syncedLyricSegmentLift(
                   position: position,
@@ -608,6 +746,10 @@ class _TimedLyricSweepPainter extends CustomPainter {
                   end: ends[index],
                 )
           : 0.0;
+      // Quantize lift to quarter-pixel buckets so words at matching heights
+      // coalesce into a single TextPainter draw pass.
+      final lift = rawLift == 0 ? 0.0 : (rawLift * 4).round() * 0.25;
+      if (lift != 0) hasLift = true;
       final glow = glowSigma > 0 && timed && value > 0
           ? syncedLyricSegmentGlow(
               position: position,
@@ -617,8 +759,12 @@ class _TimedLyricSweepPainter extends CustomPainter {
           : 0.0;
       final glowPath = glow > 0.01 ? Path() : null;
       var consumed = 0.0;
-      for (final box in boxes) {
+      for (var boxIndex = 0; boxIndex < boxes.length; boxIndex++) {
+        final box = boxes[boxIndex];
         if (box.width <= 0) continue;
+        final rtl =
+            boxIndex < directions.length &&
+            directions[boxIndex] == TextDirection.rtl;
         if (highlightLift > 0) {
           pendingPaths.putIfAbsent(lift, Path.new).addRect(box);
         }
@@ -632,19 +778,27 @@ class _TimedLyricSweepPainter extends CustomPainter {
         );
         // Only the sung part glows, so unsung letters never light up early.
         if (glowPath != null && revealWidth > 0) {
+          final clampedReveal = revealWidth.clamp(0.0, box.width);
           glowPath.addRect(
-            Rect.fromLTRB(
-              box.left,
-              box.top,
-              box.left + revealWidth.clamp(0.0, box.width),
-              box.bottom,
-            ),
+            rtl
+                ? Rect.fromLTRB(
+                    box.right - clampedReveal,
+                    box.top,
+                    box.right,
+                    box.bottom,
+                  )
+                : Rect.fromLTRB(
+                    box.left,
+                    box.top,
+                    box.left + clampedReveal,
+                    box.bottom,
+                  ),
           );
         }
         if (value > 0 && revealWidth >= box.width) {
           completedPaths.putIfAbsent(lift, Path.new).addRect(box);
         } else if (value > 0 && revealWidth > -feather) {
-          partialBoxes.add((box, revealWidth / box.width, lift, feather));
+          partialBoxes.add((box, revealWidth / box.width, lift, feather, rtl));
         }
         consumed += box.width;
       }
@@ -653,7 +807,7 @@ class _TimedLyricSweepPainter extends CustomPainter {
 
     // Move both colors together, so a raised highlight never leaves a dim
     // duplicate behind. Most words share the resting or completed position.
-    if (highlightLift > 0) {
+    if (highlightLift > 0 && hasLift) {
       for (final entry in pendingPaths.entries) {
         _paintLiftedText(canvas, pendingPainter, entry.value, entry.key);
       }
@@ -663,53 +817,90 @@ class _TimedLyricSweepPainter extends CustomPainter {
 
     // A blurred copy of the sung letters behind them. Usually at most one
     // held word glows, so the extra layer stays cheap.
-    for (final (clip, lift, glow) in glows) {
-      final bounds = clip.getBounds().inflate(glowSigma * 3);
-      canvas.save();
-      canvas.translate(0, -lift);
-      canvas.saveLayer(
-        bounds,
-        Paint()
-          ..color = Color.fromRGBO(0, 0, 0, 0.55 * glow)
-          ..imageFilter = ImageFilter.blur(
-            sigmaX: glowSigma,
-            sigmaY: glowSigma,
-          ),
-      );
-      canvas.clipPath(clip, doAntiAlias: false);
-      highlightedPainter.paint(canvas, Offset.zero);
-      canvas.restore();
-      canvas.restore();
+    final glowFilter = _glowFilter;
+    if (glowFilter != null) {
+      for (final (clip, lift, glow) in glows) {
+        final bounds = clip.getBounds().inflate(glowSigma * 3);
+        canvas.save();
+        canvas.translate(0, -lift);
+        canvas.saveLayer(
+          bounds,
+          Paint()
+            ..color = Color.fromRGBO(0, 0, 0, 0.55 * glow)
+            ..imageFilter = glowFilter,
+        );
+        canvas.clipPath(clip, doAntiAlias: false);
+        highlightedPainter.paint(canvas, Offset.zero);
+        canvas.restore();
+        canvas.restore();
+      }
     }
+
+    // Add each partial box's solid prefix into completedPaths so saveLayer
+    // only allocates an offscreen buffer for the narrow feather strip.
+    final featherStrips = <(Rect, Rect, double, bool)>[];
+    for (final (box, value, lift, feather, rtl) in partialBoxes) {
+      final boundary = rtl
+          ? box.right - box.width * value
+          : box.left + box.width * value;
+      final solidRect = rtl
+          ? Rect.fromLTRB(
+              boundary.clamp(box.left, box.right),
+              box.top,
+              box.right,
+              box.bottom,
+            )
+          : Rect.fromLTRB(
+              box.left,
+              box.top,
+              boundary.clamp(box.left, box.right),
+              box.bottom,
+            );
+      if (solidRect.width > 0) {
+        completedPaths.putIfAbsent(lift, Path.new).addRect(solidRect);
+      }
+      final shaderRect = rtl
+          ? Rect.fromLTRB(boundary - feather, box.top, boundary, box.bottom)
+          : Rect.fromLTRB(boundary, box.top, boundary + feather, box.bottom);
+      // Half a pixel over the solid prefix, so no column falls between them.
+      final featherRect =
+          (rtl
+                  ? Rect.fromLTRB(
+                      shaderRect.left,
+                      box.top,
+                      boundary + 0.5,
+                      box.bottom,
+                    )
+                  : Rect.fromLTRB(
+                      boundary - 0.5,
+                      box.top,
+                      shaderRect.right,
+                      box.bottom,
+                    ))
+              .intersect(box);
+      if (featherRect.width > 0 && featherRect.height > 0) {
+        featherStrips.add((featherRect, shaderRect, lift, rtl));
+      }
+    }
+
     for (final entry in completedPaths.entries) {
       _paintLiftedText(canvas, highlightedPainter, entry.value, entry.key);
     }
 
-    for (final (box, value, lift, feather) in partialBoxes) {
-      // Feather the leading edge so the highlight flows through each letter
-      // while the word rises as a single unit.
-      final boundary = box.left + box.width * value;
-      final revealRight = (boundary + feather).clamp(box.left, box.right);
-      final revealRect = Rect.fromLTRB(
-        box.left,
-        box.top,
-        revealRight,
-        box.bottom,
-      );
+    for (final (featherRect, shaderRect, lift, rtl) in featherStrips) {
       canvas.save();
       canvas.translate(0, -lift);
-      canvas.clipRect(revealRect);
-      canvas.saveLayer(revealRect, Paint());
+      canvas.clipRect(featherRect);
+      canvas.saveLayer(featherRect, _layerPaint);
       highlightedPainter.paint(canvas, Offset.zero);
       final mask = Paint()
         ..blendMode = BlendMode.dstIn
-        ..shader =
-            LinearGradient(
-              colors: const [Colors.white, Colors.transparent],
-            ).createShader(
-              Rect.fromLTRB(boundary, box.top, boundary + feather, box.bottom),
-            );
-      canvas.drawRect(revealRect, mask);
+        ..shader = LinearGradient(
+          colors: rtl
+              ? const [Colors.transparent, Colors.white]
+              : const [Colors.white, Colors.transparent],
+        ).createShader(shaderRect);
+      canvas.drawRect(featherRect, mask);
       canvas.restore();
       canvas.restore();
     }
@@ -731,6 +922,7 @@ class _TimedLyricSweepPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _TimedLyricSweepPainter oldDelegate) {
     return oldDelegate.segmentBoxes != segmentBoxes ||
+        oldDelegate.segmentDirections != segmentDirections ||
         oldDelegate.starts != starts ||
         oldDelegate.ends != ends ||
         oldDelegate.currentPosition != currentPosition ||

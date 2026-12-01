@@ -1,34 +1,39 @@
 import 'dart:io';
 import 'dart:math';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/cover_palette.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:mosix/services/cover_cache_manager.dart';
-import 'package:mosix/services/deleted_library_files.dart';
 import 'package:mosix/services/batch_track_actions.dart';
-import 'package:mosix/services/local_track_batch_actions.dart';
+import 'package:mosix/models/track.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/models/album_track_order.dart';
+import 'package:mosix/providers/album_track_sort_provider.dart';
+import 'package:mosix/widgets/album_track_sort_button.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/audio_quality_badge_policy.dart';
-import 'package:mosix/utils/confirm_and_delete_tracks.dart';
 import 'package:mosix/utils/cover_art_utils.dart';
-import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/image_cache_utils.dart';
+import 'package:mosix/providers/deleted_library_files.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/player_motion_artwork_provider.dart';
-import 'package:mosix/screens/collapsing_header_scroll_mixin.dart';
-import 'package:mosix/screens/selection_mode_mixin.dart';
+import 'package:mosix/providers/song_leftovers_provider.dart';
+import 'package:mosix/controllers/collapsing_header_scroll_mixin.dart';
+import 'package:mosix/controllers/confirm_and_delete_tracks.dart';
+import 'package:mosix/controllers/local_track_batch_actions.dart';
+import 'package:mosix/controllers/selection_mode_mixin.dart';
 import 'package:mosix/screens/track_metadata_screen.dart';
 import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
 import 'package:mosix/widgets/collection_scaffold.dart';
+import 'package:mosix/widgets/collection_suggestions_section.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
@@ -40,15 +45,19 @@ import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/album_track_tile.dart';
 import 'package:mosix/widgets/animation_utils.dart';
-import 'package:mosix/widgets/destructive_selection_button.dart';
-import 'package:mosix/widgets/selection_action_button.dart';
-import 'package:mosix/widgets/selection_bottom_bar.dart';
+import 'package:mosix/widgets/library_track_selection_bar.dart';
 import 'package:mosix/widgets/library_selection_playback_actions.dart';
+import 'package:mosix/widgets/link/link_actions.dart';
+import 'package:mosix/widgets/network_offline_actions.dart';
+import 'package:mosix/widgets/network_upload_actions.dart';
 import 'package:mosix/widgets/disc_separator_chip.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
+import 'package:mosix/widgets/header_toolbar_actions.dart';
 import 'package:mosix/widgets/mosix_artist_header.dart';
 import 'package:mosix/widgets/motion_header_banner.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
+import 'package:mosix/widgets/queue_swipe.dart';
+import 'package:mosix/widgets/track_card.dart';
 
 class DownloadedAlbumScreen extends ConsumerStatefulWidget {
   final String albumName;
@@ -74,6 +83,7 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
   bool _embeddedCoverRefreshScheduled = false;
   List<DownloadHistoryItem>? _albumTracksSourceCache;
   AlbumTrackOrder<DownloadHistoryItem>? _albumTrackOrderCache;
+  Map<String, int>? _albumTrackRanksCache;
   List<DownloadHistoryItem>? _commonQualitySourceCache;
   String? _commonQualityCache;
   String? _commonQualityModeCache;
@@ -85,6 +95,22 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
       '${widget.albumName.toLowerCase()}|${widget.artistName.toLowerCase()}';
 
   @override
+  void initState() {
+    super.initState();
+    DownloadedEmbeddedCoverResolver.previewsCleared.addListener(
+      _onEmbeddedCoverChanged,
+    );
+  }
+
+  @override
+  void dispose() {
+    DownloadedEmbeddedCoverResolver.previewsCleared.removeListener(
+      _onEmbeddedCoverChanged,
+    );
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant DownloadedAlbumScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.albumName != widget.albumName ||
@@ -94,11 +120,17 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
     }
   }
 
+  AlbumTrackSortKey get _sortKey =>
+      (album: widget.albumName, artist: widget.artistName);
+
   AlbumTrackOrder<DownloadHistoryItem> _getAlbumOrder(
     List<DownloadHistoryItem> allItems,
+    Map<String, int>? ranks,
   ) {
     final cached = _albumTrackOrderCache;
-    if (cached != null && identical(allItems, _albumTracksSourceCache)) {
+    if (cached != null &&
+        identical(allItems, _albumTracksSourceCache) &&
+        mapEquals(ranks, _albumTrackRanksCache)) {
       return cached;
     }
 
@@ -115,9 +147,11 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
       discNumber: (track) => track.discNumber,
       trackNumber: (track) => track.trackNumber,
       trackName: (track) => track.trackName,
+      ranks: ranks,
     );
 
     _albumTracksSourceCache = allItems;
+    _albumTrackRanksCache = ranks;
     _invalidateDerivedTrackCaches();
     _albumTrackOrderCache = order;
     return order;
@@ -143,7 +177,7 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
       deleteItem: (id) async {
         final item = tracksById[id];
         if (item == null) return false;
-        return deleteFile(item.filePath);
+        return container.read(songLeftoversProvider).delete(item.filePath);
       },
       persistDeletedItems: (ids) => removeDeletedLibraryFileEntries(
         container,
@@ -241,8 +275,9 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
         ),
       ),
     );
+    final ranks = ref.watch(albumTrackRanksProvider(_sortKey));
     final order = tracksValue.maybeWhen(
-      data: (items) => _getAlbumOrder(items),
+      data: (items) => _getAlbumOrder(items, ranks),
       orElse: () => null,
     );
 
@@ -260,7 +295,8 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
     }
 
     final tracks = order.tracks;
-    pruneSelection(tracks.map((t) => t.id).toSet());
+    slideSelectIds = [for (final track in tracks) track.id];
+    pruneSelection(slideSelectIds.toSet());
 
     if (context.isMosix) {
       return MosixArtistSurface(
@@ -302,13 +338,28 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
         isSelectionMode: showsSelectionBar,
         onExitSelectionMode: exitSelectionMode,
         appBar: _buildAppBar(context, colorScheme, tracks, qualityLabelMode),
-        slivers: [_buildTrackList(context, colorScheme, order)],
-        selectionBar: _buildSelectionBottomBar(
-          context,
-          colorScheme,
-          tracks,
-          bottomPadding,
-        ),
+        slivers: [
+          _buildTrackList(context, colorScheme, order),
+          if (!showsSelectionBar)
+            CollectionSuggestionsSliver(
+              collectionKey:
+                  'downloaded-album:${widget.artistName}:${widget.albumName}',
+              tracks: [
+                for (final item in tracks)
+                  // No source: history IDs are not provider IDs, so the
+                  // extension looks the songs up.
+                  Track(
+                    id: item.spotifyId ?? item.id,
+                    name: item.trackName,
+                    artistName: item.artistName,
+                    albumName: item.albumName,
+                    duration: item.duration ?? 0,
+                    isrc: item.isrc,
+                  ),
+              ],
+            ),
+        ],
+        selectionBar: _buildSelectionBottomBar(tracks, bottomPadding),
       ),
     );
   }
@@ -343,34 +394,34 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
     final expandedHeight = calculateExpandedHeight(context);
     final embeddedCoverPath = _resolveAlbumEmbeddedCoverPath(tracks);
     final commonQuality = _getCommonQuality(tracks, qualityLabelMode);
+    // Only a found cover changes the header, not the lookup finishing.
     final motion = context.isMosix && !MediaQuery.disableAnimationsOf(context)
-        ? ref
-              .watch(
-                playerMotionArtworkProvider((
-                  album: widget.albumName,
-                  artist: tracks.isEmpty
-                      ? widget.artistName
-                      : tracks.first.artistName,
-                )),
-              )
-              .value
+        ? ref.watch(
+            songMotionArtworkProvider((
+              album: widget.albumName,
+              artist: tracks.isEmpty
+                  ? widget.artistName
+                  : tracks.first.artistName,
+              source: tracks.firstOrNull?.filePath ?? '',
+            )).select((lookup) => lookup.value),
+          )
         : null;
 
-    final cacheWidth = coverCacheWidthForViewport(context);
+    final cacheWidth = detailHeaderCoverCacheWidth(context);
+    final bgCacheWidth = !context.isMosix
+        ? metadataBackdropCacheExtent(context)
+        : cacheWidth;
     final Widget background = embeddedCoverPath != null
-        ? Image.file(
-            File(embeddedCoverPath),
-            fit: BoxFit.cover,
-            cacheWidth: cacheWidth,
-            gaplessPlayback: true,
-            filterQuality: FilterQuality.low,
-            errorBuilder: (_, _, _) => Container(color: colorScheme.surface),
+        ? LocalOrNetworkCoverImage(
+            url: embeddedCoverPath,
+            localCacheWidth: bgCacheWidth,
+            placeholder: (_) => Container(color: colorScheme.surface),
           )
         : widget.coverUrl != null
         ? CachedNetworkImage(
             imageUrl: highResCoverUrl(widget.coverUrl) ?? widget.coverUrl!,
             fit: BoxFit.cover,
-            memCacheWidth: cacheWidth,
+            memCacheWidth: bgCacheWidth,
             cacheManager: CoverCacheManager.instance,
             placeholder: (_, _) => Container(color: colorScheme.surface),
             errorWidget: (_, _, _) => Container(color: colorScheme.surface),
@@ -389,7 +440,8 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
       immersive: context.isMosix,
       squareArtwork: motion == null,
       expandedHeight: expandedHeight,
-      showTitleInAppBar: showTitleInAppBar,
+      showTitleInAppBar: false,
+      showTitleListenable: showTitleNotifier,
       background: motion == null
           ? background
           : MotionHeaderBanner(videoUrl: motion.source, fallback: background),
@@ -426,12 +478,34 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
       meta: tracks.isNotEmpty
           ? _buildDownloadedHeaderMeta(context, tracks, commonQuality)
           : null,
+      appBarActions: [
+        HeaderToolbarActions(
+          sort: tracks.isNotEmpty
+              ? AlbumTrackSortButton(
+                  albumKey: _sortKey,
+                  songs: [for (final track in tracks) track.trackName],
+                )
+              : null,
+          actions: (context, ref) {
+            final items = [
+              for (final track in tracks)
+                UnifiedLibraryItem.fromDownloadHistory(track),
+            ];
+            return [
+              ?networkOfflineItemsAction(context, ref, items),
+              ?networkUploadAction(context, ref, items),
+              ...linkTransferActions(context, ref, items),
+            ];
+          },
+        ),
+      ],
       actions: tracks.isNotEmpty
           ? AlbumPlayActions(
               playLabel: context.l10n.tooltipPlay,
               shuffleTooltip: context.l10n.actionShuffle,
               onPlay: () => _playAll(tracks),
               onShuffle: () => _shuffleAll(tracks),
+              showShuffle: ref.watch(playerUiEnabledProvider),
               onAddToPlaylist: () => showAddTracksToPlaylistSheet(
                 Navigator.of(context, rootNavigator: true).context,
                 ref,
@@ -590,21 +664,20 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
     if (isDesktopPlatform) return _buildDesktopTable(context, tracks);
     if (discMap.length <= 1) {
       return SliverPadding(
-        padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
+        padding: EdgeInsets.symmetric(
+          horizontal: wideListInset(context),
+        ).copyWith(top: collectionRunTopGap(context)),
         sliver: SliverList(
           delegate: SliverChildBuilderDelegate((context, index) {
             final track = tracks[index];
-            return KeyedSubtree(
+            // Material joins the rows into one connected list.
+            return TrackCardSegment.at(
               key: ValueKey(track.id),
+              index: index,
+              count: tracks.length,
               child: StaggeredListItem(
                 index: index,
-                child: _buildTrackItem(
-                  context,
-                  colorScheme,
-                  track,
-                  tracks,
-                  index,
-                ),
+                child: _buildTrackItem(context, track, tracks, index),
               ),
             );
           }, childCount: tracks.length),
@@ -633,13 +706,14 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
         SliverList(
           delegate: SliverChildBuilderDelegate((context, index) {
             final track = discTracks[index];
-            return KeyedSubtree(
+            return TrackCardSegment.at(
               key: ValueKey(track.id),
+              index: index,
+              count: discTracks.length,
               child: StaggeredListItem(
                 index: discRevealStart + index,
                 child: _buildTrackItem(
                   context,
-                  colorScheme,
                   track,
                   tracks,
                   navigationIndexById[track.id] ?? 0,
@@ -697,7 +771,7 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
               playback: mediaItemPlaybackUiProvider(_playbackKey(track)),
               trailing: _TrackPlaybackBuilder(
                 playbackKey: _playbackKey(track),
-                builder: (context, playback, toggle) => AlbumTrackPlayButton(
+                builder: (context, _, playback, toggle) => AlbumTrackPlayButton(
                   isPlaying: playback.isPlaying,
                   onPlay: playback.isCurrent
                       ? toggle
@@ -759,7 +833,6 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
 
   Widget _buildTrackItem(
     BuildContext context,
-    ColorScheme colorScheme,
     DownloadHistoryItem track,
     List<DownloadHistoryItem> navigationItems,
     int navigationIndex,
@@ -768,29 +841,34 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
       track.artistName,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(color: colorScheme.onSurfaceVariant),
     );
-    return _TrackPlaybackBuilder(
-      playbackKey: _playbackKey(track),
-      builder: (context, playback, toggle) => AlbumTrackTile(
-        trackNumber: track.trackNumber,
-        trackName: track.trackName,
-        subtitle: subtitle,
-        isSelectionMode: isSelectionMode,
-        isSelected: selectedIds.contains(track.id),
-        isCurrent: playback.isCurrent,
-        isPlaying: playback.isPlaying,
-        colorScheme: colorScheme,
-        onToggleSelection: () => toggleSelection(track.id),
-        onOpen: () => _navigateToMetadataScreen(
-          track,
-          navigationItems: navigationItems,
-          navigationIndex: navigationIndex,
+    return slideSelectRow(
+      track.id,
+      _TrackPlaybackBuilder(
+        playbackKey: _playbackKey(track),
+        builder: (context, rowRef, playback, toggle) => AlbumTrackTile(
+          trackNumber: track.trackNumber,
+          trackName: track.trackName,
+          subtitle: subtitle,
+          isSelectionMode: isSelectionMode,
+          isSelected: selectedIds.contains(track.id),
+          isCurrent: playback.isCurrent,
+          isPlaying: playback.isPlaying,
+          onToggleSelection: () => toggleSelection(track.id),
+          onOpen: () => _navigateToMetadataScreen(
+            track,
+            navigationItems: navigationItems,
+            navigationIndex: navigationIndex,
+          ),
+          onEnterSelectionMode: () => holdToSelect(track.id),
+          onPlay: playback.isCurrent
+              ? toggle
+              : () => _openFile(track, queueItems: navigationItems),
+          queueSwipe: libraryItemQueueSwipe(
+            rowRef,
+            UnifiedLibraryItem.fromDownloadHistory(track),
+          ),
         ),
-        onEnterSelectionMode: () => enterSelectionMode(track.id),
-        onPlay: playback.isCurrent
-            ? toggle
-            : () => _openFile(track, queueItems: navigationItems),
       ),
     );
   }
@@ -824,84 +902,39 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
   }
 
   Widget _buildSelectionBottomBar(
-    BuildContext context,
-    ColorScheme colorScheme,
     List<DownloadHistoryItem> tracks,
     double bottomPadding,
   ) {
-    final selectedCount = selectedIds.length;
-    final allSelected = selectedCount == tracks.length && tracks.isNotEmpty;
+    final allSelected =
+        selectedIds.length == tracks.length && tracks.isNotEmpty;
 
-    return SelectionBottomBar(
-      selectedCount: selectedCount,
+    return LibraryTrackSelectionBar(
+      selectedCount: selectedIds.length,
       allSelected: allSelected,
       onClose: exitSelectionMode,
-      onToggleSelectAll: () {
-        if (allSelected) {
-          exitSelectionMode();
-        } else {
-          selectAll(tracks.map((e) => e.id));
-        }
-      },
+      onToggleSelectAll: allSelected
+          ? exitSelectionMode
+          : () => selectAll(tracks.map((e) => e.id)),
       bottomPadding: bottomPadding,
-      children: [
-        LibrarySelectionPlaybackActions(
-          items: _selectedUnifiedItems(tracks),
-          onClose: exitSelectionMode,
-        ),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Text(context.l10n.trackEditMetadata),
-        ),
-        SelectionActionGrid(
-          children: [
-            SelectionActionButton(
-              icon: Icons.auto_fix_high_outlined,
-              label: '${context.l10n.trackReEnrich} ($selectedCount)',
-              onPressed: selectedCount > 0
-                  ? () => _reEnrichSelected(tracks)
-                  : null,
-              colorScheme: colorScheme,
-            ),
-            SelectionActionButton(
-              icon: Icons.swap_horiz,
-              label: context.l10n.selectionConvertCount(selectedCount),
-              onPressed: selectedCount > 0
-                  ? () => showBatchConvertSheet(
-                      this.context,
-                      ref,
-                      _selectedUnifiedItems(tracks),
-                      onExitSelectionMode: exitSelectionMode,
-                    )
-                  : null,
-              colorScheme: colorScheme,
-            ),
-            for (final remove in [false, true])
-              SelectionActionButton(
-                icon: remove ? Icons.remove_circle_outline : Icons.graphic_eq,
-                label: remove
-                    ? context.l10n.selectionRemoveReplayGainCount(selectedCount)
-                    : context.l10n.selectionReplayGainCount(selectedCount),
-                onPressed: selectedCount > 0
-                    ? () => runBatchReplayGain(
-                        this.context,
-                        _selectedUnifiedItems(tracks),
-                        onExitSelectionMode: exitSelectionMode,
-                        remove: remove,
-                      )
-                    : null,
-                colorScheme: colorScheme,
-              ),
-          ],
-        ),
-
-        const SizedBox(height: 8),
-        DestructiveSelectionButton(
-          count: selectedCount,
-          colorScheme: colorScheme,
-          onPressed: () => _deleteSelected(tracks),
-        ),
-      ],
+      albumDelete: true,
+      playbackActions: LibrarySelectionPlaybackActions(
+        items: _selectedUnifiedItems(tracks),
+        onClose: exitSelectionMode,
+      ),
+      onReEnrich: () => _reEnrichSelected(tracks),
+      onConvert: () => showBatchConvertSheet(
+        context,
+        ref,
+        _selectedUnifiedItems(tracks),
+        onExitSelectionMode: exitSelectionMode,
+      ),
+      onReplayGain: ({required remove}) => runBatchReplayGain(
+        context,
+        _selectedUnifiedItems(tracks),
+        onExitSelectionMode: exitSelectionMode,
+        remove: remove,
+      ),
+      onDelete: () => _deleteSelected(tracks),
     );
   }
 }
@@ -918,6 +951,7 @@ class _TrackPlaybackBuilder extends ConsumerWidget {
   final PlaybackRowKey playbackKey;
   final Widget Function(
     BuildContext context,
+    WidgetRef ref,
     MediaPlaybackUi playback,
     VoidCallback toggle,
   )
@@ -928,6 +962,7 @@ class _TrackPlaybackBuilder extends ConsumerWidget {
     final playback = ref.watch(mediaItemPlaybackUiProvider(playbackKey));
     return builder(
       context,
+      ref,
       playback,
       () => ref
           .read(musicPlayerControllerProvider)

@@ -150,6 +150,59 @@ fn abandoning_all_waiters_cancels_work_without_negative_caching() {
 }
 
 #[test]
+fn rejecting_recursive_joins_releases_their_waiter_registrations() {
+    let gate = Arc::new(AtomicBool::new(false));
+    let service = service({
+        let gate = gate.clone();
+        move |_, _, check| {
+            wait_gate(&gate, check)?;
+            Ok(lyrics("LRCLIB"))
+        }
+    });
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let worker = {
+        let service = service.clone();
+        let cancelled = cancelled.clone();
+        thread::spawn(move || {
+            service.fetch(request(), &|| {
+                if cancelled.load(Ordering::Acquire) {
+                    Err("cancelled".into())
+                } else {
+                    Ok(())
+                }
+            })
+        })
+    };
+    until(|| waiters(&service) == 1);
+    let caller = service
+        .inner
+        .state
+        .lock()
+        .unwrap()
+        .flights
+        .values()
+        .next()
+        .unwrap()
+        .tag()
+        .clone();
+    for _ in 0..3 {
+        let mut recursive = request();
+        recursive.caller = Some(caller.clone());
+        assert!(matches!(
+            service.fetch(recursive, &|| Ok(())),
+            Err(LyricsError::Recursive(_))
+        ));
+        assert_eq!(waiters(&service), 1);
+    }
+    cancelled.store(true, Ordering::Release);
+    assert!(matches!(
+        worker.join().unwrap(),
+        Err(LyricsError::Cancelled(_))
+    ));
+    until(|| service.inner.state.lock().unwrap().flights.active() == 0);
+}
+
+#[test]
 fn provider_priority_waits_within_grace_then_cancels_slow_workers() {
     let calls = Arc::new(AtomicUsize::new(0));
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -254,13 +307,13 @@ fn at_most_three_providers_run_and_shutdown_joins_cancelled_calls() {
 }
 
 #[test]
-fn unavailable_cooldown_negative_cache_expiry_and_reset_match_go() {
+fn confirmed_missing_lyrics_are_cached_with_a_bounded_expiry() {
     let calls = Arc::new(AtomicUsize::new(0));
     let service = service({
         let calls = calls.clone();
         move |_, _, _| {
             calls.fetch_add(1, Ordering::AcqRel);
-            Err(LyricsError::Unavailable("HTTP 503".into()))
+            Err(LyricsError::NotFound("missing".into()))
         }
     });
     assert!(service.fetch(request(), &|| Ok(())).is_err());
@@ -271,7 +324,7 @@ fn unavailable_cooldown_negative_cache_expiry_and_reset_match_go() {
     let mut second = request();
     second.track = "Second".into();
     assert!(service.fetch(second, &|| Ok(())).is_err());
-    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert_eq!(calls.load(Ordering::Acquire), 2);
     {
         let mut state = service.inner.state.lock().unwrap();
         for expiry in state.negative.values_mut() {
@@ -282,12 +335,11 @@ fn unavailable_cooldown_negative_cache_expiry_and_reset_match_go() {
         }
     }
     assert!(service.fetch(request(), &|| Ok(())).is_err());
-    assert_eq!(calls.load(Ordering::Acquire), 2);
-    service.set_providers(&["lrclib".into()]).unwrap();
+    assert_eq!(calls.load(Ordering::Acquire), 3);
     let mut third = request();
     third.track = "Third".into();
     assert!(service.fetch(third, &|| Ok(())).is_err());
-    assert_eq!(calls.load(Ordering::Acquire), 3);
+    assert_eq!(calls.load(Ordering::Acquire), 4);
     for index in 0..510 {
         let mut request = request();
         request.track = format!("Missing {index}");
@@ -297,6 +349,197 @@ fn unavailable_cooldown_negative_cache_expiry_and_reset_match_go() {
         service.inner.state.lock().unwrap().negative.len(),
         MAX_NEGATIVE
     );
+}
+
+#[test]
+fn a_transient_outage_recovers_before_flac_lyrics_embedding() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let service = service({
+        let calls = Arc::clone(&calls);
+        move |_, _, _| {
+            if calls.fetch_add(1, Ordering::AcqRel) == 0 {
+                Err(LyricsError::Unavailable("HTTP 503".into()))
+            } else {
+                Ok(lyrics("LRCLIB"))
+            }
+        }
+    });
+    let found = service.fetch(request(), &|| Ok(())).unwrap();
+    assert_eq!(found.source, "LRCLIB");
+    assert_eq!(calls.load(Ordering::Acquire), 2);
+    let state = service.inner.state.lock().unwrap();
+    assert!(state.negative.is_empty());
+    assert!(state.health.is_empty());
+    drop(state);
+    let lrc = mosix_core::lyrics::lrc::with_metadata(&found, "Song", "Artist");
+    let mut original = b"fLaC\x80\x00\x00\x22".to_vec();
+    original.extend_from_slice(&[0; 34]);
+    let audio = b"\xff\xf8original audio frames";
+    original.extend_from_slice(audio);
+    let mut tagged = Vec::new();
+    mosix_core::tags::embed_flac_metadata(
+        &mut std::io::Cursor::new(original),
+        &mut tagged,
+        &BTreeMap::from([("LYRICS".into(), lrc.clone())]),
+        "joined",
+        None,
+        &|| Ok(()),
+    )
+    .unwrap();
+    assert!(tagged.ends_with(audio));
+    let metadata =
+        mosix_core::tags::read_audio_tags(&mut std::io::Cursor::new(tagged), "flac", &|| Ok(()))
+            .unwrap();
+    assert_eq!(metadata.lyrics, lrc);
+}
+
+#[test]
+fn recovery_respects_a_providers_rate_limit() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let service = service({
+        let calls = Arc::clone(&calls);
+        move |_, _, _| {
+            calls.fetch_add(1, Ordering::AcqRel);
+            Err(LyricsError::Unavailable("HTTP 429".into()))
+        }
+    });
+    assert!(matches!(
+        service.fetch(request(), &|| Ok(())),
+        Err(LyricsError::Unavailable(_))
+    ));
+    assert_eq!(calls.load(Ordering::Acquire), 1);
+    let state = service.inner.state.lock().unwrap();
+    assert!(state.negative.is_empty());
+    assert!(state.health["lrclib"] > Instant::now() + Duration::from_secs(30));
+}
+
+#[test]
+fn exhausted_recovery_does_not_cache_an_outage_as_missing_lyrics() {
+    let recovered = Arc::new(AtomicBool::new(false));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let service = service({
+        let recovered = Arc::clone(&recovered);
+        let calls = Arc::clone(&calls);
+        move |_, _, _| {
+            calls.fetch_add(1, Ordering::AcqRel);
+            if recovered.load(Ordering::Acquire) {
+                Ok(lyrics("LRCLIB"))
+            } else {
+                Err(LyricsError::Unavailable("HTTP 503".into()))
+            }
+        }
+    });
+    assert_eq!(
+        service.fetch(request(), &|| Ok(())),
+        Err(LyricsError::Unavailable("HTTP 503".into()))
+    );
+    assert_eq!(calls.load(Ordering::Acquire), 2);
+    assert!(service.inner.state.lock().unwrap().negative.is_empty());
+    recovered.store(true, Ordering::Release);
+    // A successful explicit provider lookup also clears the shared cooldown.
+    assert!(service.fetch_from("lrclib", request(), &|| Ok(())).is_ok());
+    assert!(service.fetch(request(), &|| Ok(())).is_ok());
+    assert_eq!(calls.load(Ordering::Acquire), 4);
+}
+
+#[test]
+fn a_cooling_provider_cannot_turn_another_providers_miss_into_a_cached_miss() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let service = service({
+        let calls = Arc::clone(&calls);
+        move |provider, _, _| {
+            calls.fetch_add(1, Ordering::AcqRel);
+            if provider == "extension:example.lyrics" {
+                Ok(lyrics(provider))
+            } else {
+                Err(LyricsError::NotFound("missing".into()))
+            }
+        }
+    });
+    service
+        .set_providers(&["lrclib".into(), "extension:example.lyrics".into()])
+        .unwrap();
+    service.inner.state.lock().unwrap().health.insert(
+        "extension:example.lyrics".into(),
+        Instant::now() + UNAVAILABLE_COOLDOWN,
+    );
+    let result = service.fetch(request(), &|| Ok(())).unwrap();
+    assert_eq!(result.source, "extension:example.lyrics");
+    assert_eq!(calls.load(Ordering::Acquire), 3);
+    assert!(service.inner.state.lock().unwrap().negative.is_empty());
+}
+
+#[test]
+fn a_later_missing_result_cannot_hide_another_providers_error() {
+    let service = service(|provider, _, _| {
+        if provider == "lrclib" {
+            Err(LyricsError::Other("invalid provider response".into()))
+        } else {
+            thread::sleep(Duration::from_millis(30));
+            Err(LyricsError::NotFound("missing".into()))
+        }
+    });
+    service
+        .set_providers(&["lrclib".into(), "extension:example.lyrics".into()])
+        .unwrap();
+    assert_eq!(
+        service.fetch(request(), &|| Ok(())),
+        Err(LyricsError::Other("invalid provider response".into()))
+    );
+    assert!(service.inner.state.lock().unwrap().negative.is_empty());
+}
+
+#[test]
+fn unclassified_provider_errors_can_recover_in_the_same_lookup() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let service = service({
+        let calls = Arc::clone(&calls);
+        move |_, _, _| {
+            if calls.fetch_add(1, Ordering::AcqRel) == 0 {
+                Err(LyricsError::Other("invalid provider response".into()))
+            } else {
+                Ok(lyrics("LRCLIB"))
+            }
+        }
+    });
+    assert!(service.fetch(request(), &|| Ok(())).is_ok());
+    assert!(service.fetch(request(), &|| Ok(())).is_ok());
+    assert_eq!(calls.load(Ordering::Acquire), 2);
+}
+
+#[test]
+fn cancelling_recovery_does_not_start_a_second_provider_attempt() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let service = service({
+        let calls = Arc::clone(&calls);
+        move |_, _, _| {
+            calls.fetch_add(1, Ordering::AcqRel);
+            Err(LyricsError::Unavailable("HTTP 503".into()))
+        }
+    });
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker = {
+        let service = Arc::clone(&service);
+        let cancel = Arc::clone(&cancel);
+        thread::spawn(move || {
+            service.fetch(request(), &|| {
+                if cancel.load(Ordering::Acquire) {
+                    Err("cancelled during recovery".into())
+                } else {
+                    Ok(())
+                }
+            })
+        })
+    };
+    until(|| calls.load(Ordering::Acquire) == 1);
+    cancel.store(true, Ordering::Release);
+    assert!(matches!(
+        worker.join().unwrap(),
+        Err(LyricsError::Cancelled(_))
+    ));
+    until(|| service.inner.state.lock().unwrap().flights.active() == 0);
+    assert_eq!(calls.load(Ordering::Acquire), 1);
+    assert!(service.inner.state.lock().unwrap().negative.is_empty());
 }
 
 #[test]
@@ -498,6 +741,202 @@ fn fetch_from_asks_only_the_chosen_provider_and_bypasses_the_cache() {
         service.enabled_providers(),
         ["lrclib", "netease", "extension:example.lyrics"]
     );
+}
+
+/// Three installed providers, asked in this order. Each result's source
+/// names its provider the way installed providers report it.
+fn ranked_service(
+    handler: impl Fn(&str, &str, &Check<'_>) -> FetchResult + Send + Sync + 'static,
+) -> Arc<LyricsService> {
+    let service = Arc::new(LyricsService::new(Arc::new(Mock {
+        handler: Box::new(
+            move |provider: &str, _: &SearchRequest, check: &Check<'_>| {
+                let source = provider.replace("extension:", "Extension: ");
+                handler(provider, &source, check)
+            },
+        ),
+        extensions: vec!["first".into(), "second".into(), "third".into()],
+    })));
+    service
+        .set_providers(&[
+            "extension:first".into(),
+            "extension:second".into(),
+            "extension:third".into(),
+        ])
+        .unwrap();
+    service
+}
+fn plain(source: &str) -> LyricsResponse {
+    LyricsResponse::from_text("First line\nSecond line", "Example", source)
+}
+fn word_synced(source: &str) -> LyricsResponse {
+    LyricsResponse::from_text(
+        "[00:01.00]<00:01.00>First <00:01.50>line<00:02.00>",
+        "Example",
+        source,
+    )
+}
+fn instrumental(source: &str) -> LyricsResponse {
+    LyricsResponse {
+        instrumental: true,
+        provider: "Example".into(),
+        source: source.into(),
+        ..LyricsResponse::default()
+    }
+}
+
+#[test]
+fn best_timing_takes_a_later_word_synced_result_over_plain_and_line_lyrics() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let service = ranked_service({
+        let asked = asked.clone();
+        move |provider, source, _| {
+            asked.fetch_add(1, Ordering::AcqRel);
+            match provider {
+                "extension:first" => Ok(plain(source)),
+                "extension:second" => Ok(lyrics(source)),
+                _ => {
+                    thread::sleep(Duration::from_millis(40));
+                    Ok(word_synced(source))
+                }
+            }
+        }
+    });
+    let found = service.fetch(request(), &|| Ok(())).unwrap();
+    assert_eq!(found.source, "Extension: third");
+    assert!(found.is_word_synced());
+    assert_eq!(asked.load(Ordering::Acquire), 3);
+    // The choice is cached: asking again sends no request.
+    assert_eq!(
+        service.fetch(request(), &|| Ok(())).unwrap().source,
+        "Extension: third (cached)"
+    );
+    assert_eq!(asked.load(Ordering::Acquire), 3);
+}
+
+#[test]
+fn a_word_synced_result_ends_the_search_without_waiting_for_later_providers() {
+    let started = Arc::new(AtomicUsize::new(0));
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    let service = ranked_service({
+        let started = started.clone();
+        let cancelled = cancelled.clone();
+        move |provider, source, check| {
+            started.fetch_add(1, Ordering::AcqRel);
+            if provider == "extension:first" {
+                // Answer once the others are in flight.
+                while started.load(Ordering::Acquire) < 3 {
+                    check().map_err(LyricsError::Cancelled)?;
+                    thread::sleep(Duration::from_millis(2));
+                }
+                return Ok(word_synced(source));
+            }
+            while check().is_ok() {
+                thread::sleep(Duration::from_millis(2));
+            }
+            cancelled.fetch_add(1, Ordering::AcqRel);
+            Err(LyricsError::Cancelled("cancelled later provider".into()))
+        }
+    });
+    let start = Instant::now();
+    assert_eq!(
+        service.fetch(request(), &|| Ok(())).unwrap().source,
+        "Extension: first"
+    );
+    assert!(start.elapsed() < PRIORITY_GRACE);
+    assert_eq!(cancelled.load(Ordering::Acquire), 2);
+}
+
+#[test]
+fn provider_order_decides_between_results_with_the_same_timing() {
+    let line = ranked_service(|provider, source, _| match provider {
+        "extension:first" => {
+            thread::sleep(Duration::from_millis(40));
+            Ok(lyrics(source))
+        }
+        "extension:second" => Ok(lyrics(source)),
+        _ => Ok(plain(source)),
+    });
+    assert_eq!(
+        line.fetch(request(), &|| Ok(())).unwrap().source,
+        "Extension: first"
+    );
+    let word = ranked_service(|provider, source, _| match provider {
+        "extension:first" => Ok(plain(source)),
+        "extension:second" => {
+            thread::sleep(Duration::from_millis(40));
+            Ok(word_synced(source))
+        }
+        _ => Ok(word_synced(source)),
+    });
+    assert_eq!(
+        word.fetch(request(), &|| Ok(())).unwrap().source,
+        "Extension: second"
+    );
+}
+
+#[test]
+fn provider_order_only_keeps_the_first_provider_with_lyrics() {
+    let service = ranked_service(|provider, source, _| match provider {
+        "extension:first" => {
+            thread::sleep(Duration::from_millis(40));
+            Ok(plain(source))
+        }
+        _ => Ok(word_synced(source)),
+    });
+    service
+        .set_options(FetchOptions {
+            prefer_best_timing: false,
+            ..FetchOptions::default()
+        })
+        .unwrap();
+    assert_eq!(
+        service.fetch(request(), &|| Ok(())).unwrap().source,
+        "Extension: first"
+    );
+    // As before the choice existed, an instrumental answer counts as well.
+    let service = ranked_service(|provider, source, _| match provider {
+        "extension:first" => Ok(instrumental(source)),
+        _ => Ok(word_synced(source)),
+    });
+    service
+        .set_options(FetchOptions {
+            prefer_best_timing: false,
+            ..FetchOptions::default()
+        })
+        .unwrap();
+    assert!(service.fetch(request(), &|| Ok(())).unwrap().instrumental);
+}
+
+#[test]
+fn instrumental_and_empty_results_lose_to_real_lyrics() {
+    let service = ranked_service(|provider, source, _| match provider {
+        "extension:first" => Ok(LyricsResponse {
+            source: source.into(),
+            ..LyricsResponse::default()
+        }),
+        "extension:second" => Ok(instrumental(source)),
+        _ => {
+            thread::sleep(Duration::from_millis(40));
+            Ok(plain(source))
+        }
+    });
+    let found = service.fetch(request(), &|| Ok(())).unwrap();
+    assert_eq!(found.source, "Extension: third");
+    assert!(!found.instrumental);
+    // Without real lyrics, an instrumental answer beats tags and markers.
+    let service = ranked_service(|provider, source, _| match provider {
+        "extension:first" => Ok(LyricsResponse::from_text(
+            "[ar:Artist]\n[instrumental:true]",
+            "Example",
+            source,
+        )),
+        "extension:second" => Ok(instrumental(source)),
+        _ => Err(LyricsError::NotFound("missing".into())),
+    });
+    let found = service.fetch(request(), &|| Ok(())).unwrap();
+    assert_eq!(found.source, "Extension: second");
+    assert!(found.instrumental);
 }
 
 #[test]

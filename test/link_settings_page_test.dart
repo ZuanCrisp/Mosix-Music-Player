@@ -1,0 +1,755 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/screens/settings/link_desktop_settings_page.dart';
+import 'package:mosix/screens/settings/link_pairing_dialogs.dart';
+import 'package:mosix/screens/settings/link_phone_host_section.dart';
+import 'package:mosix/screens/settings/link_settings_page.dart';
+import 'package:mosix/services/link/client/link_client_controller.dart';
+import 'package:mosix/services/link/client/link_client_pairing.dart';
+import 'package:mosix/services/link/client/link_client_store.dart';
+import 'package:mosix/services/link/desktop/link_desktop_backend.dart';
+import 'package:mosix/services/link/features/link_metadata_update.dart';
+import 'package:mosix/services/link/features/link_phone_features.dart';
+import 'package:mosix/services/link/features/link_phone_options.dart';
+import 'package:mosix/services/link/link_client_api.dart';
+import 'package:mosix/services/link/link_transfers.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/app_alert_dialog.dart';
+import 'package:mosix/widgets/link/link_metadata_update_page.dart';
+import 'package:mosix/widgets/link/link_transfer_tile.dart';
+import 'package:mosix/widgets/link/link_transfers_view.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/link_client_fakes.dart';
+import 'support/link_desktop_fakes.dart';
+
+final _l10n = lookupAppLocalizations(const Locale('en'));
+
+Widget _app(Widget home, {bool mosix = false}) => MaterialApp(
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
+  theme: mosix ? MosixTheme.build(Brightness.light) : null,
+  home: home,
+);
+
+/// Opens [dialog] from a button and keeps what it popped in [results]. The
+/// Mosix dialog chrome reads providers, hence the scope.
+Widget _dialogHost(
+  Widget dialog,
+  List<Object?> results, {
+  bool mosix = false,
+}) => ProviderScope(
+  child: _app(
+    mosix: mosix,
+    Builder(
+      builder: (context) => Scaffold(
+        body: Center(
+          child: TextButton(
+            onPressed: () async => results.add(
+              await showAppDialog<Object?>(
+                context: context,
+                builder: (_) => dialog,
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
+Future<void> _settle(WidgetTester tester) async {
+  // Spinners never settle; pump past the dialog and snack bar transitions.
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
+void main() {
+  group('PIN dialog', () {
+    for (final mosix in [false, true]) {
+      final style = mosix ? 'Mosix' : 'Material';
+
+      testWidgets('$style: enables Pair at six digits and shows errors', (
+        tester,
+      ) async {
+        final pins = <String>[];
+        final answers = [LinkPairingError.badPin, null];
+        final results = <Object?>[];
+        await tester.pumpWidget(
+          _dialogHost(
+            LinkPinDialog(
+              serverName: 'Studio PC',
+              shortFingerprint: 'ab12cd34',
+              pairingOpen: true,
+              onSubmit: (pin) async {
+                pins.add(pin);
+                return answers.removeAt(0);
+              },
+            ),
+            results,
+            mosix: mosix,
+          ),
+        );
+        await tester.tap(find.text('open'));
+        await _settle(tester);
+        expect(find.text(_l10n.linkPinTitle('Studio PC')), findsOneWidget);
+        expect(find.text(_l10n.linkPinCode('ab12cd34')), findsOneWidget);
+        expect(find.text(_l10n.linkPinNotOpen), findsNothing);
+
+        final field = find.byKey(LinkPinDialog.fieldKey);
+        await tester.enterText(field, 'ab12');
+        await tester.pump();
+        expect(
+          tester
+              .widget<EditableText>(find.byType(EditableText))
+              .controller
+              .text,
+          '12',
+        );
+        await tester.tap(find.text(_l10n.linkPair));
+        await tester.pump();
+        expect(pins, isEmpty);
+
+        await tester.enterText(field, '1234567');
+        await tester.pump();
+        await tester.tap(find.text(_l10n.linkPair));
+        await _settle(tester);
+        expect(pins, ['123456']);
+        expect(find.text(_l10n.linkErrorBadPin), findsOneWidget);
+        expect(
+          tester
+              .widget<EditableText>(find.byType(EditableText))
+              .controller
+              .text,
+          isEmpty,
+        );
+
+        await tester.enterText(field, '654321');
+        await tester.pump();
+        await tester.tap(find.text(_l10n.linkPair));
+        await _settle(tester);
+        expect(pins, ['123456', '654321']);
+        expect(results, [true]);
+        expect(find.byType(LinkPinDialog), findsNothing);
+      });
+    }
+
+    testWidgets('says when the computer is not ready to pair', (tester) async {
+      final results = <Object?>[];
+      await tester.pumpWidget(
+        _dialogHost(
+          LinkPinDialog(
+            serverName: 'Studio PC',
+            shortFingerprint: 'ab12cd34',
+            pairingOpen: false,
+            onSubmit: (_) async => LinkPairingError.pairingClosed,
+          ),
+          results,
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await _settle(tester);
+      expect(find.text(_l10n.linkPinNotOpen), findsOneWidget);
+      await tester.enterText(find.byKey(LinkPinDialog.fieldKey), '123456');
+      await tester.pump();
+      await tester.tap(find.text(_l10n.linkPair));
+      await _settle(tester);
+      expect(find.text(_l10n.linkErrorPairingClosed), findsOneWidget);
+      await tester.tap(find.text(_l10n.dialogCancel));
+      await _settle(tester);
+      expect(results, [false]);
+    });
+
+    test('every pairing error has its own message', () {
+      final messages = {
+        for (final error in LinkPairingError.values)
+          error: linkPairingErrorMessage(_l10n, error),
+      };
+      expect(messages.values.every((m) => m.isNotEmpty), isTrue);
+      expect(
+        messages.values.toSet(),
+        hasLength(LinkPairingError.values.length),
+      );
+      expect(
+        messages[LinkPairingError.tooManyAttempts],
+        _l10n.linkErrorTooManyAttempts,
+      );
+      expect(
+        messages[LinkPairingError.certificateMismatch],
+        _l10n.linkErrorCertificate,
+      );
+    });
+  });
+
+  group('manual address', () {
+    test('accepts hosts, host:port, URLs and IPv6', () {
+      expect(linkParseManualAddress(' 192.168.1.20 ', '47710'), (
+        host: '192.168.1.20',
+        port: 47710,
+      ));
+      expect(linkParseManualAddress('studio.local:5000', '47710'), (
+        host: 'studio.local',
+        port: 5000,
+      ));
+      expect(linkParseManualAddress('https://10.0.0.2:47711/mosix', '1'), (
+        host: '10.0.0.2',
+        port: 47711,
+      ));
+      expect(linkParseManualAddress('[fe80::2]:47712', '1'), (
+        host: 'fe80::2',
+        port: 47712,
+      ));
+      expect(linkParseManualAddress('fe80::2', '47710'), (
+        host: 'fe80::2',
+        port: 47710,
+      ));
+    });
+
+    test('refuses what is not an address', () {
+      for (final (host, port) in [
+        ('', '47710'),
+        ('10.0.0.2', ''),
+        ('10.0.0.2', '0'),
+        ('10.0.0.2', '70000'),
+        ('my computer', '47710'),
+        ('user@10.0.0.2', '47710'),
+        ('not:an:address', '47710'),
+      ]) {
+        expect(linkParseManualAddress(host, port), isNull, reason: host);
+      }
+    });
+
+    for (final mosix in [false, true]) {
+      testWidgets('${mosix ? 'Mosix' : 'Material'}: dialog checks input', (
+        tester,
+      ) async {
+        final results = <Object?>[];
+        await tester.pumpWidget(
+          _dialogHost(const LinkManualAddDialog(), results, mosix: mosix),
+        );
+        await tester.tap(find.text('open'));
+        await _settle(tester);
+        await tester.enterText(
+          find.byKey(LinkManualAddDialog.hostKey),
+          'my computer',
+        );
+        await tester.tap(find.text(_l10n.linkContinue));
+        await tester.pump();
+        expect(find.text(_l10n.linkErrorInvalidAddress), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(LinkManualAddDialog.hostKey),
+          '10.0.0.5:5000',
+        );
+        await tester.tap(find.text(_l10n.linkContinue));
+        await _settle(tester);
+        expect(results, [(host: '10.0.0.5', port: 5000)]);
+      });
+    }
+  });
+
+  group('page', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    Future<LinkClientHarness> pumpPage(
+      WidgetTester tester, {
+      bool mosix = false,
+      bool localNetworkAllowed = true,
+      bool onWifi = true,
+    }) async {
+      final harness = LinkClientHarness()
+        ..localNetworkAllowed = localNetworkAllowed
+        ..onWifi = onWifi;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: harness.overrides,
+          child: _app(const LinkSettingsPage(), mosix: mosix),
+        ),
+      );
+      await _settle(tester);
+      return harness;
+    }
+
+    for (final mosix in [false, true]) {
+      testWidgets(
+        '${mosix ? 'Mosix' : 'Material'}: a known new IP skips the PIN dialog',
+        (tester) async {
+          final harness = await pumpPage(tester, mosix: mosix);
+          final controller = ProviderScope.containerOf(
+            tester.element(find.byType(LinkSettingsPage)),
+          ).read(linkClientControllerProvider.notifier);
+          final record = await controller.pair(linkTestTarget('a'), '123456');
+          await _settle(tester);
+          final session = harness.sessions.single;
+          harness.pairing.targets['192.168.18.5'] = linkTestTarget(
+            'a',
+            host: '192.168.18.5',
+            pairing: false,
+          );
+
+          final add = find.text(_l10n.linkAddManually);
+          await tester.scrollUntilVisible(add, 300);
+          // A 300 px step can stop with the button just past the edge.
+          await tester.ensureVisible(add);
+          await tester.pump();
+          await tester.tap(add);
+          await _settle(tester);
+          await tester.enterText(
+            find.byKey(LinkManualAddDialog.hostKey),
+            '192.168.18.5',
+          );
+          await tester.tap(find.text(_l10n.linkContinue));
+          await _settle(tester);
+
+          expect(find.byType(LinkPinDialog), findsNothing);
+          expect(harness.pairing.pins, ['123456']);
+          expect(harness.sessions, [session]);
+          expect(session.server.address, 'https://192.168.18.5:47710');
+          expect(session.server.connectionId, record.connectionId);
+          // Typed, so the computer seen elsewhere does not take it back.
+          expect(record.typedAddress, isFalse);
+          expect(session.server.typedAddress, isTrue);
+          harness.browser.resolve('a', '10.0.0.2');
+          await _settle(tester);
+          expect(session.server.address, 'https://192.168.18.5:47710');
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump();
+        },
+      );
+
+      testWidgets('${mosix ? 'Mosix' : 'Material'}: pairs a nearby computer', (
+        tester,
+      ) async {
+        final harness = await pumpPage(tester, mosix: mosix);
+        expect(find.text(_l10n.linkSearching), findsOneWidget);
+        expect(harness.browser.started, 1);
+        harness.pairing.targets['10.0.0.3'] = linkTestTarget(
+          'b',
+          host: '10.0.0.3',
+        );
+        harness.browser.resolve('b', '10.0.0.3');
+        await _settle(tester);
+        expect(find.text('Desktop b'), findsOneWidget);
+
+        await tester.tap(find.text('Desktop b'));
+        await _settle(tester);
+        expect(
+          harness.pairing.probes.single.expectedFingerprint,
+          linkTestFingerprint('b'),
+        );
+        await tester.enterText(find.byKey(LinkPinDialog.fieldKey), '123456');
+        await tester.pump();
+        await tester.tap(find.text(_l10n.linkPair));
+        await _settle(tester);
+        expect(harness.pairing.pins, ['123456']);
+        expect(find.byType(LinkPinDialog), findsNothing);
+        expect(find.text(_l10n.linkPaired('Desktop b')), findsOneWidget);
+        expect(find.text(_l10n.linkPairedSection), findsOneWidget);
+        expect(harness.sessions.single.server.serverId, 'b');
+        expect(harness.sessions.single.server.typedAddress, isFalse);
+
+        // What this phone does with the computer shows once paired.
+        expect(find.text(_l10n.linkPhoneSection), findsOneWidget);
+        expect(find.text(_l10n.linkShareSongsTitle), findsOneWidget);
+        final computerSongs = find.text(_l10n.linkShowComputerSongsTitle);
+        await tester.ensureVisible(computerSongs);
+        await tester.pump();
+        await tester.tap(computerSongs);
+        await _settle(tester);
+        final prefs = await SharedPreferences.getInstance();
+        expect(
+          prefs.getBool(LinkPhoneOptionsNotifier.showComputerSongsKey),
+          isFalse,
+        );
+        expect(harness.bridge.librarySources.values, everyElement(isFalse));
+        expect(harness.sessions.single.disposed, isFalse);
+        await tester.tap(computerSongs);
+        await _settle(tester);
+        expect(harness.bridge.librarySources.values, everyElement(isTrue));
+
+        final follow = find.text(_l10n.linkFollowDesktopTitle);
+        await tester.ensureVisible(follow);
+        await tester.pump();
+        await tester.tap(follow);
+        await _settle(tester);
+        expect(
+          prefs.getBool(LinkPhoneOptionsNotifier.followDesktopKey),
+          isFalse,
+        );
+
+        // Leaving the page stops discovery.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+      });
+    }
+
+    testWidgets('warns when the certificate does not match', (tester) async {
+      final harness = await pumpPage(tester);
+      harness.pairing.probeError = LinkPairingError.certificateMismatch;
+      harness.browser.resolve('b', '10.0.0.3');
+      await _settle(tester);
+      await tester.tap(find.text('Desktop b'));
+      await _settle(tester);
+      expect(find.text(_l10n.linkErrorCertificateTitle), findsOneWidget);
+      expect(find.text(_l10n.linkErrorCertificate), findsOneWidget);
+      expect(find.byType(LinkPinDialog), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+
+    testWidgets('asks for local network access', (tester) async {
+      final harness = await pumpPage(tester, localNetworkAllowed: false);
+      expect(find.text(_l10n.linkLocalNetworkTitle), findsOneWidget);
+      expect(harness.browser.started, 0);
+
+      await tester.tap(find.text(_l10n.linkLocalNetworkAllow));
+      await _settle(tester);
+      expect(find.text(_l10n.networkErrorLocalPermission), findsOneWidget);
+
+      harness.localNetworkAllowed = true;
+      await tester.tap(find.text(_l10n.linkLocalNetworkAllow));
+      await _settle(tester);
+      expect(harness.browser.started, 1);
+      expect(find.text(_l10n.linkLocalNetworkTitle), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+
+    testWidgets('says when Wi-Fi is off', (tester) async {
+      await pumpPage(tester, onWifi: false);
+      expect(find.text(_l10n.linkWifiOffTitle), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+
+    for (final mosix in [false, true]) {
+      testWidgets(
+        '${mosix ? 'Mosix' : 'Material'}: shares this phone with other phones',
+        (tester) async {
+          tester.view.physicalSize = const Size(800, 2400);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          final backend = FakeLinkBackend()
+            ..deviceList = [
+              const LinkPairedDevice(
+                deviceId: 'p2',
+                name: 'Other phone',
+                platform: 'ios',
+                connected: true,
+              ),
+            ];
+          final harness = LinkClientHarness();
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                ...harness.overrides,
+                ...linkHostOverrides(
+                  backend: backend,
+                  player: FakeLinkPlayer(),
+                ),
+                playbackPlayingProvider.overrideWithValue(false),
+              ],
+              child: _app(const LinkSettingsPage(), mosix: mosix),
+            ),
+          );
+          await _settle(tester);
+          // This phone's own announcement, found before it shares.
+          harness.browser.resolve('server-1', '10.0.0.9');
+          await _settle(tester);
+          expect(find.text('Desktop server-1'), findsOneWidget);
+
+          final toggle = find.byKey(LinkPhoneHostSection.switchKey);
+          await tester.scrollUntilVisible(toggle, 300);
+          expect(find.text(_l10n.linkPhoneHostTitle), findsOneWidget);
+          expect(find.text(_l10n.linkPhoneHostSubtitle), findsOneWidget);
+          expect(find.byKey(LinkPhoneHostSection.contentKey), findsNothing);
+          expect(backend.calls, isEmpty);
+
+          await tester.tap(toggle);
+          await _settle(tester);
+          await _settle(tester);
+          expect(backend.calls, contains('start:Test phone'));
+          expect(backend.startFeatures, isEmpty);
+          expect(find.byKey(LinkPhoneHostSection.contentKey), findsOneWidget);
+          expect(find.text(_l10n.linkDesktopStatusRunning(0)), findsOneWidget);
+          expect(find.text('Test phone'), findsOneWidget);
+          expect(
+            find.text(_l10n.linkPhoneHostSecurityCodeHint),
+            findsOneWidget,
+          );
+          expect(find.text('ab12 cd34'), findsOneWidget);
+          expect(find.text('Desktop server-1'), findsNothing);
+          // Computer-only rows stay on the computer.
+          expect(find.text(_l10n.linkDesktopFirewallHint), findsNothing);
+          expect(find.text(_l10n.linkDesktopAddSubsonicApp), findsNothing);
+
+          final pair = find.byKey(const ValueKey('link-pair'));
+          await tester.scrollUntilVisible(pair, 300);
+          await tester.tap(pair);
+          await _settle(tester);
+          expect(find.byType(LinkDesktopPairingDialog), findsOneWidget);
+          expect(
+            find.text(_l10n.linkPhoneHostPairInstructions),
+            findsOneWidget,
+          );
+          expect(find.text('123 456'), findsOneWidget);
+          await tester.tap(find.text(_l10n.dialogCancel));
+          await _settle(tester);
+          expect(backend.calls, contains('endPairing'));
+
+          final remove = find.byKey(const ValueKey('link-revoke-p2'));
+          await tester.scrollUntilVisible(remove, 300);
+          await tester.tap(remove);
+          await _settle(tester);
+          expect(find.text(_l10n.linkPhoneHostRevokeMessage), findsOneWidget);
+          await tester.tap(find.text(_l10n.linkDesktopRevoke).last);
+          await _settle(tester);
+          expect(backend.calls, contains('revoke:p2'));
+          expect(find.text(_l10n.linkDesktopNoDevices), findsOneWidget);
+
+          await tester.scrollUntilVisible(toggle, -300);
+          await tester.tap(toggle);
+          await _settle(tester);
+          await _settle(tester);
+          expect(backend.calls.last, isNot(startsWith('start')));
+          expect(backend.calls, contains('stop'));
+          expect(find.byKey(LinkPhoneHostSection.contentKey), findsNothing);
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump();
+        },
+      );
+    }
+
+    testWidgets('with reduced motion the shared phone rows open at once', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final backend = FakeLinkBackend();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...LinkClientHarness().overrides,
+            ...linkHostOverrides(backend: backend, player: FakeLinkPlayer()),
+            playbackPlayingProvider.overrideWithValue(false),
+          ],
+          child: _app(
+            Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(disableAnimations: true),
+                child: const LinkSettingsPage(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _settle(tester);
+      final toggle = find.byKey(LinkPhoneHostSection.switchKey);
+      await tester.scrollUntilVisible(toggle, 300);
+      await tester.tap(toggle);
+      await _settle(tester);
+      await _settle(tester);
+      expect(find.byKey(LinkPhoneHostSection.contentKey), findsOneWidget);
+      await tester.scrollUntilVisible(toggle, -300);
+      await tester.tap(toggle);
+      await _settle(tester);
+      await _settle(tester);
+      expect(find.byKey(LinkPhoneHostSection.contentKey), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+
+    testWidgets('has no Transfers row before a computer is paired', (
+      tester,
+    ) async {
+      await pumpPage(tester);
+      expect(find.byKey(const ValueKey('link-transfers-row')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+
+    for (final mosix in [false, true]) {
+      testWidgets(
+        '${mosix ? 'Mosix' : 'Material'}: the Transfers row follows transfers',
+        (tester) async {
+          SharedPreferences.setMockInitialValues({
+            LinkClientStore.serversKey: jsonEncode([
+              const LinkServerRecord(
+                serverId: 'a',
+                name: 'Studio',
+                connectionId: 'connection-a',
+                address: 'https://10.0.0.2:47710',
+                fingerprint: 'ab',
+              ).toJson(),
+            ]),
+            LinkClientStore.activeServerKey: 'a',
+          });
+          tester.view.physicalSize = const Size(800, 2400);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: LinkClientHarness().overrides,
+              child: _app(const LinkSettingsPage(), mosix: mosix),
+            ),
+          );
+          await _settle(tester);
+          final row = find.byKey(const ValueKey('link-transfers-row'));
+          expect(row, findsOneWidget);
+          expect(
+            find.descendant(
+              of: row,
+              matching: find.text(_l10n.linkTransfersEmptyTitle),
+            ),
+            findsOneWidget,
+          );
+
+          final store = ProviderScope.containerOf(
+            tester.element(row),
+          ).read(linkTransfersProvider.notifier);
+          LinkTransfer transfer(String c, int total) => LinkTransfer(
+            direction: LinkTransferDirection.outgoing,
+            peerId: 'a',
+            peerName: 'Studio',
+            entries: [
+              for (var i = 0; i < total; i++)
+                LinkTransferEntry(title: 'Song $i', artist: 'Artist'),
+            ],
+            status: LinkTransferStatus(
+              transferId: List.filled(32, c).join(),
+              state: LinkTransferState.running,
+              total: total,
+              index: total ~/ 2,
+            ),
+            startedAt: DateTime(2026),
+          );
+          store.add(transfer('a', 12));
+          await _settle(tester);
+          expect(find.text('Sending 12 songs to Studio · 50%'), findsOneWidget);
+          expect(
+            find.descendant(
+              of: row,
+              matching: find.byType(LinkTransferProgressBar),
+            ),
+            findsOneWidget,
+          );
+
+          store.add(transfer('b', 4));
+          await _settle(tester);
+          expect(find.text('2 transfers · 50%'), findsOneWidget);
+
+          for (final c in ['a', 'b']) {
+            store.update(
+              LinkTransferStatus(
+                transferId: List.filled(32, c).join(),
+                state: LinkTransferState.done,
+                total: 1,
+                index: 1,
+              ),
+            );
+          }
+          await _settle(tester);
+          expect(find.text('2 transfers finished'), findsOneWidget);
+          expect(
+            find.descendant(
+              of: row,
+              matching: find.byType(LinkTransferProgressBar),
+            ),
+            findsNothing,
+          );
+
+          await tester.ensureVisible(row);
+          await tester.tap(row);
+          await _settle(tester);
+          expect(find.byType(LinkTransfersPage), findsOneWidget);
+          expect(find.text('Song 0 to Studio'), findsNWidgets(2));
+
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump();
+        },
+      );
+
+      testWidgets(
+        '${mosix ? 'Mosix' : 'Material'}: Update metadata shows while the host is connected',
+        (tester) async {
+          const server = LinkServerRecord(
+            serverId: 'a',
+            name: 'Desktop a',
+            connectionId: 'connection-a',
+            address: 'https://10.0.0.2:47710',
+            fingerprint: 'ab',
+          );
+          tester.view.physicalSize = const Size(800, 2400);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          final harness = LinkClientHarness();
+          final updater = LinkMetadataUpdater(
+            name: 'Desktop a',
+            collector: LinkMetadataCollector(
+              server: server,
+              copies: () async => const [],
+              computerSongs: () => const Stream.empty(),
+            ),
+            applier: LinkMetadataApplier(
+              artistTagMode: () => 'joined',
+              record: (_) async {},
+            ),
+          );
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                ...harness.overrides,
+                linkMetadataUpdaterProvider.overrideWithValue(updater),
+              ],
+              child: _app(const LinkSettingsPage(), mosix: mosix),
+            ),
+          );
+          await _settle(tester);
+          await ProviderScope.containerOf(
+                tester.element(find.byType(LinkSettingsPage)),
+              )
+              .read(linkClientControllerProvider.notifier)
+              .pair(linkTestTarget('a'), '123456');
+          await _settle(tester);
+          final row = find.byKey(const ValueKey('link-metadata-update-row'));
+          expect(find.text('Desktop a'), findsOneWidget);
+          expect(row, findsNothing);
+
+          harness.sessions.single.emit(LinkConnectionState.connected);
+          await _settle(tester);
+          expect(row, findsOneWidget);
+          expect(
+            find.descendant(
+              of: row,
+              matching: find.text(
+                _l10n.linkMetadataUpdateSubtitle('Desktop a'),
+              ),
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(row);
+          await _settle(tester);
+          expect(find.byType(LinkMetadataUpdatePage), findsOneWidget);
+          expect(find.text(_l10n.linkMetadataUpdateNoneTitle), findsOneWidget);
+          // The page under it has a back button too.
+          tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+          await _settle(tester);
+
+          harness.sessions.single.emit(LinkConnectionState.disconnected);
+          await _settle(tester);
+          expect(row, findsNothing);
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump();
+        },
+      );
+    }
+  });
+}

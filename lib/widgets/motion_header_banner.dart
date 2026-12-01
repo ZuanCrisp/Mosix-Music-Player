@@ -1,9 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:video_player/video_player.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/services/music_player_service.dart';
@@ -13,23 +14,23 @@ final _log = AppLogger('MotionHeaderBanner');
 class MotionHeaderBanner extends ConsumerStatefulWidget {
   final String videoUrl;
   final Widget fallback;
-  final BoxFit fit;
-  final Alignment alignment;
   final ValueChanged<double>? onAspectRatioChanged;
   final VoidCallback? onError;
   final VideoPlayerController? controller;
-  final Duration fadeDuration;
+
+  /// How long the video dissolves in over [fallback]. Null dissolves on the
+  /// effects spring of the app's style, and over 400 ms with reduced
+  /// motion. Zero cuts it in.
+  final Duration? fadeDuration;
 
   const MotionHeaderBanner({
     super.key,
     required this.videoUrl,
     required this.fallback,
-    this.fit = BoxFit.cover,
-    this.alignment = Alignment.topCenter,
     this.onAspectRatioChanged,
     this.onError,
     this.controller,
-    this.fadeDuration = const Duration(milliseconds: 400),
+    this.fadeDuration,
   });
 
   @override
@@ -38,11 +39,19 @@ class MotionHeaderBanner extends ConsumerStatefulWidget {
 
 class _MotionHeaderBannerState extends ConsumerState<MotionHeaderBanner>
     with WidgetsBindingObserver {
+  /// Banners showing each borrowed controller. It plays while any of them is
+  /// visible, so an outgoing copy (a cover fading out as the player rotates)
+  /// cannot pause the video the incoming one shows.
+  static final _borrowers =
+      <VideoPlayerController, Set<_MotionHeaderBannerState>>{};
+
   VideoPlayerController? _controller;
   bool _ownsController = true;
   bool _ready = false;
   bool _failed = false;
   bool _headerVisible = true;
+  bool _reduceMotion = false;
+  bool _initializedOnce = false;
   ValueListenable<TickerModeData>? _tickerMode;
 
   @override
@@ -56,9 +65,8 @@ class _MotionHeaderBannerState extends ConsumerState<MotionHeaderBanner>
       _disposeController();
       _ready = false;
       _failed = false;
-      if (enabled) _initialize();
+      if (enabled && !_reduceMotion) _initialize();
     });
-    _initialize();
   }
 
   @override
@@ -69,6 +77,9 @@ class _MotionHeaderBannerState extends ConsumerState<MotionHeaderBanner>
     // A collapsed FlexibleSpaceBar hides its background with opacity only;
     // its TickerMode remains enabled while the pinned toolbar is visible.
     _headerVisible = header == null || header.currentExtent > header.minExtent;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceChanged = reduceMotion != _reduceMotion;
+    _reduceMotion = reduceMotion;
     // TickerMode is off while this subtree is hidden: covered by an opaque
     // route (Navigator offstages it) or on an inactive shell tab. Follow it
     // so the decoder doesn't keep running behind other screens.
@@ -78,20 +89,39 @@ class _MotionHeaderBannerState extends ConsumerState<MotionHeaderBanner>
       _tickerMode = notifier;
       notifier.addListener(_syncPlayback);
     }
-    _syncPlayback();
+    if (reduceMotion) {
+      if (_controller != null) {
+        _disposeController();
+        _ready = false;
+        _failed = false;
+      }
+      _initializedOnce = true;
+      return;
+    }
+    if (!_initializedOnce || reduceChanged) {
+      _initializedOnce = true;
+      _initialize();
+    } else {
+      _syncPlayback();
+    }
   }
 
   bool get _visible {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     final appVisible =
         lifecycle == null || lifecycle == AppLifecycleState.resumed;
-    return appVisible && _headerVisible && (_tickerMode?.value.enabled ?? true);
+    return !_reduceMotion &&
+        appVisible &&
+        _headerVisible &&
+        (_tickerMode?.value.enabled ?? true);
   }
 
   void _syncPlayback() {
     final controller = _controller;
     if (controller == null || !_ready) return;
-    final shouldPlay = _visible;
+    final shouldPlay = _ownsController
+        ? _visible
+        : _borrowers[controller]?.any((banner) => banner._visible) ?? false;
     if (controller.value.isPlaying == shouldPlay) return;
     if (shouldPlay) {
       controller.play();
@@ -113,11 +143,14 @@ class _MotionHeaderBannerState extends ConsumerState<MotionHeaderBanner>
   }
 
   Future<void> _initialize() async {
-    if (!ref.read(settingsProvider).motionArtworkEnabled) return;
+    if (_reduceMotion || !ref.read(settingsProvider).motionArtworkEnabled) {
+      return;
+    }
     final prepared = widget.controller;
     if (prepared != null && prepared.value.isInitialized) {
       _ownsController = false;
       _controller = prepared;
+      _borrowers.putIfAbsent(prepared, () => {}).add(this);
       _ready = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !identical(prepared, _controller)) return;
@@ -171,10 +204,17 @@ class _MotionHeaderBannerState extends ConsumerState<MotionHeaderBanner>
   void _disposeController() {
     final controller = _controller;
     _controller = null;
+    if (controller == null) return;
     if (_ownsController) {
-      controller?.dispose();
+      controller.dispose();
+      return;
+    }
+    final borrowers = _borrowers[controller]?..remove(this);
+    if (borrowers == null || borrowers.isEmpty) {
+      _borrowers.remove(controller);
+      controller.pause();
     } else {
-      controller?.pause();
+      borrowers.first._syncPlayback();
     }
   }
 
@@ -193,11 +233,20 @@ class _MotionHeaderBannerState extends ConsumerState<MotionHeaderBanner>
 
   @override
   Widget build(BuildContext context) {
-    if (!ref.watch(settingsProvider.select((s) => s.motionArtworkEnabled))) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (reduceMotion ||
+        !ref.watch(settingsProvider.select((s) => s.motionArtworkEnabled))) {
       return widget.fallback;
     }
     final controller = _controller;
     final showVideo = _ready && !_failed && controller != null;
+    final explicit = widget.fadeDuration;
+    final fade = explicit != null
+        ? AppMotionSpec(MotionPace.duration(explicit), Curves.linear)
+        : AppMotion.effects(
+            context,
+            const AppMotionSpec(Duration(milliseconds: 400), Curves.linear),
+          );
 
     return Stack(
       fit: StackFit.expand,
@@ -205,11 +254,12 @@ class _MotionHeaderBannerState extends ConsumerState<MotionHeaderBanner>
         widget.fallback,
         AnimatedOpacity(
           opacity: showVideo ? 1.0 : 0.0,
-          duration: widget.fadeDuration,
+          duration: fade.duration,
+          curve: fade.curve,
           child: showVideo
               ? FittedBox(
-                  fit: widget.fit,
-                  alignment: widget.alignment,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.topCenter,
                   clipBehavior: Clip.hardEdge,
                   child: SizedBox(
                     width: controller.value.size.width,

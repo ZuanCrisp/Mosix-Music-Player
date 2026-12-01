@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/mosix_artist_header.dart';
@@ -11,14 +11,15 @@ import 'package:mosix/models/artist_concert.dart';
 import 'package:mosix/providers/track_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/album_screen.dart';
-import 'package:mosix/screens/collapsing_header_scroll_mixin.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
+import 'package:mosix/controllers/collapsing_header_scroll_mixin.dart';
+import 'package:mosix/controllers/extension_auth_launcher.dart';
 import 'package:mosix/screens/artist_screen.dart';
+import 'package:mosix/services/artist_snapshot_store.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
-import 'package:mosix/utils/clickable_metadata.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/detail_header.dart';
-import 'package:mosix/utils/extension_auth_launcher.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/utils/editorial_notes.dart';
 import 'package:mosix/screens/playlist_screen.dart';
@@ -118,20 +119,26 @@ class _LoadingOrErrorScaffold extends StatelessWidget {
                 background: hasCover
                     ? CachedCoverImage(imageUrl: cover, fit: BoxFit.cover)
                     : ColoredBox(color: colors.surfaceContainerHighest),
-                coverBuilder: (context, size) => hasCover
-                    ? CachedCoverImage(
-                        imageUrl: cover,
-                        width: size,
-                        height: size,
-                        fit: BoxFit.cover,
-                      )
-                    : ShimmerLoading(
-                        child: SkeletonBox(
-                          width: size,
-                          height: size,
-                          borderRadius: 0,
-                        ),
-                      ),
+                // A flat placeholder until the picture is there, like the
+                // rows below; the cover's shadow comes with the loaded page.
+                coverShadow: false,
+                coverBuilder: (context, size) {
+                  final bone = SkeletonBox(
+                    width: size,
+                    height: size,
+                    borderRadius: 0,
+                  );
+                  final skeleton = ShimmerLoading(child: bone);
+                  if (!hasCover) return skeleton;
+                  return CachedCoverImage(
+                    imageUrl: cover,
+                    width: size,
+                    height: size,
+                    fit: BoxFit.cover,
+                    placeholder: (_, _) => skeleton,
+                    errorWidget: (_, _, _) => bone,
+                  );
+                },
                 subtitle: CollectionHeaderSkeletonRows.subtitle(context),
                 meta: CollectionHeaderSkeletonRows.meta(),
                 actions: CollectionHeaderSkeletonRows.actions(context),
@@ -232,7 +239,7 @@ class _ArtistLoadingScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Mosix keeps the Apple Music hero on desktop too.
+    // Mosix keeps its full-pane hero on desktop too.
     if (isDesktopPlatform && !context.isMosix) {
       final url = coverUrl;
       return Scaffold(
@@ -766,6 +773,7 @@ class _ExtensionArtistScreenState extends ConsumerState<ExtensionArtistScreen>
   List<ArtistConcert> _concerts = const [];
   String? _albumsNext;
   int? _monthlyListeners;
+  ArtistSnapshot? _saved;
   bool _isLoading = true;
   String? _error;
 
@@ -840,9 +848,19 @@ class _ExtensionArtistScreenState extends ConsumerState<ExtensionArtistScreen>
         _isLoading = false;
       });
     } catch (e) {
+      final saved = await ArtistSnapshotStore.instance.read(widget.artistName);
       if (!mounted) return;
       setState(() {
-        _error = context.l10n.snackbarError(context.friendlyError(e));
+        if (saved != null && saved.artistId == widget.artistId) {
+          _saved = saved;
+          _albums = saved.albums;
+          _topTracks = saved.topTracks;
+          _headerImageUrl = saved.headerImageUrl;
+          _headerLogoUrl = saved.headerLogoUrl;
+          _monthlyListeners = saved.monthlyListeners;
+        } else {
+          _error = context.l10n.snackbarError(context.friendlyError(e));
+        }
         _isLoading = false;
       });
     }
@@ -906,8 +924,10 @@ class _ExtensionArtistScreenState extends ConsumerState<ExtensionArtistScreen>
         albumsNext: _albumsNext,
         monthlyListeners: _monthlyListeners,
         albums: _albums,
+        releases: _saved?.releases,
         topTracks: _topTracks,
         extensionId: widget.extensionId, // Skip Spotify/Deezer fetch
+        savedCopy: _saved != null,
       ),
     );
   }

@@ -4,6 +4,8 @@ import 'dart:io';
 /// Owns SAF playback copies, including copies that finish after invalidation.
 /// Transport pins keep active and prepared decks alive until they release them.
 class ContentUriPlaybackCache {
+  bool ownsPath(String path) =>
+      _entries.values.any((entry) => entry.path == path);
   ContentUriPlaybackCache({
     required Future<String?> Function(String) copy,
     required bool Function() isDisposed,
@@ -90,11 +92,21 @@ class ContentUriPlaybackCache {
 
   /// Editing tags waits for an older copy; deleting a source retires its copy
   /// immediately so queue removal never waits for an unavailable provider.
+  ///
+  /// A copy an edit retires may just have gone to a deck that has not pinned
+  /// it yet, so it is only deleted by the next [releaseUnpinned] that finds
+  /// no deck holding it. Later resolutions make a fresh copy either way.
   Future<bool> invalidate(String source, {bool waitForPending = false}) async {
     final pending = waitForPending ? _pending[source] : _pending.remove(source);
     if (waitForPending) await pending;
     final entry = _entries.remove(source);
-    if (entry != null) await _discard(entry.path);
+    if (entry != null) {
+      if (waitForPending) {
+        _pendingDeletes.add(entry.path);
+      } else {
+        await _discard(entry.path);
+      }
+    }
     return pending != null;
   }
 

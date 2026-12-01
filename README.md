@@ -33,14 +33,14 @@
 Add the official extension repository in Mosix:
 
 ```text
-https://raw.githubusercontent.com/ZuanCrisp/Mosix-Extension/main/registry.json
+https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/registry.json
 ```
 
-The official Mosix Extension repository is included by default. You can also add it from **Extensions → Add Extension Repository** with the URL above. Extensions do not impose a minimum Mosix version.
+The official Mosix extension store lives in this repository, in [`extension-store/`](extension-store/), and is included by default. You can also add it from **Extensions → Add Extension Repository** with the URL above. Extensions do not impose a minimum Mosix version.
 
 ## Version
 
-**Mosix 5.2.6 (165)** · Android package: `com.zuancrisp.mosix`
+**Mosix 5.4.5 (171)** · Android package: `com.zuancrisp.mosix`
 
 ## Build Android APK
 
@@ -59,6 +59,7 @@ Release APKs are written under `build/app/outputs/flutter-apk/`.
 - `rust_backend/` — Rust backend and provider integrations
 - `android/`, `ios/` — native platform bridges
 - `assets/readme/` — screenshots used in this README
+- `extension-store/` — official extension registry, provider sources, tests and built `.sflx` packages
 - `third_party/` — bundled Flutter plugins and their required notices
 
 ## Maintainer

@@ -1,20 +1,29 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/download_history_provider.dart';
+import 'package:mosix/providers/library_album_artwork_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
+import 'package:mosix/providers/player_motion_artwork_provider.dart';
+import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/downloaded_album_screen.dart';
 import 'package:mosix/screens/local_album_screen.dart';
 import 'package:mosix/screens/track_metadata_screen.dart';
+import 'package:mosix/services/library_album_artwork.dart';
 import 'package:mosix/services/library_database.dart';
+import 'package:mosix/services/motion_artwork_store.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/album_track_tile.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
+
+import 'support/fixed_settings.dart';
+import 'support/tooltip_finder.dart';
 
 class _Playback extends PlaybackController {
   final played = <String>[];
@@ -105,32 +114,37 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('album row opens metadata, Play plays ($mosix)', (
-      tester,
-    ) async {
+    for (final tapPlays in [false, true]) {
+      testWidgets(
+        'album row opens metadata on ${tapPlays ? 'its info button' : 'a tap'} '
+        'and plays on ${tapPlays ? 'a tap' : 'Play'} ($mosix)',
+        (tester) => _albumRowTapTest(tester, mosix: mosix, tapPlays: tapPlays),
+      );
+    }
+
+    testWidgets('artwork lookups that find nothing keep the album rows '
+        '($mosix)', (tester) async {
       SharedPreferences.setMockInitialValues({});
       tester.view.physicalSize = const Size(430, 1200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final playback = _Playback();
-      final navigator = GlobalKey<NavigatorState>();
-      final tracks = [
-        for (final number in [2, 1])
-          LocalLibraryItem(
-            id: '$number',
-            trackName: 'Song $number',
-            artistName: 'Artist',
-            albumName: 'Album',
-            filePath: '/missing/song-$number.flac',
-            trackNumber: number,
-            scannedAt: DateTime(2026),
-          ),
-      ];
+      const path = '/missing/song-1.flac';
+      final found =
+          Completer<({String albumKey, AlbumArtworkRecord? record})?>();
+      final motion = Completer<MotionArtwork?>();
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [playbackProvider.overrideWith(() => playback)],
+          overrides: [
+            libraryAlbumArtworkForSongProvider(
+              path,
+            ).overrideWith((ref) => found.future),
+            songMotionArtworkProvider((
+              album: 'Album',
+              artist: 'Artist',
+              source: path,
+            )).overrideWith((ref) => motion.future),
+          ],
           child: MaterialApp(
-            navigatorKey: navigator,
             theme: mosix
                 ? MosixTheme.build(Brightness.light)
                 : AppTheme.light(),
@@ -139,37 +153,125 @@ void main() {
             home: LocalAlbumScreen(
               albumName: 'Album',
               artistName: 'Artist',
-              tracks: tracks,
+              tracks: [
+                LocalLibraryItem(
+                  id: '1',
+                  trackName: 'Song 1',
+                  artistName: 'Artist',
+                  albumName: 'Album',
+                  filePath: path,
+                  trackNumber: 1,
+                  scannedAt: DateTime(2026),
+                ),
+              ],
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('Song 2'), 150);
-      await tester.tap(find.text('Song 2'));
+      final row = tester.widget(find.byType(AlbumTrackTile));
+
+      found.complete((albumKey: 'album', record: null));
+      motion.complete(null);
       await tester.pumpAndSettle();
-      final metadata = tester.widget<TrackMetadataScreen>(
-        find.byType(TrackMetadataScreen),
-      );
-      expect(metadata.localItem!.id, '2');
-      expect(metadata.localNavigationItems!.map((track) => track.id), [
-        '1',
-        '2',
-      ]);
-      expect(metadata.navigationIndex, 1);
-      expect(playback.played, isEmpty);
-      navigator.currentState!.pop();
-      await tester.pumpAndSettle();
-      final row = find.byWidgetPredicate(
-        (widget) => widget is AlbumTrackTile && widget.trackName == 'Song 2',
-      );
-      await tester.tap(
-        find.descendant(of: row, matching: find.byType(IconButton)),
-      );
-      await tester.pumpAndSettle();
-      expect(playback.played, ['2']);
-      expect(find.byType(TrackMetadataScreen), findsNothing);
+      expect(tester.widget(find.byType(AlbumTrackTile)), same(row));
       expect(tester.takeException(), isNull);
     });
   }
+}
+
+Future<void> _albumRowTapTest(
+  WidgetTester tester, {
+  required bool mosix,
+  required bool tapPlays,
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  tester.view.physicalSize = const Size(430, 1200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final playback = _Playback();
+  final navigator = GlobalKey<NavigatorState>();
+  final tracks = [
+    for (final number in [2, 1])
+      LocalLibraryItem(
+        id: '$number',
+        trackName: 'Song $number',
+        artistName: 'Artist',
+        albumName: 'Album',
+        filePath: '/missing/song-$number.flac',
+        trackNumber: number,
+        scannedAt: DateTime(2026),
+      ),
+  ];
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        playbackProvider.overrideWith(() => playback),
+        settingsProvider.overrideWith(
+          () => FixedSettingsNotifier(
+            AppSettings(
+              librarySongTap: tapPlays
+                  ? AppSettings.librarySongTapPlay
+                  : AppSettings.librarySongTapDetails,
+            ),
+          ),
+        ),
+      ],
+      child: MaterialApp(
+        navigatorKey: navigator,
+        theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: LocalAlbumScreen(
+          albumName: 'Album',
+          artistName: 'Artist',
+          tracks: tracks,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  await tester.scrollUntilVisible(find.text('Song 2'), 150);
+  final row = find.byWidgetPredicate(
+    (widget) => widget is AlbumTrackTile && widget.trackName == 'Song 2',
+  );
+  final button = find.descendant(of: row, matching: find.byType(IconButton));
+  expect(
+    find.descendant(of: row, matching: findByTooltip('Show details')),
+    tapPlays ? findsOneWidget : findsNothing,
+  );
+  await tester.tap(tapPlays ? button : find.text('Song 2'));
+  // Details wait a moment for the picture inside the file.
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pumpAndSettle();
+  final metadata = tester.widget<TrackMetadataScreen>(
+    find.byType(TrackMetadataScreen),
+  );
+  expect(metadata.localItem!.id, '2');
+  expect(metadata.localNavigationItems!.map((track) => track.id), ['1', '2']);
+  expect(metadata.navigationIndex, 1);
+  expect(playback.played, isEmpty);
+  navigator.currentState!.pop();
+  await tester.pumpAndSettle();
+  await tester.tap(tapPlays ? find.text('Song 2') : button);
+  await tester.pumpAndSettle();
+  expect(playback.played, ['2']);
+  expect(find.byType(TrackMetadataScreen), findsNothing);
+
+  // Selection keeps the tap, whatever the setting.
+  await tester.longPress(find.text('Song 2'));
+  await tester.pumpAndSettle();
+  expect(find.text('1 selected'), findsOneWidget);
+  // The first row stays clear of the selection bar.
+  await tester.tap(find.text('Song 1'));
+  await tester.pumpAndSettle();
+  expect(
+    tester
+        .widgetList<AlbumTrackTile>(find.byType(AlbumTrackTile))
+        .map((tile) => tile.isSelected),
+    [true, true],
+  );
+  expect(playback.played, ['2']);
+  expect(find.byType(TrackMetadataScreen), findsNothing);
+  expect(tester.takeException(), isNull);
 }

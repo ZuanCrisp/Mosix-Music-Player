@@ -1,10 +1,13 @@
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/models/library_collections.dart';
 import 'package:mosix/utils/string_utils.dart';
 
 class WeeklyRelease {
+  static final _isoDatePrefix = RegExp(r'^\d{4}-\d{2}-\d{2}(?:$|T)');
+
   const WeeklyRelease({
     required this.id,
     required this.name,
@@ -37,7 +40,7 @@ class WeeklyRelease {
   }) {
     final rawDate = metadata['release_date']?.toString() ?? '';
     // Year/month-only dates are not precise enough for a weekly feed.
-    if (!RegExp(r'^\d{4}-\d{2}-\d{2}(?:$|T)').hasMatch(rawDate)) return null;
+    if (!_isoDatePrefix.hasMatch(rawDate)) return null;
     final parsed = DateTime.tryParse(rawDate);
     if (parsed == null) return null;
     final date = DateTime(parsed.year, parsed.month, parsed.day);
@@ -93,10 +96,59 @@ class WeeklyReleaseService {
   final ArtistReleaseLoader loadArtist;
   final Future<SharedPreferences> preferences;
 
+  /// What the last checks found, without asking a provider.
+  static WeeklyReleaseFeed saved(
+    SharedPreferences prefs,
+    List<CollectionArtistEntry> artists,
+  ) {
+    final entries = <(String, String)>[];
+    for (final artist in artists) {
+      final raw = prefs.getString(_cacheKey(artist));
+      if (raw != null) entries.add((artist.name, raw));
+    }
+    return _decodeSavedEntries(entries);
+  }
+
+  /// Like [saved], offloading JSON decoding to a background isolate when more
+  /// than a few favorite artists have cached catalogs.
+  static Future<WeeklyReleaseFeed> savedAsync(
+    SharedPreferences prefs,
+    List<CollectionArtistEntry> artists,
+  ) async {
+    final entries = <(String, String)>[];
+    for (final artist in artists) {
+      final raw = prefs.getString(_cacheKey(artist));
+      if (raw != null) entries.add((artist.name, raw));
+    }
+    if (entries.length <= 5) return _decodeSavedEntries(entries);
+    return Isolate.run(() => _decodeSavedEntries(entries));
+  }
+
+  static WeeklyReleaseFeed _decodeSavedEntries(List<(String, String)> entries) {
+    final releases = <String, WeeklyRelease>{};
+    for (final (artistName, raw) in entries) {
+      try {
+        final json = jsonDecode(raw) as Map<String, dynamic>;
+        final catalog = _parseCatalog(
+          json,
+          artistName,
+          json['provider_id']?.toString() ?? '',
+        );
+        for (final release in catalog) {
+          releases['${release.providerId}:${release.id}'] = release;
+        }
+      } catch (_) {
+        // An invalid cache is rebuilt; it must not break other artists.
+      }
+    }
+    return WeeklyReleaseFeed(_newestFirst(releases.values));
+  }
+
   Future<WeeklyReleaseFeed> load(
     List<CollectionArtistEntry> artists, {
     bool refresh = false,
     DateTime? now,
+    bool Function()? isCancelled,
   }) async {
     final date = now ?? DateTime.now();
     final prefs = await preferences;
@@ -104,52 +156,37 @@ class WeeklyReleaseService {
     final unavailable = <String>[];
     var next = 0;
     Future<void> worker() async {
-      while (next < artists.length) {
+      while (next < artists.length && isCancelled?.call() != true) {
         final artist = artists[next++];
-        final key = 'weekly_releases_v1:${artist.key}';
-        var cached = <WeeklyRelease>[];
-        DateTime? checkedAt;
-        try {
-          final raw = prefs.getString(key);
-          if (raw != null) {
-            final json = jsonDecode(raw) as Map<String, dynamic>;
-            checkedAt = DateTime.tryParse(json['checked_at'] as String? ?? '');
-            cached = _parseCatalog(
-              json,
-              artist.name,
-              json['provider_id']?.toString() ?? '',
-            );
-          }
-        } catch (_) {
-          // An invalid cache is rebuilt; it must not break other artists.
-        }
-        var catalog = cached;
+        final (:catalog, :checkedAt) = _savedCatalog(prefs, artist);
+        var current = catalog;
         final age = checkedAt == null ? null : date.difference(checkedAt);
         if (refresh || age == null || age.isNegative || age.inHours >= 24) {
           try {
             final result = await loadArtist(
               artist,
             ).timeout(const Duration(seconds: 25));
+            if (isCancelled?.call() == true) return;
             final metadata = result.metadata;
             // Missing catalogs mean unsupported, rather than an empty result
             // that silently replaces a previously successful cache.
             if (metadata['albums'] is! List && metadata['releases'] is! List) {
               throw StateError('Artist catalog is unavailable');
             }
-            catalog = _parseCatalog(metadata, artist.name, result.providerId);
+            current = _parseCatalog(metadata, artist.name, result.providerId);
             await prefs.setString(
-              key,
+              _cacheKey(artist),
               jsonEncode({
                 'checked_at': date.toIso8601String(),
                 'provider_id': result.providerId,
-                'albums': catalog.map((release) => release.toJson()).toList(),
+                'albums': current.map((release) => release.toJson()).toList(),
               }),
             );
           } catch (_) {
             unavailable.add(artist.name);
           }
         }
-        for (final release in catalog) {
+        for (final release in current) {
           releases['${release.providerId}:${release.id}'] = release;
         }
       }
@@ -157,12 +194,42 @@ class WeeklyReleaseService {
 
     // Keep large favorite lists from issuing a burst of extension requests.
     await Future.wait([worker(), worker()]);
-    final sorted = releases.values.toList()
-      ..sort((a, b) => b.date.compareTo(a.date));
-    return WeeklyReleaseFeed(sorted, unavailableArtists: unavailable);
+    return WeeklyReleaseFeed(
+      _newestFirst(releases.values),
+      unavailableArtists: unavailable,
+    );
   }
 
-  List<WeeklyRelease> _parseCatalog(
+  static String _cacheKey(CollectionArtistEntry artist) =>
+      'weekly_releases_v1:${artist.key}';
+
+  static List<WeeklyRelease> _newestFirst(Iterable<WeeklyRelease> releases) =>
+      releases.toList()..sort((a, b) => b.date.compareTo(a.date));
+
+  static ({List<WeeklyRelease> catalog, DateTime? checkedAt}) _savedCatalog(
+    SharedPreferences prefs,
+    CollectionArtistEntry artist,
+  ) {
+    try {
+      final raw = prefs.getString(_cacheKey(artist));
+      if (raw != null) {
+        final json = jsonDecode(raw) as Map<String, dynamic>;
+        return (
+          catalog: _parseCatalog(
+            json,
+            artist.name,
+            json['provider_id']?.toString() ?? '',
+          ),
+          checkedAt: DateTime.tryParse(json['checked_at'] as String? ?? ''),
+        );
+      }
+    } catch (_) {
+      // An invalid cache is rebuilt; it must not break other artists.
+    }
+    return (catalog: const [], checkedAt: null);
+  }
+
+  static List<WeeklyRelease> _parseCatalog(
     Map<String, dynamic> data,
     String artist,
     String providerId,

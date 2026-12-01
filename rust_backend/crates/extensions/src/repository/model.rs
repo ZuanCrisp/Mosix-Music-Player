@@ -50,6 +50,34 @@ impl NullField for Tags {
     }
 }
 
+/// Optional display text that never fails a registry: any value other than
+/// a string reads as empty.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(transparent)]
+pub struct LenientString(String);
+
+impl<'de> Deserialize<'de> for LenientString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self(match Value::deserialize(deserializer)? {
+            Value::String(value) => value,
+            _ => String::new(),
+        }))
+    }
+}
+
+impl std::ops::Deref for LenientString {
+    type Target = str;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl NullField for LenientString {
+    fn clear_null(&mut self) {
+        self.0.clear();
+    }
+}
+
 // `folded_key` comes from `field_name`, which leaves no ASCII uppercase, so an
 // ASCII case-insensitive comparison equals comparing it with the lowercased wire.
 fn field_matches(folded_key: &str, wire: &str) -> bool {
@@ -99,6 +127,7 @@ wire_struct!(Registry {
     version: isize => "version",
     updated_at: String => "updated_at",
     extensions: Vec<RepoExtension> => "extensions",
+    name: LenientString => "name",
 });
 
 wire_struct!(RepoExtension {
@@ -121,6 +150,7 @@ wire_struct!(RepoExtension {
     icon_url_alt: String => "iconUrl",
     min_app_version_alt: String => "minAppVersion",
     checksum_alt: String => "checksumSha256",
+    runtime: String => "runtime",
 });
 
 fn first<'a>(values: &[&'a str]) -> &'a str {
@@ -148,6 +178,14 @@ impl RepoExtension {
             self.checksum_sha256.trim(),
             self.checksum_alt.trim(),
         ])
+    }
+
+    /// Registries may also list packages for other Mosix hosts (for example
+    /// Mosix-Python, `"runtime": "python"`). This app only runs JavaScript
+    /// extensions, so entries with any other runtime are hidden and refused.
+    pub fn is_supported_runtime(&self) -> bool {
+        let runtime = self.runtime.trim();
+        runtime.is_empty() || runtime.eq_ignore_ascii_case("javascript")
     }
 
     pub fn download_url(&self) -> &str {
@@ -209,6 +247,7 @@ impl Registry {
         let query = lowercase(query);
         self.extensions
             .iter()
+            .filter(|entry| entry.is_supported_runtime())
             .filter(|entry| category.is_empty() || entry.category == category)
             .map(|entry| entry.response(installed))
             .filter(|entry| {
@@ -300,5 +339,45 @@ mod tests {
         assert_eq!(registry.extensions[0].id, "a");
         assert_eq!(registry.extensions[0].display_name_alt, "A");
         assert_eq!(registry.extensions[0].checksum_sha256, "x");
+    }
+
+    #[test]
+    fn responses_hide_entries_for_other_runtimes() {
+        let registry = Registry::parse(
+            br#"{"version":1,"extensions":[
+                {"id":"plain","name":"Plain"},
+                {"id":"js","name":"JS","runtime":"JavaScript"},
+                {"id":"py","name":"Py","runtime":"python"},
+                {"id":"other","name":"Other","runtime":"lua"}
+            ]}"#,
+        )
+        .unwrap();
+        let ids: Vec<_> = registry
+            .responses(&BTreeMap::new(), "", "")
+            .into_iter()
+            .map(|entry| entry["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids, ["plain", "js"]);
+        assert!(registry.responses(&BTreeMap::new(), "py", "").is_empty());
+    }
+
+    #[test]
+    fn registry_name_is_optional_and_lenient() {
+        let name = |body: &[u8]| Registry::parse(body).unwrap().name.to_string();
+        assert_eq!(name(br#"{"extensions":[]}"#), "");
+        assert_eq!(
+            name(br#"{"Name":"Example Store","extensions":[]}"#),
+            "Example Store"
+        );
+        assert_eq!(name(br#"{"name":5,"extensions":[{"id":"a"}]}"#), "");
+        assert_eq!(name(br#"{"name":{"en":"Store"}}"#), "");
+        assert_eq!(name(br#"{"name":"Store","name":null}"#), "");
+        assert_eq!(
+            Registry::parse(br#"{"name":[1],"extensions":[{"id":"a"}]}"#)
+                .unwrap()
+                .extensions[0]
+                .id,
+            "a"
+        );
     }
 }

@@ -1,10 +1,18 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:path/path.dart' as p;
 import 'package:mosix/services/cover_cache_manager.dart';
+import 'package:mosix/services/cover_store.dart';
+import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
+import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/theme/cover_palette.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/image_cache_utils.dart';
 
 class CachedCoverImage extends StatelessWidget {
@@ -21,8 +29,19 @@ class CachedCoverImage extends StatelessWidget {
   final Widget Function(BuildContext, String, Object)? errorWidget;
   final Widget Function(BuildContext, String)? placeholder;
   final BorderRadius? borderRadius;
-  final Duration fadeInDuration;
+
+  /// How long a cover fades in once it decodes. Null fades it on the fast
+  /// effects spring of the app's style, except under reduced motion or
+  /// while its list flings. Zero keeps the cut (player artwork).
+  /// A cover already in the memory cache never fades: octo_image shows a
+  /// synchronous hit at once, so scrolling back does not fade it again.
+  final Duration? fadeInDuration;
   final Duration fadeOutDuration;
+
+  static const _fadeIn = AppMotionSpec(
+    Duration(milliseconds: 150),
+    Curves.easeOut,
+  );
 
   const CachedCoverImage({
     super.key,
@@ -36,9 +55,29 @@ class CachedCoverImage extends StatelessWidget {
     this.errorWidget,
     this.placeholder,
     this.borderRadius,
-    this.fadeInDuration = Duration.zero,
+    this.fadeInDuration,
     this.fadeOutDuration = Duration.zero,
   });
+
+  /// The fade a cover building in [context] gets once it decodes.
+  AppMotionSpec _fade(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return const AppMotionSpec(Duration.zero, Curves.linear);
+    }
+    final explicit = fadeInDuration;
+    if (explicit != null) return AppMotionSpec(explicit, Curves.easeIn);
+    // A fast fling builds many cells at once; their covers cut in rather
+    // than stacking opacity layers into the scroll frames. A shelf scrolls
+    // across while the page flings down, so ask the vertical list too.
+    if (Scrollable.recommendDeferredLoadingForContext(context) ||
+        Scrollable.recommendDeferredLoadingForContext(
+          context,
+          axis: Axis.vertical,
+        )) {
+      return const AppMotionSpec(Duration.zero, Curves.linear);
+    }
+    return AppMotion.effectsFast(context, _fadeIn);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -50,9 +89,7 @@ class CachedCoverImage extends StatelessWidget {
     }
     // Grid cells size their children through constraints rather than explicit
     // width/height. Use those bounds for decoding as well as explicit sizes.
-    return LayoutBuilder(
-      builder: (context, constraints) => _buildImage(context, constraints),
-    );
+    return _decodeLayout(_buildImage);
   }
 
   Widget _buildImage(BuildContext context, BoxConstraints constraints) {
@@ -80,6 +117,11 @@ class CachedCoverImage extends StatelessWidget {
         );
       }
     }
+    final fade = _fade(context);
+    // octo_image stacks the placeholder over the cover. Dissolving the
+    // placeholder off the decoded cover avoids fading the cover in over
+    // the page, which would flash the page between the two.
+    final dissolve = fadeInDuration == null && placeholder != null;
     final image = CachedNetworkImage(
       imageUrl: imageUrl,
       width: width,
@@ -89,8 +131,10 @@ class CachedCoverImage extends StatelessWidget {
       memCacheWidth: autoMemCacheWidth,
       memCacheHeight: autoMemCacheHeight,
       cacheManager: CoverCacheManager.instance,
-      fadeInDuration: fadeInDuration,
-      fadeOutDuration: fadeOutDuration,
+      fadeInDuration: dissolve ? Duration.zero : fade.duration,
+      fadeInCurve: fade.curve,
+      fadeOutDuration: dissolve ? fade.duration : fadeOutDuration,
+      fadeOutCurve: dissolve ? fade.curve : Curves.easeOut,
       useOldImageOnUrlChange: true,
       filterQuality: FilterQuality.low,
       errorWidget: errorWidget,
@@ -116,10 +160,11 @@ class CachedCoverImage extends StatelessWidget {
   }
 }
 
-/// Renders [url] as a local file (when it's not an http/https URL) or as a
-/// cached network image otherwise, with a shared [placeholder] used for the
-/// local error state, the local not-ready frame, and the network
-/// placeholder/error states alike.
+/// Renders a stored cover string in any form: an http(s) URL as a cached
+/// network image, an absolute path or `file://` URI from disk, and other
+/// forms as the shared [placeholder], which also serves the local error
+/// state, the local not-ready frame, and the network placeholder/error
+/// states alike.
 class LocalOrNetworkCoverImage extends StatelessWidget {
   final String url;
   final double? width;
@@ -132,6 +177,13 @@ class LocalOrNetworkCoverImage extends StatelessWidget {
   final Duration fadeOutDuration;
   final String Function(String)? urlTransform;
   final Widget Function(BuildContext) placeholder;
+
+  /// A song file on this device whose own artwork shows when [url] cannot
+  /// load, as a web cover that is not cached while offline.
+  final String? songFile;
+
+  /// Looks up [songFile] when the cover cannot load and none was given.
+  final Future<String?> Function()? findSongFile;
 
   const LocalOrNetworkCoverImage({
     super.key,
@@ -146,36 +198,74 @@ class LocalOrNetworkCoverImage extends StatelessWidget {
     this.fadeOutDuration = Duration.zero,
     this.urlTransform,
     required this.placeholder,
+    this.songFile,
+    this.findSongFile,
   });
 
-  bool get _isLocal =>
-      !url.startsWith('http://') && !url.startsWith('https://');
-
-  @override
-  Widget build(BuildContext context) {
-    if (_isLocal) {
-      if (localCacheWidth != null) {
-        return _buildLocalImage(context, const BoxConstraints());
-      }
-      return LayoutBuilder(builder: _buildLocalImage);
-    }
-
-    return CachedCoverImage(
-      imageUrl: urlTransform?.call(url) ?? url,
-      width: width,
-      height: height,
-      fit: fit,
-      memCacheWidth: networkCacheWidth,
-      borderRadius: borderRadius,
-      fadeInDuration: fadeInDuration ?? Duration.zero,
-      fadeOutDuration: fadeOutDuration,
-      placeholder: (_, _) => placeholder(context),
-      errorWidget: (_, _, _) => placeholder(context),
+  /// What shows when the cover cannot load: the song file's artwork when
+  /// there is a song file, otherwise [placeholder].
+  Widget _unavailable(BuildContext context) {
+    if (songFile == null && findSongFile == null) return placeholder(context);
+    return EmbeddedCoverFallback(
+      key: ValueKey(url),
+      songFile: songFile,
+      findSongFile: findSongFile,
+      placeholder: placeholder(context),
+      builder: (_, preview) => LocalOrNetworkCoverImage(
+        url: preview,
+        width: width,
+        height: height,
+        fit: fit,
+        localCacheWidth: localCacheWidth ?? networkCacheWidth,
+        fadeInDuration: fadeInDuration ?? Duration.zero,
+        placeholder: placeholder,
+      ),
     );
   }
 
-  Widget _buildLocalImage(BuildContext context, BoxConstraints constraints) {
-    final file = File(url);
+  @override
+  Widget build(BuildContext context) {
+    if (isHttpCoverUrl(url)) {
+      return CachedCoverImage(
+        imageUrl: urlTransform?.call(url) ?? url,
+        width: width,
+        height: height,
+        fit: fit,
+        memCacheWidth: networkCacheWidth,
+        borderRadius: borderRadius,
+        fadeInDuration: fadeInDuration,
+        fadeOutDuration: fadeOutDuration,
+        placeholder: (_, _) => placeholder(context),
+        errorWidget: (_, _, _) => _unavailable(context),
+      );
+    }
+
+    final path = coverFilePath(url);
+    if (path == null) {
+      return pendingCover(
+        url,
+        placeholder: _clip(placeholder(context)),
+        builder: build,
+      );
+    }
+    final file = File(path);
+    if (localCacheWidth != null) {
+      return _buildLocalImage(context, file, const BoxConstraints());
+    }
+    return _decodeLayout(
+      (context, constraints) => _buildLocalImage(context, file, constraints),
+    );
+  }
+
+  Widget _clip(Widget child) => borderRadius == null
+      ? child
+      : ClipRRect(borderRadius: borderRadius!, child: child);
+
+  Widget _buildLocalImage(
+    BuildContext context,
+    File file,
+    BoxConstraints constraints,
+  ) {
     final ImageProvider provider;
     if (localCacheWidth != null) {
       provider = ResizeImage(FileImage(file), width: localCacheWidth);
@@ -226,16 +316,143 @@ class LocalOrNetworkCoverImage extends StatelessWidget {
                 ],
               );
             },
-      errorBuilder: (_, _, _) => placeholder(context),
+      errorBuilder: (_, _, _) => _unavailable(context),
     );
-    return borderRadius == null
-        ? image
-        : ClipRRect(borderRadius: borderRadius!, child: image);
+    return _clip(image);
   }
 
   static int? _localDecodeExtent(BuildContext context, double? size) {
     if (size == null || !size.isFinite || size <= 0) return null;
     return (size * MediaQuery.devicePixelRatioOf(context)).ceil();
+  }
+}
+
+/// Builds a cover with the constraints it decodes for. On desktop a pane
+/// resizes across many frames, so a cover keeps its decode while its cell
+/// shrinks or grows a little and decodes again once the size settles.
+Widget _decodeLayout(
+  Widget Function(BuildContext context, BoxConstraints constraints) builder,
+) => isDesktopPlatform
+    ? _SettledDecodeLayout(builder: builder)
+    : LayoutBuilder(builder: builder);
+
+class _SettledDecodeLayout extends StatefulWidget {
+  const _SettledDecodeLayout({required this.builder});
+
+  final Widget Function(BuildContext context, BoxConstraints constraints)
+  builder;
+
+  @override
+  State<_SettledDecodeLayout> createState() => _SettledDecodeLayoutState();
+}
+
+class _SettledDecodeLayoutState extends State<_SettledDecodeLayout> {
+  static const _settleAfter = Duration(milliseconds: 150);
+
+  /// Growth past this decodes at once, so a cover is never shown blurred
+  /// by more than a quarter.
+  static const _maxUpscale = 1.25;
+
+  BoxConstraints? _decoded;
+  Timer? _settle;
+
+  static double _growth(double from, double to) {
+    if (from == to) return 1;
+    if (!from.isFinite || !to.isFinite || from <= 0) return double.infinity;
+    return to / from;
+  }
+
+  @override
+  void dispose() {
+    _settle?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final decoded = _decoded;
+      if (decoded == constraints) {
+        _settle?.cancel();
+      } else if (decoded == null ||
+          _growth(decoded.maxWidth, constraints.maxWidth) > _maxUpscale ||
+          _growth(decoded.maxHeight, constraints.maxHeight) > _maxUpscale) {
+        _settle?.cancel();
+        _decoded = constraints;
+      } else {
+        _settle?.cancel();
+        _settle = Timer(_settleAfter, () {
+          if (mounted) setState(() => _decoded = null);
+        });
+      }
+      return widget.builder(context, _decoded!);
+    },
+  );
+}
+
+/// The artwork inside a song file on this device, for a cover whose own
+/// image cannot load. [placeholder] shows until it is read, and when the
+/// file has none or is not on this device.
+class EmbeddedCoverFallback extends StatefulWidget {
+  const EmbeddedCoverFallback({
+    super.key,
+    this.songFile,
+    this.findSongFile,
+    required this.placeholder,
+    required this.builder,
+  });
+
+  /// The song file; [findSongFile] looks it up once when this is null.
+  final String? songFile;
+  final Future<String?> Function()? findSongFile;
+  final Widget placeholder;
+
+  /// Shows the artwork read from the song, a file at [preview].
+  final Widget Function(BuildContext context, String preview) builder;
+
+  @override
+  State<EmbeddedCoverFallback> createState() => _EmbeddedCoverFallbackState();
+}
+
+class _EmbeddedCoverFallbackState extends State<EmbeddedCoverFallback> {
+  String? _found;
+
+  @override
+  void initState() {
+    super.initState();
+    DownloadedEmbeddedCoverResolver.previewsCleared.addListener(_changed);
+    unawaited(_find());
+  }
+
+  @override
+  void dispose() {
+    DownloadedEmbeddedCoverResolver.previewsCleared.removeListener(_changed);
+    super.dispose();
+  }
+
+  Future<void> _find() async {
+    final find = widget.findSongFile;
+    if (widget.songFile != null || find == null) return;
+    String? found;
+    try {
+      found = await find();
+    } catch (_) {}
+    if (found != null && mounted) setState(() => _found = found);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final file = widget.songFile ?? _found;
+    final preview = DownloadedEmbeddedCoverResolver.isLocalSource(file)
+        ? DownloadedEmbeddedCoverResolver.resolve(file, onChanged: _changed)
+        : null;
+    return preview == null
+        ? widget.placeholder
+        : widget.builder(context, preview);
   }
 }
 
@@ -308,6 +525,127 @@ CachedNetworkImageProvider cachedCoverImageProvider(String url) {
   );
 }
 
+/// Whether a stored cover string is an http(s) URL, which loads through
+/// [CoverCacheManager].
+bool isHttpCoverUrl(String? source) =>
+    source != null &&
+    (source.startsWith('http://') || source.startsWith('https://'));
+
+/// The local file a stored cover string names: an absolute path, a
+/// `file://` URI, or a `network://` cover the cover store holds. Null for
+/// URLs, `content://` URIs and other forms.
+String? coverFilePath(String? source) {
+  if (source == null || source.isEmpty) return null;
+  if (source.startsWith('file://')) {
+    try {
+      return Uri.parse(source).toFilePath();
+    } on FormatException {
+      return null;
+    } on UnsupportedError {
+      return null;
+    }
+  }
+  // Widgets and palettes call this during build, so a `network://` cover
+  // reads only the store's in-memory index, without file IO.
+  if (CoverStore.fetches(source)) {
+    return CoverStore.instance.indexedFile(source);
+  }
+  return p.isAbsolute(source) ? source : null;
+}
+
+/// [placeholder] for a cover string without an image, and for a `network://`
+/// cover the store ([covers], the shared one by default) does not hold yet,
+/// which it fetches: [builder] builds again once the cover is stored.
+Widget pendingCover(
+  String? source, {
+  required Widget placeholder,
+  required WidgetBuilder builder,
+  CoverStore? covers,
+}) => CoverStore.fetches(source)
+    ? _PendingCover(
+        source: source!,
+        covers: covers ?? CoverStore.instance,
+        placeholder: placeholder,
+        builder: builder,
+      )
+    : placeholder;
+
+class _PendingCover extends StatefulWidget {
+  const _PendingCover({
+    required this.source,
+    required this.covers,
+    required this.placeholder,
+    required this.builder,
+  });
+
+  final String source;
+  final CoverStore covers;
+  final Widget placeholder;
+  final WidgetBuilder builder;
+
+  @override
+  State<_PendingCover> createState() => _PendingCoverState();
+}
+
+class _PendingCoverState extends State<_PendingCover> {
+  bool _stored = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetch();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PendingCover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source) {
+      _stored = false;
+      _fetch();
+    }
+  }
+
+  void _fetch() {
+    final source = widget.source;
+    unawaited(
+      widget.covers.file(source).then((path) {
+        if (path != null && mounted && widget.source == source) {
+          setState(() => _stored = true);
+        }
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _stored ? widget.builder(context) : widget.placeholder;
+}
+
+/// What the cover widgets, precaching and palettes decode for a stored cover
+/// string: an http(s) URL as it is, a local file as its path, so every form
+/// of one cover shares its cache entries. Null when the form has no image.
+String? coverImageSource(String? source) =>
+    isHttpCoverUrl(source) ? source : coverFilePath(source);
+
+/// The image of a stored cover string in any form, keyed like the cover
+/// widgets' own decode and resized as `Image.file` does with [cacheWidth]
+/// and [cacheHeight]. Null when the form has no image.
+ImageProvider<Object>? coverImageProvider(
+  String? source, {
+  int? cacheWidth,
+  int? cacheHeight,
+}) {
+  final ImageProvider<Object> provider;
+  if (isHttpCoverUrl(source)) {
+    provider = cachedCoverImageProvider(source!);
+  } else {
+    final path = coverFilePath(source);
+    if (path == null) return null;
+    provider = FileImage(File(path));
+  }
+  return ResizeImage.resizeIfNeeded(cacheWidth, cacheHeight, provider);
+}
+
 /// Chooses one artwork source for both the Metadata foreground cover and its
 /// blurred backdrop. Embedded file artwork is authoritative for downloaded
 /// tracks; local scan artwork is next, with remote metadata only as fallback.
@@ -342,42 +680,100 @@ Future<void> precacheMetadataBackdrop(
   final normalized = source?.trim();
   if (normalized == null || normalized.isEmpty) return;
 
-  final ImageProvider provider;
-  final network =
-      normalized.startsWith('http://') || normalized.startsWith('https://');
-  if (network) {
-    provider = cachedCoverImageProvider(normalized);
-  } else if (!normalized.startsWith('content://')) {
-    final filePath = normalized.startsWith('file://')
-        ? Uri.parse(normalized).toFilePath()
-        : normalized;
-    provider = FileImage(File(filePath));
-  } else {
-    return;
-  }
-
+  // A cover in a file starts decoding at the header's size now instead of
+  // when the page is built. Not waited for: the row's picture flies in until
+  // it is there. Openers warm a web cover themselves.
+  if (!isHttpCoverUrl(normalized)) precacheCoverImage(context, normalized);
   final extent = metadataBackdropCacheExtent(context);
+  final provider = coverImageProvider(
+    normalized,
+    cacheWidth: extent,
+    cacheHeight: isHttpCoverUrl(normalized) ? null : extent,
+  );
+  if (provider == null) return;
+  // The header takes its colours from the cover as well. Worked out before
+  // the page shows, it opens in them; left to the page, it opens in the
+  // app's colours and changes to the cover's a moment later, the first time
+  // a cover is seen.
+  final paletteSource = isHttpCoverUrl(normalized)
+      ? normalized
+      : coverFilePath(normalized);
+  final brightness = Theme.of(context).brightness;
+  final neutral = !context.isMosix;
   try {
-    await precacheImage(
-      ResizeImage(provider, width: extent, height: network ? null : extent),
-      context,
-      onError: (_, _) {},
-    ).timeout(const Duration(milliseconds: 200));
+    await Future.wait([
+      precacheImage(
+        provider,
+        context,
+        onError: (_, _) {},
+      ).timeout(const Duration(milliseconds: 200), onTimeout: () {}),
+      if (paletteSource != null)
+        CoverPalette.resolve(
+          paletteSource,
+          brightness,
+          neutralGrayscale: neutral,
+        ).timeout(const Duration(milliseconds: 300), onTimeout: () => null),
+    ]);
   } catch (_) {}
 }
 
-/// Pre-warms the cover cache at the metadata-screen display size so the hero
-/// transition doesn't pop in a low-res frame. Http(s) URLs only.
-void precacheCoverImage(BuildContext context, String? url) {
-  if (url == null || url.isEmpty) return;
-  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+/// Readies the cover Track details shows for a song in a file, before the
+/// page is pushed. The page prefers the file's own picture over [fallback]
+/// (the Library's cover) as soon as it knows it; read here first, the page
+/// opens on that picture instead of changing to it a moment later, the
+/// first time a song is opened. A slow read gives up after a short wait and
+/// the page changes cover once it has it.
+Future<void> prepareTrackDetailsCover(
+  BuildContext context,
+  String filePath, {
+  String? fallback,
+}) async {
+  final embedded = await trackDetailsEmbeddedCover(filePath);
+  if (!context.mounted) return;
+  // Only Material's header has the blurred backdrop.
+  if (context.isMosix) {
+    precacheCoverImage(context, embedded ?? fallback);
     return;
   }
+  await precacheMetadataBackdrop(context, embedded ?? fallback);
+}
+
+/// The picture inside the song's file, waiting a short while for a first
+/// read. Null when the file has none, or the read is not done in time.
+Future<String?> trackDetailsEmbeddedCover(String filePath) async {
+  if (filePath.startsWith('network://')) return null;
+  try {
+    return await DownloadedEmbeddedCoverResolver.resolveOrExtract(
+      filePath,
+    ).timeout(const Duration(milliseconds: 300));
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Pre-warms the cover cache at the metadata-screen display size so the hero
+/// transition doesn't pop in a low-res frame. Grid callers can supply their
+/// own decode extent to share the cell's cache entry and error handling.
+void precacheCoverImage(
+  BuildContext context,
+  String? url, {
+  int? cacheWidth,
+  int? cacheHeight,
+}) {
+  if (url == null || url.isEmpty) return;
+  final provider = coverImageProvider(
+    url,
+    cacheWidth:
+        cacheWidth ??
+        (cacheHeight == null ? coverCacheWidthForViewport(context) : null),
+    cacheHeight: cacheHeight,
+  );
+  if (provider == null) return;
+  // A stale local path is common and its placeholder already covers it; only
+  // a failed download still reaches the app's error handler.
   precacheImage(
-    ResizeImage(
-      cachedCoverImageProvider(url),
-      width: coverCacheWidthForViewport(context),
-    ),
+    provider,
     context,
+    onError: isHttpCoverUrl(url) ? null : (_, _) {},
   );
 }

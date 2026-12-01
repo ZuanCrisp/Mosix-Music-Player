@@ -1,9 +1,7 @@
 part of 'network_storage_service.dart';
 
 extension NetworkStorageDelete on NetworkStorageService {
-  Future<({NetworkConnection connection, String path})?> _deletionLocation(
-    String source,
-  ) async {
+  ({String id, String path})? _deletionTarget(String source) {
     final uri = Uri.parse(source);
     final segments = uri.pathSegments;
     if (uri.scheme != 'network' ||
@@ -15,8 +13,16 @@ extension NetworkStorageDelete on NetworkStorageService {
         segments.any((s) => s.isEmpty || s.contains('/'))) {
       return null;
     }
-    final path = networkPath(segments.join('/'));
-    final c = await connection(uri.host);
+    return (id: uri.host, path: networkPath(segments.join('/')));
+  }
+
+  Future<({NetworkConnection connection, String path})?> _deletionLocation(
+    String source,
+  ) async {
+    final target = _deletionTarget(source);
+    if (target == null) return null;
+    final (:id, :path) = target;
+    final c = await connection(id);
     c.validate();
     if (!c.writable) return null;
     // A server-level SMB connection may list shares. Never unlink a share.
@@ -27,9 +33,40 @@ extension NetworkStorageDelete on NetworkStorageService {
     return (connection: c, path: path);
   }
 
+  /// Whether [source] is a `network://` song of a host the app no longer
+  /// has: a removed connection that no virtual source owns. Adding the
+  /// server again creates another connection, so the app can never reach
+  /// that song again, and callers may drop it from their index.
+  Future<bool> isOrphanedSource(String source) async {
+    final uri = Uri.tryParse(source);
+    if (uri == null || uri.scheme != 'network' || uri.host.isEmpty) {
+      return false;
+    }
+    // A paired phone's songs have no saved connection either, and with Link
+    // off no virtual source: they come back when the phone does.
+    if (virtualFor(uri.host) != null || isLinkPhoneSourceId(uri.host)) {
+      return false;
+    }
+    try {
+      return !(await connections()).any((c) => c.id == uri.host);
+    } catch (error) {
+      NetworkStorageService._log.w(
+        'Could not read network connections: $error',
+      );
+      return false;
+    }
+  }
+
   /// Protocol capability only; the server still decides write permission.
   Future<bool> canDeleteFile(String source) async {
     try {
+      final target = _deletionTarget(source);
+      if (target == null) return false;
+      final virtual = virtualSources;
+      if (virtual != null && virtual.owns(target.id)) {
+        return virtual is NetworkVirtualFileDeletion &&
+            await virtual.canDeleteFile(target.id, target.path);
+      }
       return await _deletionLocation(source) != null;
     } catch (_) {
       return false;
@@ -39,6 +76,13 @@ extension NetworkStorageDelete on NetworkStorageService {
   /// Deletes one file, never a folder. Only confirmed absence is successful.
   /// Transport/permission failures propagate so callers keep their index rows.
   Future<bool> deleteFile(String source) async {
+    final target = _deletionTarget(source);
+    if (target == null) return false;
+    final virtual = virtualSources;
+    if (virtual != null && virtual.owns(target.id)) {
+      return virtual is NetworkVirtualFileDeletion &&
+          await virtual.deleteFile(target.id, target.path);
+    }
     final location = await _deletionLocation(source);
     if (location == null) return false;
     final (:connection, :path) = location;
@@ -51,7 +95,7 @@ extension NetworkStorageDelete on NetworkStorageService {
         await smb.delete(smb.path).timeout(NetworkStorageService.timeout);
         return true;
       } on Smb2Exception catch (error) {
-        if (error.type == Smb2ErrorType.fileNotFound) return true;
+        if (error.isNotFound) return true;
         rethrow;
       } finally {
         try {

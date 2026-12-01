@@ -1,5 +1,6 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_content_card.dart';
@@ -16,7 +17,10 @@ class MetadataEditorOptions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!context.isMosix) return SettingsGroup(children: children);
+    if (!context.isMosix) {
+      // Every option is one row of the connected group.
+      return SettingsGroup(connected: children.isNotEmpty, children: children);
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Material(
@@ -270,6 +274,13 @@ class MetadataEditorSectionCard extends StatelessWidget {
     final cs = colorScheme;
     final collapsible = onHeaderTap != null;
     const inset = 16.0;
+    // The chevron turns on the fast spatial spring. The card's height moves
+    // the sections below it, so it unfolds on springs that stop at its size
+    // (an expressive overshoot would be several fields tall); reduced motion
+    // changes both at once.
+    const still = AppMotionSpec(Duration.zero, Curves.linear);
+    final turn = AppMotion.spatialFast(context, still, mosix: MosixMotion.fast);
+    final unfold = AppMotion.surface(context);
 
     final headerRow = Row(
       children: [
@@ -287,12 +298,10 @@ class MetadataEditorSectionCard extends StatelessWidget {
         if (collapsible)
           AnimatedRotation(
             turns: expanded ? 0.5 : 0,
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
+            duration: turn.duration,
+            curve: turn.curve,
             child: Icon(
-              context.isMosix
-                  ? CupertinoIcons.chevron_down
-                  : Icons.expand_more,
+              context.isMosix ? CupertinoIcons.chevron_down : Icons.expand_more,
               size: 22,
               color: cs.onSurfaceVariant,
             ),
@@ -313,25 +322,29 @@ class MetadataEditorSectionCard extends StatelessWidget {
             child: headerRow,
           );
 
-    final content = AnimatedSize(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      alignment: Alignment.topCenter,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          header,
-          if (children.isNotEmpty)
-            Padding(
-              padding: EdgeInsets.fromLTRB(inset, 0, inset, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: children,
-              ),
+    final column = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        header,
+        if (children.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(inset, 0, inset, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: children,
             ),
-        ],
-      ),
+          ),
+      ],
     );
+    // A zero-length AnimatedSize re-dirties itself during layout.
+    final content = unfold.duration == Duration.zero
+        ? column
+        : AnimatedSize(
+            duration: unfold.duration,
+            curve: unfold.curve,
+            alignment: Alignment.topCenter,
+            child: column,
+          );
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: context.isMosix

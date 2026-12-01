@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Mosix TrackInfoView's vertically stacked label and value.
 class MosixMetadataRow extends StatelessWidget {

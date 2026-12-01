@@ -1,5 +1,5 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +14,8 @@ import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/desktop/desktop_scroll_arrows.dart';
 import 'package:mosix/widgets/selection_bottom_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/tooltip_finder.dart';
 
 final _albums = [
   for (var i = 0; i < 5; i++)
@@ -34,8 +36,10 @@ Future<void> _pumpArtist(
   List<ArtistAlbum>? albums,
 }) async {
   SharedPreferences.setMockInitialValues({});
-  await tester.binding.setSurfaceSize(const Size(1200, 1800));
-  addTearDown(() => tester.binding.setSurfaceSize(null));
+  // The view size, so MediaQuery matches the window that menus fit into.
+  tester.view.physicalSize = const Size(1200, 1800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   const channel = MethodChannel('com.zuancrisp.mosix/backend');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -201,14 +205,15 @@ void main() {
           ),
       ];
       await _pumpArtist(tester, mosix: mosix, albums: albums);
-      final shelf = find.byType(DesktopScrollArrows);
+      // Mosix's highlights row scrolls too; the albums are the last shelf.
+      final shelf = find.byType(DesktopScrollArrows).last;
       final list = find.descendant(of: shelf, matching: find.byType(ListView));
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       await mouse.addPointer(location: Offset.zero);
       await mouse.moveTo(tester.getCenter(_card(2)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Scroll forward'));
+      await tester.tap(findByTooltip('Scroll forward'));
       await tester.pumpAndSettle();
       final offset = tester.widget<ListView>(list).controller!.offset;
       expect(offset, greaterThan(0));
@@ -249,6 +254,27 @@ void main() {
       await tester.tap(_card(3));
       await tester.pumpAndSettle();
       _expectSelection(tester, {2, 3});
+      await _disposeArtist(tester);
+    });
+
+    testWidgets('$style: select all toggle clears but keeps selection mode', (
+      tester,
+    ) async {
+      debugDesktopPlatformOverride = false;
+      await _pumpArtist(tester, mosix: mosix);
+      await tester.longPress(_card(2));
+      await tester.pumpAndSettle();
+      SelectionBottomBar bar() =>
+          tester.widget<SelectionBottomBar>(find.byType(SelectionBottomBar));
+      expect(bar().allSelected, isFalse);
+      bar().onToggleSelectAll();
+      await tester.pumpAndSettle();
+      _expectSelection(tester, {0, 1, 2, 3, 4});
+      expect(bar().allSelected, isTrue);
+      bar().onToggleSelectAll();
+      await tester.pumpAndSettle();
+      _expectSelection(tester, {});
+      expect(bar().allSelected, isFalse);
       await _disposeArtist(tester);
     });
   }

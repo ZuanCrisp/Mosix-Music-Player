@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoTextField;
-import 'package:mosix/widgets/app_alert_dialog.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:mosix/widgets/app_text_field.dart';
 import 'package:mosix/widgets/app_refresh_indicator.dart';
 import 'package:mosix/widgets/extension_row.dart';
@@ -9,16 +10,17 @@ import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/widgets/app_search_field.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/screens/repo/extension_details_screen.dart';
+import 'package:mosix/screens/repo/repositories_screen.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
-import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
@@ -38,7 +40,15 @@ class RepoTab extends ConsumerStatefulWidget {
 class _RepoTabState extends ConsumerState<RepoTab> {
   final _searchController = TextEditingController();
   final _repoUrlController = TextEditingController();
+  Timer? _searchDebounce;
   bool _isInitialized = false;
+  List<RepoExtension>? _cachedRawExtensions;
+  String? _cachedCategory;
+  String? _cachedSearchQuery;
+  List<RepoExtension>? _cachedFilteredExtensions;
+
+  /// Why the first repository could not be added.
+  String? _setupError;
 
   @override
   void initState() {
@@ -54,14 +64,34 @@ class _RepoTabState extends ConsumerState<RepoTab> {
 
     if (!mounted) return;
 
+    final repo = ref.read(repoProvider);
+    // A background check may have initialized the store while offline.
+    if (repo.isInitialized && repo.hasRegistryUrls && repo.error != null) {
+      await ref.read(repoProvider.notifier).refresh();
+      return;
+    }
     await ref.read(repoProvider.notifier).initialize(cacheDir.path);
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     _repoUrlController.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (!mounted) return;
+      ref.read(repoProvider.notifier).setSearchQuery(value);
+    });
+  }
+
+  void _onSearchCleared() {
+    _searchDebounce?.cancel();
+    ref.read(repoProvider.notifier).setSearchQuery('');
   }
 
   @override
@@ -80,21 +110,37 @@ class _RepoTabState extends ConsumerState<RepoTab> {
       repoProvider.select((s) => s.downloadingId),
     );
     final hasRegistryUrl = ref.watch(
-      repoProvider.select((s) => s.hasRegistryUrl),
+      repoProvider.select((s) => s.hasRegistryUrls),
     );
-    final registryUrl = ref.watch(repoProvider.select((s) => s.registryUrl));
-    final filteredExtensions = RepoState(
-      extensions: extensions,
-      selectedCategory: selectedCategory,
-      searchQuery: searchQuery,
-    ).filteredExtensions;
-    if (_searchController.text != searchQuery) {
+    final showRepository = ref.watch(
+      repoProvider.select((s) => s.hasMultipleRepositories),
+    );
+    final List<RepoExtension> filteredExtensions;
+    if (identical(_cachedRawExtensions, extensions) &&
+        _cachedCategory == selectedCategory &&
+        _cachedSearchQuery == searchQuery &&
+        _cachedFilteredExtensions != null) {
+      filteredExtensions = _cachedFilteredExtensions!;
+    } else {
+      filteredExtensions = RepoState(
+        extensions: extensions,
+        selectedCategory: selectedCategory,
+        searchQuery: searchQuery,
+      ).filteredExtensions;
+      _cachedRawExtensions = extensions;
+      _cachedCategory = selectedCategory;
+      _cachedSearchQuery = searchQuery;
+      _cachedFilteredExtensions = filteredExtensions;
+    }
+    if (_searchDebounce?.isActive != true &&
+        _searchController.text != searchQuery) {
       _searchController.value = TextEditingValue(
         text: searchQuery,
         selection: TextSelection.collapsed(offset: searchQuery.length),
       );
     }
     final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     // Controls share the centered column of the extension list on tablets.
     // Desktop fills the pane with a grid instead, with the same edges as the
     // other tabs.
@@ -118,18 +164,25 @@ class _RepoTabState extends ConsumerState<RepoTab> {
                     icon: Icon(
                       context.isMosix ? CupertinoIcons.link : Icons.link,
                     ),
-                    tooltip: context.l10n.storeChangeRepoTooltip,
-                    onPressed: () => _showChangeRepoDialog(registryUrl),
+                    tooltip: context.l10n.storeRepositoriesTitle,
+                    onPressed: () => pushPage<void>(
+                      context,
+                      (context) => const RepositoriesScreen(),
+                    ),
                   ),
               ],
             ),
+            AppRefreshIndicator.sliver(),
 
             if (!hasRegistryUrl)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: Builder(
-                  builder: (context) =>
-                      _buildSetupRepoState(context, colorScheme, error),
+                  builder: (context) => _buildSetupRepoState(
+                    context,
+                    colorScheme,
+                    _setupError ?? error,
+                  ),
                 ),
               )
             else ...[
@@ -142,10 +195,8 @@ class _RepoTabState extends ConsumerState<RepoTab> {
                     hintText: context.l10n.storeSearch,
                     clearTooltip: context.l10n.dialogClear,
                     samplesBackdrop: false,
-                    onChanged: (value) =>
-                        ref.read(repoProvider.notifier).setSearchQuery(value),
-                    onClear: () =>
-                        ref.read(repoProvider.notifier).setSearchQuery(''),
+                    onChanged: _onSearchChanged,
+                    onClear: _onSearchCleared,
                   ),
                 ),
               ),
@@ -154,53 +205,24 @@ class _RepoTabState extends ConsumerState<RepoTab> {
                 child: _CategoryChipRow(
                   edge: edge,
                   children: [
-                    _CategoryChip(
-                      label: context.l10n.storeFilterAll,
-                      icon: Icons.apps,
-                      isSelected: selectedCategory == null,
-                      onTap: () =>
-                          ref.read(repoProvider.notifier).setCategory(null),
-                    ),
-                    _CategoryChip(
-                      label: context.l10n.storeFilterMetadata,
-                      icon: Icons.label_outline,
-                      isSelected: selectedCategory == RepoCategory.metadata,
-                      onTap: () => ref
-                          .read(repoProvider.notifier)
-                          .setCategory(RepoCategory.metadata),
-                    ),
-                    _CategoryChip(
-                      label: context.l10n.storeFilterDownload,
-                      icon: Icons.download_outlined,
-                      isSelected: selectedCategory == RepoCategory.download,
-                      onTap: () => ref
-                          .read(repoProvider.notifier)
-                          .setCategory(RepoCategory.download),
-                    ),
-                    _CategoryChip(
-                      label: context.l10n.storeFilterUtility,
-                      icon: Icons.build_outlined,
-                      isSelected: selectedCategory == RepoCategory.utility,
-                      onTap: () => ref
-                          .read(repoProvider.notifier)
-                          .setCategory(RepoCategory.utility),
-                    ),
-                    _CategoryChip(
-                      label: context.l10n.storeFilterLyrics,
-                      icon: Icons.lyrics_outlined,
-                      isSelected: selectedCategory == RepoCategory.lyrics,
-                      onTap: () => ref
-                          .read(repoProvider.notifier)
-                          .setCategory(RepoCategory.lyrics),
-                    ),
-                    _CategoryChip(
-                      label: context.l10n.storeFilterIntegration,
-                      icon: Icons.link,
-                      isSelected: selectedCategory == RepoCategory.integration,
-                      onTap: () => ref
-                          .read(repoProvider.notifier)
-                          .setCategory(RepoCategory.integration),
-                    ),
+                    for (final (category, label) in [
+                      (null, l10n.storeFilterAll),
+                      (RepoCategory.metadata, l10n.storeFilterMetadata),
+                      (RepoCategory.download, l10n.storeFilterDownload),
+                      (RepoCategory.utility, l10n.storeFilterUtility),
+                      (RepoCategory.lyrics, l10n.storeFilterLyrics),
+                      (RepoCategory.integration, l10n.storeFilterIntegration),
+                    ])
+                      _CategoryChip(
+                        label: label,
+                        icon: category == null
+                            ? Icons.apps
+                            : _getCategoryIcon(category),
+                        isSelected: selectedCategory == category,
+                        onTap: () => ref
+                            .read(repoProvider.notifier)
+                            .setCategory(category),
+                      ),
                   ],
                 ),
               ),
@@ -238,50 +260,69 @@ class _RepoTabState extends ConsumerState<RepoTab> {
                     columns: desktopColumns,
                     edge: edge,
                     downloadingId: downloadingId,
+                    showRepository: showRepository,
                   )
                 else if (context.isMosix)
-                  SliverToBoxAdapter(
-                    child: ExtensionRepoCard(
-                      margin: EdgeInsets.symmetric(
-                        horizontal: edge,
-                        vertical: 4,
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: filteredExtensions.asMap().entries.map((
-                          entry,
-                        ) {
-                          final index = entry.key;
-                          final ext = entry.value;
-                          return _ExtensionItem(
-                            extension: ext,
-                            showDivider: index < filteredExtensions.length - 1,
-                            isDownloading: downloadingId == ext.id,
-                            onInstall: () => _installExtension(ext),
-                            onUpdate: () => _updateExtension(ext),
-                            onTap: () => _showExtensionDetails(ext),
-                          );
-                        }).toList(),
-                      ),
-                    ),
+                  Builder(
+                    builder: (context) {
+                      final buttonWidth = _storeButtonWidth(context);
+                      return SliverToBoxAdapter(
+                        child: ExtensionRepoCard(
+                          margin: EdgeInsets.symmetric(
+                            horizontal: edge,
+                            vertical: 4,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: filteredExtensions.asMap().entries.map((
+                              entry,
+                            ) {
+                              final index = entry.key;
+                              final ext = entry.value;
+                              return _ExtensionItem(
+                                extension: ext,
+                                showDivider:
+                                    index < filteredExtensions.length - 1,
+                                showRepository: showRepository,
+                                isDownloading: downloadingId == ext.id,
+                                trailingWidth: buttonWidth,
+                                onInstall: () => _installExtension(ext),
+                                onUpdate: () => _updateExtension(ext),
+                                onTap: () => _showExtensionDetails(ext),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      );
+                    },
                   )
                 else
-                  SliverToBoxAdapter(
-                    child: SettingsGroup(
-                      connected: true,
-                      children: filteredExtensions.asMap().entries.map((entry) {
-                        final index = entry.key;
-                        final ext = entry.value;
-                        return _ExtensionItem(
-                          extension: ext,
-                          showDivider: index < filteredExtensions.length - 1,
-                          isDownloading: downloadingId == ext.id,
-                          onInstall: () => _installExtension(ext),
-                          onUpdate: () => _updateExtension(ext),
-                          onTap: () => _showExtensionDetails(ext),
-                        );
-                      }).toList(),
-                    ),
+                  Builder(
+                    builder: (context) {
+                      final buttonWidth = _storeButtonWidth(context);
+                      return SliverToBoxAdapter(
+                        child: SettingsGroup(
+                          connected: true,
+                          children: filteredExtensions.asMap().entries.map((
+                            entry,
+                          ) {
+                            final index = entry.key;
+                            final ext = entry.value;
+                            return _ExtensionItem(
+                              extension: ext,
+                              showDivider:
+                                  index < filteredExtensions.length - 1,
+                              showRepository: showRepository,
+                              isDownloading: downloadingId == ext.id,
+                              trailingWidth: buttonWidth,
+                              onInstall: () => _installExtension(ext),
+                              onUpdate: () => _updateExtension(ext),
+                              onTap: () => _showExtensionDetails(ext),
+                            );
+                          }).toList(),
+                        ),
+                      );
+                    },
                   ),
 
                 const SliverToBoxAdapter(child: SizedBox(height: 16)),
@@ -301,17 +342,18 @@ class _RepoTabState extends ConsumerState<RepoTab> {
 
   static const double _desktopGridGap = 12;
 
-  /// Desktop extensions as a grid of tiles that fills the pane.
   Widget _desktopExtensionGrid(
     List<RepoExtension> extensions, {
     required int columns,
     required double edge,
     required String? downloadingId,
+    required bool showRepository,
   }) {
     Widget tile(RepoExtension ext) {
       final item = _ExtensionItem(
         extension: ext,
         showDivider: false,
+        showRepository: showRepository,
         isDownloading: downloadingId == ext.id,
         onInstall: () => _installExtension(ext),
         onUpdate: () => _updateExtension(ext),
@@ -450,10 +492,19 @@ class _RepoTabState extends ConsumerState<RepoTab> {
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,
-                child: ExpressiveButton(
-                  onPressed: _submitRepoUrl,
-                  icon: const Icon(Icons.add),
-                  child: Text(context.l10n.storeAddRepoButton),
+                child: Consumer(
+                  builder: (context, ref, _) {
+                    final adding = ref.watch(
+                      repoProvider.select((s) => s.isAddingRepository),
+                    );
+                    return ExpressiveButton(
+                      onPressed: adding ? null : _submitRepoUrl,
+                      icon: adding
+                          ? const AppLoadingIndicator(size: 18)
+                          : const Icon(Icons.add),
+                      child: Text(context.l10n.storeAddRepoButton),
+                    );
+                  },
                 ),
               ),
             ],
@@ -463,122 +514,19 @@ class _RepoTabState extends ConsumerState<RepoTab> {
     );
   }
 
-  void _submitRepoUrl() {
+  Future<void> _submitRepoUrl() async {
     final url = _repoUrlController.text.trim();
-    if (url.isEmpty) return;
-    ref.read(repoProvider.notifier).setRegistryUrl(url);
-  }
-
-  void _showChangeRepoDialog(String currentUrl) {
-    final changeUrlController = TextEditingController(text: currentUrl);
-    showAppDialog<void>(
-      context: context,
-      builder: (context) => AppAlertDialog(
-        title: Text(context.l10n.storeRepoDialogTitle),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              context.l10n.storeRepoDialogCurrent,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              currentUrl,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                fontFamily: 'monospace',
-                fontSize: 11,
-              ),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 16),
-            if (context.isMosix)
-              CupertinoTextField(
-                controller: changeUrlController,
-                placeholder: context.l10n.storeNewRepoUrlLabel,
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-                padding: const EdgeInsets.all(12),
-              )
-            else
-              AppTextField(
-                controller: changeUrlController,
-                outlined: true,
-                label: context.l10n.storeNewRepoUrlLabel,
-                hint: context.l10n.storeRepoUrlHint,
-                leading: const Icon(Icons.link),
-                decoration: InputDecoration(
-                  hintText: context.l10n.storeRepoUrlHint,
-                  labelText: context.l10n.storeNewRepoUrlLabel,
-                  prefixIcon: const Icon(Icons.link),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(28),
-                    borderSide: BorderSide(
-                      color: Theme.of(context).colorScheme.outlineVariant,
-                    ),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(28),
-                    borderSide: BorderSide(
-                      color: Theme.of(context).colorScheme.outlineVariant,
-                    ),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(28),
-                    borderSide: BorderSide(
-                      color: Theme.of(context).colorScheme.primary,
-                      width: 2,
-                    ),
-                  ),
-                  filled: true,
-                  fillColor: Theme.of(
-                    context,
-                  ).colorScheme.surfaceContainerHighest,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 16,
-                  ),
-                ),
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-              ),
-          ],
-        ),
-        actions: [
-          AppDialogAction(
-            isDestructive: true,
-            onPressed: () {
-              Navigator.of(context).pop();
-              ref.read(repoProvider.notifier).removeRegistryUrl();
-            },
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
-            ),
-            child: Text(context.l10n.dialogRemove),
-          ),
-          AppDialogAction(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(context.l10n.dialogCancel),
-          ),
-          AppDialogAction(
-            filled: true,
-            isDefault: true,
-            onPressed: () {
-              final newUrl = changeUrlController.text.trim();
-              Navigator.of(context).pop();
-              if (newUrl.isNotEmpty) {
-                ref.read(repoProvider.notifier).setRegistryUrl(newUrl);
-              }
-            },
-            child: Text(context.l10n.dialogSave),
-          ),
-        ],
-      ),
-    ).then((_) => changeUrlController.dispose());
+    if (url.isEmpty || ref.read(repoProvider).isAddingRepository) return;
+    setState(() => _setupError = null);
+    final result = await ref.read(repoProvider.notifier).addRegistryUrl(url);
+    if (!mounted) return;
+    setState(() {
+      _setupError = switch (result.status) {
+        RepoAddStatus.added => null,
+        RepoAddStatus.duplicate => context.l10n.storeRepoAlreadyAdded,
+        RepoAddStatus.failed => result.error,
+      };
+    });
   }
 
   Widget _buildErrorState(String error, ColorScheme colorScheme) {
@@ -654,10 +602,9 @@ class _RepoTabState extends ConsumerState<RepoTab> {
   }
 
   void _showExtensionDetails(RepoExtension ext) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => ExtensionDetailsScreen(extension: ext),
-      ),
+    pushPage<void>(
+      context,
+      (context) => ExtensionDetailsScreen(extension: ext),
     );
   }
 
@@ -741,61 +688,12 @@ class _CategoryChip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colorScheme = Theme.of(context).colorScheme;
     if (context.isMosix) {
-      return Semantics(
-        button: true,
-        selected: isSelected,
+      return MosixFilterChip(
         label: label,
+        selected: isSelected,
+        icon: mosixIconFor(icon),
         onTap: onTap,
-        excludeSemantics: true,
-        // Scrolls with the list over the plain page: see ExtensionRepoCard.
-        child: MosixGlass.navigation(
-          radius: 24,
-          blurEnabled: ref.watch(mosixBlurEnabledProvider),
-          samplesBackdrop: false,
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(24),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 44),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-                color: isSelected
-                    ? colorScheme.primary.withValues(alpha: 0.10)
-                    : Colors.transparent,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      mosixIconFor(icon),
-                      size: 18,
-                      color: isSelected
-                          ? colorScheme.primary
-                          : colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      label,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: isSelected
-                            ? colorScheme.primary
-                            : colorScheme.onSurface,
-                        fontWeight: isSelected
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
       );
     }
     return AppChoiceChip(
@@ -823,6 +721,7 @@ class _RepoListSkeleton extends StatelessWidget {
     final tokens = context.tokens;
     // Placeholders keep their contrast on the Material group surface.
     final surface = context.isMosix ? null : settingsGroupColor(context);
+    final buttonWidth = _storeButtonWidth(context);
     final rows = [
       for (var index = 0; index < _count; index++)
         ExtensionRow(
@@ -877,7 +776,7 @@ class _RepoListSkeleton extends StatelessWidget {
               ],
             ),
           ),
-          trailingBelowWhenNarrow: true,
+          trailingWidth: buttonWidth,
           trailing: ShimmerLoading(
             surface: surface,
             child: SkeletonBox(
@@ -901,10 +800,61 @@ class _RepoListSkeleton extends StatelessWidget {
   }
 }
 
+/// The widest store button in the current language and text size: the
+/// longest of the Install, Update and Installed labels, the last with its
+/// check icon, plus the buttons' side padding. Store rows and their
+/// skeleton share it, so every row puts its button in the same place.
+double _storeButtonWidth(BuildContext context) {
+  final l10n = context.l10n;
+  final style = Theme.of(context).textTheme.labelLarge;
+  final textScaler = MediaQuery.textScalerOf(context);
+  final textDirection = Directionality.of(context);
+  double labelWidth(String label) {
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: style),
+      textDirection: textDirection,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  final widest = [
+    labelWidth(l10n.storeInstall),
+    labelWidth(l10n.storeUpdate),
+    // The check icon and its gap.
+    labelWidth(l10n.storeInstalled) + 24,
+  ].reduce((a, b) => a > b ? a : b);
+  return widest + 32;
+}
+
+IconData _getCategoryIcon(String category) {
+  switch (category) {
+    case RepoCategory.metadata:
+      return Icons.label_outline;
+    case RepoCategory.download:
+      return Icons.download_outlined;
+    case RepoCategory.utility:
+      return Icons.build_outlined;
+    case RepoCategory.lyrics:
+      return Icons.lyrics_outlined;
+    case RepoCategory.integration:
+      return Icons.link;
+    default:
+      return Icons.extension;
+  }
+}
+
 class _ExtensionItem extends StatelessWidget {
   final RepoExtension extension;
   final bool showDivider;
+
+  /// Names the row's repository, when more than one is configured.
+  final bool showRepository;
   final bool isDownloading;
+  final double? trailingWidth;
   final VoidCallback onInstall;
   final VoidCallback onUpdate;
   final VoidCallback? onTap;
@@ -912,27 +862,39 @@ class _ExtensionItem extends StatelessWidget {
   const _ExtensionItem({
     required this.extension,
     required this.showDivider,
+    this.showRepository = false,
     required this.isDownloading,
+    this.trailingWidth,
     required this.onInstall,
     required this.onUpdate,
     this.onTap,
   });
 
-  IconData _getCategoryIcon(String category) {
-    switch (category) {
-      case RepoCategory.metadata:
-        return Icons.label_outline;
-      case RepoCategory.download:
-        return Icons.download_outlined;
-      case RepoCategory.utility:
-        return Icons.build_outlined;
-      case RepoCategory.lyrics:
-        return Icons.lyrics_outlined;
-      case RepoCategory.integration:
-        return Icons.link;
-      default:
-        return Icons.extension;
-    }
+  /// [details] with the repository's name under it when rows name their
+  /// repository; a pin to a repository that dropped the extension says so.
+  Widget _withRepository(BuildContext context, Widget details) {
+    if (!showRepository && !extension.sourceMissing) return details;
+    final colorScheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        details,
+        SizedBox(height: context.tokens.gapXs),
+        Text(
+          extension.sourceMissing
+              ? context.l10n.storeSourceMissingShort
+              : extension.registryName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: extension.sourceMissing
+                ? colorScheme.error
+                : colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -973,15 +935,18 @@ class _ExtensionItem extends StatelessWidget {
           ),
         ],
       ),
-      subtitle: Text(
-        extension.description,
-        style: Theme.of(
-          context,
-        ).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
+      subtitle: _withRepository(
+        context,
+        Text(
+          extension.description,
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
-      trailingBelowWhenNarrow: true,
+      trailingWidth: trailingWidth ?? _storeButtonWidth(context),
       trailing: isDownloading
           ? const AppLoadingIndicator(size: 24)
           : !context.isMosix

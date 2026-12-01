@@ -1,0 +1,418 @@
+import 'dart:async';
+
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoButton, CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/services/link/features/link_desktop_remote.dart';
+import 'package:mosix/services/link/features/link_downloads.dart';
+import 'package:mosix/services/link/features/link_remote_playback.dart';
+import 'package:mosix/services/link/link_client_api.dart';
+import 'package:mosix/services/link/link_protocol.dart';
+import 'package:mosix/services/link/together/link_together_controller.dart';
+import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_icon_button.dart';
+import 'package:mosix/widgets/app_progress_indicator.dart';
+import 'package:mosix/widgets/expressive_icon_button.dart';
+import 'package:mosix/widgets/link/link_actions.dart';
+import 'package:mosix/widgets/link/link_library_actions.dart';
+import 'package:mosix/widgets/link/link_play_together.dart';
+import 'package:mosix/widgets/settings_group.dart';
+
+/// Opens the Devices sheet: where the music plays, this phone or the paired
+/// desktop, and the desktop's downloads.
+Future<void> showLinkDevicesSheet(BuildContext context) =>
+    showAppScrollableBottomSheet<void>(
+      context: context,
+      title: context.l10n.linkDevicesTitle,
+      builder: (context, controller) =>
+          LinkDevicesSheet(scrollController: controller),
+    );
+
+/// The Devices entry of the player, drawn as the device that plays: this
+/// phone, or the desktop playing in its place. Empty while no desktop is
+/// paired.
+class LinkDevicesButton extends ConsumerWidget {
+  const LinkDevicesButton({super.key, this.color, this.expressive = false});
+
+  /// The icon color; while the desktop plays, Material draws `primary`
+  /// unless this is set.
+  final Color? color;
+
+  /// Draws an [ExpressiveIconButton], as in the Material player footer.
+  final bool expressive;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(linkPhoneClientProvider) == null) {
+      return const SizedBox.shrink();
+    }
+    final remote = ref.watch(activeRemotePlaybackProvider);
+    final color =
+        this.color ??
+        (remote != null && !context.isMosix
+            ? Theme.of(context).colorScheme.primary
+            : null);
+    final icon = AppIcon(switch ((remote == null, context.isMosix)) {
+      (true, true) => CupertinoIcons.device_phone_portrait,
+      (true, false) => Icons.phone_android,
+      (false, true) => CupertinoIcons.desktopcomputer,
+      (false, false) => Icons.computer,
+    });
+    final tooltip = remote == null
+        ? context.l10n.linkDevicesTitle
+        : context.l10n.linkPlayingOn(remote.name);
+    if (expressive) {
+      return ExpressiveIconButton(
+        key: const ValueKey('link-devices-button'),
+        icon: icon,
+        tooltip: tooltip,
+        foregroundColor: color,
+        onPressed: () => showLinkDevicesSheet(context),
+      );
+    }
+    return AppIconButton(
+      key: const ValueKey('link-devices-button'),
+      icon: icon,
+      tooltip: tooltip,
+      color: color,
+      onPressed: () => showLinkDevicesSheet(context),
+    );
+  }
+}
+
+/// The body of the Devices sheet: picks where the music plays, this phone,
+/// the paired desktop or both together, then lists the desktop's downloads.
+/// The choice that plays is checked and does nothing when tapped again; the
+/// player screens show and drive whichever device owns the queue. Choosing
+/// one device while both play together ends it there.
+class LinkDevicesSheet extends ConsumerWidget {
+  const LinkDevicesSheet({super.key, this.scrollController});
+
+  final ScrollController? scrollController;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final client = ref.watch(linkPhoneClientProvider);
+    if (client == null) {
+      return const SizedBox.shrink();
+    }
+    final remote = ref.watch(linkDesktopRemoteProvider);
+    final onDesktop = ref.watch(linkPlaysOnDesktopProvider);
+    final phoneHasTrack = ref.watch(
+      localMediaItemProvider.select((state) => state.value != null),
+    );
+    final desktopHasTrack = remote.player?.track != null;
+    final l10n = context.l10n;
+    final name = linkDesktopName(client);
+    final connected = remote.connection == LinkConnectionState.connected;
+    final together = ref.watch(linkPlayTogetherProvider);
+    final check = AppIcon(
+      Icons.check,
+      color: Theme.of(context).colorScheme.primary,
+    );
+
+    void choose(void Function(BuildContext root) action) {
+      final root = Navigator.of(context, rootNavigator: true).context;
+      Navigator.pop(context);
+      action(root);
+    }
+
+    void playHere(BuildContext root) {
+      // Takes over what the desktop plays; with nothing to take over, the
+      // phone's own queue comes back.
+      if (connected && desktopHasTrack) {
+        unawaited(linkContinueOnPhone(root, ref));
+      } else {
+        ref.read(linkPlaysOnDesktopProvider.notifier).set(false);
+      }
+    }
+
+    void playOnDesktop(BuildContext root) {
+      // What plays here moves there. A paused phone leaves the desktop's
+      // own song in place unless the desktop has none.
+      final phonePlaying = ref.read(playbackPlayingProvider);
+      if (phonePlaying || (phoneHasTrack && !desktopHasTrack)) {
+        unawaited(linkPlayOnDesktop(root, ref));
+      } else {
+        ref.read(linkPlaysOnDesktopProvider.notifier).set(true);
+      }
+    }
+
+    // Both already hold the queue: the other device just stops.
+    VoidCallback endTogether({required bool onPhone}) =>
+        () => choose(
+          (_) => unawaited(
+            ref.read(linkPlayTogetherProvider.notifier).stop(onPhone: onPhone),
+          ),
+        );
+    final phoneChosen = !onDesktop && !together.active;
+    final desktopChosen = onDesktop && !together.active;
+
+    // A column, not a list view, so the sheet fits its few rows instead of
+    // opening tall and mostly empty.
+    return SingleChildScrollView(
+      controller: scrollController,
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SettingsGroup(
+            children: [
+              SettingsItem(
+                key: const ValueKey('link-device-phone'),
+                icon: Icons.phone_android,
+                title: l10n.linkThisPhone,
+                trailing: phoneChosen ? check : null,
+                selected: phoneChosen,
+                onTap: together.active
+                    ? endTogether(onPhone: true)
+                    : onDesktop
+                    ? () => choose(playHere)
+                    : null,
+              ),
+              SettingsItem(
+                key: const ValueKey('link-device-desktop'),
+                icon: client.server.isPhone
+                    ? Icons.phone_android
+                    : Icons.computer,
+                title: name,
+                subtitle: switch (remote.connection) {
+                  LinkConnectionState.connected => l10n.linkConnectionConnected,
+                  LinkConnectionState.connecting =>
+                    l10n.linkConnectionConnecting,
+                  LinkConnectionState.disconnected =>
+                    l10n.linkConnectionDisconnected,
+                },
+                trailing: desktopChosen ? check : null,
+                selected: desktopChosen,
+                onTap: !connected || desktopChosen
+                    ? null
+                    : together.active
+                    ? endTogether(onPhone: false)
+                    : () => choose(playOnDesktop),
+              ),
+              linkPlayTogetherItem(
+                context,
+                together: together,
+                name: name,
+                check: check,
+                onTap: connected && (phoneHasTrack || desktopHasTrack)
+                    ? () => unawaited(linkStartPlayTogether(context, ref))
+                    : null,
+              ),
+            ],
+          ),
+          const LinkPlayTogetherTiming(),
+          // A phone host runs no file changes for other phones.
+          if (client.server.supports(LinkHostFeatures.libraryJobs))
+            SettingsGroup(
+              children: [
+                SettingsItem(
+                  icon: Icons.history,
+                  title: l10n.linkFileJobs,
+                  subtitle: l10n.linkFileJobsSubtitle(name),
+                  onTap: () => choose(showLinkLibraryJobs),
+                ),
+              ],
+            ),
+          if (remote.downloads.isNotEmpty) ...[
+            SettingsSectionHeader(title: l10n.linkDesktopDownloads(name)),
+            SettingsGroup(
+              children: [
+                for (var i = 0; i < remote.downloads.length; i++)
+                  LinkDesktopDownloadRow(
+                    key: ValueKey('link-download-${remote.downloads[i].id}'),
+                    download: remote.downloads[i],
+                    showDivider: i < remote.downloads.length - 1,
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// "Playing on (desktop)" in the player while the paired desktop plays in
+/// the phone's place; tapping it opens the Devices sheet. Empty otherwise.
+class LinkPlayingOnLabel extends ConsumerWidget {
+  const LinkPlayingOnLabel({super.key, this.color, this.height, this.idle});
+
+  /// The label's color; Material defaults to `primary`.
+  final Color? color;
+
+  /// The tap height where a row reserves less than a touch target; the touch
+  /// target by default.
+  final double? height;
+
+  /// Shown instead while this phone plays.
+  final Widget? idle;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(activeRemotePlaybackProvider) == null) {
+      return idle ?? const SizedBox.shrink();
+    }
+    final color = this.color ?? Theme.of(context).colorScheme.primary;
+    final textTheme = Theme.of(context).textTheme;
+    final mosix = context.isMosix;
+    // Music names the playback route in small footnote type under the
+    // player's actions.
+    final label = LinkPlayingOnText(
+      color: color,
+      style: mosix
+          ? textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600)
+          : textTheme.labelLarge,
+      glyphSize: mosix ? 13 : 16,
+    );
+    if (mosix) {
+      return CupertinoButton(
+        key: const ValueKey('link-playing-on'),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        minimumSize: Size.square(height ?? context.tokens.minTouchTarget),
+        onPressed: () => showLinkDevicesSheet(context),
+        child: label,
+      );
+    }
+    return InkWell(
+      key: const ValueKey('link-playing-on'),
+      customBorder: const StadiumBorder(),
+      onTap: () => showLinkDevicesSheet(context),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: height ?? context.tokens.minTouchTarget,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Center(widthFactor: 1, child: label),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Playing on (desktop)" with a computer glyph, or "Sending this song to
+/// (desktop)..." with its progress while a song only the phone has travels
+/// there. Empty while this phone plays.
+class LinkPlayingOnText extends ConsumerWidget {
+  const LinkPlayingOnText({
+    super.key,
+    required this.color,
+    this.style,
+    this.glyphSize = 16,
+  });
+
+  final Color color;
+
+  /// The text style, drawn in [color].
+  final TextStyle? style;
+  final double glyphSize;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final remote = ref.watch(activeRemotePlaybackProvider);
+    if (remote == null) return const SizedBox.shrink();
+    final transfer = ref.watch(activeRemoteTransferProvider).value;
+    final l10n = context.l10n;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (transfer == null)
+          AppIcon(
+            // The computer follows a phone; a phone, the computer.
+            switch ((isDesktopPlatform, context.isMosix)) {
+              (true, true) => CupertinoIcons.device_phone_portrait,
+              (true, false) => Icons.phone_android,
+              (false, true) => CupertinoIcons.desktopcomputer,
+              (false, false) => Icons.computer,
+            },
+            size: glyphSize,
+            color: color,
+          )
+        else
+          SizedBox.square(
+            dimension: glyphSize,
+            child: AppProgressIndicator.circular(
+              key: const ValueKey('link-sending-progress'),
+              value: transfer.fraction,
+              color: color,
+              strokeWidth: 2,
+              wavy: false,
+            ),
+          ),
+        SizedBox(width: glyphSize * 0.375),
+        Flexible(
+          child: Text(
+            transfer == null
+                ? l10n.linkPlayingOn(remote.name)
+                : l10n.linkHandoffSending(remote.name),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style?.copyWith(color: color) ?? TextStyle(color: color),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One download in the desktop's queue, with its status and progress.
+class LinkDesktopDownloadRow extends StatelessWidget {
+  const LinkDesktopDownloadRow({
+    super.key,
+    required this.download,
+    this.showDivider = true,
+  });
+
+  final LinkDesktopDownload download;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colorScheme = Theme.of(context).colorScheme;
+    final status = download.failed
+        ? l10n.linkDownloadStatusFailed
+        : download.finished
+        ? l10n.linkDownloadStatusDone
+        : download.status == 'downloading' || (download.progress ?? 0) > 0
+        ? l10n.linkDownloadStatusDownloading
+        : l10n.linkDownloadStatusQueued;
+    final progress = download.progress;
+    final running = !download.failed && !download.finished;
+    final percent = running && progress != null
+        ? ' ${(progress * 100).round()}%'
+        : '';
+    return SettingsItem(
+      title: download.title,
+      subtitle: [
+        if (download.artist.isNotEmpty) download.artist,
+        '$status$percent',
+      ].join(' · '),
+      footer: running && progress != null
+          ? AppProgressIndicator.linear(
+              value: progress,
+              trackColor: colorScheme.surfaceContainerHighest,
+            )
+          : null,
+      trailing: download.failed
+          ? AppIcon.adaptive(Icons.error_outline, color: colorScheme.error)
+          : download.finished
+          ? AppIcon.adaptive(
+              Icons.check_circle_outline,
+              color: colorScheme.primary,
+            )
+          : null,
+      showDivider: showDivider,
+    );
+  }
+}

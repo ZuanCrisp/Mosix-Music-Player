@@ -1,5 +1,5 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/track.dart';
@@ -7,12 +7,15 @@ import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/artist_screen.dart';
+import 'package:mosix/services/artist_snapshot_store.dart';
 import 'package:mosix/screens/album_screen.dart';
 import 'package:mosix/screens/extension_collection_screens.dart'
     show ExtensionArtistScreen, ExtensionAlbumScreen;
 import 'package:mosix/services/shell_navigation_service.dart';
+import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/utils/artist_utils.dart';
 import 'package:mosix/utils/logger.dart';
+import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 
@@ -76,9 +79,26 @@ List<String> _metadataSearchProviderCandidates(
   String? sourceProviderId,
 }) {
   final container = ProviderScope.containerOf(context, listen: false);
-  final extensionState = container.read(extensionProvider);
-  final settings = container.read(settingsProvider);
-  final extensionNotifier = container.read(extensionProvider.notifier);
+  return metadataLookupOrder(
+    extensionState: container.read(extensionProvider),
+    allMetadataProviders: container
+        .read(extensionProvider.notifier)
+        .getAllMetadataProviders(),
+    sourceProviderId: sourceProviderId,
+    searchProvider: container.read(settingsProvider).searchProvider,
+  );
+}
+
+/// The extensions a lookup by name asks, in order: the item's own provider,
+/// then the Metadata Priority list from the top, then the search provider
+/// and every other extension that can search.
+@visibleForTesting
+List<String> metadataLookupOrder({
+  required ExtensionState extensionState,
+  required List<String> allMetadataProviders,
+  String? sourceProviderId,
+  String? searchProvider,
+}) {
   final candidates = <String>[];
 
   void addProvider(String? providerId) {
@@ -93,12 +113,11 @@ List<String> _metadataSearchProviderCandidates(
   }
 
   addProvider(sourceProviderId);
-  addProvider(settings.searchProvider);
-
   for (final providerId in extensionState.metadataProviderPriority) {
     addProvider(providerId);
   }
-  for (final providerId in extensionNotifier.getAllMetadataProviders()) {
+  addProvider(searchProvider);
+  for (final providerId in allMetadataProviders) {
     addProvider(providerId);
   }
 
@@ -145,13 +164,18 @@ Future<void> navigateToArtistCredits(
           maxHeightFactor: 0.6,
           builder: (context) => ListView(
             shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: 16),
             children: [
-              for (final artist in artists)
-                AppSheetOption(
-                  leading: const Icon(Icons.person_outline),
-                  title: Text(artist.name),
-                  onTap: () => Navigator.pop(context, artist),
-                ),
+              AppSheetOptions(
+                children: [
+                  for (final artist in artists)
+                    AppSheetOption(
+                      leading: const Icon(Icons.person_outline),
+                      title: Text(artist.name),
+                      onTap: () => Navigator.pop(context, artist),
+                    ),
+                ],
+              ),
             ],
           ),
         );
@@ -204,7 +228,7 @@ Future<void> navigateToArtist(
 
     final artistList = searchResult?.items ?? const <Map<String, dynamic>>[];
     if (artistList.isEmpty) {
-      _showUnavailable(context, context.l10n.trackArtist);
+      await _openSavedArtistOrReport(context, artistName);
       return;
     }
 
@@ -239,8 +263,37 @@ Future<void> navigateToArtist(
     _log.e('Failed to look up artist "$artistName": $e', e);
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    _showUnavailable(context, context.l10n.trackArtist);
+    await _openSavedArtistOrReport(context, artistName);
   }
+}
+
+/// Offline, a lookup finds nothing: the page saved earlier still opens.
+Future<void> _openSavedArtistOrReport(
+  BuildContext context,
+  String artistName,
+) async {
+  final saved = await ArtistSnapshotStore.instance.read(artistName);
+  if (!context.mounted) return;
+  if (saved == null) {
+    _showUnavailable(context, context.l10n.trackArtist);
+    return;
+  }
+  pushViaPreferredNavigator(
+    context,
+    (context) => ArtistScreen(
+      artistId: saved.artistId,
+      artistName: saved.artistName,
+      coverUrl: saved.coverUrl,
+      albums: saved.albums,
+      releases: saved.releases,
+      topTracks: saved.topTracks,
+      headerImageUrl: saved.headerImageUrl,
+      headerLogoUrl: saved.headerLogoUrl,
+      monthlyListeners: saved.monthlyListeners,
+      extensionId: saved.extensionId,
+      savedCopy: true,
+    ),
+  );
 }
 
 Future<void> navigateToAlbum(
@@ -335,7 +388,7 @@ Future<void> navigateToTrackAlbum(BuildContext context, Track track) async {
       albumName: albumName.isNotEmpty ? albumName : context.l10n.trackAlbum,
       albumId: hasAlbumId ? albumId : null,
       artistName: _preferredAlbumArtist(track),
-      coverUrl: track.coverUrl,
+      coverUrl: _albumCover(track),
       extensionId: track.source,
     );
     return;
@@ -390,7 +443,7 @@ Future<void> navigateToTrackAlbum(BuildContext context, Track track) async {
           : context.l10n.trackAlbum,
       albumId: hasResolvedAlbumId ? resolvedAlbumId : null,
       artistName: _preferredAlbumArtist(resolvedTrack),
-      coverUrl: resolvedTrack.coverUrl ?? track.coverUrl,
+      coverUrl: resolvedTrack.coverUrl ?? _albumCover(track),
       extensionId: providerId,
     );
   } catch (e) {
@@ -400,6 +453,11 @@ Future<void> navigateToTrackAlbum(BuildContext context, Track track) async {
     _showUnavailable(context, context.l10n.trackAlbum);
   }
 }
+
+/// The cover [track] lends its album page: album pages and recents load
+/// covers over http only, so a store path or `network://` reference (a
+/// collection song of a network connection) would only fail there.
+String? _albumCover(Track track) => normalizeRemoteHttpUrl(track.coverUrl);
 
 String _preferredAlbumArtist(Track track) {
   final albumArtist = (track.albumArtist ?? '').trim();
@@ -483,7 +541,6 @@ class DetailPage {
 
   static final _routes = Expando<DetailPage>('detail page');
 
-  /// Records that the route around [context] shows [page].
   static void mark(BuildContext context, DetailPage page) {
     final route = ModalRoute.of(context);
     if (route != null) _routes[route] = page;
@@ -516,7 +573,7 @@ void pushViaPreferredNavigator(
 
   void push(NavigatorState navigator) {
     if (page != null && DetailPage._isOnTop(navigator, page)) return;
-    navigator.push(MaterialPageRoute<void>(builder: builder));
+    navigator.push(SteadyPageRoute<void>(builder: builder));
   }
 
   final shouldRouteToTabNavigator =
@@ -542,6 +599,9 @@ void pushViaPreferredNavigator(
 
   push(activeTabNavigator);
 }
+
+Future<T?> pushPage<T>(BuildContext context, WidgetBuilder builder) =>
+    Navigator.push(context, SteadyPageRoute<T>(builder: builder));
 
 void _showLoadingSnackBar(BuildContext context, String message) {
   ScaffoldMessenger.of(context).showSnackBar(
@@ -570,8 +630,6 @@ class ClickableArtistName extends StatefulWidget {
   final String? coverUrl;
   final String? extensionId;
   final TextStyle? style;
-  final int? maxLines;
-  final TextOverflow? overflow;
   final TextAlign? textAlign;
 
   const ClickableArtistName({
@@ -581,8 +639,6 @@ class ClickableArtistName extends StatefulWidget {
     this.coverUrl,
     this.extensionId,
     this.style,
-    this.maxLines,
-    this.overflow,
     this.textAlign,
   });
 
@@ -672,8 +728,8 @@ class _ClickableArtistNameState extends State<ClickableArtistName> {
       return Text(
         widget.artistName,
         style: widget.style,
-        maxLines: widget.maxLines,
-        overflow: widget.overflow,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         textAlign: widget.textAlign,
       );
     }
@@ -691,8 +747,8 @@ class _ClickableArtistNameState extends State<ClickableArtistName> {
         child: Text(
           target.name,
           style: widget.style,
-          maxLines: widget.maxLines,
-          overflow: widget.overflow,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           textAlign: widget.textAlign,
         ),
       );
@@ -700,8 +756,8 @@ class _ClickableArtistNameState extends State<ClickableArtistName> {
 
     return Text.rich(
       TextSpan(style: widget.style, children: _buildMultiArtistSpans()),
-      maxLines: widget.maxLines,
-      overflow: widget.overflow ?? TextOverflow.clip,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       textAlign: widget.textAlign ?? TextAlign.start,
     );
   }

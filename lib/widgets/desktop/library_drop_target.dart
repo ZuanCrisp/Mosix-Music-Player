@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/local_library_provider.dart';
@@ -71,9 +71,20 @@ class _DesktopLibraryDropTargetState
   Future<void> _import(List<String> paths) async {
     final l10n = context.l10n;
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final trimmed = [for (final raw in paths) _trimSeparator(raw.trim())];
+    final dirFlags = await Future.wait([
+      for (final path in trimmed)
+        path.isEmpty ? Future.value(false) : FileSystemEntity.isDirectory(path),
+    ]);
+    if (!mounted) return;
+    final dirPaths = <String>{
+      for (var i = 0; i < trimmed.length; i++)
+        if (dirFlags[i]) trimmed[i],
+    };
+    // The helper trims each path once more itself, as the checks above did.
     final folders = libraryFoldersForDrop(
       paths,
-      isDirectory: FileSystemEntity.isDirectorySync,
+      isDirectory: dirPaths.contains,
     );
     if (folders.isEmpty) {
       messenger?.showSnackBar(

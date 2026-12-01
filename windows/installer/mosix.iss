@@ -60,6 +60,7 @@ PrivilegesRequired=lowest
 DefaultDirName={userpf}\{#AppName}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
+ChangesAssociations=yes
 DefaultGroupName={#AppName}
 UsePreviousAppDir=yes
 ArchitecturesAllowed={#AllowedArchitectures}
@@ -71,7 +72,8 @@ SetupIconFile=..\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 WizardStyle=modern
-Compression=lzma2/max
+Compression=lzma2/ultra64
+LZMAUseSeparateProcess=yes
 SolidCompression=yes
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBaseName}
@@ -88,13 +90,47 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: filesandordirs; Name: "{app}\data"
 
 [Files]
-Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#BundleDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.lib,*.exp,*.ilk"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "{#AppUserModelId}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "{#AppUserModelId}"; Tasks: desktopicon
 
 [Registry]
+; Register an optional player. Never change the user's default or UserChoice.
+Root: HKCU; Subkey: "Software\Classes\Mosix.Audio"; ValueType: string; ValueName: ""; ValueData: "Mosix audio"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Mosix.Audio\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
+Root: HKCU; Subkey: "Software\Classes\Mosix.Audio\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExe}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExe}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Mosix"; ValueData: "Software\Mosix\Capabilities"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Mosix\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Mosix\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Play audio files with Mosix"
+#sub RegisterAudioExtension
+Root: HKCU; Subkey: "Software\Classes\.{#AudioExt}\OpenWithProgids"; ValueType: string; ValueName: "Mosix.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".{#AudioExt}"; ValueData: ""
+Root: HKCU; Subkey: "Software\Mosix\Capabilities\FileAssociations"; ValueType: string; ValueName: ".{#AudioExt}"; ValueData: "Mosix.Audio"
+#endsub
+#define AudioExt "mp3"
+#call RegisterAudioExtension
+#define AudioExt "flac"
+#call RegisterAudioExtension
+#define AudioExt "alac"
+#call RegisterAudioExtension
+#define AudioExt "wav"
+#call RegisterAudioExtension
+#define AudioExt "aiff"
+#call RegisterAudioExtension
+#define AudioExt "aif"
+#call RegisterAudioExtension
+#define AudioExt "opus"
+#call RegisterAudioExtension
+#define AudioExt "ogg"
+#call RegisterAudioExtension
+#define AudioExt "aac"
+#call RegisterAudioExtension
+#define AudioExt "m4a"
+#call RegisterAudioExtension
 Root: HKCU; Subkey: "Software\Classes\mosix"; ValueType: string; ValueName: ""; ValueData: "URL:{#AppName} Protocol"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\mosix"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\mosix\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"

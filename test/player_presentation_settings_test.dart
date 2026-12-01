@@ -1,27 +1,65 @@
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/settings.dart';
+import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/screens/settings/playback_settings_page.dart';
+import 'package:mosix/theme/app_theme.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/utils/settings_search_catalog.dart';
 import 'package:mosix/widgets/material_player_backdrop.dart';
+import 'package:mosix/widgets/settings_group.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   test('cover style and music haptics keep their defaults', () {
     final restored = AppSettings.fromJson(const {});
-    expect(restored.playerCoverStyle, 'default');
+    // Unchosen, Material shows the cover full screen and Mosix a card.
+    expect(restored.playerCoverStyle, isEmpty);
+    expect(restored.playerCoverStyleFor(mosix: false), 'fullscreen');
+    expect(restored.playerCoverStyleFor(mosix: true), 'default');
+    // A choice holds in both styles.
+    final card = restored.copyWith(playerCoverStyle: 'default');
+    expect(card.playerCoverStyleFor(mosix: false), 'default');
+    final full = restored.copyWith(playerCoverStyle: 'fullscreen');
+    expect(full.playerCoverStyleFor(mosix: true), 'fullscreen');
     expect(restored.musicHaptics, isFalse);
+    expect(restored.landscapeLyricsArtwork, isFalse);
+    expect(restored.autoHideLyricsControls, isTrue);
+    expect(restored.autoHideLyricsControlsWithAccessibility, isFalse);
+    expect(
+      restored.shouldAutoHideLyricsControls(accessibleNavigation: true),
+      isFalse,
+    );
   });
 
   test('cover style and music haptics survive a round trip', () {
     final settings = const AppSettings().copyWith(
-      playerCoverStyle: 'fullscreen',
+      playerCoverStyle: 'default',
       musicHaptics: true,
+      landscapeLyricsArtwork: true,
+      autoHideLyricsControls: false,
     );
     final restored = AppSettings.fromJson(settings.toJson());
-    expect(restored.playerCoverStyle, 'fullscreen');
+    expect(restored.playerCoverStyle, 'default');
     expect(restored.musicHaptics, isTrue);
+    expect(restored.landscapeLyricsArtwork, isTrue);
+    expect(restored.autoHideLyricsControls, isFalse);
+    expect(
+      restored.copyWith(autoHideLyricsControls: true).autoHideLyricsControls,
+      isTrue,
+    );
+    expect(
+      restored.copyWith(landscapeLyricsArtwork: false).landscapeLyricsArtwork,
+      isFalse,
+    );
   });
 
   test('invalid cover styles preserve the rest of the saved settings', () {
@@ -30,10 +68,351 @@ void main() {
         'playerCoverStyle': value,
         'musicHaptics': true,
       });
-      expect(restored.playerCoverStyle, 'default');
+      expect(restored.playerCoverStyle, isEmpty);
       expect(restored.musicHaptics, isTrue);
     }
   });
+
+  test('cover fade is medium unless a known extent is saved', () {
+    expect(AppSettings.fromJson(const {}).playerCoverFade, 'medium');
+    for (final value in ['short', 'medium', 'long']) {
+      final saved = const AppSettings().copyWith(playerCoverFade: value);
+      expect(AppSettings.fromJson(saved.toJson()).playerCoverFade, value);
+    }
+    for (final Object? value in ['wide', '', 7, null]) {
+      final restored = AppSettings.fromJson({
+        'playerCoverFade': value,
+        'musicHaptics': true,
+      });
+      expect(restored.playerCoverFade, 'medium');
+      expect(restored.musicHaptics, isTrue);
+    }
+    // Medium keeps a cover's own start; the others scale the faded part.
+    expect(playerCoverFadeStart(0.72, 'medium'), 0.72);
+    expect(playerCoverFadeStart(0.72, 'short'), closeTo(0.818, 1e-9));
+    expect(playerCoverFadeStart(0.72, 'long'), closeTo(0.608, 1e-9));
+    expect(playerCoverFadeStart(0.58, 'long'), closeTo(0.412, 1e-9));
+    expect(playerCoverFadeStart(0.58, 'wide'), 0.58);
+  });
+
+  for (final mosix in [false, true]) {
+    testWidgets('cover fade is chosen, saved and searchable, mosix $mosix', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = ProviderContainer(
+        overrides: [
+          initialSettingsProvider.overrideWithValue(
+            const AppSettings(playerCoverStyle: 'fullscreen'),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const PlaybackSettingsPage(),
+          ),
+        ),
+      );
+      final title = find.text('Cover fade');
+      await tester.scrollUntilVisible(
+        title,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      // The connected choice lays a label out twice to size its buttons.
+      await tester.ensureVisible(find.text('Long').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Long').hitTestable().first);
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).playerCoverFade, 'long');
+      final prefs = await SharedPreferences.getInstance();
+      final restored = AppSettings.fromJson(
+        jsonDecode(prefs.getString('app_settings')!) as Map<String, dynamic>,
+      );
+      expect(restored.playerCoverFade, 'long');
+      final l10n = AppLocalizations.of(tester.element(title));
+      expect(
+        SettingsSearchCatalog(l10n).playback.where(
+          (entry) =>
+              entry.title == l10n.playerCoverFade &&
+              entry.matches(SettingsSearchQuery('blur')),
+        ),
+        hasLength(1),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('whole cover is off, then switched on, saved and searchable, '
+        'mosix $mosix', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      expect(AppSettings.fromJson(const {}).playerCoverWhole, isFalse);
+      final container = ProviderContainer(
+        overrides: [
+          initialSettingsProvider.overrideWithValue(
+            const AppSettings(playerCoverStyle: 'fullscreen'),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const PlaybackSettingsPage(),
+          ),
+        ),
+      );
+      final title = find.text('Whole cover');
+      await tester.scrollUntilVisible(
+        title,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(title);
+      await tester.pumpAndSettle();
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).playerCoverWhole, isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      final restored = AppSettings.fromJson(
+        jsonDecode(prefs.getString('app_settings')!) as Map<String, dynamic>,
+      );
+      expect(restored.playerCoverWhole, isTrue);
+      final l10n = AppLocalizations.of(tester.element(title));
+      expect(
+        SettingsSearchCatalog(l10n).playback.where(
+          (entry) =>
+              entry.title == l10n.playerCoverWhole &&
+              entry.matches(SettingsSearchQuery('crop')),
+        ),
+        hasLength(1),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  test('fullscreen lyrics accessibility opt-in survives a round trip', () {
+    final legacy = AppSettings.fromJson({'autoHideLyricsControls': true});
+    expect(
+      legacy.shouldAutoHideLyricsControls(accessibleNavigation: false),
+      isTrue,
+    );
+    expect(
+      legacy.shouldAutoHideLyricsControls(accessibleNavigation: true),
+      isFalse,
+    );
+    final chosen = legacy.copyWith(
+      autoHideLyricsControlsWithAccessibility: true,
+    );
+    final restored = AppSettings.fromJson(chosen.toJson());
+    expect(
+      restored.shouldAutoHideLyricsControls(accessibleNavigation: true),
+      isTrue,
+    );
+    expect(
+      restored
+          .copyWith(autoHideLyricsControls: false)
+          .shouldAutoHideLyricsControls(accessibleNavigation: true),
+      isFalse,
+    );
+  });
+
+  testWidgets('landscape artwork is selectable, saved and searchable', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final container = ProviderContainer(
+      overrides: [
+        initialSettingsProvider.overrideWithValue(const AppSettings()),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const PlaybackSettingsPage(),
+        ),
+      ),
+    );
+    final option = find.text('Album art beside lyrics');
+    await tester.scrollUntilVisible(
+      option,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    expect(container.read(settingsProvider).landscapeLyricsArtwork, isTrue);
+    final prefs = await SharedPreferences.getInstance();
+    final restored = AppSettings.fromJson(
+      jsonDecode(prefs.getString('app_settings')!) as Map<String, dynamic>,
+    );
+    expect(restored.landscapeLyricsArtwork, isTrue);
+    final l10n = AppLocalizations.of(tester.element(option));
+    expect(
+      SettingsSearchCatalog(l10n).playback.where(
+        (entry) =>
+            entry.title == l10n.landscapeLyricsArtwork &&
+            entry.matches(SettingsSearchQuery('landscape lyrics')),
+      ),
+      hasLength(1),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final mosix in [false, true]) {
+    testWidgets(
+      'automatic fullscreen lyrics is saved and searchable (Mosix: $mosix)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        debugDesktopPlatformOverride = false;
+        addTearDown(() => debugDesktopPlatformOverride = null);
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final container = ProviderContainer(
+          overrides: [
+            initialSettingsProvider.overrideWithValue(const AppSettings()),
+          ],
+        );
+        addTearDown(container.dispose);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: mosix
+                  ? MosixTheme.build(Brightness.dark)
+                  : AppTheme.light(),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: const PlaybackSettingsPage(),
+            ),
+          ),
+        );
+        final option = find.byKey(const ValueKey('auto-hide-lyrics-controls'));
+        await tester.scrollUntilVisible(
+          option,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(container.read(settingsProvider).autoHideLyricsControls, isTrue);
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+        expect(
+          container.read(settingsProvider).autoHideLyricsControls,
+          isFalse,
+        );
+        final prefs = await SharedPreferences.getInstance();
+        final restored = AppSettings.fromJson(
+          jsonDecode(prefs.getString('app_settings')!) as Map<String, dynamic>,
+        );
+        expect(restored.autoHideLyricsControls, isFalse);
+        // Enabling the option is an explicit choice even if the system only
+        // reports accessible navigation later, on the player route.
+        await tester.tap(option);
+        await tester.pumpAndSettle();
+        final chosen = AppSettings.fromJson(
+          jsonDecode(prefs.getString('app_settings')!) as Map<String, dynamic>,
+        );
+        expect(
+          chosen.shouldAutoHideLyricsControls(accessibleNavigation: true),
+          isTrue,
+        );
+        final l10n = AppLocalizations.of(tester.element(option));
+        expect(
+          SettingsSearchCatalog(l10n).playback.where(
+            (entry) =>
+                entry.title == l10n.autoHideLyricsControls &&
+                entry.matches(SettingsSearchQuery('fullscreen lyrics')),
+          ),
+          hasLength(1),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final mosix in [false, true]) {
+    testWidgets('fullscreen lyrics switch reflects accessible navigation '
+        '(Mosix: $mosix)', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      debugDesktopPlatformOverride = false;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = ProviderContainer(
+        overrides: [
+          initialSettingsProvider.overrideWithValue(const AppSettings()),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(accessibleNavigation: true),
+              child: child!,
+            ),
+            home: const PlaybackSettingsPage(),
+          ),
+        ),
+      );
+      final option = find.byKey(const ValueKey('auto-hide-lyrics-controls'));
+      await tester.scrollUntilVisible(
+        option,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<SettingsSwitchItem>(option).value, isFalse);
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SettingsSwitchItem>(option).value, isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      AppSettings saved() => AppSettings.fromJson(
+        jsonDecode(prefs.getString('app_settings')!) as Map<String, dynamic>,
+      );
+      expect(
+        saved().shouldAutoHideLyricsControls(accessibleNavigation: true),
+        isTrue,
+      );
+      await tester.tap(option);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SettingsSwitchItem>(option).value, isFalse);
+      expect(saved().autoHideLyricsControls, isFalse);
+      expect(saved().autoHideLyricsControlsWithAccessibility, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('full-screen Material cover keeps the entire app bar readable', (
     tester,

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:ffmpeg_kit_flutter_new_audio/media_information.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:mosix/services/audio_analysis_ffmpeg.dart';
@@ -15,14 +16,9 @@ import 'package:mosix/services/platform_bridge.dart';
 
 class GeneratedSpectrogram {
   final ui.Image image;
-  final Uint8List rgba;
   final double? cutoffFrequencyHz;
 
-  const GeneratedSpectrogram({
-    required this.image,
-    required this.rgba,
-    this.cutoffFrequencyHz,
-  });
+  const GeneratedSpectrogram({required this.image, this.cutoffFrequencyHz});
 }
 
 class AudioAnalysisRunResult {
@@ -65,7 +61,7 @@ double? _estimateEffectiveSpectralCutoffFileInIsolate(
   );
 }
 
-class _MediaInfo {
+class AudioAnalysisMediaInfo {
   final int fileSize;
   final String codecName;
   final String codec;
@@ -76,10 +72,10 @@ class _MediaInfo {
   final String channelLayout;
   final int bitsPerSample;
   final double duration;
-  final int bitrate;
+  final AudioAnalysisBitrate bitrate;
   final int totalSamples;
 
-  const _MediaInfo({
+  const AudioAnalysisMediaInfo({
     required this.fileSize,
     required this.codecName,
     required this.codec,
@@ -228,7 +224,8 @@ class AudioAnalysisRunner {
             channelLayout: info.channelLayout,
             bitsPerSample: info.bitsPerSample,
             duration: info.duration,
-            bitrate: info.bitrate,
+            bitrate: info.bitrate.bitsPerSecond,
+            bitrateIsFileAverage: info.bitrate.fileAverage,
             bitDepth: info.bitsPerSample > 0
                 ? '${info.bitsPerSample}-bit'
                 : 'N/A',
@@ -402,7 +399,6 @@ class AudioAnalysisRunner {
       );
       return GeneratedSpectrogram(
         image: await completer.future,
-        rgba: rgba,
         cutoffFrequencyHz: cutoffFrequencyHz,
       );
     } finally {
@@ -417,7 +413,7 @@ class AudioAnalysisRunner {
     }
   }
 
-  Future<_MediaInfo> _getMediaInfo(String filePath) async {
+  Future<AudioAnalysisMediaInfo> _getMediaInfo(String filePath) async {
     final info = await FFmpegExecution.mediaInformation(filePath);
 
     if (info == null) {
@@ -429,6 +425,15 @@ class AudioAnalysisRunner {
       fileSize = await File(filePath).length();
     } catch (_) {}
 
+    return parseMediaInfo(info, fileSize: fileSize);
+  }
+
+  /// Reads the first audio stream of an ffprobe result. Throws when the
+  /// file has no audio stream.
+  static AudioAnalysisMediaInfo parseMediaInfo(
+    MediaInformation info, {
+    int fileSize = 0,
+  }) {
     final streams = info.getStreams();
     final audioStream = streams.firstWhere(
       (s) => s.getAllProperties()?['codec_type'] == 'audio',
@@ -458,10 +463,12 @@ class AudioAnalysisRunner {
         0;
     final streamBitrate = int.tryParse(props['bit_rate']?.toString() ?? '');
     final containerBitrate = int.tryParse(info.getBitrate() ?? '');
-    final bitrate =
-        streamBitrate ??
-        containerBitrate ??
-        (duration > 0 && fileSize > 0 ? (fileSize * 8 / duration).round() : 0);
+    final bitrate = AudioAnalysisBitrate.fromProbe(
+      streamBitrate: streamBitrate,
+      containerBitrate: containerBitrate,
+      fileSize: fileSize,
+      duration: duration,
+    );
 
     final canReportStoredBitDepth = _codecHasStoredBitDepth(codecName);
 
@@ -490,7 +497,7 @@ class AudioAnalysisRunner {
       }
     }
 
-    return _MediaInfo(
+    return AudioAnalysisMediaInfo(
       fileSize: fileSize,
       codecName: codecName,
       codec: _formatCodecLabel(codecName, codecLongName),
@@ -511,7 +518,7 @@ class AudioAnalysisRunner {
     );
   }
 
-  String _formatCodecLabel(String codecName, String codecLongName) {
+  static String _formatCodecLabel(String codecName, String codecLongName) {
     final name = codecName.trim();
     final longName = _normalizeAnalysisLabel(codecLongName);
     if (name.isEmpty) return longName;
@@ -521,21 +528,24 @@ class AudioAnalysisRunner {
     return '${name.toUpperCase()} ($longName)';
   }
 
-  String _formatContainerLabel(String formatName, String formatLongName) {
+  static String _formatContainerLabel(
+    String formatName,
+    String formatLongName,
+  ) {
     final longName = _normalizeAnalysisLabel(formatLongName);
     if (longName.isNotEmpty) return longName;
     final name = formatName.trim();
     return name.isEmpty ? '' : name.toUpperCase();
   }
 
-  String _normalizeAnalysisLabel(String value) {
+  static String _normalizeAnalysisLabel(String value) {
     final trimmed = value.trim();
     final lower = trimmed.toLowerCase();
     if (lower.isEmpty || lower == 'unknown' || lower == 'n/a') return '';
     return trimmed;
   }
 
-  int _estimateTotalSamples({
+  static int _estimateTotalSamples({
     required Map<dynamic, dynamic> props,
     required double duration,
     required int sampleRate,
@@ -568,7 +578,7 @@ class AudioAnalysisRunner {
     return 0;
   }
 
-  bool _codecHasStoredBitDepth(String codecName) {
+  static bool _codecHasStoredBitDepth(String codecName) {
     if (codecName.isEmpty) return false;
     return codecName == 'flac' ||
         codecName == 'alac' ||

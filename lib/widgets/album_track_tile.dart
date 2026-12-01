@@ -1,17 +1,21 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
+import 'package:mosix/widgets/queue_swipe.dart';
+import 'package:mosix/widgets/song_row_tap.dart';
 import 'package:mosix/widgets/track_card.dart';
 
 /// Album-style track row: track number, title/subtitle, and a trailing play
-/// button that's hidden once selection mode is active.
+/// button that's hidden once selection mode is active. The Library song tap
+/// setting can swap the tap and the button (see [songRowTap]).
 ///
 /// A thin arrangement over [TrackCard]; the container, selection tick, padding
 /// and typography all come from there.
-class AlbumTrackTile extends StatelessWidget {
+class AlbumTrackTile extends ConsumerWidget {
   const AlbumTrackTile({
     super.key,
     required this.trackNumber,
@@ -19,13 +23,14 @@ class AlbumTrackTile extends StatelessWidget {
     required this.subtitle,
     required this.isSelectionMode,
     required this.isSelected,
-    required this.colorScheme,
     required this.onToggleSelection,
     required this.onOpen,
     required this.onEnterSelectionMode,
     required this.onPlay,
     this.isCurrent = false,
     this.isPlaying = false,
+    this.queueSwipe,
+    this.filePath,
   });
 
   final int? trackNumber;
@@ -33,7 +38,6 @@ class AlbumTrackTile extends StatelessWidget {
   final Widget subtitle;
   final bool isSelectionMode;
   final bool isSelected;
-  final ColorScheme colorScheme;
   final VoidCallback onToggleSelection;
   final VoidCallback onOpen;
   final VoidCallback onEnterSelectionMode;
@@ -45,30 +49,41 @@ class AlbumTrackTile extends StatelessWidget {
   /// The current track is playing: the button offers pause.
   final bool isPlaying;
 
+  /// See [TrackCard.queueSwipe].
+  final QueueSwipeActions? queueSwipe;
+
+  /// The track's file. A CUE virtual track's tap opens it ([songRowTap]).
+  final String? filePath;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return TrackCard(
-      style: TrackCardStyle.flat,
+      style: collectionTrackCardStyle(context),
+      queueSwipe: queueSwipe,
       isSelectionMode: isSelectionMode,
       isSelected: isSelected,
       isCurrent: isCurrent,
       isPlaying: isPlaying,
-      onTap: isSelectionMode ? onToggleSelection : onOpen,
-      onLongPress: isSelectionMode ? null : onEnterSelectionMode,
+      onTap: isSelectionMode
+          ? onToggleSelection
+          : songRowTap(ref, path: filePath, openDetails: onOpen, play: onPlay),
+      onLongPress: onEnterSelectionMode,
       leading: SizedBox(
         width: 24,
+        // Takes the row's supporting colour, which follows a current fill.
         child: Text(
           trackNumber?.toString() ?? '-',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: colorScheme.onSurfaceVariant,
-            fontWeight: FontWeight.w500,
-          ),
+          style: const TextStyle(fontWeight: FontWeight.w500),
           textAlign: TextAlign.center,
         ),
       ),
       title: trackName,
       subtitle: subtitle,
-      trailing: AlbumTrackPlayButton(isPlaying: isPlaying, onPlay: onPlay),
+      trailing: SongRowButton(
+        playButton: AlbumTrackPlayButton(isPlaying: isPlaying, onPlay: onPlay),
+        onOpenDetails: onOpen,
+        path: filePath,
+      ),
     );
   }
 }

@@ -29,6 +29,10 @@ void main() {
         autoConvertDownloads: true,
         autoConvertFormat: 'opus',
         autoConvertBitrate: '192k',
+        autoConvertMaxBitDepth: 24,
+        autoConvertMaxSampleRate: 48000,
+        autoConvertSmartDither: false,
+        autoConvertSmartDitherHighPass: true,
         trackNumber: 7,
         playlistPosition: 3,
         discNumber: 2,
@@ -89,6 +93,10 @@ void main() {
         'auto_convert_downloads': true,
         'auto_convert_format': 'opus',
         'auto_convert_bitrate': '192k',
+        'auto_convert_max_bit_depth': 24,
+        'auto_convert_max_sample_rate': 48000,
+        'auto_convert_smart_dither': false,
+        'auto_convert_smart_dither_high_pass': true,
         'track_number': 7,
         'playlist_position': 3,
         'disc_number': 2,
@@ -137,6 +145,7 @@ void main() {
         outputDir: '/downloads',
         albumFolderTemplate: '[2024] {album}',
         filenameFormat: '{title}',
+        autoConvertSmartDitherHighPass: true,
         useExtensions: false,
         useFallback: true,
       );
@@ -156,6 +165,13 @@ void main() {
       expect(updated.autoConvertDownloads, payload.autoConvertDownloads);
       expect(updated.autoConvertFormat, payload.autoConvertFormat);
       expect(updated.autoConvertBitrate, payload.autoConvertBitrate);
+      expect(updated.autoConvertMaxBitDepth, payload.autoConvertMaxBitDepth);
+      expect(
+        updated.autoConvertMaxSampleRate,
+        payload.autoConvertMaxSampleRate,
+      );
+      expect(updated.autoConvertSmartDither, payload.autoConvertSmartDither);
+      expect(updated.autoConvertSmartDitherHighPass, isTrue);
       expect(updated.explicit, payload.explicit);
       expect(updated.albumType, payload.albumType);
       expect(updated.upc, payload.upc);

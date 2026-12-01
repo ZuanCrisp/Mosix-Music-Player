@@ -3,13 +3,15 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/image_cache_utils.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  _desktopDecodeTests();
   for (final override in [false, true]) {
     testWidgets('local thumbnail fade keeps its size in a row ($override)', (
       tester,
@@ -135,7 +137,10 @@ void main() {
           }
         });
         expect(cache.statusForKey(key).live, isTrue);
-        expect(cache.pendingImageCount, 0);
+        // The backdrop prewarm also starts the header's palette, which
+        // reads its own small sample of the cover; only the display
+        // picture must not be decoded again.
+        expect(cache.statusForKey(key).pending, isFalse);
         expect(cache.currentSize, 1);
         await tester.pumpWidget(
           MaterialApp(
@@ -162,6 +167,51 @@ void main() {
       }
     });
   }
+
+  testWidgets('the backdrop prewarm starts a file cover at the header size', (
+    tester,
+  ) async {
+    final cache = PaintingBinding.instance.imageCache;
+    cache.clear();
+    cache.clearLiveImages();
+    final directory = await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('cover-head-');
+      await _writeCover(directory, const Size(64, 64));
+      return directory;
+    });
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(393, 852), devicePixelRatio: 2),
+          child: Builder(
+            builder: (value) {
+              context = value;
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
+    final path = '${directory!.path}/cover.png';
+    try {
+      // What the header draws: the file at the viewport's width.
+      final header = ResizeImage(
+        FileImage(File(path)),
+        width: coverCacheWidthForViewport(context),
+      );
+      final key = await header.obtainKey(ImageConfiguration.empty);
+      expect(cache.statusForKey(key).tracked, isFalse);
+      await tester.runAsync(() => precacheMetadataBackdrop(context, path));
+      expect(cache.statusForKey(key).tracked, isTrue);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      cache.clear();
+      cache.clearLiveImages();
+      await tester.runAsync(() => directory.delete(recursive: true));
+    }
+  });
 
   for (final explicit in [false, true]) {
     testWidgets(
@@ -532,7 +582,284 @@ void main() {
       await tester.runAsync(() => directory!.delete(recursive: true));
     }
   });
+
+  for (final override in [false, true]) {
+    testWidgets('a file URI cover decodes the file it names ($override)', (
+      tester,
+    ) async {
+      final directory = await tester.runAsync(() async {
+        final directory = await Directory.systemTemp.createTemp('cover-uri-');
+        await _writeCover(directory, const Size(128, 128));
+        return directory;
+      });
+      final path = '${directory!.path}/cover.png';
+      try {
+        await tester.runAsync(() async {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Center(
+                child: LocalOrNetworkCoverImage(
+                  url: Uri.file(path).toString(),
+                  width: 56,
+                  height: 56,
+                  localCacheWidth: override ? 112 : null,
+                  placeholder: (_) => const SizedBox.square(dimension: 56),
+                ),
+              ),
+            ),
+          );
+          final provider = tester.widget<Image>(find.byType(Image)).image;
+          final file = provider is ResizeImage
+              ? provider.imageProvider
+              : provider;
+          expect((file as FileImage).file.path, path);
+          await _decodedImageSize(provider);
+        });
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+        await tester.runAsync(() => directory.delete(recursive: true));
+      }
+    });
+  }
+
+  for (final form in ['path', 'file URI']) {
+    testWidgets('metadata cover prewarm decodes a local $form', (tester) async {
+      final cache = PaintingBinding.instance.imageCache;
+      cache.clear();
+      cache.clearLiveImages();
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (value) {
+              context = value;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      final directory = await tester.runAsync(() async {
+        final directory = await Directory.systemTemp.createTemp(
+          'cover-prewarm-',
+        );
+        await _writeCover(directory, const Size(64, 64));
+        return directory;
+      });
+      final path = '${directory!.path}/cover.png';
+      // The Track Metadata hero decodes a local cover with this key.
+      final key = await ResizeImage(
+        FileImage(File(path)),
+        width: coverCacheWidthForViewport(context),
+      ).obtainKey(ImageConfiguration.empty);
+      try {
+        await tester.runAsync(() async {
+          precacheCoverImage(
+            context,
+            form == 'path' ? path : Uri.file(path).toString(),
+          );
+          for (var i = 0; i < 200 && !cache.statusForKey(key).keepAlive; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+        });
+        expect(cache.statusForKey(key).keepAlive, isTrue);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        cache.clear();
+        cache.clearLiveImages();
+        await tester.runAsync(() => directory.delete(recursive: true));
+      }
+    });
+
+    testWidgets('a missing local $form prewarms without an error report', (
+      tester,
+    ) async {
+      final cache = PaintingBinding.instance.imageCache;
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (value) {
+              context = value;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      final directory = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('cover-missing-'),
+      );
+      final missing = '${directory!.path}/missing.png';
+      final control = '${directory.path}/control.png';
+      final reports = <FlutterErrorDetails>[];
+      final onError = FlutterError.onError;
+      FlutterError.onError = reports.add;
+      try {
+        await tester.runAsync(() async {
+          precacheCoverImage(
+            context,
+            form == 'path' ? missing : Uri.file(missing).toString(),
+          );
+          // A prewarm without an error listener shows reports are captured.
+          await precacheImage(FileImage(File(control)), context);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        });
+      } finally {
+        FlutterError.onError = onError;
+        cache.clear();
+        cache.clearLiveImages();
+        await tester.runAsync(() => directory.delete(recursive: true));
+      }
+      expect(reports, hasLength(1));
+      expect(reports.single.exception.toString(), contains('control.png'));
+    });
+  }
+
+  testWidgets('download completion prewarm shares the grid decode safely', (
+    tester,
+  ) async {
+    final cache = PaintingBinding.instance.imageCache;
+    cache.clear();
+    cache.clearLiveImages();
+    late BuildContext context;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (value) {
+            context = value;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+    final directory = await tester.runAsync(() async {
+      final directory = await Directory.systemTemp.createTemp('grid-prewarm-');
+      await _writeCover(directory, const Size(512, 512));
+      return directory;
+    });
+    final path = '${directory!.path}/cover.png';
+    final key = await ResizeImage(
+      FileImage(File(path)),
+      width: 200,
+      height: 200,
+    ).obtainKey(ImageConfiguration.empty);
+    final reports = <FlutterErrorDetails>[];
+    final onError = FlutterError.onError;
+    FlutterError.onError = reports.add;
+    try {
+      await tester.runAsync(() async {
+        precacheCoverImage(context, path, cacheWidth: 200, cacheHeight: 200);
+        for (var i = 0; i < 200 && !cache.statusForKey(key).keepAlive; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(cache.statusForKey(key).keepAlive, isTrue);
+        expect(cache.currentSizeBytes, 200 * 200 * 4);
+        await File(path).delete();
+        cache.clear();
+        cache.clearLiveImages();
+        // Clearing a cover cache after completion must not report an uncaught
+        // Flutter error when the grid warms the old path again.
+        precacheCoverImage(context, path, cacheWidth: 200, cacheHeight: 200);
+        final control = '${directory.path}/control.png';
+        await precacheImage(FileImage(File(control)), context);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      expect(reports, hasLength(1));
+      expect(reports.single.exception.toString(), contains('control.png'));
+    } finally {
+      FlutterError.onError = onError;
+      await tester.pumpWidget(const SizedBox());
+      cache.clear();
+      cache.clearLiveImages();
+      await tester.runAsync(() => directory.delete(recursive: true));
+    }
+  });
+
+  testWidgets('covers in other forms show the placeholder', (tester) async {
+    for (final url in ['content://media/cover', 'network://nas/cover.jpg']) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(
+            child: LocalOrNetworkCoverImage(
+              url: url,
+              width: 56,
+              height: 56,
+              borderRadius: BorderRadius.circular(8),
+              placeholder: (_) => const SizedBox.square(
+                key: ValueKey('placeholder'),
+                dimension: 56,
+              ),
+            ),
+          ),
+        ),
+      );
+      final placeholder = find.byKey(const ValueKey('placeholder'));
+      expect(placeholder, findsOneWidget);
+      expect(
+        find.ancestor(of: placeholder, matching: find.byType(ClipRRect)),
+        findsOneWidget,
+      );
+      expect(find.byType(Image), findsNothing);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
 }
+
+void _desktopDecodeTests() {
+  for (final network in [false, true]) {
+    final kind = network ? 'network' : 'local';
+    testWidgets('a desktop $kind cover decodes once its cell settles', (
+      tester,
+    ) async {
+      debugDesktopPlatformOverride = true;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      Widget cell(double side) => MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(devicePixelRatio: 2),
+          child: Center(
+            child: SizedBox.square(
+              dimension: side,
+              child: network
+                  ? const CachedCoverImage(
+                      imageUrl: 'https://example.invalid/cell.png',
+                    )
+                  : const LocalOrNetworkCoverImage(
+                      url: '/covers/cell.png',
+                      placeholder: _empty,
+                    ),
+            ),
+          ),
+        ),
+      );
+      Object decode() => network
+          ? tester
+                .widget<CachedNetworkImage>(find.byType(CachedNetworkImage))
+                .memCacheWidth!
+          : tester.widget<Image>(find.byType(Image)).image;
+
+      await tester.pumpWidget(cell(200));
+      final first = decode();
+      // A pane that narrows over several frames keeps the decode.
+      for (var side = 199.0; side >= 180; side -= 1) {
+        await tester.pumpWidget(cell(side));
+        expect(decode(), first, reason: '$side');
+      }
+      await tester.pump(const Duration(milliseconds: 200));
+      final settled = decode();
+      expect(settled, isNot(first));
+      if (network) expect(settled, 360);
+
+      // A cell that grows by more than a quarter decodes at once.
+      await tester.pumpWidget(cell(240));
+      expect(decode(), isNot(settled));
+      if (network) expect(decode(), 480);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+}
+
+Widget _empty(BuildContext context) => const SizedBox.expand();
 
 Future<void> _writeCover(Directory directory, Size size) async {
   final recorder = ui.PictureRecorder();

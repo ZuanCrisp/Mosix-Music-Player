@@ -1,9 +1,11 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/services/app_navigation_service.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/desktop_platform.dart';
@@ -148,12 +150,37 @@ Future<bool> openPendingExtensionVerification(
   }
 }
 
+/// The name [extensionId] shows in the app, or the id while it is unknown.
+String extensionVerificationName(String extensionId, [BuildContext? context]) {
+  final id = extensionId.trim();
+  final scope = context ?? AppNavigationService.rootNavigatorKey.currentContext;
+  if (scope == null || !scope.mounted) return id;
+  try {
+    final extensions = ProviderScope.containerOf(
+      scope,
+      listen: false,
+    ).read(extensionProvider).extensions;
+    for (final extension in extensions) {
+      if (extension.id != id) continue;
+      final name = extension.displayName.trim();
+      return name.isEmpty ? id : name;
+    }
+  } on StateError {
+    // No provider scope above this context.
+  }
+  return id;
+}
+
 void showExtensionVerificationUnavailable(String extensionId) {
   final context = AppNavigationService.rootNavigatorKey.currentContext;
   if (context == null || !context.mounted) return;
   ScaffoldMessenger.maybeOf(context)?.showSnackBar(
     SnackBar(
-      content: Text(context.l10n.extensionVerificationUnavailable(extensionId)),
+      content: Text(
+        context.l10n.extensionVerificationUnavailable(
+          extensionVerificationName(extensionId, context),
+        ),
+      ),
       duration: const Duration(seconds: 8),
     ),
   );
@@ -187,8 +214,8 @@ Timer? scheduleExtensionVerificationHelpDialog(
 /// [cancellationSignal] completes, all local waiting resources are released
 /// and the method returns false without waiting for the timeout.
 ///
-/// [awaitForeground], if given, is awaited first — passed the trimmed
-/// [extensionId] — before opening the challenge; used by callers that must
+/// [awaitForeground], if given, is awaited first (passed the trimmed
+/// [extensionId]) before opening the challenge; used by callers that must
 /// defer verification until the app is foregrounded (launching a browser
 /// from the background is blocked by the OS).
 Future<bool> openVerificationAndAwaitGrant(
@@ -308,6 +335,9 @@ Future<bool> showExtensionVerificationHelpDialog(
       ? l10n.extensionVerificationHelpMessageManual
       : l10n.extensionVerificationHelpMessageWaiting;
   final normalizedExtensionId = extensionId.trim();
+  final requestedBy = l10n.extensionVerificationRequestedBy(
+    extensionVerificationName(normalizedExtensionId, context),
+  );
   BuildContext? activeDialogContext;
   var closeRequested = false;
   void closeDialog() {
@@ -359,6 +389,11 @@ Future<bool> showExtensionVerificationHelpDialog(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Text(
+                  requestedBy,
+                  style: Theme.of(dialogContext).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 8),
                 Text(message),
                 const SizedBox(height: 16),
                 DecoratedBox(
@@ -506,11 +541,10 @@ Future<void> _completeSessionGrantFromClipboard(
   }
 }
 
-/// Opens an extension auth/verification page. On iOS this prefers an
-/// ASWebAuthenticationSession, which captures the mornye:// callback
-/// in-process — required for environments where the app's URL scheme is not
-/// registered with the OS (sideload containers like LiveContainer) and nicer
-/// everywhere else (the sheet closes itself once the challenge completes).
+/// Opens an extension auth/verification page using the browser preference.
+/// In-app HTTPS verification on iOS uses ASWebAuthenticationSession to capture
+/// the mosix:// callback even when the app's URL scheme is not registered
+/// with the OS (sideload containers like LiveContainer).
 Future<bool> launchExtensionAuthUrl(Uri uri, {required String browserMode}) {
   return _launchVerificationUrl(uri, browserMode);
 }
@@ -524,17 +558,6 @@ Future<bool> _launchVerificationUrl(
   if (cancellationSignal != null) {
     unawaited(cancellationSignal.then((_) => cancelled = true));
   }
-  if (Platform.isIOS && uri.scheme == 'https') {
-    try {
-      if (await PlatformBridge.startIosWebAuthSession(uri.toString())) {
-        return true;
-      }
-      _log.w('Web auth session did not start, falling back to browser');
-    } catch (e) {
-      _log.w('Web auth session failed, falling back to browser: $e');
-    }
-  }
-
   // Desktop has no in-app browser or web auth session: the system browser
   // opens the page and returns through the registered mornye:// scheme
   // (DesktopDeepLinks hands the callback to the backend).
@@ -558,6 +581,19 @@ Future<bool> _launchVerificationUrl(
 
   for (final mode in [firstMode, fallbackMode]) {
     if (cancelled) return false;
+    if (mode == LaunchMode.inAppBrowserView &&
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        uri.scheme == 'https') {
+      try {
+        if (await PlatformBridge.startIosWebAuthSession(uri.toString())) {
+          return true;
+        }
+        _log.w('Web auth session did not start, falling back to browser');
+      } catch (e) {
+        _log.w('Web auth session failed, falling back to browser: $e');
+      }
+      if (cancelled) return false;
+    }
     try {
       if (await launchUrl(uri, mode: mode)) return true;
     } on PlatformException catch (error) {

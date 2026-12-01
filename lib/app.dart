@@ -1,8 +1,6 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:material_ui/material_ui.dart' as material_ui;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mosix/constants/app_info.dart';
 import 'package:mosix/screens/main_shell.dart';
@@ -12,16 +10,29 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/equalizer_provider.dart';
 import 'package:mosix/services/app_navigation_service.dart';
 import 'package:mosix/services/app_orientation.dart';
+import 'package:mosix/services/link/client/link_client_controller.dart';
+import 'package:mosix/services/link/desktop/link_desktop_host.dart';
+import 'package:mosix/services/link/features/link_phone_features.dart';
+import 'package:mosix/services/link/link_source_presence.dart';
+import 'package:mosix/services/link/sync/link_sound_sync_runner.dart';
+import 'package:mosix/services/link/sync/link_sync_runner.dart';
+import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/theme/app_scroll_physics.dart';
 import 'package:mosix/theme/dynamic_color_wrapper.dart';
-import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/l10n/supported_locales.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
+import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/android_keyboard_lifecycle.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_shortcuts.dart';
 import 'package:mosix/widgets/desktop/library_drop_target.dart';
+import 'package:mosix/widgets/link/link_actions.dart';
 import 'package:mosix/widgets/mosix_glass_preparation.dart';
 import 'package:mosix/widgets/playback_feedback.dart';
+import 'package:mosix/widgets/tv_navigation.dart';
 
 String initialLocationForAppState({
   required bool isFirstLaunch,
@@ -65,48 +76,23 @@ final _routerProvider = Provider<GoRouter>((ref) {
   );
 });
 
-Locale _fallbackLocale(Iterable<Locale> supportedLocales) {
-  for (final supportedLocale in supportedLocales) {
-    if (supportedLocale.languageCode == 'en') {
-      return supportedLocale;
-    }
-  }
-  return supportedLocales.first;
-}
-
-Locale _resolveSupportedLocale(
-  Locale? requestedLocale,
-  Iterable<Locale> supportedLocales,
-) {
-  if (requestedLocale == null) {
-    return _fallbackLocale(supportedLocales);
-  }
-
-  for (final supportedLocale in supportedLocales) {
-    if (supportedLocale.languageCode == requestedLocale.languageCode &&
-        supportedLocale.countryCode == requestedLocale.countryCode) {
-      return supportedLocale;
-    }
-  }
-
-  for (final supportedLocale in supportedLocales) {
-    if (supportedLocale.languageCode == requestedLocale.languageCode) {
-      return supportedLocale;
-    }
-  }
-
-  return _fallbackLocale(supportedLocales);
-}
-
 /// iOS-style fluid scroll on mobile and macOS: momentum glide + bounce instead
-/// of the Android clamping stop. Widgets that set explicit physics (queue filter
-/// PageView, bottom sheets) are unaffected.
+/// of the Android clamping stop. With [androidGlide] the bounce stays and the
+/// glide between the ends is Android's. Widgets that set explicit physics
+/// (queue filter PageView, bottom sheets) are unaffected.
 class _FluidScrollBehavior extends _VerticalScrollbarBehavior {
-  const _FluidScrollBehavior();
+  const _FluidScrollBehavior({this.androidGlide = false});
+
+  final bool androidGlide;
 
   @override
-  ScrollPhysics getScrollPhysics(BuildContext context) =>
-      const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+  ScrollPhysics getScrollPhysics(BuildContext context) => androidGlide
+      ? const AndroidGlideScrollPhysics(parent: AlwaysScrollableScrollPhysics())
+      : const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics());
+
+  @override
+  bool shouldNotify(_FluidScrollBehavior oldDelegate) =>
+      androidGlide != oldDelegate.androidGlide;
 }
 
 /// Desktop scrollbars mark long vertical content only. Rows that scroll
@@ -126,22 +112,32 @@ class _VerticalScrollbarBehavior extends MaterialScrollBehavior {
 }
 
 /// Mobile and macOS use the fluid bounce. Windows and Linux keep Material's
-/// desktop behavior: clamping physics with scrollbars.
+/// desktop behavior: clamping physics with scrollbars. The Material style on
+/// Android ([materialStyle]) bounces too, but a flick carries a list as far
+/// as it does in Android's own lists.
 @visibleForTesting
-ScrollBehavior appScrollBehavior({required bool disableOverscrollEffects}) {
+ScrollBehavior appScrollBehavior({
+  required bool disableOverscrollEffects,
+  bool materialStyle = false,
+}) {
   if (disableOverscrollEffects) {
     return const _VerticalScrollbarBehavior().copyWith(overscroll: false);
   }
   if (isDesktopPlatform && defaultTargetPlatform != TargetPlatform.macOS) {
     return const _VerticalScrollbarBehavior();
   }
-  return const _FluidScrollBehavior();
+  return _FluidScrollBehavior(
+    androidGlide:
+        materialStyle && defaultTargetPlatform == TargetPlatform.android,
+  );
 }
 
-/// Fades the app content in after an orientation change or a width change
-/// across the shell's rail breakpoint (fold/unfold, split-screen resize) —
-/// Flutter reflows the layout in a single frame, so without this the new
-/// layout pops in.
+/// Fades the app content in on phones and tablets after an orientation change
+/// or a width change across the shell's rail breakpoint (fold/unfold,
+/// split-screen resize). Flutter reflows the layout in a single frame, so
+/// without this the new layout pops in. Desktop windows skip it: maximize,
+/// Snap and edge drags would blink the whole window from opacity 0, and the
+/// desktop shell does not use this breakpoint.
 class _OrientationFade extends StatefulWidget {
   final Widget child;
 
@@ -158,6 +154,10 @@ class _OrientationFadeState extends State<_OrientationFade>
     duration: const Duration(milliseconds: 300),
     value: 1,
   );
+  late final _opacity = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOut,
+  );
   Orientation? _lastOrientation;
   double? _lastWidth;
 
@@ -173,6 +173,14 @@ class _OrientationFadeState extends State<_OrientationFade>
         useNavigationRailForWidth(_lastWidth!) !=
             useNavigationRailForWidth(width);
     if (orientationChanged || crossedRailBreakpoint) {
+      // The new layout fades in on the style's effects spring. It starts
+      // from nothing on purpose: the layout under it has just changed.
+      final fade = AppMotion.effects(
+        context,
+        const AppMotionSpec(Duration(milliseconds: 300), Curves.easeOut),
+      );
+      _controller.duration = fade.duration;
+      _opacity.curve = fade.curve;
       _controller.forward(from: 0);
     }
     _lastOrientation = orientation;
@@ -181,15 +189,85 @@ class _OrientationFadeState extends State<_OrientationFade>
 
   @override
   void dispose() {
+    _opacity.dispose();
     _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: CurvedAnimation(parent: _controller, curve: Curves.easeOut),
-      child: widget.child,
+    return FadeTransition(opacity: _opacity, child: widget.child);
+  }
+}
+
+/// The [MaterialApp.builder] of [MosixApp]: the app-wide layers around the
+/// router's [child].
+@visibleForTesting
+Widget buildAppContent(
+  BuildContext context,
+  Widget? child, {
+  required bool heroAnimationsEnabled,
+}) {
+  Widget appContent = AppScaffoldMessenger(
+    child: PlaybackFeedback(
+      child: DesktopLibraryDropTarget(child: child ?? const SizedBox.shrink()),
+    ),
+  );
+  if (!isDesktopPlatform) {
+    appContent = _OrientationFade(child: appContent);
+  }
+  // HeroMode only affects heroes below a *route* subtree. At this level it
+  // sits above the router's Navigator, so the controller never encounters it
+  // while collecting heroes. Removing the inherited controller disables
+  // flights on the root Navigator.
+  if (!heroAnimationsEnabled) {
+    appContent = HeroControllerScope.none(child: appContent);
+  }
+  // Above the root navigator, so shortcuts and the macOS menu bar also reach
+  // Now Playing, dialogs and pushed pages. It stays outside every conditional
+  // wrapper: remounting it would mount a second macOS menu bar before the
+  // first is gone.
+  if (isDesktopPlatform) {
+    appContent = DesktopShortcuts(child: appContent);
+  }
+  if (isAndroidTv) {
+    appContent = ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: SafeArea(
+        minimum: const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+        child: TvNavigation(child: appContent),
+      ),
+    );
+  }
+  return AndroidKeyboardLifecycle(child: _AppMediaQuery(child: appContent));
+}
+
+/// Treats the display as one continuous surface so bottom sheets and dialogs
+/// stay centered on large/foldable devices. The window metrics are read here
+/// rather than in [buildAppContent], so a resize rebuilds only these layers
+/// and passes the app content through unchanged. The Interface size setting
+/// scales everything below it.
+class _AppMediaQuery extends ConsumerWidget {
+  final Widget child;
+
+  const _AppMediaQuery({required this.child});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mediaQuery = MediaQuery.of(context);
+    final interfaceScale = ref.watch(
+      settingsProvider.select((settings) => settings.interfaceScale),
+    );
+    return MediaQuery(
+      data: mediaQuery.copyWith(
+        displayFeatures: const [],
+        navigationMode: isAndroidTv
+            ? NavigationMode.directional
+            : mediaQuery.navigationMode,
+      ),
+      child: MosixGlassPreparation(
+        child: AdaptiveUiScaler(userScale: interfaceScale, child: child),
+      ),
     );
   }
 }
@@ -201,90 +279,71 @@ class MosixApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(equalizerProvider.select((value) => value.settings.enabled));
+    // Keeps the equalizer loaded for the app's lifetime without rebuilding.
+    ref.listen(equalizerProvider, (_, _) {});
+    // On phones, keeps the link to a paired computer, its sync and the
+    // remote control features running.
+    if (ref.read(linkClientSupportedProvider)) {
+      ref.listen(linkClientControllerProvider, (_, _) {});
+      ref.listen(linkSyncRunnerProvider, (_, _) {});
+      ref.listen(linkSoundSyncRunnerProvider, (_, _) {});
+      ref.listen(linkPhoneFeaturesProvider, (_, _) {});
+      ref.listen(linkTransferOfferNoticesProvider, (_, _) {});
+      // Hides a computer's songs while it is not connected.
+      ref.listen(linkSourcePresenceProvider, (_, _) {});
+      // Shares this phone with other phones when the owner turned it on.
+      if (!isDesktopPlatform) ref.listen(linkDesktopHostProvider, (_, _) {});
+    }
     final router = ref.watch(_routerProvider);
     final localeString = ref.watch(settingsProvider.select((s) => s.locale));
     final heroAnimationsEnabled = ref.watch(
       settingsProvider.select((s) => s.heroAnimationsEnabled),
     );
-    final scrollBehavior = appScrollBehavior(
-      disableOverscrollEffects: disableOverscrollEffects,
+    // The motion presets read the pace as each animation starts.
+    MotionPace.speed = ref.watch(
+      settingsProvider.select((s) => s.animationSpeed),
     );
-
-    Locale? locale;
-    if (localeString != 'system' && localeString.isNotEmpty) {
-      if (localeString.contains('_')) {
-        final parts = localeString.split('_');
-        if (parts.length == 2) {
-          locale = Locale(parts[0], parts[1]);
-        } else {
-          locale = Locale(parts[0]);
-        }
-      } else {
-        locale = Locale(localeString);
-      }
-    }
+    final locale = localeFromSetting(localeString);
 
     return DynamicColorWrapper(
       builder: (lightTheme, darkTheme, themeMode) {
+        final isMosix = lightTheme.extension<MosixTheme>() != null;
+        final reduceMotion =
+            MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+        final themeMotion = isMosix
+            ? MosixMotion.effects
+            : AppMotionSpec(
+                MotionPace.duration(const Duration(milliseconds: 250)),
+                Easing.standard,
+              );
         return MaterialApp.router(
           title: AppInfo.appName,
           debugShowCheckedModeBanner: false,
           theme: lightTheme,
           darkTheme: darkTheme,
           themeMode: themeMode,
-          scrollBehavior: scrollBehavior,
-          themeAnimationDuration: const Duration(milliseconds: 300),
-          themeAnimationCurve: Curves.easeInOut,
-          // Treat the display as one continuous surface so bottom sheets and
-          // dialogs stay centered on large/foldable devices.
-          builder: (context, child) {
-            final mediaQuery = MediaQuery.of(context);
-            Widget appContent = _OrientationFade(
-              child: AppScaffoldMessenger(
-                child: PlaybackFeedback(
-                  child: DesktopLibraryDropTarget(
-                    child: child ?? const SizedBox.shrink(),
-                  ),
-                ),
-              ),
-            );
-            // HeroMode only affects heroes below a *route* subtree. At this
-            // level it sits above the router's Navigator, so the controller
-            // never encounters it while collecting heroes. Removing the
-            // inherited controller disables flights on the root Navigator.
-            if (!heroAnimationsEnabled) {
-              appContent = HeroControllerScope.none(child: appContent);
-            }
-            // Above the root navigator, so shortcuts and the macOS menu bar
-            // also reach Now Playing, dialogs and pushed pages. It stays
-            // outside every conditional wrapper: remounting it would mount a
-            // second macOS menu bar before the first is gone.
-            if (isDesktopPlatform) {
-              appContent = DesktopShortcuts(child: appContent);
-            }
-            return MediaQuery(
-              data: mediaQuery.copyWith(displayFeatures: const []),
-              child: MosixGlassPreparation(
-                child: AdaptiveUiScaler(child: appContent),
-              ),
-            );
-          },
+          scrollBehavior: appScrollBehavior(
+            disableOverscrollEffects: disableOverscrollEffects,
+            materialStyle: !isMosix,
+          ),
+          themeAnimationDuration: reduceMotion
+              ? Duration.zero
+              : themeMotion.duration,
+          themeAnimationCurve: themeMotion.curve,
+          builder: (context, child) => buildAppContent(
+            context,
+            child,
+            heroAnimationsEnabled: heroAnimationsEnabled,
+          ),
           routerConfig: router,
           locale: locale,
           localeResolutionCallback: (deviceLocale, supportedLocales) {
-            return _resolveSupportedLocale(
+            return resolveSupportedLocale(
               locale ?? deviceLocale,
               supportedLocales,
             );
           },
-          localizationsDelegates: const [
-            AppLocalizations.delegate,
-            GlobalMaterialLocalizations.delegate,
-            material_ui.GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-          ],
+          localizationsDelegates: appLocalizationsDelegates,
           // ARB files below the translation threshold remain bundled so
           // translators can test them, but production users should only be
           // offered locales selected by the completion checker.

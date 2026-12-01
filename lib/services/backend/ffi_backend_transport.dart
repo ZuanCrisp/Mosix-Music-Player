@@ -71,9 +71,7 @@ List<String> desktopBackendLibraryCandidates({
     case 'windows':
       candidates.add(context.join(executableDir, 'mosix_desktop.dll'));
     case 'linux':
-      candidates.add(
-        context.join(executableDir, 'lib', 'libmosix_desktop.so'),
-      );
+      candidates.add(context.join(executableDir, 'lib', 'libmosix_desktop.so'));
   }
   return candidates;
 }

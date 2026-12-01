@@ -1,8 +1,9 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:mosix/services/library_database_models.dart';
+import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/services/library_row_mapper.dart';
 import 'package:mosix/services/sqlite_helpers.dart' as sqlite;
 import 'package:mosix/utils/ios_container_paths.dart';
@@ -12,11 +13,26 @@ final _log = AppLogger('LibraryDatabase');
 
 /// Schema lifecycle is independent of collection reads and scan transactions.
 abstract final class LibrarySchema {
-  static const version = 18;
+  static const version = 22;
   static const visibleView = 'library_visible';
   static const searchFtsTable = 'library_search_fts';
   static const lookupSummaryTable = 'library_lookup_summary';
+
+  /// Small key-value state that must stay with the database file.
+  static const stateTable = 'library_state';
   static const _legacySourceId = LocalLibraryItem.legacySourceId;
+
+  /// No query seeks or orders by the raw names or the scan time, and a queue
+  /// index starts with each normalized name.
+  /// v21 drops them, so scans maintain six fewer indexes.
+  static const _unusedIndexes = [
+    'idx_library_track_artist',
+    'idx_library_album',
+    'idx_library_track_norm',
+    'idx_library_artist_norm',
+    'idx_library_album_norm',
+    'idx_library_scanned_at',
+  ];
 
   static Future<bool> create(Database db, int version) async {
     _log.i('Creating library database schema v$version');
@@ -64,10 +80,10 @@ abstract final class LibrarySchema {
         sort_added INTEGER
       )
     ''');
+    // file_path duplicates the UNIQUE index, but the network scan lookup,
+    // also in released builds, names it in INDEXED BY.
     for (final index in const {
       'isrc': 'isrc',
-      'track_artist': 'track_name, artist_name',
-      'album': 'album_name, album_artist',
       'file_path': 'file_path',
     }.entries) {
       await db.execute(
@@ -79,6 +95,7 @@ abstract final class LibrarySchema {
     await sqlite.createPathKeyTable(db, 'library_path_keys');
     await _createSources(db);
     await _createLookupSummary(db);
+    await _createState(db);
     final ftsAvailable = await createSearchFts(db);
     _log.i('Library database schema created with indexes');
     return ftsAvailable;
@@ -90,6 +107,9 @@ abstract final class LibrarySchema {
     int newVersion,
   ) async {
     _log.i('Upgrading library database from v$oldVersion to v$newVersion');
+    Future<void> addColumn(String column, String type) =>
+        sqlite.addColumnIfMissing(db, 'library', column, type);
+    const notNullZero = 'INTEGER NOT NULL DEFAULT 0';
     // Keep historical defaults: older rows require a metadata rescan, while
     // freshly scanned rows are written with their actual scan version.
     for (final addition in const [
@@ -117,7 +137,7 @@ abstract final class LibrarySchema {
         'match_key',
         'album_key',
       ]) {
-        await sqlite.addColumnIfMissing(db, 'library', column, 'TEXT');
+        await addColumn(column, 'TEXT');
       }
       await _backfillNormalizedColumns(db);
       await _createNormalizedIndexes(db);
@@ -126,12 +146,7 @@ abstract final class LibrarySchema {
       await sqlite.createPathKeyTable(db, 'library_path_keys');
     }
     if (oldVersion < 9) {
-      await sqlite.addColumnIfMissing(
-        db,
-        'library',
-        'audio_metadata_scan_version',
-        'INTEGER NOT NULL DEFAULT 0',
-      );
+      await addColumn('audio_metadata_scan_version', notNullZero);
     }
     if (oldVersion < 10) {
       for (final column in const [
@@ -140,42 +155,23 @@ abstract final class LibrarySchema {
         'sort_release',
         'sort_added',
       ]) {
-        await sqlite.addColumnIfMissing(
-          db,
-          'library',
-          column,
-          column == 'sort_added' ? 'INTEGER' : 'TEXT',
-        );
+        await addColumn(column, column == 'sort_added' ? 'INTEGER' : 'TEXT');
       }
       await _backfillQueueColumns(db);
       await _createQueueIndexes(db);
     }
     if (oldVersion < 11) {
-      await sqlite.addColumnIfMissing(
-        db,
-        'library',
-        'source_id',
-        "TEXT NOT NULL DEFAULT '$_legacySourceId'",
-      );
+      await addColumn('source_id', "TEXT NOT NULL DEFAULT '$_legacySourceId'");
       await _createSources(db);
     }
-    for (final addition in const [(12, 'explicit'), (13, 'has_lyrics')]) {
+    for (final addition in const [
+      (12, 'explicit'),
+      (13, 'has_lyrics'),
+      (15, 'has_replaygain'),
+    ]) {
       if (oldVersion < addition.$1) {
-        await sqlite.addColumnIfMissing(
-          db,
-          'library',
-          addition.$2,
-          'INTEGER NOT NULL DEFAULT 0',
-        );
+        await addColumn(addition.$2, notNullZero);
       }
-    }
-    if (oldVersion < 15) {
-      await sqlite.addColumnIfMissing(
-        db,
-        'library',
-        'has_replaygain',
-        'INTEGER NOT NULL DEFAULT 0',
-      );
     }
     if (oldVersion < 16) {
       await sqlite.backfillPathKeys(db, 'library', 'library_path_keys');
@@ -185,12 +181,37 @@ abstract final class LibrarySchema {
       await _createLookupSummary(db);
     }
     if (oldVersion < 18) {
-      await sqlite.addColumnIfMissing(
-        db,
-        'library',
-        'network_file_version',
-        'TEXT',
+      await addColumn('network_file_version', 'TEXT');
+    }
+    if (oldVersion < 19) {
+      await _createCueSplits(db);
+      await _createVisibleView(db);
+    }
+    if (oldVersion < 20) {
+      // Older Ogg reads stopped after 100 comments and could miss gain tags.
+      // Re-read only local Ogg songs on the next scan, keeping lyrics known.
+      await db.rawUpdate(
+        'UPDATE library SET audio_metadata_scan_version = ? '
+        'WHERE audio_metadata_scan_version >= ? '
+        "AND file_path NOT LIKE 'network://%' "
+        "AND (LOWER(format) IN ('opus', 'ogg', 'vorbis') "
+        "OR LOWER(file_path) LIKE '%.opus' "
+        "OR LOWER(file_path) LIKE '%.ogg')",
+        [libraryLyricsMetadataScanVersion, libraryAudioMetadataScanVersion],
       );
+    }
+    if (oldVersion < 21) {
+      // Every statement is idempotent: an older build that opens this file
+      // lowers user_version without a downgrade step, and this runs again.
+      for (final index in _unusedIndexes) {
+        await db.execute('DROP INDEX IF EXISTS $index');
+      }
+      await _createNormalizedIndexes(db);
+      await _createState(db);
+    }
+    if (oldVersion < 22) {
+      await sqlite.backfillPathKeys(db, 'library', 'library_path_keys');
+      await _createVisibleView(db);
     }
   }
 
@@ -228,12 +249,72 @@ abstract final class LibrarySchema {
       'enabled': 1,
       'available': 1,
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    await _createCueSplits(db);
+    await _createVisibleView(db);
+  }
+
+  static Future<void> _createCueSplits(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS library_cue_split_sources (
+        file_path TEXT NOT NULL PRIMARY KEY,
+        cue_path TEXT NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS library_cue_split_outputs (
+        cue_path TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        PRIMARY KEY(cue_path, file_path)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cue_split_sources_cue '
+      'ON library_cue_split_sources(cue_path)',
+    );
+  }
+
+  static Future<void> _createVisibleView(DatabaseExecutor db) async {
+    // Keep alias records addressable by old playlist IDs. Only suppress a
+    // Windows physical-file alias while another available record represents
+    // it. The dedicated keys keep converted formats and CUE tracks distinct.
+    // The uncorrelated NOT EXISTS guards let SQLite short-circuit both checks
+    // once per query on non-Windows libraries and libraries without split CUEs.
     await db.execute('DROP VIEW IF EXISTS $visibleView');
     await db.execute('''
       CREATE VIEW $visibleView AS
       SELECT l.* FROM library l
       JOIN library_sources s ON s.id = l.source_id
       WHERE s.enabled = 1 AND s.available = 1
+        AND (
+          NOT EXISTS (
+            SELECT 1 FROM library_path_keys
+            WHERE path_key GLOB 'windows-file:*'
+          )
+          OR NOT EXISTS (
+            SELECT 1 FROM library_path_keys own
+            CROSS JOIN library_path_keys other ON other.path_key = own.path_key
+            CROSS JOIN library duplicate ON duplicate.id = other.item_id
+            CROSS JOIN library_sources ds ON ds.id = duplicate.source_id
+            WHERE own.item_id = l.id
+              AND own.path_key GLOB 'windows-file:*'
+              AND duplicate.id < l.id
+              AND ds.enabled = 1 AND ds.available = 1
+          )
+        )
+        AND (
+          NOT EXISTS (SELECT 1 FROM library_cue_split_sources)
+          OR l.file_path NOT IN (
+            SELECT c.file_path FROM library_cue_split_sources c
+            JOIN (
+              SELECT o.cue_path FROM library_cue_split_outputs o
+              LEFT JOIN library t ON t.file_path = o.file_path
+              LEFT JOIN library_sources ts ON ts.id = t.source_id
+                AND ts.enabled = 1 AND ts.available = 1
+              GROUP BY o.cue_path
+              HAVING COUNT(*) = COUNT(ts.id)
+            ) complete ON complete.cue_path = c.cue_path
+          )
+        )
     ''');
   }
 
@@ -241,10 +322,7 @@ abstract final class LibrarySchema {
     for (final column in const {
       'match_key': 'match_key',
       'album_key': 'album_key',
-      'track_norm': 'track_name_norm',
-      'artist_norm': 'artist_name_norm',
-      'album_norm': 'album_name_norm',
-      'scanned_at': 'scanned_at',
+      'album_artist_norm': 'album_artist_norm',
     }.entries) {
       await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_library_${column.key} ON library(${column.value})',
@@ -267,69 +345,43 @@ abstract final class LibrarySchema {
     }
   }
 
-  static Future<void> _backfillNormalizedColumns(Database db) async {
-    final rows = await db.query(
-      'library',
-      columns: [
-        'id',
-        'track_name',
-        'artist_name',
-        'album_name',
-        'album_artist',
-      ],
-    );
-    final batch = db.batch();
-    for (final row in rows) {
-      batch.update(
+  static Future<void> _backfillNormalizedColumns(Database db) =>
+      sqlite.backfillRows(
+        db,
         'library',
-        LibraryRowMapper.normalized(
+        const ['track_name', 'artist_name', 'album_name', 'album_artist'],
+        (row) => LibraryRowMapper.normalized(
           trackName: row['track_name'] as String? ?? '',
           artistName: row['artist_name'] as String? ?? '',
           albumName: row['album_name'] as String? ?? '',
           albumArtist: row['album_artist'] as String?,
         ),
-        where: 'id = ?',
-        whereArgs: [row['id']],
       );
-    }
-    await batch.commit(noResult: true);
-  }
 
-  static Future<void> _backfillQueueColumns(Database db) async {
-    final rows = await db.query(
-      'library',
-      columns: [
-        'id',
-        'track_name',
-        'artist_name',
-        'album_name',
-        'album_artist',
-        'genre',
-        'release_date',
-        'file_mod_time',
-        'scanned_at',
-      ],
-    );
-    final batch = db.batch();
-    for (final row in rows) {
-      batch.update(
-        'library',
-        LibraryRowMapper.queue(
-          trackName: row['track_name'] as String?,
-          artistName: row['artist_name'] as String?,
-          albumName: row['album_name'] as String?,
-          albumArtist: row['album_artist'] as String?,
-          genre: row['genre'] as String?,
-          releaseDate: row['release_date'] as String?,
-          fileModTime: (row['file_mod_time'] as num?)?.toInt(),
-          scannedAt: row['scanned_at'] as String?,
-        ),
-        where: 'id = ?',
-        whereArgs: [row['id']],
-      );
-    }
-    await batch.commit(noResult: true);
-  }
+  static Future<void> _backfillQueueColumns(Database db) => sqlite.backfillRows(
+    db,
+    'library',
+    const [
+      'track_name',
+      'artist_name',
+      'album_name',
+      'album_artist',
+      'genre',
+      'release_date',
+      'file_mod_time',
+      'scanned_at',
+    ],
+    (row) => LibraryRowMapper.queue(
+      trackName: row['track_name'] as String?,
+      artistName: row['artist_name'] as String?,
+      albumName: row['album_name'] as String?,
+      albumArtist: row['album_artist'] as String?,
+      genre: row['genre'] as String?,
+      releaseDate: row['release_date'] as String?,
+      fileModTime: (row['file_mod_time'] as num?)?.toInt(),
+      scannedAt: row['scanned_at'] as String?,
+    ),
+  );
 
   static Future<void> _createLookupSummary(DatabaseExecutor db) async {
     await db.execute('''
@@ -414,59 +466,170 @@ abstract final class LibrarySchema {
     }
   }
 
+  static Future<void> _createState(DatabaseExecutor db) => db.execute('''
+    CREATE TABLE IF NOT EXISTS $stateTable (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    )
+  ''');
+
+  /// Raise when [rebaseContainerPaths] must run again in the same container.
+  static const _containerPathsVersion = 1;
+  static const _containerPathsKey = 'ios_container_paths';
+  static const _containerPathsPage = 256;
+
+  static Future<void> onOpen(Database db) async {
+    final views = await db.rawQuery(
+      "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = ?",
+      [visibleView],
+    );
+    final viewSql = views.isEmpty ? null : views.first['sql'] as String?;
+    if (viewSql == null || !viewSql.contains('CROSS JOIN library_path_keys')) {
+      await _createVisibleView(db);
+    }
+    await migrateIosContainerPaths(db);
+    if (Platform.isWindows) {
+      await sqlite.repairWindowsPathKeysOnOpen(
+        db,
+        'library',
+        'library_path_keys',
+      );
+    }
+  }
+
   static Future<void> migrateIosContainerPaths(Database db) async {
     if (!Platform.isIOS) return;
     final documents = await getApplicationDocumentsDirectory();
-    await db.transaction((txn) async {
-      final sources = await txn.query(
-        'library_sources',
-        columns: ['id', 'path'],
-        where: "bookmark IS NULL OR bookmark = ''",
-      );
-      final localSourceIds = sources.map((source) => source['id']).toSet();
-      final rows = await txn.query(
-        'library',
-        columns: ['id', 'source_id', 'file_path', 'cover_path'],
-      );
-      final batch = txn.batch();
-      for (final row in rows) {
-        final updates = <String, Object?>{};
-        for (final column in ['file_path', 'cover_path']) {
-          // External audio paths remain bookmark-owned. Extracted covers
-          // always belong to our sandbox, including bookmarked sources.
-          if (column == 'file_path' &&
-              !localSourceIds.contains(row['source_id'])) {
-            continue;
+    await rebaseContainerPaths(db, documents.path);
+  }
+
+  /// Rebases app-owned paths after iOS moves the app container, then stores
+  /// the container in the file itself, so later opens in that container read
+  /// one row. A restored or migrated file names its old container and runs
+  /// again. Returns whether it read the Library rows.
+  @visibleForTesting
+  static Future<bool> rebaseContainerPaths(Database db, String documentsPath) =>
+      db.transaction((txn) async {
+        final marker = '$_containerPathsVersion|$documentsPath';
+        final stored = await txn.query(
+          stateTable,
+          columns: ['value'],
+          where: 'key = ?',
+          whereArgs: [_containerPathsKey],
+        );
+        if (stored.firstOrNull?['value'] == marker) return false;
+        final containerPrefix = documentsPath.substring(
+          0,
+          documentsPath.lastIndexOf('/') + 1,
+        );
+        final sources = await txn.query(
+          'library_sources',
+          columns: ['id', 'path'],
+          where: "bookmark IS NULL OR bookmark = ''",
+        );
+        final localSourceIds = sources.map((source) => source['id']).toSet();
+        String? afterId;
+        while (true) {
+          final rows = await txn.query(
+            'library',
+            columns: ['id', 'source_id', 'file_path', 'cover_path'],
+            where:
+                '(substr(file_path, 1, ?) != ? OR '
+                'substr(cover_path, 1, ?) != ?)'
+                '${afterId == null ? '' : ' AND id > ?'}',
+            whereArgs: [
+              containerPrefix.length,
+              containerPrefix,
+              containerPrefix.length,
+              containerPrefix,
+              ?afterId,
+            ],
+            orderBy: 'id',
+            limit: _containerPathsPage,
+          );
+          if (rows.isEmpty) break;
+          final batch = txn.batch();
+          for (final row in rows) {
+            final updates = <String, Object?>{};
+            for (final column in ['file_path', 'cover_path']) {
+              // External audio paths remain bookmark-owned. Extracted covers
+              // always belong to our sandbox, including bookmarked sources.
+              if (column == 'file_path' &&
+                  !localSourceIds.contains(row['source_id'])) {
+                continue;
+              }
+              final previous = row[column] as String?;
+              if (previous == null) continue;
+              final current = rebaseIosSandboxPath(previous, documentsPath);
+              if (current != previous) updates[column] = current;
+            }
+            if (updates.isEmpty) continue;
+            final id = row['id'] as String;
+            batch.update('library', updates, where: 'id = ?', whereArgs: [id]);
+            if (updates.containsKey('file_path')) {
+              sqlite.putPathKeysInBatch(
+                batch,
+                'library_path_keys',
+                id,
+                updates['file_path'] as String,
+              );
+            }
           }
-          final previous = row[column] as String?;
-          if (previous == null) continue;
-          final current = rebaseIosSandboxPath(previous, documents.path);
-          if (current != previous) updates[column] = current;
+          await batch.commit(noResult: true);
+          if (rows.length < _containerPathsPage) break;
+          afterId = rows.last['id'] as String;
         }
-        if (updates.isEmpty) continue;
-        final id = row['id'] as String;
-        batch.update('library', updates, where: 'id = ?', whereArgs: [id]);
-        if (updates.containsKey('file_path')) {
-          sqlite.putPathKeysInBatch(
-            batch,
-            'library_path_keys',
-            id,
-            updates['file_path'] as String,
+        final batch = txn.batch();
+        for (final source in sources) {
+          final previous = source['path'] as String;
+          final current = rebaseIosSandboxPath(previous, documentsPath);
+          if (current == previous) continue;
+          batch.update(
+            'library_sources',
+            {'path': current},
+            where: 'id = ?',
+            whereArgs: [source['id']],
           );
         }
-      }
-      for (final source in sources) {
-        final previous = source['path'] as String;
-        final current = rebaseIosSandboxPath(previous, documents.path);
-        if (current == previous) continue;
-        batch.update(
-          'library_sources',
-          {'path': current},
-          where: 'id = ?',
-          whereArgs: [source['id']],
-        );
-      }
-      await batch.commit(noResult: true);
-    });
-  }
+        await batch.commit(noResult: true);
+        for (final table in const [
+          'library_cue_split_sources',
+          'library_cue_split_outputs',
+        ]) {
+          int? afterRowId;
+          while (true) {
+            final rows = await txn.query(
+              table,
+              columns: ['rowid', 'file_path', 'cue_path'],
+              where: afterRowId == null ? null : 'rowid > ?',
+              whereArgs: afterRowId == null ? null : [afterRowId],
+              orderBy: 'rowid',
+              limit: _containerPathsPage,
+            );
+            if (rows.isEmpty) break;
+            final cueBatch = txn.batch();
+            for (final row in rows) {
+              final previousPath = row['file_path'] as String;
+              final previousCue = row['cue_path'] as String;
+              final path = rebaseIosSandboxPath(previousPath, documentsPath);
+              final cue = rebaseIosSandboxPath(previousCue, documentsPath);
+              if (path == previousPath && cue == previousCue) continue;
+              cueBatch.update(
+                table,
+                {'file_path': path, 'cue_path': cue},
+                where: 'rowid = ?',
+                whereArgs: [row['rowid']],
+              );
+            }
+            await cueBatch.commit(noResult: true);
+            if (rows.length < _containerPathsPage) break;
+            afterRowId = rows.last['rowid'] as int;
+          }
+        }
+        await txn.insert(stateTable, {
+          'key': _containerPathsKey,
+          'value': marker,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+        return true;
+      });
 }

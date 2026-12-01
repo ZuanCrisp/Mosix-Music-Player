@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mosix/models/download_history.dart';
+import 'package:mosix/models/library_database_models.dart';
+import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/services/playable_media.dart';
 import 'package:mosix/services/playback_session_restore.dart';
 
@@ -14,6 +17,41 @@ Map<String, dynamic> _media(int index, {String? artwork, String? source}) =>
     ).toJson();
 
 void main() {
+  test(
+    'an unavailable new folder does not abort restore of other songs',
+    () async {
+      final result = await prepareRestoredPlaybackMedia(
+        [_media(0, source: '/xxx/Song.flac'), _media(1)],
+        fileExists: (path) async => path == '/music/1.flac',
+        recoverSource: (_) => throw StateError('Folder not mounted'),
+        loadLibraryCoverPath: (_) async => null,
+      );
+      expect(result.items.map((item) => item.source), [
+        '/xxx/Song.flac',
+        '/music/1.flac',
+      ]);
+      expect(result.keptOriginalIndices, [0, 1]);
+    },
+  );
+
+  test(
+    'a moved download is repaired before restore drops its missing path',
+    () async {
+      final result = await prepareRestoredPlaybackMedia(
+        [_media(0, source: '/xxx/Artist/Album/Song.flac')],
+        fileExists: (_) async => false,
+        recoverSource: (media) async {
+          expect(media.source, '/xxx/Artist/Album/Song.flac');
+          return '/yyy/Artist/Album/Song.flac';
+        },
+        loadLibraryCoverPath: (_) async => null,
+      );
+      expect(result.items.single.source, '/yyy/Artist/Album/Song.flac');
+      expect(result.sourceRelocated, isTrue);
+      expect(result.keptOriginalIndices, [0]);
+    },
+  );
+
   test(
     'iOS restore validates rebased artwork and requests a queue rewrite',
     () async {
@@ -205,4 +243,113 @@ void main() {
       expect(result.artworkRelocated, isFalse);
     },
   );
+
+  test(
+    'restore drops loopback and temporary covers of older sessions',
+    () async {
+      final result = await prepareRestoredPlaybackMedia(
+        [
+          _media(0, artwork: 'http://127.0.0.1:41234/2f6d1c'),
+          _media(
+            1,
+            artwork:
+                '/data/user/0/app/cache/network_metadata/subsonic_ab.image',
+          ),
+          _media(2, artwork: 'https://example.test/cover.jpg'),
+          _media(3, artwork: 'network://nas/Album/cover.jpg'),
+        ],
+        fileExists: (_) async => true,
+        loadLibraryCoverPath: (_) async => null,
+      );
+      expect(result.items.map((item) => item.artUri), [
+        null,
+        null,
+        'https://example.test/cover.jpg',
+        'network://nas/Album/cover.jpg',
+      ]);
+      // The next save writes the queue without them.
+      expect(result.artworkRelocated, isTrue);
+    },
+  );
+
+  group('the session Home offers to continue', () {
+    const nas = 'network://nas/Album/Song.flac';
+    final preview = (
+      media: PlayableMedia.fromJson(_media(0, source: nas))!,
+      position: const Duration(seconds: 30),
+    );
+    final scanned = UnifiedLibraryItem.fromLocalLibrary(
+      LocalLibraryItem(
+        id: '0',
+        trackName: 'Track 0',
+        artistName: 'Fixture artist',
+        albumName: 'Album',
+        filePath: nas,
+        scannedAt: DateTime(2026, 11, 17),
+      ),
+    );
+    final downloaded = UnifiedLibraryItem.fromDownloadHistory(
+      DownloadHistoryItem(
+        id: '0',
+        trackName: 'Track 0',
+        artistName: 'Fixture artist',
+        albumName: 'Album',
+        filePath: '/music/0.flac',
+        service: 'example-provider',
+        downloadedAt: DateTime(2026, 11, 17),
+      ),
+    );
+
+    test(
+      'is hidden for a scanned song while the scanned Library is off',
+      () async {
+        expect(
+          await resumePreviewForLibrary(
+            preview,
+            localLibraryEnabled: false,
+            libraryItem: (media) async {
+              expect(media.source, nas);
+              return scanned;
+            },
+          ),
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'stays for a download and for a song the Library does not know',
+      () async {
+        for (final item in [downloaded, null]) {
+          expect(
+            await resumePreviewForLibrary(
+              preview,
+              localLibraryEnabled: false,
+              libraryItem: (_) async => item,
+            ),
+            same(preview),
+          );
+        }
+      },
+    );
+
+    test('stays for a scanned song while the scanned Library is on', () async {
+      expect(
+        await resumePreviewForLibrary(
+          preview,
+          localLibraryEnabled: true,
+          libraryItem: (_) => throw StateError('No lookup is needed'),
+        ),
+        same(preview),
+      );
+      expect(
+        await resumePreviewForLibrary(
+          null,
+          localLibraryEnabled: false,
+          libraryItem: (_) => throw StateError('No lookup is needed'),
+        ),
+        isNull,
+      );
+    });
+  });
 }

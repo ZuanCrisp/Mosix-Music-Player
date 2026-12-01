@@ -1,27 +1,57 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/settings.dart'
+    show headphoneResumeModes, loudVolumeLevels;
+import 'package:mosix/providers/home_recommendations_provider.dart';
+import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/services/alsa_output_devices.dart';
+import 'package:mosix/services/autoplay_ranker.dart';
 import 'package:mosix/services/music_playback_deck.dart';
+import 'package:mosix/services/playback_deck.dart';
 import 'package:mosix/services/music_player_service.dart'
     show resetAutoplayLearning;
+import 'package:mosix/services/song_analysis.dart';
+import 'package:mosix/services/spatial_audio.dart';
+import 'package:mosix/services/suggestion_outcomes.dart';
 import 'package:mosix/screens/listening_statistics_screen.dart';
 import 'package:mosix/screens/equalizer_screen.dart';
+import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/utils/exclusive_output_labels.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
+import 'package:mosix/utils/usb_output_status_label.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
+import 'package:mosix/widgets/app_progress_indicator.dart';
+import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/beta_badge.dart';
+import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/player_volume_control.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/discord_presence_settings.dart';
+import 'package:mosix/widgets/dither_type_choice.dart';
+import 'package:mosix/widgets/lastfm_settings.dart';
+import 'package:mosix/widgets/scrobble_settings.dart';
 import 'package:mosix/widgets/automix_settings.dart';
+import 'package:mosix/widgets/autoplay_randomness_slider.dart';
 import 'package:mosix/widgets/music_haptics_settings.dart';
 import 'package:mosix/widgets/playback_normalization_settings.dart';
+import 'package:mosix/widgets/playback_tempo_sheet.dart';
+
+/// Shows the Android audio output section on any host, for tests.
+@visibleForTesting
+bool? debugAndroidAudioSettingsOverride;
 
 class PlaybackSettingsPage extends ConsumerStatefulWidget {
   const PlaybackSettingsPage({super.key});
@@ -31,111 +61,239 @@ class PlaybackSettingsPage extends ConsumerStatefulWidget {
       _PlaybackSettingsPageState();
 }
 
-class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage> {
-  Future<bool> _confirmAudioVolume(String message) async {
-    return await showAppDialog<bool>(
-          context: context,
-          builder: (context) => AppAlertDialog(
-            title: Text(context.l10n.usbVolumeWarningTitle),
-            content: Text(message),
-            actions: [
-              AppDialogAction(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(context.l10n.dialogCancel),
+class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
+    with WidgetsBindingObserver {
+  void _refreshOutputStatus() {
+    ref.read(musicPlayerRuntimeProvider).handler?.refreshOutputStatus();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshOutputStatus();
+  }
+
+  late final SongAnalysis _songAnalysis = ref
+      .read(musicPlayerRuntimeProvider)
+      .songAnalysis;
+  late final ValueListenable<AutoplayRankEvaluation?> _rankEvaluation = ref
+      .read(musicPlayerRuntimeProvider)
+      .ranker
+      .evaluation;
+  late final ValueListenable<SuggestionOutcomeSummary?> _suggestionOutcomes =
+      ref.read(musicPlayerRuntimeProvider).suggestionOutcomes.summary;
+
+  Future<bool> _confirmAudioVolume(String message) => showAppConfirmDialog(
+    context,
+    title: context.l10n.usbVolumeWarningTitle,
+    message: message,
+    confirmLabel: context.l10n.usbVolumeAccept,
+    filled: false,
+  );
+
+  String _usbRateLabel(int rate) => rate <= 0
+      ? context.l10n.usbMaxSampleRateAuto
+      : '${(rate / 1000).toStringAsFixed(rate % 1000 == 0 ? 0 : 1)} kHz';
+
+  Future<void> _showUsbMaxSampleRate(int current) async {
+    const rates = [0, 48000, 96000, 192000];
+    final colorScheme = Theme.of(context).colorScheme;
+    final rate = await showAppBottomSheet<int>(
+      context: context,
+      title: context.l10n.usbMaxSampleRate,
+      builder: (sheetContext) => Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: SettingsGroup(
+          children: [
+            for (final rate in rates)
+              SettingsItem(
+                title: _usbRateLabel(rate),
+                selected: rate == current,
+                trailing: rate == current
+                    ? AppIcon(Icons.check, color: colorScheme.primary)
+                    : null,
+                showDivider: rate != rates.last,
+                onTap: () => Navigator.pop(sheetContext, rate),
               ),
-              AppDialogAction(
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(context.l10n.usbVolumeAccept),
-              ),
-            ],
-          ),
-        ) ??
-        false;
+          ],
+        ),
+      ),
+    );
+    if (rate != null && mounted) {
+      ref.read(settingsProvider.notifier).setUsbMaxSampleRate(rate);
+    }
   }
 
   /// Learning cannot be restored once cleared, so a stray tap must not wipe it.
   Future<void> _confirmResetLearning() async {
-    final confirmed =
-        await showAppDialog<bool>(
-          context: context,
-          builder: (context) => AppAlertDialog(
-            title: Text(context.l10n.autoplayResetLearningConfirmTitle),
-            content: Text(context.l10n.autoplayResetLearningConfirmMessage),
-            actions: [
-              AppDialogAction(
-                onPressed: () => Navigator.pop(context, false),
-                child: Text(context.l10n.dialogCancel),
-              ),
-              AppDialogAction(
-                isDestructive: true,
-                onPressed: () => Navigator.pop(context, true),
-                child: Text(context.l10n.autoplayResetLearningConfirm),
-              ),
-            ],
-          ),
-        ) ??
-        false;
-    if (confirmed) await resetAutoplayLearning();
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: context.l10n.autoplayResetLearningConfirmTitle,
+      message: context.l10n.autoplayResetLearningConfirmMessage,
+      confirmLabel: context.l10n.autoplayResetLearningConfirm,
+      destructive: true,
+      filled: false,
+    );
+    if (!confirmed) return;
+    await resetAutoplayLearning();
+    // The order of Home's recommended songs came from what was learned.
+    await forgetHomeRecommendationOrder();
+    if (mounted) ref.invalidate(homeRecommendationsProvider);
+  }
+
+  /// Analysis cannot be restored without analyzing every song again.
+  Future<void> _confirmClearAnalysis() async {
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: context.l10n.songAnalysisClearConfirmTitle,
+      message: context.l10n.songAnalysisClearConfirmMessage,
+      confirmLabel: context.l10n.songAnalysisClearConfirm,
+      destructive: true,
+      filled: false,
+    );
+    if (confirmed) await _songAnalysis.clear();
+  }
+
+  late final Listenable _analysisListenable = Listenable.merge([
+    _songAnalysis.progress,
+    _rankEvaluation,
+    _suggestionOutcomes,
+  ]);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refreshOutputStatus();
+    unawaited(_songAnalysis.refreshProgress());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// How far ranking has learned the listener, and whether that ranks their
+  /// latest songs better than the standard ranking.
+  String? _learningSummary() {
+    final evaluation = _rankEvaluation.value;
+    if (evaluation == null) return null;
+    final starting = evaluation.starting, learned = evaluation.learned;
+    if (evaluation.tested == 0) {
+      return context.l10n.autoplayLearningProgress(
+        evaluation.outcomes,
+        autoplayRankerMinimum,
+      );
+    }
+    if (starting == null || learned == null) {
+      return context.l10n.autoplayLearningWaiting;
+    }
+    final learnedPercent = (learned * 100).round();
+    final startingPercent = (starting * 100).round();
+    return evaluation.learnedWins
+        ? context.l10n.autoplayLearningTuned(learnedPercent, startingPercent)
+        : context.l10n.autoplayLearningStandard(
+            learnedPercent,
+            startingPercent,
+          );
+  }
+
+  /// How the mixes and recommendations go, one line each; null until
+  /// either has [suggestionShareMinimum] outcomes.
+  String? _suggestionSummary() {
+    final summary = _suggestionOutcomes.value;
+    if (summary == null) return null;
+    int? percent(OutcomeShare outcomes) =>
+        outcomes.total >= suggestionShareMinimum
+        ? (outcomes.share! * 100).round()
+        : null;
+    final lines = [
+      if (percent(summary.mixes) case final mixes?)
+        context.l10n.suggestionOutcomesMixes(mixes),
+      if (percent(summary.recommendations) case final recommendations?)
+        context.l10n.suggestionOutcomesRecommendations(recommendations),
+    ];
+    return lines.isEmpty ? null : lines.join('\n');
   }
 
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
+    final accessibleNavigation = MediaQuery.accessibleNavigationOf(context);
+    final autoMixActive =
+        settings.autoMix && !(isDesktopPlatform && settings.exclusiveOutput);
+    // Linux opens a chosen ALSA device; the other desktops use the default.
+    final linuxDevice =
+        settings.exclusiveOutput &&
+        defaultTargetPlatform == TargetPlatform.linux;
+    final macSpatialAudio = spatialAudioPlatform == SpatialAudioPlatform.macos;
     final colorScheme = Theme.of(context).colorScheme;
+    final coverStyle = settings.playerCoverStyleFor(mosix: context.isMosix);
+    // The charging rule applies to Android's background sweep only.
+    final chargingOption = settings.songAnalysis && Platform.isAndroid;
+    final androidAudio =
+        debugAndroidAudioSettingsOverride ?? Platform.isAndroid;
     return Scaffold(
       body: CustomScrollView(
         slivers: [
           AppSliverHeader.page(title: context.l10n.libraryPlayback),
-          SliverToBoxAdapter(
-            child: SettingsSectionHeader(title: context.l10n.sectionPlayer),
+          ...settingsSectionSlivers(
+            title: context.l10n.sectionPlayer,
+            children: [
+              SettingsItem(
+                icon: Icons.open_in_new,
+                title: context.l10n.libraryExternalPlayer,
+                subtitle: context.l10n.libraryExternalPlayerSubtitle,
+                selected: settings.playerMode == 'external',
+                trailing: settings.playerMode == 'external'
+                    ? AppIcon(Icons.check, color: colorScheme.primary)
+                    : null,
+                onTap: () => ref
+                    .read(settingsProvider.notifier)
+                    .setPlayerMode('external'),
+              ),
+              SettingsItem(
+                icon: Icons.play_circle_outline,
+                title: context.l10n.libraryBuiltInPreviewPlayer,
+                subtitle: context.l10n.libraryBuiltInPreviewPlayerSubtitle,
+                selected: settings.playerMode == 'internal',
+                trailing: settings.playerMode == 'internal'
+                    ? AppIcon(Icons.check, color: colorScheme.primary)
+                    : null,
+                onTap: () => ref
+                    .read(settingsProvider.notifier)
+                    .setPlayerMode('internal'),
+                showDivider: false,
+              ),
+            ],
           ),
-          SliverToBoxAdapter(
-            child: SettingsGroup(
-              children: [
-                SettingsItem(
-                  icon: Icons.open_in_new,
-                  title: context.l10n.libraryExternalPlayer,
-                  subtitle: context.l10n.libraryExternalPlayerSubtitle,
-                  selected: settings.playerMode == 'external',
-                  trailing: settings.playerMode == 'external'
-                      ? AppIcon(Icons.check, color: colorScheme.primary)
-                      : null,
-                  onTap: () => ref
-                      .read(settingsProvider.notifier)
-                      .setPlayerMode('external'),
-                ),
-                SettingsItem(
-                  icon: Icons.play_circle_outline,
-                  title: context.l10n.libraryBuiltInPreviewPlayer,
-                  subtitle: context.l10n.libraryBuiltInPreviewPlayerSubtitle,
-                  selected: settings.playerMode == 'internal',
-                  trailing: settings.playerMode == 'internal'
-                      ? AppIcon(Icons.check, color: colorScheme.primary)
-                      : null,
-                  onTap: () => ref
-                      .read(settingsProvider.notifier)
-                      .setPlayerMode('internal'),
-                  showDivider: false,
-                ),
-              ],
+          // Everything below shapes the built-in player.
+          if (!settings.usesBuiltInPlayer)
+            SliverToBoxAdapter(
+              child: SettingsInfoCard(
+                icon: Icons.info_outline,
+                message: context.l10n.playbackExternalHidden,
+              ),
             ),
-          ),
-          SliverToBoxAdapter(
-            child: SettingsSectionHeader(
+          if (settings.usesBuiltInPlayer) ...[
+            ...settingsSectionSlivers(
               title: context.l10n.sectionVolumeAndTransitions,
-            ),
-          ),
-          SliverToBoxAdapter(
-            child: SettingsGroup(
               children: [
                 SettingsItem(
                   icon: Icons.equalizer,
                   title: context.l10n.equalizerTitle,
                   titleTrailing: const BetaBadge(),
                   subtitle: context.l10n.equalizerDescription,
-                  onTap: () => Navigator.of(context).push<void>(
-                    MaterialPageRoute(builder: (_) => const EqualizerScreen()),
-                  ),
+                  onTap: () =>
+                      pushPage<void>(context, (_) => const EqualizerScreen()),
+                ),
+                SettingsItem(
+                  icon: Icons.speed,
+                  title: context.l10n.playbackTempoTitle,
+                  subtitle:
+                      playbackTempoSettingsSummary(context.l10n, settings) ??
+                      context.l10n.playbackTempoDescription,
+                  onTap: () => showPlaybackTempoSheet(context),
                 ),
                 SettingsSwitchItem(
                   icon: Icons.graphic_eq,
@@ -147,9 +305,36 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage> {
                       .read(settingsProvider.notifier)
                       .setPlaybackNormalization(value),
                 ),
-                if (settings.playbackNormalization)
+                if (settings.playbackNormalization) ...[
                   PlaybackNormalizationSettings(
                     enabled: !settings.usbBitPerfect,
+                  ),
+                  SettingsSwitchItem(
+                    icon: Icons.trending_up,
+                    title: context.l10n.playbackNormalizationBoost,
+                    subtitle: context.l10n.playbackNormalizationBoostSubtitle,
+                    value: settings.playbackNormalizationBoost,
+                    enabled: !settings.usbBitPerfect,
+                    onChanged: (value) => ref
+                        .read(settingsProvider.notifier)
+                        .setPlaybackNormalizationBoost(value),
+                  ),
+                ],
+                SettingsSwitchItem(
+                  icon: Icons.volume_up_outlined,
+                  title: context.l10n.confirmLoudVolume,
+                  subtitle: context.l10n.confirmLoudVolumeDescription,
+                  value: settings.confirmLoudVolume,
+                  onChanged: (value) => ref
+                      .read(settingsProvider.notifier)
+                      .setConfirmLoudVolume(value),
+                ),
+                if (settings.confirmLoudVolume)
+                  _LoudVolumeLevelChoice(
+                    level: settings.loudVolumeLevel,
+                    onChanged: ref
+                        .read(settingsProvider.notifier)
+                        .setLoudVolumeLevel,
                   ),
                 if (!isDesktopPlatform) ...[
                   SettingsSwitchItem(
@@ -168,73 +353,183 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage> {
                     ),
                 ],
                 SettingsSwitchItem(
+                  icon: Icons.linear_scale,
+                  title: context.l10n.gaplessPlayback,
+                  subtitle: context.l10n.gaplessPlaybackDescription,
+                  value: settings.gaplessPlayback && !autoMixActive,
+                  enabled:
+                      settings.playerMode == 'internal' &&
+                      !autoMixActive &&
+                      !settings.usbBitPerfect,
+                  onChanged: (value) => ref
+                      .read(settingsProvider.notifier)
+                      .setGaplessPlayback(value),
+                ),
+                SettingsSwitchItem(
                   icon: Icons.compare_arrows,
                   title: 'AutoMix',
                   subtitle: context.l10n.autoMixDescription,
-                  value: settings.autoMix,
-                  enabled: !settings.usbBitPerfect,
+                  value: autoMixActive,
+                  enabled:
+                      !settings.usbBitPerfect &&
+                      !(isDesktopPlatform && settings.exclusiveOutput),
                   onChanged: (value) =>
                       ref.read(settingsProvider.notifier).setAutoMix(value),
                   showDivider: false,
                 ),
               ],
             ),
-          ),
-          if (settings.autoMix) ...[
+            if (autoMixActive) ...[
+              SliverToBoxAdapter(
+                child: SettingsSectionHeader(
+                  title: context.l10n.autoMixSettingsTitle,
+                ),
+              ),
+              const SliverToBoxAdapter(child: AutoMixSettings()),
+            ],
             SliverToBoxAdapter(
               child: SettingsSectionHeader(
-                title: context.l10n.autoMixSettingsTitle,
+                title: context.l10n.autoplayFromLibrary,
               ),
             ),
-            const SliverToBoxAdapter(child: AutoMixSettings()),
-          ],
-          SliverToBoxAdapter(
-            child: SettingsSectionHeader(
-              title: context.l10n.autoplayFromLibrary,
+            SliverToBoxAdapter(
+              child: ListenableBuilder(
+                listenable: _analysisListenable,
+                builder: (context, _) {
+                  final progress = _songAnalysis.progress.value;
+                  final analysis =
+                      progress != null &&
+                          progress.total > 0 &&
+                          (settings.songAnalysis || progress.completed > 0)
+                      ? progress
+                      : null;
+                  final suggestions = settings.autoplayPersonalization
+                      ? _suggestionSummary()
+                      : null;
+                  return SettingsGroup(
+                    children: [
+                      SettingsSwitchItem(
+                        icon: Icons.playlist_play_rounded,
+                        title: context.l10n.autoplayFromLibrary,
+                        subtitle: context.l10n.autoplayDescription,
+                        value: settings.autoplay,
+                        enabled: settings.playerMode == 'internal',
+                        onChanged: (value) => ref
+                            .read(settingsProvider.notifier)
+                            .setAutoplay(value),
+                      ),
+                      const AutoplayRandomnessSlider(),
+                      SettingsSwitchItem(
+                        icon: Icons.auto_awesome_outlined,
+                        title: context.l10n.autoplayPersonalization,
+                        subtitle:
+                            context.l10n.autoplayPersonalizationDescription,
+                        value: settings.autoplayPersonalization,
+                        enabled: settings.playerMode == 'internal',
+                        onChanged: (value) => ref
+                            .read(settingsProvider.notifier)
+                            .setAutoplayPersonalization(value),
+                      ),
+                      if (settings.autoplayPersonalization)
+                        SettingsItem(
+                          icon: Icons.restart_alt,
+                          title: context.l10n.autoplayResetLearning,
+                          subtitle: _learningSummary(),
+                          onTap: _confirmResetLearning,
+                        ),
+                      if (suggestions != null)
+                        SettingsItem(
+                          icon: Icons.insights_outlined,
+                          title: context.l10n.suggestionOutcomesTitle,
+                          subtitle: suggestions,
+                        ),
+                      SettingsSwitchItem(
+                        icon: Icons.multitrack_audio,
+                        title: context.l10n.songAnalysis,
+                        subtitle: context.l10n.songAnalysisDescription,
+                        value: settings.songAnalysis,
+                        enabled: settings.playerMode == 'internal',
+                        onChanged: (value) => ref
+                            .read(settingsProvider.notifier)
+                            .setSongAnalysis(value),
+                        showDivider: chargingOption || analysis != null,
+                      ),
+                      if (chargingOption)
+                        SettingsSwitchItem(
+                          icon: Icons.battery_charging_full,
+                          title: context.l10n.songAnalysisOnlyWhileCharging,
+                          subtitle: context
+                              .l10n
+                              .songAnalysisOnlyWhileChargingDescription,
+                          value: settings.songAnalysisOnlyWhileCharging,
+                          enabled: settings.playerMode == 'internal',
+                          onChanged: (value) => ref
+                              .read(settingsProvider.notifier)
+                              .setSongAnalysisOnlyWhileCharging(value),
+                          showDivider: analysis != null,
+                        ),
+                      if (analysis != null)
+                        SettingsItem(
+                          icon: Icons.delete_outline,
+                          title: context.l10n.songAnalysisClear,
+                          subtitle: analysis.skipped > 0
+                              ? context.l10n.songAnalysisProgressWithSkipped(
+                                  analysis.analyzed,
+                                  analysis.total,
+                                  analysis.skipped,
+                                )
+                              : context.l10n.songAnalysisProgress(
+                                  analysis.analyzed,
+                                  analysis.total,
+                                ),
+                          footer:
+                              settings.songAnalysis &&
+                                  analysis.completed < analysis.total
+                              ? AppProgressIndicator.linear(
+                                  value: analysis.completed / analysis.total,
+                                  trackColor:
+                                      colorScheme.surfaceContainerHighest,
+                                  wavy: false,
+                                )
+                              : null,
+                          onTap: analysis.completed > 0
+                              ? _confirmClearAnalysis
+                              : null,
+                          showDivider: false,
+                        ),
+                    ],
+                  );
+                },
+              ),
             ),
-          ),
-          SliverToBoxAdapter(
-            child: SettingsGroup(
+            ...settingsSectionSlivers(
+              title: context.l10n.sectionPlaybackQueue,
               children: [
                 SettingsSwitchItem(
-                  icon: Icons.playlist_play_rounded,
-                  title: context.l10n.autoplayFromLibrary,
-                  subtitle: context.l10n.autoplayDescription,
-                  value: settings.autoplay,
-                  enabled: settings.playerMode == 'internal',
-                  onChanged: (value) =>
-                      ref.read(settingsProvider.notifier).setAutoplay(value),
-                ),
-                SettingsSwitchItem(
-                  icon: Icons.auto_awesome_outlined,
-                  title: context.l10n.autoplayPersonalization,
-                  subtitle: context.l10n.autoplayPersonalizationDescription,
-                  value: settings.autoplayPersonalization,
+                  icon: Icons.playlist_remove,
+                  title: context.l10n.queueNoDuplicates,
+                  subtitle: context.l10n.queueNoDuplicatesDescription,
+                  value: settings.queueNoDuplicates,
                   enabled: settings.playerMode == 'internal',
                   onChanged: (value) => ref
                       .read(settingsProvider.notifier)
-                      .setAutoplayPersonalization(value),
-                  showDivider: settings.autoplayPersonalization,
+                      .setQueueNoDuplicates(value),
                 ),
-                if (settings.autoplayPersonalization)
-                  SettingsItem(
-                    icon: Icons.restart_alt,
-                    title: context.l10n.autoplayResetLearning,
-                    onTap: _confirmResetLearning,
-                    showDivider: false,
-                  ),
+                SettingsSwitchItem(
+                  icon: Icons.lock_outline,
+                  title: context.l10n.queueLock,
+                  subtitle: context.l10n.queueLockDescription,
+                  value: settings.queueLocked,
+                  onChanged: (value) =>
+                      ref.read(settingsProvider.notifier).setQueueLocked(value),
+                  showDivider: false,
+                ),
               ],
             ),
-          ),
-          // Mute and headphone routes come from mobile system audio.
-          if (!isDesktopPlatform) ...[
-            SliverToBoxAdapter(
-              child: SettingsSectionHeader(
+            // Mute and headphone routes come from mobile system audio.
+            if (!isDesktopPlatform)
+              ...settingsSectionSlivers(
                 title: context.l10n.playbackAutomation,
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SettingsGroup(
                 children: [
                   SettingsSwitchItem(
                     icon: Icons.volume_off_outlined,
@@ -248,33 +543,23 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage> {
                         .read(settingsProvider.notifier)
                         .setPauseOnMute(value),
                   ),
-                  SettingsSwitchItem(
-                    icon: Icons.headphones_outlined,
-                    title: context.l10n.playbackOnHeadphonesConnected,
-                    subtitle:
-                        context.l10n.playbackOnHeadphonesConnectedDescription,
-                    value: settings.playOnHeadphonesConnected,
+                  _HeadphoneResumeChoice(
+                    mode: settings.headphoneResume,
                     enabled: settings.playerMode == 'internal',
-                    onChanged: (value) => ref
+                    onChanged: (mode) => ref
                         .read(settingsProvider.notifier)
-                        .setPlayOnHeadphonesConnected(value),
-                    showDivider: false,
+                        .setHeadphoneResume(mode),
                   ),
                 ],
               ),
-            ),
-          ],
-          SliverToBoxAdapter(
-            child: SettingsSectionHeader(title: context.l10n.playerCoverStyle),
-          ),
-          SliverToBoxAdapter(
-            child: SettingsGroup(
+            ...settingsSectionSlivers(
+              title: context.l10n.playerCoverStyle,
               children: [
                 for (final (style, icon, title, subtitle) in [
                   (
                     'default',
                     Icons.crop_square,
-                    context.l10n.playerCoverStyleDefault,
+                    context.l10n.playerCoverStyleCard,
                     context.l10n.playerCoverStyleDefaultDescription,
                   ),
                   (
@@ -288,23 +573,77 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage> {
                     icon: icon,
                     title: title,
                     subtitle: subtitle,
-                    selected: settings.playerCoverStyle == style,
-                    trailing: settings.playerCoverStyle == style
+                    selected: coverStyle == style,
+                    trailing: coverStyle == style
                         ? AppIcon(Icons.check, color: colorScheme.primary)
                         : null,
                     onTap: () => ref
                         .read(settingsProvider.notifier)
                         .setPlayerCoverStyle(style),
-                    showDivider: style != 'fullscreen',
+                    showDivider: true,
                   ),
+                _CoverFadeChoice(
+                  fade: settings.playerCoverFade,
+                  // Motion artwork is full screen in Mosix with either style.
+                  enabled:
+                      coverStyle == 'fullscreen' ||
+                      (context.isMosix && settings.motionArtworkEnabled),
+                  onChanged: (fade) => ref
+                      .read(settingsProvider.notifier)
+                      .setPlayerCoverFade(fade),
+                ),
+                SettingsSwitchItem(
+                  icon: Icons.fit_screen_outlined,
+                  title: context.l10n.playerCoverWhole,
+                  subtitle: context.l10n.playerCoverWholeDescription,
+                  value: settings.playerCoverWhole,
+                  enabled: coverStyle == 'fullscreen',
+                  onChanged: (value) => ref
+                      .read(settingsProvider.notifier)
+                      .setPlayerCoverWhole(value),
+                ),
+                SettingsSwitchItem(
+                  icon: Icons.splitscreen_outlined,
+                  title: context.l10n.landscapeLyricsArtwork,
+                  subtitle: context.l10n.landscapeLyricsArtworkDescription,
+                  value: settings.landscapeLyricsArtwork,
+                  enabled: !context.isMosix,
+                  onChanged: (value) => ref
+                      .read(settingsProvider.notifier)
+                      .setLandscapeLyricsArtwork(value),
+                ),
+                if (!isDesktopPlatform)
+                  SettingsSwitchItem(
+                    key: const ValueKey('auto-hide-lyrics-controls'),
+                    icon: Icons.fullscreen,
+                    title: context.l10n.autoHideLyricsControls,
+                    subtitle: accessibleNavigation
+                        ? context
+                              .l10n
+                              .autoHideLyricsControlsAccessibilityDescription
+                        : context.l10n.autoHideLyricsControlsDescription,
+                    value: settings.shouldAutoHideLyricsControls(
+                      accessibleNavigation: accessibleNavigation,
+                    ),
+                    onChanged: ref
+                        .read(settingsProvider.notifier)
+                        .setAutoHideLyricsControls,
+                  ),
+                SettingsSwitchItem(
+                  icon: Icons.short_text,
+                  title: context.l10n.compactPlayer,
+                  subtitle: context.l10n.compactPlayerDescription,
+                  value: settings.compactPlayer,
+                  enabled: !context.isMosix,
+                  onChanged: (value) => ref
+                      .read(settingsProvider.notifier)
+                      .setCompactPlayer(value),
+                  showDivider: false,
+                ),
               ],
             ),
-          ),
-          SliverToBoxAdapter(
-            child: SettingsSectionHeader(title: context.l10n.motionArtwork),
-          ),
-          SliverToBoxAdapter(
-            child: SettingsGroup(
+            ...settingsSectionSlivers(
+              title: context.l10n.motionArtwork,
               children: [
                 SettingsSwitchItem(
                   icon: Icons.motion_photos_on_outlined,
@@ -318,24 +657,126 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage> {
                 ),
               ],
             ),
-          ),
-          if (Platform.isAndroid || Platform.isIOS || isDesktopPlatform) ...[
+            if (Platform.isAndroid || Platform.isIOS || isDesktopPlatform) ...[
+              const SliverToBoxAdapter(
+                child: SettingsSectionHeader(title: 'Discord'),
+              ),
+              const SliverToBoxAdapter(child: DiscordPresenceSettings()),
+            ],
             const SliverToBoxAdapter(
-              child: SettingsSectionHeader(title: 'Discord'),
+              child: SettingsSectionHeader(title: 'Last.fm'),
             ),
-            const SliverToBoxAdapter(child: DiscordPresenceSettings()),
-          ],
-          if (Platform.isAndroid)
             SliverToBoxAdapter(
-              child: SettingsSectionHeader(
-                title: context.l10n.sectionAudioOutput,
+              child: LastfmSettings(
+                service: ref.read(musicPlayerRuntimeProvider).lastfm,
               ),
             ),
-          if (Platform.isAndroid)
+            const SliverToBoxAdapter(
+              child: SettingsSectionHeader(title: 'Libre.fm'),
+            ),
             SliverToBoxAdapter(
-              child: SettingsGroup(
+              child: LastfmSettings(
+                service: ref.read(musicPlayerRuntimeProvider).librefm,
+                serviceName: 'Libre.fm',
+              ),
+            ),
+            const SliverToBoxAdapter(
+              child: SettingsSectionHeader(title: 'ListenBrainz'),
+            ),
+            SliverToBoxAdapter(
+              child: ListenBrainzSettings(
+                service: ref.read(musicPlayerRuntimeProvider).listenBrainz,
+              ),
+            ),
+            if (isDesktopPlatform)
+              ...settingsSectionSlivers(
+                title: context.l10n.sectionAudioOutput,
+                children: [
+                  ValueListenableBuilder<ExclusiveOutputStatus>(
+                    valueListenable: playbackExclusiveStatus,
+                    builder: (context, status, _) {
+                      final labels = exclusiveOutputLabels(context.l10n);
+                      return SettingsSwitchItem(
+                        icon: Icons.speaker_outlined,
+                        title: labels.title,
+                        subtitle: [
+                          labels.description,
+                          if (settings.exclusiveOutput)
+                            switch (status) {
+                              ExclusiveOutputStatus.pending =>
+                                context.l10n.exclusiveOutputPending,
+                              ExclusiveOutputStatus.active =>
+                                context.l10n.exclusiveOutputActive,
+                              ExclusiveOutputStatus.unavailable =>
+                                labels.unavailable,
+                            },
+                        ].join('\n\n'),
+                        value: settings.exclusiveOutput,
+                        onChanged: (value) => ref
+                            .read(settingsProvider.notifier)
+                            .setExclusiveOutput(value),
+                        showDivider: linuxDevice || macSpatialAudio,
+                      );
+                    },
+                  ),
+                  if (linuxDevice)
+                    _AlsaDeviceItem(device: settings.exclusiveOutputDevice),
+                  if (macSpatialAudio)
+                    const _SpatialAudioItem(
+                      platform: SpatialAudioPlatform.macos,
+                      showDivider: false,
+                    ),
+                ],
+              ),
+            // iOS has no other audio output setting.
+            if (spatialAudioPlatform == SpatialAudioPlatform.ios)
+              ...settingsSectionSlivers(
+                title: context.l10n.sectionAudioOutput,
+                children: const [
+                  _SpatialAudioItem(
+                    platform: SpatialAudioPlatform.ios,
+                    showDivider: false,
+                  ),
+                ],
+              ),
+            if (androidAudio)
+              ...settingsSectionSlivers(
+                title: context.l10n.sectionAudioOutput,
                 connected: true,
                 children: [
+                  SettingsSwitchItem(
+                    icon: Icons.play_circle_outline,
+                    title: context.l10n.newPlaybackEngine,
+                    titleTrailing: const BetaBadge(),
+                    subtitle: context.l10n.newPlaybackEngineDescription,
+                    value: settings.media3Engine,
+                    onChanged: (value) => ref
+                        .read(settingsProvider.notifier)
+                        .setMedia3Engine(value),
+                  ),
+                  // Phones and tablets only; media3 does the skipping.
+                  if (!isAndroidTv)
+                    SettingsSwitchItem(
+                      icon: Icons.fast_forward_outlined,
+                      title: context.l10n.skipSilence,
+                      subtitle: [
+                        context.l10n.skipSilenceDescription,
+                        if (!settings.media3Engine)
+                          context.l10n.skipSilenceNeedsEngine
+                        else if (settings.autoMix)
+                          context.l10n.skipSilenceAutoMix,
+                      ].join('\n\n'),
+                      value: settings.skipSilence,
+                      enabled: settings.media3Engine,
+                      onChanged: (value) => ref
+                          .read(settingsProvider.notifier)
+                          .setSkipSilence(value),
+                    ),
+                  // TV output is HDMI or a soundbar, outside the spatializer.
+                  if (!isAndroidTv)
+                    const _SpatialAudioItem(
+                      platform: SpatialAudioPlatform.android,
+                    ),
                   ValueListenableBuilder<UsbAudioStatus>(
                     valueListenable: usbAudioStatus,
                     builder: (context, status, _) => SettingsSwitchItem(
@@ -345,28 +786,7 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage> {
                       subtitle: [
                         context.l10n.usbBitPerfectDescription,
                         if (settings.usbBitPerfect)
-                          switch (status.reason) {
-                            'active' =>
-                              '${status.device} · ${status.transport == 'pcm'
-                                  ? '${status.bitDepth}-bit PCM'
-                                  : status.transport == 'dop'
-                                  ? 'DSD (DoP)'
-                                  : 'DSD (Native)'} · ${(status.sampleRate! / 1000).toStringAsFixed(1)} kHz',
-                            'dsd_unsupported' => context.l10n.usbDsdUnsupported,
-                            'volume_unavailable' =>
-                              context.l10n.usbVolumeUnavailable,
-                            'exclusive_unavailable' =>
-                              context.l10n.dapExclusiveUnavailable,
-                            'permission_denied' =>
-                              context.l10n.usbPermissionDenied,
-                            'no_usb' => context.l10n.usbBitPerfectNoDevice,
-                            'route_changed' =>
-                              context.l10n.usbBitPerfectRouteChanged,
-                            'android_version' ||
-                            'unsupported' ||
-                            'format' => context.l10n.usbBitPerfectFallback,
-                            _ => context.l10n.usbBitPerfectPending,
-                          },
+                          usbOutputStatusLabel(context.l10n, status),
                       ].join('\n\n'),
                       value: settings.usbBitPerfect,
                       onChanged: (value) async {
@@ -414,6 +834,28 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage> {
                         onChanged: (value) => ref
                             .read(settingsProvider.notifier)
                             .setUsbDsdOverPcm(value),
+                      ),
+                      SettingsItem(
+                        icon: Icons.speed,
+                        title: context.l10n.usbMaxSampleRate,
+                        subtitle: [
+                          _usbRateLabel(settings.usbMaxSampleRate),
+                          context.l10n.usbMaxSampleRateDescription,
+                        ].join('\n\n'),
+                        onTap: () =>
+                            _showUsbMaxSampleRate(settings.usbMaxSampleRate),
+                      ),
+                      DitherTypeChoice(
+                        title: context.l10n.usbDitherType,
+                        plainDescription:
+                            context.l10n.usbDitherPlainDescription,
+                        highPassDescription:
+                            context.l10n.usbDitherHighPassDescription,
+                        highPass: settings.usbDitherHighPass,
+                        showDivider: true,
+                        onChanged: ref
+                            .read(settingsProvider.notifier)
+                            .setUsbDitherHighPass,
                       ),
                       SettingsSwitchItem(
                         icon: Icons.volume_up_outlined,
@@ -478,13 +920,9 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage> {
                   ],
                 ],
               ),
-            ),
-          const SliverToBoxAdapter(child: SizedBox(height: 32)),
-          SliverToBoxAdapter(
-            child: SettingsSectionHeader(title: context.l10n.listeningStats),
-          ),
-          SliverToBoxAdapter(
-            child: SettingsGroup(
+            const SliverToBoxAdapter(child: SizedBox(height: 32)),
+            ...settingsSectionSlivers(
+              title: context.l10n.listeningStats,
               children: [
                 SettingsItem(
                   icon: Icons.insights_outlined,
@@ -499,11 +937,368 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage> {
                 ),
               ],
             ),
-          ),
+          ],
           const SliverToBoxAdapter(child: SizedBox(height: 32)),
           const NavBarSliverSpacer(),
         ],
       ),
+    );
+  }
+}
+
+/// The level, one of [loudVolumeLevels], above which the volume bar asks
+/// first; shown under the Confirm loud volume switch.
+class _LoudVolumeLevelChoice extends StatelessWidget {
+  const _LoudVolumeLevelChoice({required this.level, required this.onChanged});
+
+  final int level;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = context.l10n.confirmLoudVolumeLevel;
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: context.tokens.rowPaddingH,
+        vertical: context.tokens.rowPaddingVCompact,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.bodyLarge),
+          const SizedBox(height: 12),
+          if (context.isMosix)
+            MosixSegmentedControl(
+              labels: [for (final level in loudVolumeLevels) '$level%'],
+              selectedIndex: loudVolumeLevels.indexOf(level),
+              onChanged: (index) => onChanged(loudVolumeLevels[index]),
+              samplesBackdrop: false,
+            )
+          else
+            SettingsSegmentedChoice<int>(
+              selected: level,
+              onChanged: onChanged,
+              semanticLabel: title,
+              options: [
+                for (final level in loudVolumeLevels)
+                  SettingsSegmentOption(value: level, label: '$level%'),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// When connecting headphones resumes playback: one of [headphoneResumeModes],
+/// a three-way choice under its title and the current choice's description.
+class _HeadphoneResumeChoice extends StatelessWidget {
+  const _HeadphoneResumeChoice({
+    required this.mode,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final String mode;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return _SegmentedSettingRow(
+      icon: Icons.headphones_outlined,
+      title: l10n.playbackOnHeadphonesConnected,
+      description: switch (mode) {
+        'after_disconnect' => l10n.playbackResumeOnReconnectDescription,
+        'always' => l10n.playbackOnHeadphonesConnectedDescription,
+        _ => l10n.playbackHeadphonesOffDescription,
+      },
+      labels: {
+        'off': l10n.playbackHeadphonesOff,
+        'after_disconnect': l10n.playbackHeadphonesAfterDisconnect,
+        'always': l10n.playbackHeadphonesAlways,
+      },
+      selected: mode,
+      enabled: enabled,
+      onChanged: onChanged,
+    );
+  }
+}
+
+/// How far up a full screen cover its fade reaches: short, medium or long.
+class _CoverFadeChoice extends StatelessWidget {
+  const _CoverFadeChoice({
+    required this.fade,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final String fade;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return _SegmentedSettingRow(
+      icon: Icons.blur_linear,
+      title: l10n.playerCoverFade,
+      description: l10n.playerCoverFadeDescription,
+      labels: {
+        'short': l10n.playerCoverFadeShort,
+        'medium': l10n.playerCoverFadeMedium,
+        'long': l10n.playerCoverFadeLong,
+      },
+      selected: fade,
+      enabled: enabled,
+      onChanged: onChanged,
+    );
+  }
+}
+
+/// A setting with a few short choices: its title and description over a
+/// connected choice, keyed by the stored value in [labels].
+class _SegmentedSettingRow extends StatelessWidget {
+  const _SegmentedSettingRow({
+    required this.icon,
+    required this.title,
+    required this.description,
+    required this.labels,
+    required this.selected,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final String title;
+  final String description;
+  final Map<String, String> labels;
+  final String selected;
+  final bool enabled;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final showIcon = !context.isMosix;
+    final choice = context.isMosix
+        ? MosixSegmentedControl(
+            labels: labels.values.toList(),
+            selectedIndex: labels.keys.toList().indexOf(selected),
+            onChanged: (index) => onChanged(labels.keys.elementAt(index)),
+            samplesBackdrop: false,
+          )
+        : SettingsSegmentedChoice<String>(
+            selected: selected,
+            onChanged: onChanged,
+            semanticLabel: title,
+            options: [
+              for (final MapEntry(:key, :value) in labels.entries)
+                SettingsSegmentOption(value: key, label: value),
+            ],
+          );
+    final content = Opacity(
+      opacity: enabled ? 1 : 0.5,
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: context.tokens.rowPaddingH,
+          vertical: context.tokens.rowPaddingVCompact,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (showIcon) ...[
+                  AppIcon(
+                    icon,
+                    color: enabled
+                        ? colorScheme.onSurfaceVariant
+                        : colorScheme.outline,
+                    size: 24,
+                  ),
+                  SizedBox(width: context.tokens.rowIconGap),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: textTheme.bodyLarge?.copyWith(
+                          color: enabled ? null : colorScheme.outline,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        description,
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: enabled
+                              ? colorScheme.onSurfaceVariant
+                              : colorScheme.outline,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            IgnorePointer(
+              ignoring: !enabled,
+              child: ExcludeSemantics(excluding: !enabled, child: choice),
+            ),
+          ],
+        ),
+      ),
+    );
+    return SettingsSearchTarget(label: title, child: content);
+  }
+}
+
+/// The ALSA device Linux exclusive output opens, chosen from the cards the
+/// system lists.
+class _AlsaDeviceItem extends ConsumerStatefulWidget {
+  const _AlsaDeviceItem({required this.device});
+
+  /// The saved mpv device name; empty for the first card.
+  final String device;
+
+  @override
+  ConsumerState<_AlsaDeviceItem> createState() => _AlsaDeviceItemState();
+}
+
+class _AlsaDeviceItemState extends ConsumerState<_AlsaDeviceItem> {
+  final _devices = listAlsaOutputDevices();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return FutureBuilder<List<AlsaOutputDevice>>(
+      future: _devices,
+      builder: (context, snapshot) {
+        final devices = snapshot.data ?? const <AlsaOutputDevice>[];
+        final chosen = devices
+            .where((device) => device.id == widget.device)
+            .firstOrNull;
+        return SettingsItem(
+          icon: Icons.speaker_group_outlined,
+          title: l10n.exclusiveOutputDevice,
+          subtitle: devices.isEmpty && snapshot.hasData
+              ? l10n.exclusiveOutputNoDevices
+              : chosen?.label ??
+                    (widget.device.isEmpty
+                        ? l10n.exclusiveOutputDeviceFirst
+                        : widget.device),
+          onTap: devices.isEmpty
+              ? null
+              : () => showAppChoiceSheet<String>(
+                  context: context,
+                  title: l10n.exclusiveOutputDevice,
+                  selected: widget.device,
+                  choices: [
+                    AppChoice(
+                      '',
+                      Icons.speaker_outlined,
+                      l10n.exclusiveOutputDeviceFirst,
+                      subtitle: devices.first.label,
+                    ),
+                    for (final device in devices)
+                      AppChoice(
+                        device.id,
+                        Icons.speaker_outlined,
+                        device.label,
+                        subtitle: device.id.replaceFirst('alsa/', ''),
+                      ),
+                  ],
+                  onSelected: ref
+                      .read(settingsProvider.notifier)
+                      .setExclusiveOutputDevice,
+                ),
+          showDivider: false,
+        );
+      },
+    );
+  }
+}
+
+/// Spatial audio, with a line for what the system does with songs on the
+/// current output. The app renders nothing; the platform spatializes.
+class _SpatialAudioItem extends ConsumerStatefulWidget {
+  const _SpatialAudioItem({required this.platform, this.showDivider = true});
+
+  final SpatialAudioPlatform platform;
+  final bool showDivider;
+
+  @override
+  ConsumerState<_SpatialAudioItem> createState() => _SpatialAudioItemState();
+}
+
+class _SpatialAudioItemState extends ConsumerState<_SpatialAudioItem>
+    with WidgetsBindingObserver {
+  StreamSubscription<SpatialAudioState>? _states;
+  SpatialAudioState? _state;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _listen();
+  }
+
+  /// The native side reports the current state on listen, then each change.
+  void _listen() {
+    unawaited(_states?.cancel());
+    _states = spatialAudioStates(widget.platform).listen((state) {
+      if (mounted) setState(() => _state = state);
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back from the system settings, where no listener may have fired.
+    if (state == AppLifecycleState.resumed) _listen();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_states?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(settingsProvider);
+    return ValueListenableBuilder<UsbAudioStatus>(
+      valueListenable: usbAudioStatus,
+      builder: (context, usb, _) {
+        final status = spatialAudioStatus(
+          enabled: settings.spatialAudio,
+          platform: widget.platform,
+          state: _state,
+          usb: usb,
+          exclusiveOutput: settings.exclusiveOutput,
+        );
+        return SettingsSwitchItem(
+          icon: Icons.spatial_audio_outlined,
+          title: context.l10n.spatialAudio,
+          subtitle: [
+            context.l10n.spatialAudioDescription,
+            // MediaPlayer reads its attributes as each song loads.
+            if (widget.platform == SpatialAudioPlatform.android &&
+                !settings.media3Engine)
+              context.l10n.spatialAudioNextSong,
+            if (status != null) spatialAudioStatusLabel(context.l10n, status),
+          ].join('\n\n'),
+          value: settings.spatialAudio,
+          onChanged: (value) =>
+              ref.read(settingsProvider.notifier).setSpatialAudio(value),
+          showDivider: widget.showDivider,
+        );
+      },
     );
   }
 }

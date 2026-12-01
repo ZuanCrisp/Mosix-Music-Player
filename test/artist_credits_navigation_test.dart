@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/mosix_theme.dart';
-import 'package:mosix/utils/clickable_metadata.dart';
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));

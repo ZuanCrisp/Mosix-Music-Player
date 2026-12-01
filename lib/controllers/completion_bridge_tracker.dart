@@ -13,7 +13,6 @@ class CompletionBridgeTracker {
   /// Bridged queue items by queue item id.
   final Map<String, DownloadItem> items = {};
 
-  /// When each bridged item completed.
   final Map<String, DateTime> addedAt = {};
 
   /// Bridged items whose cover precache has already been scheduled.
@@ -71,6 +70,17 @@ class CompletionBridgeTracker {
       });
     }
     if (identical(previous.notCompletedItemIds, next.notCompletedItemIds)) {
+      return;
+    }
+    final fastCompletedIds = next.justCompletedFrom(previous);
+    if (fastCompletedIds != null) {
+      for (final id in fastCompletedIds) {
+        final nextItem = next.byItemId[id];
+        if (nextItem == null) continue;
+        refreshPath(nextItem.filePath);
+        items[id] = nextItem;
+        addedAt[id] = DateTime.now();
+      }
       return;
     }
     for (final id in previous.notCompletedItemIds) {

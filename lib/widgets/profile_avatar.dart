@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/user_profile_provider.dart';
@@ -58,6 +58,8 @@ class ProfileAvatar extends StatelessWidget {
               ),
       ),
     );
+    final decodeWidth = (diameter * MediaQuery.devicePixelRatioOf(context))
+        .ceil();
     return ExcludeSemantics(
       child: ClipOval(
         child: SizedBox.square(
@@ -66,15 +68,14 @@ class ProfileAvatar extends StatelessWidget {
               ? Image.memory(
                   photo!,
                   fit: BoxFit.cover,
+                  cacheWidth: decodeWidth,
                   errorBuilder: (_, _, _) => fallback,
                 )
               : photoPath != null
               ? Image.file(
                   File(photoPath!),
                   fit: BoxFit.cover,
-                  cacheWidth:
-                      (diameter * MediaQuery.devicePixelRatioOf(context))
-                          .ceil(),
+                  cacheWidth: decodeWidth,
                   errorBuilder: (_, _, _) => fallback,
                 )
               : fallback,

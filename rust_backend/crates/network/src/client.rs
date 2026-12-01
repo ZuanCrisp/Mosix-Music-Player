@@ -10,7 +10,7 @@ pub use stream::HttpStream;
 
 use crate::cookies::CookieJar;
 use crate::dns::{Dns, Lookup, Resolver, SystemLookup};
-use crate::policy::{NetworkPermissions, private_literal_or_local};
+use crate::policy::{GrantedOrigin, NetworkPermissions, private_literal_or_local};
 use crate::url::UrlParts;
 use async_compression::tokio::bufread::GzipDecoder;
 use bytes::Bytes;
@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader};
@@ -108,9 +108,9 @@ impl NetworkService {
                 tokio::pin!(operation);
                 let timeout = tokio::time::sleep(timeout);
                 tokio::pin!(timeout);
-                // The first check runs below; an immediate first tick would
-                // only repeat it before the operation is polled.
-                let period = Duration::from_millis(10);
+                // The first check runs below. Some cancellations wake the
+                // request at once; the rest are seen at the next tick.
+                let period = Duration::from_millis(50);
                 let mut heartbeat =
                     tokio::time::interval_at(tokio::time::Instant::now() + period, period);
                 loop {
@@ -143,8 +143,11 @@ impl NetworkService {
     }
 
     pub fn with_options(options: NetworkOptions) -> io::Result<Arc<Self>> {
-        let roots = rustls_pemfile::certs(&mut options.extra_root_pem.as_slice())
-            .collect::<Result<Vec<_>, _>>()?;
+        use rustls::pki_types::CertificateDer;
+        use rustls::pki_types::pem::PemObject;
+        let roots = CertificateDer::pem_slice_iter(&options.extra_root_pem)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(io::Error::other)?;
         if !options.extra_root_pem.is_empty() && roots.is_empty() {
             return Err(io::Error::other("no certificates in extra root PEM"));
         }
@@ -237,6 +240,7 @@ impl NetworkService {
             follow_redirects: true,
             timeout,
             cookies: Mutex::default(),
+            grants: Arc::default(),
         })
     }
 
@@ -250,6 +254,7 @@ impl NetworkService {
             follow_redirects: true,
             timeout,
             cookies: Mutex::default(),
+            grants: Arc::default(),
         })
     }
 
@@ -264,6 +269,7 @@ impl NetworkService {
             follow_redirects: true,
             timeout,
             cookies: Mutex::default(),
+            grants: Arc::default(),
         })
     }
 }
@@ -313,9 +319,16 @@ pub struct NetworkSession {
     follow_redirects: bool,
     timeout: Duration,
     cookies: Mutex<CookieJar>,
+    /// Shared with `direct_media` copies so a settings change reaches them.
+    grants: Arc<RwLock<Vec<GrantedOrigin>>>,
 }
 
 impl NetworkSession {
+    /// Replaces the hosts granted by the extension's `grantsNetwork` settings.
+    pub fn set_grants(&self, grants: Vec<GrantedOrigin>) {
+        *self.grants.write().expect("network grants lock") = grants;
+    }
+
     /// Account-owned media must not carry metadata cookies or follow a redirect
     /// outside its descriptor. Keep the original manifest/DNS/TLS permissions.
     pub fn direct_media(&self) -> Self {
@@ -326,6 +339,7 @@ impl NetworkSession {
             follow_redirects: false,
             timeout: self.timeout,
             cookies: Mutex::default(),
+            grants: Arc::clone(&self.grants),
         }
     }
 
@@ -394,7 +408,8 @@ impl NetworkSession {
         redirect: bool,
     ) -> Result<UrlParts, String> {
         if let Some(permissions) = &self.permissions {
-            return permissions.validate(input, allow_private, redirect);
+            let grants = self.grants.read().expect("network grants lock");
+            return permissions.validate_with_grants(input, allow_private, redirect, &grants);
         }
         let url = UrlParts::parse(input).ok_or_else(|| "invalid URL".to_owned())?;
         NetworkPermissions {

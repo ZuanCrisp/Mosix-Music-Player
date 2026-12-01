@@ -1,6 +1,7 @@
 //! Installed packages and runtime lifecycle belong to one native owner.
 
 mod downloads;
+mod engine;
 mod info;
 mod install;
 mod lifecycle;
@@ -19,8 +20,9 @@ use crate::environment::{
 };
 use crate::manifest::ExtensionManifest;
 use crate::package::{ExtensionPackage, is_package_path};
-use crate::runtime::{LoadMode, lifecycle_result};
+use crate::runtime::{CompiledSource, LoadMode, lifecycle_result};
 use crate::{ExtensionError, ExtensionRuntime, RuntimeLimits};
+use engine::{EngineGuard, EngineLock};
 use mosix_core::cancellation::RequestLease;
 use mosix_core::fs::{DirBuilderPortableExt, OpenOptionsPortableExt};
 use serde_json::{Map, Value, json};
@@ -59,7 +61,10 @@ struct Installed {
     manifest_json: String,
     source: PathBuf,
     status: RwLock<Status>,
-    engine: Mutex<Engine>,
+    // Survives a retired VM so its reload skips the compile. Loads reuse it
+    // only for identical source text; each install or upgrade has its own.
+    compiled: Mutex<Option<Arc<CompiledSource>>>,
+    engine: EngineLock,
     // Pool maintenance must not wait for a primary VM running post-processing.
     // Code needing both locks takes engine before downloads.
     downloads: Mutex<downloads::Pool>,
@@ -228,10 +233,21 @@ impl ExtensionManager {
     ) -> Result<(), ManagerError> {
         let _metadata = MetadataChange(&self.metadata_revision);
         let _mutation = self.mutation.lock().expect("extension mutation lock");
-        self.get(id)?;
+        let entry = self.get(id)?;
         self.environment
             .replace_settings(id, settings.clone())
             .map_err(error_from_environment)?;
+        // A runtime that is already loaded keeps its session; refresh its grants.
+        if let Some(network) = entry
+            .engine
+            .lock()
+            .expect("extension engine lock")
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.network_session())
+        {
+            network.set_grants(entry.manifest.network_grants(&settings));
+        }
         self.initialize(id, settings)
     }
 

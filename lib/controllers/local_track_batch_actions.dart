@@ -1,24 +1,30 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mosix/controllers/confirm_and_delete_tracks.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/utils/re_enrich_result.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/models/unified_library_item.dart';
+import 'package:mosix/providers/deleted_library_files.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
+import 'package:mosix/providers/player_motion_artwork_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/providers/song_leftovers_provider.dart';
 import 'package:mosix/services/batch_metadata_re_enrich.dart';
 import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
-import 'package:mosix/services/deleted_library_files.dart';
 import 'package:mosix/services/library_database.dart';
+import 'package:mosix/services/metadata_cover_resources.dart';
+import 'package:mosix/services/metadata_persistence_service.dart';
+import 'package:mosix/services/network_file_editor.dart';
 import 'package:mosix/services/local_track_redownload_service.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/services/ffmpeg_reenrich.dart';
-import 'package:mosix/utils/confirm_and_delete_tracks.dart';
-import 'package:mosix/utils/file_access.dart';
+import 'package:mosix/services/re_enrich_undo.dart';
+import 'package:mosix/utils/artist_utils.dart';
 import 'package:mosix/utils/int_utils.dart';
 import 'package:mosix/utils/lyrics_metadata_helper.dart';
 import 'package:mosix/utils/logger.dart';
@@ -26,7 +32,10 @@ import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/batch_progress_dialog.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/re_enrich_field_dialog.dart';
+import 'package:mosix/widgets/re_enrich_candidate_sheet.dart';
 import 'package:mosix/widgets/re_enrich_review_sheet.dart';
+import 'package:mosix/widgets/link/link_library_actions.dart';
+import 'package:mosix/services/link/link_library_jobs.dart';
 
 final _reEnrichLog = AppLogger('BatchReEnrich');
 
@@ -41,26 +50,14 @@ Future<void> queueLocalTracksAsFlac(
     return;
   }
 
-  final confirmed = await showAppDialog<bool>(
-    context: context,
-    builder: (ctx) => AppAlertDialog(
-      title: Text(context.l10n.queueFlacAction),
-      content: Text(context.l10n.queueFlacConfirmMessage(selected.length)),
-      actions: [
-        AppDialogAction(
-          onPressed: () => Navigator.pop(ctx, false),
-          child: Text(context.l10n.dialogCancel),
-        ),
-        AppDialogAction(
-          filled: true,
-          onPressed: () => Navigator.pop(ctx, true),
-          child: Text(context.l10n.queueFlacAction),
-        ),
-      ],
-    ),
+  final confirmed = await showAppConfirmDialog(
+    context,
+    title: context.l10n.queueFlacAction,
+    message: context.l10n.queueFlacConfirmMessage(selected.length),
+    confirmLabel: context.l10n.queueFlacAction,
   );
 
-  if (confirmed != true || !context.mounted || !isActive()) {
+  if (!confirmed || !context.mounted || !isActive()) {
     return;
   }
 
@@ -158,6 +155,25 @@ Future<void> reEnrichLibraryTracks(
   required VoidCallback onComplete,
 }) async {
   if (selected.isEmpty) return;
+  final container = ProviderScope.containerOf(context, listen: false);
+  if (hasLinkLibrarySongs(container, selected)) {
+    final root = Navigator.of(context, rootNavigator: true).context;
+    await onSelectionHide();
+    if (!root.mounted || !isActive()) return;
+    var accepted = false;
+    await runLinkLibraryAction(
+      root,
+      container,
+      selected,
+      LinkLibraryAction.reEnrich,
+      onAccepted: () {
+        accepted = true;
+        if (isActive()) onComplete();
+      },
+    );
+    if (!accepted && root.mounted && isActive()) onSelectionRestore();
+    return;
+  }
   final downloads = selected
       .map((item) => item.historyItem)
       .whereType<DownloadHistoryItem>()
@@ -187,10 +203,12 @@ Future<void> reEnrichLibraryTracks(
         if (track.spotifyId?.trim().isNotEmpty == true)
           track.id: track.spotifyId!,
     },
-    refreshLibrary: () async {
+    refreshLibrary: (written) async {
       // Downloaded tracks read history, not the local-scan index. Read back
       // saved tags so failed or unselected fields cannot change history.
+      // Only tracks the batch wrote can have changed.
       for (final track in downloads) {
+        if (!written.contains(track.id)) continue;
         try {
           await DownloadedEmbeddedCoverResolver.invalidate(track.filePath);
           final metadata = await PlatformBridge.readDisplayAudioMetadata(
@@ -227,7 +245,11 @@ Future<void> reEnrichLibraryTracks(
           debugPrint('Could not refresh re-enriched download: $error');
         }
       }
-      if (isActive() && selected.any((item) => item.localItem != null)) {
+      if (isActive() &&
+          selected.any(
+            (item) =>
+                item.localItem != null && written.contains(item.localItem!.id),
+          )) {
         await _refreshReEnrichedLocalLibrary(ref);
       }
     },
@@ -255,10 +277,72 @@ Future<void> reEnrichLocalTracks(
   required Future<void> Function() onSelectionHide,
   required VoidCallback onSelectionRestore,
   required VoidCallback onComplete,
-  Future<void> Function()? refreshLibrary,
+
+  /// Refreshes the Library after the batch, given the ids of the tracks it
+  /// wrote to. Defaults to a scan of the Library folders.
+  Future<void> Function(Set<String> written)? refreshLibrary,
   Map<String, String> sourceTrackIds = const {},
+
+  /// Where the songs' previous states are kept; app storage by default.
+  ReEnrichUndo? undo,
+}) async {
+  // A cover picked in the dialog stays until every write has finished.
+  final pickedCovers = MetadataCoverResources();
+  try {
+    await _reEnrichLocalTracks(
+      context,
+      ref,
+      selected,
+      isActive: isActive,
+      onSelectionHide: onSelectionHide,
+      onSelectionRestore: onSelectionRestore,
+      onComplete: onComplete,
+      refreshLibrary: refreshLibrary,
+      sourceTrackIds: sourceTrackIds,
+      undo: undo,
+      pickedCovers: pickedCovers,
+    );
+  } finally {
+    await pickedCovers.dispose();
+  }
+}
+
+Future<void> _reEnrichLocalTracks(
+  BuildContext context,
+  WidgetRef ref,
+  List<LocalLibraryItem> selected, {
+  required bool Function() isActive,
+  required Future<void> Function() onSelectionHide,
+  required VoidCallback onSelectionRestore,
+  required VoidCallback onComplete,
+  required Future<void> Function(Set<String> written)? refreshLibrary,
+  required Map<String, String> sourceTrackIds,
+  required ReEnrichUndo? undo,
+  required MetadataCoverResources pickedCovers,
 }) async {
   if (selected.isEmpty) return;
+  final container = ProviderScope.containerOf(context, listen: false);
+  final items = [
+    for (final item in selected) UnifiedLibraryItem.fromLocalLibrary(item),
+  ];
+  if (hasLinkLibrarySongs(container, items)) {
+    final root = Navigator.of(context, rootNavigator: true).context;
+    await onSelectionHide();
+    if (!root.mounted || !isActive()) return;
+    var accepted = false;
+    await runLinkLibraryAction(
+      root,
+      container,
+      items,
+      LinkLibraryAction.reEnrich,
+      onAccepted: () {
+        accepted = true;
+        if (isActive()) onComplete();
+      },
+    );
+    if (!accepted && root.mounted && isActive()) onSelectionRestore();
+    return;
+  }
   // Capture a stable route context before a caller removes its overlay.
   context = Navigator.of(context, rootNavigator: true).context;
   await onSelectionHide();
@@ -266,6 +350,7 @@ Future<void> reEnrichLocalTracks(
   final selection = await showReEnrichFieldDialog(
     context,
     selectedCount: selected.length,
+    covers: pickedCovers,
   );
 
   if (selection == null || !context.mounted || !isActive()) {
@@ -273,8 +358,16 @@ Future<void> reEnrichLocalTracks(
     return;
   }
 
+  final artworkContainer = ProviderScope.containerOf(context, listen: false);
   final runner = BatchReEnrichRunner(
+    undo: undo,
     sourceTrackIds: sourceTrackIds,
+    saveMotionArtwork: (item, metadata) => saveReEnrichedMotionArtwork(
+      artworkContainer,
+      metadata: metadata,
+      albumName: item.albumName,
+      artistName: item.artistName,
+    ),
     beginPhase: () async {
       final settings = ref.read(settingsProvider);
       await ref
@@ -325,13 +418,68 @@ Future<void> reEnrichLocalTracks(
     return;
   }
 
-  final confirmed = await showReEnrichReviewSheet(context, previews: previews);
-  if (!confirmed || !context.mounted || !isActive()) {
+  final providerName = reEnrichProviderNames(ref.read(extensionProvider));
+  var reviewed = previews;
+  // One song goes straight to its results, as from its own page; the
+  // review then shows what the pick changes.
+  if (selected.length == 1 &&
+      previews.length == 1 &&
+      previews.single.candidates.isNotEmpty) {
+    final single = previews.single;
+    final candidate = await showReEnrichCandidateSheet(
+      context,
+      candidates: single.candidates,
+      title: context.l10n.trackReEnrich,
+      subtitle: [
+        single.item.trackName,
+        single.item.artistName,
+      ].where((value) => value.trim().isNotEmpty).join(' · '),
+      providerName: providerName,
+    );
+    if (candidate == null || !context.mounted || !isActive()) {
+      if (context.mounted && isActive()) onSelectionRestore();
+      return;
+    }
+    final picked = await runner.choose(single, candidate);
+    if (!context.mounted || !isActive()) return;
+    if (picked != null && picked.changes.isEmpty) {
+      await showReEnrichResultDialog(
+        context,
+        message: context.l10n.trackReEnrichAlreadyMatches,
+      );
+      if (context.mounted && isActive()) onSelectionRestore();
+      return;
+    }
+    if (picked != null) reviewed = [picked];
+  }
+
+  // One song is reviewed change by change; a batch is approved as a whole.
+  final covers = MetadataCoverResources();
+  final maxDimension = ref.read(settingsProvider).embeddedCoverMaxDimension;
+  final List<BatchReEnrichPreview>? approved;
+  try {
+    approved = await showReEnrichReviewSheet(
+      context,
+      previews: reviewed,
+      onChoose: runner.choose,
+      providerName: providerName,
+      chooseFields: selected.length == 1,
+      loadCovers: (preview) =>
+          loadReEnrichReviewCovers(covers, preview, maxDimension: maxDimension),
+    );
+  } finally {
+    await covers.dispose();
+  }
+  final toApply = [
+    for (final preview in approved ?? const <BatchReEnrichPreview>[])
+      if (preview.changes.isNotEmpty) preview,
+  ];
+  if (toApply.isEmpty || !context.mounted || !isActive()) {
     if (context.mounted && isActive()) onSelectionRestore();
     return;
   }
 
-  final total = previews.length;
+  final total = toApply.length;
   cancelled = false;
   BatchProgressDialog.show(
     context: context,
@@ -345,9 +493,11 @@ Future<void> reEnrichLocalTracks(
   );
 
   final lyricsSummary = ReEnrichLyricsSummary();
+  final written = <String>{};
   final successCount = await runner.apply(
-    previews,
+    toApply,
     onResult: lyricsSummary.add,
+    onWritten: (item) => written.add(item.id),
     shouldStop: () => cancelled || !context.mounted || !isActive(),
     onProgress: (index, item) => BatchProgressDialog.update(
       current: index + 1,
@@ -362,23 +512,113 @@ Future<void> reEnrichLocalTracks(
   // take much longer than the batch and must not hide its completed result.
   ScaffoldMessenger.of(context).clearSnackBars();
   final summary = lyricsSummary.message(context.l10n, successCount, total);
-  final resultClosed = showReEnrichResultDialog(context, message: summary);
+  final undoable = [...runner.undoSources];
+  final resultClosed = showReEnrichResultDialog(
+    context,
+    message: summary,
+    undoLabel: undoable.isEmpty
+        ? null
+        : total == 1
+        ? context.l10n.trackReEnrichUndoAction
+        : context.l10n.trackReEnrichUndoAll,
+  );
 
   if (refreshLibrary != null) {
-    await refreshLibrary();
+    await refreshLibrary(written);
   } else {
     await _refreshReEnrichedLocalLibrary(ref);
   }
 
   if (!context.mounted || !isActive()) return;
   onComplete();
-  await resultClosed;
+  if (!await resultClosed || !context.mounted || !isActive()) return;
+  await _undoReEnrichRun(
+    context,
+    ref,
+    runner,
+    undoable,
+    ids: {
+      for (final preview in toApply) preview.item.filePath: preview.item.id,
+    },
+    isActive: isActive,
+    refreshLibrary: refreshLibrary,
+  );
+}
+
+/// Restores the songs [runner] re-enriched, from its result. Only states
+/// that run saved are restored, so a song re-enriched again since keeps it.
+Future<void> _undoReEnrichRun(
+  BuildContext context,
+  WidgetRef ref,
+  BatchReEnrichRunner runner,
+  List<String> sources, {
+  required Map<String, String> ids,
+  required bool Function() isActive,
+  Future<void> Function(Set<String> written)? refreshLibrary,
+}) async {
+  final artistTagMode = artistTagModeForExistingTags(
+    ref.read(settingsProvider).artistTagMode,
+  );
+  final l10n = context.l10n;
+  final many = sources.length > 1;
+  var cancelled = false;
+  if (many) {
+    BatchProgressDialog.show(
+      context: context,
+      title: l10n.trackReEnrichUndoProgress,
+      total: sources.length,
+      icon: Icons.undo,
+      onCancel: () {
+        cancelled = true;
+        BatchProgressDialog.dismiss(context);
+      },
+    );
+  }
+  final restored = <String>{};
+  var coverKept = false;
+  Object? error;
+  for (var index = 0; index < sources.length; index++) {
+    if (cancelled || !context.mounted || !isActive()) break;
+    if (many) BatchProgressDialog.update(current: index + 1);
+    final result = await runner.undo.restore(
+      sources[index],
+      artistTagMode: artistTagMode,
+      batch: runner.undoBatch,
+    );
+    if (result.restored) {
+      restored.add(ids[sources[index]] ?? sources[index]);
+      coverKept |= result.outcome == ReEnrichUndoOutcome.coverKept;
+    } else {
+      error ??= result.error;
+    }
+  }
+  if (!context.mounted || !isActive()) return;
+  if (many && !cancelled) BatchProgressDialog.dismiss(context);
+  final message = [
+    if (many)
+      l10n.trackReEnrichUndoAllDone(restored.length, sources.length)
+    else if (restored.isNotEmpty)
+      l10n.trackReEnrichUndoDone
+    else
+      l10n.trackSaveFailed(context.friendlyError(error)),
+    if (coverKept) l10n.trackReEnrichUndoCoverKept,
+  ].join('\n');
+  final closed = showReEnrichResultDialog(context, message: message);
+  if (restored.isNotEmpty) {
+    if (refreshLibrary != null) {
+      await refreshLibrary(restored);
+    } else {
+      await _refreshReEnrichedLocalLibrary(ref);
+    }
+  }
+  await closed;
 }
 
 /// Runs a batch against one settings snapshot per phase. Dependencies are
 /// injectable so cancellation, dispatch, and partial failure can be verified
 /// without writing media files or opening dialogs.
 class BatchReEnrichRunner {
+  final NetworkFileEditor? networkEditor;
   final Map<String, String> sourceTrackIds;
   final Future<AppSettings> Function() beginPhase;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>) reEnrich;
@@ -393,14 +633,82 @@ class BatchReEnrichRunner {
     required String artistTagMode,
   })
   applyFfmpeg;
+  final Future<void> Function(
+    LocalLibraryItem item,
+    Map<String, dynamic> metadata,
+  )?
+  saveMotionArtwork;
+
+  /// The metadata editor's save, which writes a preview with a picked cover.
+  final Future<MetadataSaveResult> Function(MetadataSaveRequest request)
+  saveMetadata;
+
+  /// Saves what each write replaces, so a song can be restored later.
+  final ReEnrichUndo undo;
+
+  /// Marks the states this runner saves, so undoing the run restores only
+  /// those.
+  final String undoBatch;
+
+  /// The songs whose previous state this runner saved, in write order.
+  final List<String> undoSources = [];
 
   BatchReEnrichRunner({
     required this.beginPhase,
+    this.networkEditor,
     this.sourceTrackIds = const {},
     this.reEnrich = PlatformBridge.reEnrichFile,
     this.writeSidecar = writeReEnrichSidecarLrc,
     this.applyFfmpeg = applyFfmpegReEnrichResult,
-  });
+    this.saveMotionArtwork,
+    this.saveMetadata = _saveWithEditor,
+    ReEnrichUndo? undo,
+  }) : undo = undo ?? ReEnrichUndo.instance,
+       undoBatch = 'reenrich-${DateTime.now().microsecondsSinceEpoch}';
+
+  static Future<MetadataSaveResult> _saveWithEditor(
+    MetadataSaveRequest request,
+  ) async {
+    final covers = MetadataCoverResources();
+    try {
+      return await MetadataPersistenceService(covers: covers).save(request);
+    } finally {
+      await covers.dispose();
+    }
+  }
+
+  /// The settings of the last preview, which picks reuse.
+  AppSettings? _previewSettings;
+
+  /// [preview] updated from [candidate], picked by hand, or null when the
+  /// lookup failed.
+  Future<BatchReEnrichPreview?> choose(
+    BatchReEnrichPreview preview,
+    Map<String, dynamic> candidate,
+  ) async {
+    final settings = _previewSettings ?? await beginPhase();
+    final result = await reEnrich(
+      buildBatchReEnrichRequest(
+        item: preview.item,
+        settings: settings,
+        updateFields: preview.updateFields,
+        previewOnly: true,
+        sourceTrackId: sourceTrackIds[preview.item.id],
+        selectedCandidate: candidate,
+      ),
+    );
+    final rawMetadata = result['enriched_metadata'];
+    if (result['method'] != 'preview' || rawMetadata is! Map) {
+      _reEnrichLog.w(
+        'Picked result failed for ${preview.item.id}: ${result['error'] ?? result['method']}',
+      );
+      return null;
+    }
+    return preview.withChoice(
+      candidate,
+      rawMetadata.map((key, value) => MapEntry(key.toString(), value)),
+    );
+  }
 
   Future<List<BatchReEnrichPreview>> preview(
     List<LocalLibraryItem> items,
@@ -410,6 +718,7 @@ class BatchReEnrichRunner {
   }) async {
     if (shouldStop()) return [];
     final settings = await beginPhase();
+    _previewSettings = settings;
     final previews = <BatchReEnrichPreview>[];
     for (var index = 0; index < items.length; index++) {
       if (shouldStop()) break;
@@ -430,6 +739,7 @@ class BatchReEnrichRunner {
             updateFields: fields,
             previewOnly: true,
             sourceTrackId: sourceTrackIds[item.id],
+            includeCandidates: true,
           ),
         );
         final rawMetadata = result['enriched_metadata'];
@@ -442,16 +752,18 @@ class BatchReEnrichRunner {
         final metadata = rawMetadata.map(
           (key, value) => MapEntry(key.toString(), value),
         );
-        final changes = buildReEnrichMetadataChanges(item, metadata, fields);
-        if (changes.isEmpty) continue;
-        previews.add(
-          BatchReEnrichPreview(
-            item: item,
-            updateFields: fields,
-            enrichedMetadata: metadata,
-            changes: changes,
-          ),
+        final preview = BatchReEnrichPreview(
+          item: item,
+          updateFields: fields,
+          enrichedMetadata: metadata,
+          changes: buildReEnrichMetadataChanges(item, metadata, fields),
+          match: ReEnrichMatch.fromWire(result['auto_match']),
+          candidates: reEnrichCandidates(result['candidates']),
         );
+        // A song nothing fitted well still goes to review when a result
+        // can be picked for it by hand.
+        if (preview.changes.isEmpty && !preview.needsChoice) continue;
+        previews.add(preview);
       } catch (error, stack) {
         _reEnrichLog.w('Metadata lookup failed for ${item.id}: $error');
         _reEnrichLog.d('$stack');
@@ -466,6 +778,11 @@ class BatchReEnrichRunner {
     required bool Function() shouldStop,
     required void Function(int, LocalLibraryItem) onProgress,
     void Function(Map<String, dynamic>)? onResult,
+    void Function(LocalLibraryItem)? onWritten,
+
+    /// A song that was not written, with the backend error or exception
+    /// when there is one.
+    void Function(LocalLibraryItem item, Object? error)? onFailed,
   }) async {
     if (shouldStop()) return 0;
     // Settings may have changed while the review sheet was open.
@@ -475,47 +792,181 @@ class BatchReEnrichRunner {
       if (shouldStop()) break;
       final preview = previews[index];
       onProgress(index, preview.item);
+      ReEnrichUndoDraft? draft;
+      Future<({bool written, Map<String, dynamic> result})> write(
+        LocalLibraryItem target,
+      ) async {
+        draft = await _captureUndo(preview, target.filePath, settings);
+        return _write(preview, settings, target);
+      }
+
       try {
-        final result = await reEnrich(
-          buildBatchReEnrichRequest(
-            item: preview.item,
-            settings: settings,
-            updateFields: preview.updateFields,
-            resolvedMetadata: preview.enrichedMetadata,
-            sourceTrackId: sourceTrackIds[preview.item.id],
-          ),
-        );
-        switch (result['method']) {
-          case 'native':
-            await writeSidecar(
-              audioFilePath: preview.item.filePath,
-              reEnrichResult: result,
-            );
-            successes++;
-            onResult?.call(result);
-          case 'ffmpeg':
-            if (await applyFfmpeg(
-              item: preview.item,
-              result: result,
-              artistTagMode: settings.artistTagMode,
-            )) {
-              successes++;
-              onResult?.call(result);
-            } else {
-              _reEnrichLog.w('Metadata write failed for ${preview.item.id}');
-            }
-          default:
-            _reEnrichLog.w(
-              'Re-enrich failed for ${preview.item.id}: ${result['error'] ?? result['method']}',
-            );
+        final source = preview.item.filePath;
+        // A review can keep only what the file does not hold, such as motion
+        // artwork. Nothing is written then: the backend reads an empty field
+        // list as every field.
+        final applied = preview.updateFields.isEmpty
+            ? (written: true, result: const <String, dynamic>{})
+            : source.startsWith('network://')
+            ? await (networkEditor ?? NetworkFileEditor.instance).edit(
+                source,
+                (path) => write(
+                  LocalLibraryItem.fromJson({
+                    ...preview.item.toJson(),
+                    'filePath': path,
+                  }),
+                ),
+                succeeded: (result) => result.written,
+                publishLyricsSidecar: true,
+              )
+            : await write(preview.item);
+        if (applied.written) {
+          successes++;
+          onWritten?.call(preview.item);
+          final saved = draft;
+          if (saved != null &&
+              await undo.commit(
+                saved,
+                source,
+                applied.result,
+                batch: undoBatch,
+              )) {
+            undoSources.add(source);
+          }
+          await _saveMotionArtwork(preview, applied.result);
+          onResult?.call(applied.result);
+        } else {
+          onFailed?.call(preview.item, applied.result['error']);
         }
       } catch (error, stack) {
         _reEnrichLog.w('Re-enrich failed for ${preview.item.id}: $error');
         _reEnrichLog.d('$stack');
+        onFailed?.call(preview.item, error);
         // Keep successful files and continue with the rest of the selection.
+      } finally {
+        await draft?.discard();
       }
     }
     return successes;
+  }
+
+  /// Reading the previous state never stops the write: a song whose state
+  /// could not be read is written without one.
+  Future<ReEnrichUndoDraft?> _captureUndo(
+    BatchReEnrichPreview preview,
+    String path,
+    AppSettings settings,
+  ) async {
+    try {
+      return await undo.capture(preview, path, settings);
+    } catch (error) {
+      _reEnrichLog.w('Could not read ${preview.item.id} before re-enrich');
+      return null;
+    }
+  }
+
+  Future<({bool written, Map<String, dynamic> result})> _write(
+    BatchReEnrichPreview preview,
+    AppSettings settings,
+    LocalLibraryItem target,
+  ) async {
+    if (preview.coverFile case final cover?) {
+      return _writeWithCover(preview, settings, target, cover);
+    }
+    final result = await reEnrich({
+      ...buildBatchReEnrichRequest(
+        item: preview.item,
+        settings: settings,
+        updateFields: preview.updateFields,
+        resolvedMetadata: preview.enrichedMetadata,
+        sourceTrackId: sourceTrackIds[preview.item.id],
+      ),
+      // Reviewed provider metadata must never override the staged file path.
+      'file_path': target.filePath,
+    });
+    switch (result['method']) {
+      case 'native':
+        await writeSidecar(
+          audioFilePath: target.filePath,
+          reEnrichResult: result,
+        );
+        return (written: true, result: result);
+      case 'ffmpeg':
+        final written = await applyFfmpeg(
+          item: target,
+          result: result,
+          artistTagMode: settings.artistTagMode,
+        );
+        if (!written) {
+          _reEnrichLog.w('Metadata write failed for ${preview.item.id}');
+        }
+        return (written: written, result: result);
+      default:
+        _reEnrichLog.w(
+          'Re-enrich failed for ${preview.item.id}: ${result['error'] ?? result['method']}',
+        );
+        return (written: false, result: result);
+    }
+  }
+
+  /// Saves the typed values and the picked [cover] in one write, as the
+  /// metadata editor does, so other tags stay as the song has them.
+  Future<({bool written, Map<String, dynamic> result})> _writeWithCover(
+    BatchReEnrichPreview preview,
+    AppSettings settings,
+    LocalLibraryItem target,
+    String cover,
+  ) async {
+    final saved = await saveMetadata(
+      MetadataSaveRequest(
+        filePath: target.filePath,
+        metadata: {
+          for (final entry in preview.enrichedMetadata.entries)
+            ?manualBatchEditorKeys[entry.key]: entry.value.toString(),
+        },
+        // Typed artist names are saved as entered, as in the editor.
+        artistTagMode: artistTagModeForExistingTags(settings.artistTagMode),
+        selectedCoverPath: cover,
+        preserveUnspecifiedTags: true,
+      ),
+    );
+    if (saved.failure == null) {
+      return (
+        written: true,
+        result: const <String, dynamic>{'method': 'editor'},
+      );
+    }
+    _reEnrichLog.w(
+      'Cover write failed for ${preview.item.id}: ${saved.failure!.name}',
+    );
+    return (
+      written: false,
+      result: <String, dynamic>{
+        'method': 'editor',
+        'error': saved.error ?? saved.failure!.name,
+      },
+    );
+  }
+
+  Future<void> _saveMotionArtwork(
+    BatchReEnrichPreview preview,
+    Map<String, dynamic> result,
+  ) async {
+    // Listed only with the cover; a review can keep it without the cover.
+    if (!preview.changes.any((change) => change.field == 'header_video')) {
+      return;
+    }
+    final applied = result['enriched_metadata'];
+    try {
+      await saveMotionArtwork?.call(preview.item, {
+        ...preview.enrichedMetadata,
+        if (applied is Map<String, dynamic>) ...applied,
+      });
+    } catch (error) {
+      _reEnrichLog.w(
+        'Optional artwork save failed for ${preview.item.id}: $error',
+      );
+    }
   }
 }
 
@@ -557,41 +1008,45 @@ Future<void> deleteLibraryTracks(
   required VoidCallback onComplete,
 }) async {
   if (selected.isEmpty) return;
-  final confirmed = await showAppDialog<bool>(
-    context: context,
-    builder: (ctx) => AppAlertDialog(
-      title: Text(context.l10n.dialogDeleteSelectedTitle),
-      content: Text(context.l10n.dialogDeleteSelectedMessage(selected.length)),
-      actions: [
-        AppDialogAction(
-          isDefault: true,
-          onPressed: () => Navigator.pop(ctx, false),
-          child: Text(context.l10n.dialogCancel),
-        ),
-        AppDialogAction(
-          filled: true,
-          isDestructive: true,
-          onPressed: () => Navigator.pop(ctx, true),
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
-          child: Text(context.l10n.dialogDelete),
-        ),
-      ],
+  final actionContainer = ProviderScope.containerOf(context, listen: false);
+  if (hasLinkLibrarySongs(actionContainer, selected)) {
+    await runLinkLibraryAction(
+      context,
+      actionContainer,
+      selected,
+      LinkLibraryAction.delete,
+      onAccepted: () {
+        if (isActive()) onComplete();
+      },
+    );
+    return;
+  }
+  final confirmed = await showAppConfirmDialog(
+    context,
+    title: context.l10n.dialogDeleteSelectedTitle,
+    message: selected.every((item) => item.historyItem?.originFilePath != null)
+        ? context.l10n.offlineRemoveMessage
+        : context.l10n.dialogDeleteSelectedMessage(selected.length),
+    confirmLabel: context.l10n.dialogDelete,
+    destructive: true,
+    cancelIsDefault: true,
+    confirmStyle: FilledButton.styleFrom(
+      backgroundColor: Theme.of(context).colorScheme.error,
     ),
   );
-  if (confirmed != true || !isActive() || !context.mounted) return;
+  if (!confirmed || !isActive() || !context.mounted) return;
 
   final container = ProviderScope.containerOf(context, listen: false);
   final messenger = ScaffoldMessenger.of(context);
   final l10n = context.l10n;
   final deletedPaths = <String>{};
+  final leftovers = container.read(songLeftoversProvider);
   var deletedCount = 0;
   for (final item in selected) {
     final cleanPath = DownloadedEmbeddedCoverResolver.cleanFilePath(
       item.filePath,
     );
-    if (!await deleteFile(cleanPath)) continue;
+    if (!await leftovers.delete(cleanPath)) continue;
     deletedPaths.add(cleanPath);
     deletedCount++;
   }

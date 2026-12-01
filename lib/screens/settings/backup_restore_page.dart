@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus, XFile;
@@ -13,7 +13,9 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/user_profile_provider.dart';
 import 'package:mosix/services/backup_service.dart';
 import 'package:mosix/services/history_database.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/logger.dart';
+import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
@@ -125,7 +127,7 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
       return;
     }
     final confirmed = await _confirmRestore(bundle);
-    if (confirmed != true || !mounted) {
+    if (!confirmed || !mounted) {
       await bundle.cleanup();
       return;
     }
@@ -189,84 +191,68 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
     }
   }
 
-  Future<bool?> _confirmRestore(BackupBundle bundle) {
+  Future<bool> _confirmRestore(BackupBundle bundle) {
     final l10n = context.l10n;
-    return showAppDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        final theme = Theme.of(dialogContext);
-        return AppAlertDialog(
-          title: Text(l10n.backupRestoreConfirmTitle),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(l10n.backupSelectedRestoreMessage),
-              const SizedBox(height: 16),
-              Text(
-                l10n.backupContentsTitle,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              if (bundle.hasSettings)
-                _ContentRow(
-                  icon: Icons.settings_outlined,
-                  label: l10n.backupContentsSettings,
-                ),
-              if (bundle.profile != null)
-                _ContentRow(
-                  icon: Icons.person_outline,
-                  label: l10n.profileTitle,
-                ),
-              if (bundle.hasHistory)
-                _ContentRow(
-                  icon: Icons.history,
-                  label: l10n.backupContentsHistory(bundle.historyCount),
-                ),
-              if (bundle.hasCollections)
-                _ContentRow(
-                  icon: Icons.favorite_outline,
-                  label: l10n.backupContentsLiked(bundle.likedCount),
-                ),
-              if (bundle.hasCollections)
-                _ContentRow(
-                  icon: Icons.bookmark_outline,
-                  label: l10n.backupContentsWishlist(bundle.wishlistCount),
-                ),
-              if (bundle.hasCollections)
-                _ContentRow(
-                  icon: Icons.queue_music_outlined,
-                  label: l10n.backupContentsPlaylists(bundle.playlistCount),
-                ),
-              if (bundle.favoriteArtistCount > 0)
-                _ContentRow(
-                  icon: Icons.person_outline,
-                  label: l10n.backupContentsArtists(bundle.favoriteArtistCount),
-                ),
-              if (bundle.extensionCount > 0)
-                _ContentRow(
-                  icon: Icons.extension_outlined,
-                  label: l10n.backupContentsExtensions(bundle.extensionCount),
-                ),
-            ],
+    return showAppConfirmDialog(
+      context,
+      title: l10n.backupRestoreConfirmTitle,
+      confirmLabel: l10n.backupRestoreConfirmButton,
+      cancelIsDefault: true,
+      destructive: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(l10n.backupSelectedRestoreMessage),
+          const SizedBox(height: 16),
+          Builder(
+            builder: (dialogContext) => Text(
+              l10n.backupContentsTitle,
+              style: Theme.of(
+                dialogContext,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+            ),
           ),
-          actions: [
-            AppDialogAction(
-              isDefault: true,
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(l10n.dialogCancel),
+          const SizedBox(height: 6),
+          if (bundle.hasSettings)
+            _ContentRow(
+              icon: Icons.settings_outlined,
+              label: l10n.backupContentsSettings,
             ),
-            AppDialogAction(
-              filled: true,
-              isDestructive: true,
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(l10n.backupRestoreConfirmButton),
+          if (bundle.profile != null)
+            _ContentRow(icon: Icons.person_outline, label: l10n.profileTitle),
+          if (bundle.hasHistory)
+            _ContentRow(
+              icon: Icons.history,
+              label: l10n.backupContentsHistory(bundle.historyCount),
             ),
-          ],
-        );
-      },
+          if (bundle.hasCollections)
+            _ContentRow(
+              icon: Icons.favorite_outline,
+              label: l10n.backupContentsLiked(bundle.likedCount),
+            ),
+          if (bundle.hasCollections)
+            _ContentRow(
+              icon: Icons.bookmark_outline,
+              label: l10n.backupContentsWishlist(bundle.wishlistCount),
+            ),
+          if (bundle.hasCollections)
+            _ContentRow(
+              icon: Icons.queue_music_outlined,
+              label: l10n.backupContentsPlaylists(bundle.playlistCount),
+            ),
+          if (bundle.favoriteArtistCount > 0)
+            _ContentRow(
+              icon: Icons.person_outline,
+              label: l10n.backupContentsArtists(bundle.favoriteArtistCount),
+            ),
+          if (bundle.extensionCount > 0)
+            _ContentRow(
+              icon: Icons.extension_outlined,
+              label: l10n.backupContentsExtensions(bundle.extensionCount),
+            ),
+        ],
+      ),
     );
   }
 
@@ -274,15 +260,13 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
 
-    return Scaffold(
-      body: CustomScrollView(
-        slivers: [
-          AppSliverHeader.page(title: l10n.backupTitle),
-          SliverToBoxAdapter(
-            child: SettingsSectionHeader(title: l10n.backupExportSectionTitle),
-          ),
-          SliverToBoxAdapter(
-            child: SettingsGroup(
+    return MosixSettingsTheme(
+      child: Scaffold(
+        body: CustomScrollView(
+          slivers: [
+            AppSliverHeader.page(title: l10n.backupTitle),
+            ...settingsSectionSlivers(
+              title: l10n.backupExportSectionTitle,
               children: [
                 SettingsItem(
                   icon: Icons.settings_outlined,
@@ -357,12 +341,8 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
                 ),
               ],
             ),
-          ),
-          SliverToBoxAdapter(
-            child: SettingsSectionHeader(title: l10n.backupImportSectionTitle),
-          ),
-          SliverToBoxAdapter(
-            child: SettingsGroup(
+            ...settingsSectionSlivers(
+              title: l10n.backupImportSectionTitle,
               children: [
                 SettingsItem(
                   icon: Icons.settings_backup_restore,
@@ -376,9 +356,9 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
                 ),
               ],
             ),
-          ),
-          const SliverToBoxAdapter(child: SizedBox(height: 24)),
-        ],
+            const NavBarSliverSpacer(),
+          ],
+        ),
       ),
     );
   }

@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'dart:math';
 
-import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/material_expressive.dart';
@@ -9,7 +10,6 @@ import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
-import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 
@@ -17,17 +17,14 @@ import 'package:mosix/utils/adaptive_layout.dart';
 Color settingsGroupColor(BuildContext context) {
   final colorScheme = Theme.of(context).colorScheme;
   if (context.isMosix) return colorScheme.surfaceContainer;
-  final isDark = Theme.of(context).brightness == Brightness.dark;
-  return isDark
-      ? Color.alphaBlend(
-          Colors.white.withValues(alpha: 0.08),
-          colorScheme.surface,
-        )
-      : Color.alphaBlend(
-          Colors.black.withValues(alpha: 0.04),
-          colorScheme.surface,
-        );
+  return Color.alphaBlend(settingsGroupOverlay(context), colorScheme.surface);
 }
+
+/// The tint the Material [settingsGroupColor] lays over the page surface.
+Color settingsGroupOverlay(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+    ? Colors.white.withValues(alpha: 0.08)
+    : Colors.black.withValues(alpha: 0.04);
 
 /// Carries a Settings search result into its destination page.
 ///
@@ -146,11 +143,14 @@ class _SettingsSearchTargetState extends State<SettingsSearchTarget> {
     if (!mounted) return;
     setState(() => _highlighted = true);
 
+    // A scroll as large as the page: a spring that stops at the target
+    // rather than running the list past it. Reduced motion jumps.
+    final scroll = AppMotion.surface(context);
     await Scrollable.ensureVisible(
       context,
       alignment: 0.32,
-      duration: const Duration(milliseconds: 480),
-      curve: Curves.easeOutCubic,
+      duration: scroll.duration,
+      curve: scroll.curve,
     );
     if (!mounted) return;
 
@@ -199,9 +199,15 @@ bool settingsRowsConnected(BuildContext context) =>
 
 /// Horizontal margin of settings content on a surface [maxWidth] wide: the
 /// 16dp edge plus the wide-layout centering inset. Groups, section headers,
-/// info cards and page-level buttons share it so their edges line up.
-double settingsHorizontalInset(double maxWidth) =>
-    16 + (maxWidth.isFinite ? wideInsetForWidth(maxWidth) : 0);
+/// info cards and page-level buttons share it so their edges line up, also
+/// with page titles and cards placed by [wideListInset]: desktop pages run
+/// across the pane until the desktop reading width, as their lists do, while
+/// a narrower box such as a sheet keeps its own centering.
+double settingsHorizontalInset(BuildContext context, double maxWidth) =>
+    16 +
+    (maxWidth.isFinite
+        ? min(wideInsetForWidth(maxWidth), wideListInset(context))
+        : 0);
 
 /// Corners of one row in an expressive connected list: the card radius at the
 /// [first] and [last] ends of the run, tight corners between rows.
@@ -218,6 +224,20 @@ BorderRadius connectedRowRadius(
   );
 }
 
+/// Whether a group's [children] are rows, each drawn as its own connected
+/// surface: several children are, custom ones included, unless a spacer or
+/// divider shows a hand-built form. One child alone is when it is a standard
+/// row; other single content keeps its card.
+bool settingsGroupHasRows(List<Widget> children) {
+  bool standard(Widget child) =>
+      child is SettingsItem || child is SettingsSwitchItem || child is ListTile;
+  return switch (children) {
+    [] => false,
+    [final only] => standard(only),
+    _ => !children.any((child) => child is SizedBox || child is Divider),
+  };
+}
+
 class _ConnectedRowsScope extends InheritedWidget {
   const _ConnectedRowsScope({required super.child});
 
@@ -230,17 +250,16 @@ class SettingsGroup extends StatelessWidget {
   final EdgeInsetsGeometry? margin;
   final bool glass;
 
-  /// Connects custom [children] that are each one complete row, such as
-  /// extension rows. Groups of [SettingsItem], [SettingsSwitchItem] and [ListTile]
-  /// connect without it.
-  final bool connected;
+  /// Whether each of [children] is one complete row with its own connected
+  /// surface. Null decides from the children, see [settingsGroupHasRows].
+  final bool? connected;
 
   const SettingsGroup({
     super.key,
     required this.children,
     this.margin,
     this.glass = false,
-    this.connected = false,
+    this.connected,
   });
 
   @override
@@ -263,128 +282,80 @@ class SettingsGroup extends StatelessWidget {
       color: Colors.transparent,
       child: Column(mainAxisSize: MainAxisSize.min, children: children),
     );
-
-    if (glass && context.isMosix) {
-      return LayoutBuilder(
-        builder: (context, constraints) => Padding(
-          padding:
-              margin ??
-              EdgeInsets.symmetric(
-                horizontal:
-                    16 +
-                    (constraints.hasBoundedWidth
-                        ? wideInsetForWidth(constraints.maxWidth)
-                        : 0),
+    // Explicit caller margin wins as-is. Otherwise center on wide surfaces
+    // using the incoming constraint (not screen width) so groups nested in an
+    // already clamped box, e.g. a bottom sheet, are not over-inset.
+    Widget inset(Widget child) => margin != null
+        ? Padding(padding: margin!, child: child)
+        : LayoutBuilder(
+            builder: (context, constraints) => Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: settingsHorizontalInset(
+                  context,
+                  constraints.maxWidth,
+                ),
                 vertical: 4,
               ),
-          child: MosixGlassPanel(child: child),
-        ),
-      );
+              child: child,
+            ),
+          );
+
+    if (glass && context.isMosix) {
+      // Groups scroll over the opaque page color, where a backdrop pass
+      // filters a flat color; keep the glass tint and rim without it.
+      return inset(MosixGlassPanel(samplesBackdrop: false, child: child));
     }
 
     final expressive = materialExpressiveEnabled(context);
-    // Only groups of standard rows split into connected tiles. Forms and
-    // custom content keep one card, so spacers never become empty tiles.
-    final standardRows =
-        children.isNotEmpty &&
-        (connected ||
-            children.every(
-              (child) =>
-                  child is SettingsItem ||
-                  child is SettingsSwitchItem ||
-                  child is ListTile,
-            ));
+    final rows = connected ?? settingsGroupHasRows(children);
     // Connected surfaces are static layout, so reduced motion keeps the gaps.
-    if (!context.isMosix && standardRows) {
+    if (!context.isMosix && rows) {
       // Expressive connected list: every row is its own surface separated by
       // a 2dp gap. The group's ends keep the card radius, inner corners stay
       // tight, and the gaps replace row dividers.
       final last = children.length - 1;
-      return LayoutBuilder(
-        builder: (context, constraints) => Padding(
-          padding:
-              margin ??
-              EdgeInsets.symmetric(
-                horizontal:
-                    16 +
-                    (constraints.hasBoundedWidth
-                        ? wideInsetForWidth(constraints.maxWidth)
-                        : 0),
-                vertical: 4,
-              ),
-          child: _ConnectedRowsScope(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final (index, row) in children.indexed) ...[
-                  if (index > 0) const SizedBox(height: 2),
-                  Material(
-                    color: cardColor,
-                    clipBehavior: Clip.antiAlias,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: connectedRowRadius(
-                        context,
-                        first: index == 0,
-                        last: index == last,
-                      ),
+      return inset(
+        _ConnectedRowsScope(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (index, row) in children.indexed) ...[
+                if (index > 0) const SizedBox(height: 2),
+                Material(
+                  color: cardColor,
+                  clipBehavior: Clip.antiAlias,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: connectedRowRadius(
+                      context,
+                      first: index == 0,
+                      last: index == last,
                     ),
-                    child: row,
                   ),
-                ],
+                  child: row,
+                ),
               ],
-            ),
+            ],
           ),
         ),
       );
     }
 
     if (expressive) {
-      return LayoutBuilder(
-        builder: (context, constraints) => Padding(
-          padding:
-              margin ??
-              EdgeInsets.symmetric(
-                horizontal:
-                    16 +
-                    (constraints.hasBoundedWidth
-                        ? wideInsetForWidth(constraints.maxWidth)
-                        : 0),
-                vertical: 4,
-              ),
-          child: MaterialExpressiveScope(
-            child: M3ECard(
-              variant: M3ECardVariant.filled,
-              color: cardColor,
-              padding: EdgeInsets.zero,
-              borderRadius: context.tokens.borderRadiusCard,
-              child: child,
-            ),
+      return inset(
+        MaterialExpressiveScope(
+          child: M3ECard(
+            variant: M3ECardVariant.filled,
+            color: cardColor,
+            padding: EdgeInsets.zero,
+            borderRadius: context.tokens.borderRadiusCard,
+            child: child,
           ),
         ),
       );
     }
 
-    // Explicit caller margin wins as-is. Otherwise center on wide surfaces
-    // using the incoming constraint (not screen width) so groups nested in an
-    // already clamped box, e.g. a bottom sheet, are not over-inset.
-    if (margin != null) {
-      return Container(
-        margin: margin,
-        decoration: decoration,
-        clipBehavior: Clip.antiAlias,
-        child: child,
-      );
-    }
-    return LayoutBuilder(
-      builder: (context, constraints) => Container(
-        margin: EdgeInsets.symmetric(
-          horizontal:
-              16 +
-              (constraints.hasBoundedWidth
-                  ? wideInsetForWidth(constraints.maxWidth)
-                  : 0),
-          vertical: 4,
-        ),
+    return inset(
+      Container(
         decoration: decoration,
         clipBehavior: Clip.antiAlias,
         child: child,
@@ -392,6 +363,60 @@ class SettingsGroup extends StatelessWidget {
     );
   }
 }
+
+/// One row of a connected run that a list builds as it scrolls: its own
+/// surface, 2dp under the row before it. Mosix shows [child] as it is.
+class ConnectedGroupRow extends StatelessWidget {
+  const ConnectedGroupRow({
+    super.key,
+    required this.index,
+    required this.count,
+    required this.child,
+  });
+
+  final int index;
+  final int count;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (context.isMosix) return child;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, index == 0 ? 4 : 2, 16, 0),
+      child: _ConnectedRowsScope(
+        child: Material(
+          color: settingsGroupColor(context),
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: connectedRowRadius(
+              context,
+              first: index == 0,
+              last: index == count - 1,
+            ),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// A [SettingsSectionHeader] sliver followed by its [SettingsGroup] sliver.
+List<Widget> settingsSectionSlivers({
+  required String title,
+  required List<Widget> children,
+  bool? connected,
+  bool glass = false,
+}) => [
+  SliverToBoxAdapter(child: SettingsSectionHeader(title: title)),
+  SliverToBoxAdapter(
+    child: SettingsGroup(
+      connected: connected,
+      glass: glass,
+      children: children,
+    ),
+  ),
+];
 
 /// The grouped list appearance with rows built only near the viewport.
 class SliverSettingsGroup extends StatelessWidget {
@@ -445,6 +470,9 @@ class SettingsItem extends StatelessWidget {
   /// Show category icons in Mosix's top-level settings and search results.
   final bool showIconInMosix;
   final String title;
+
+  /// Overrides the title's colour, for a destructive action.
+  final Color? titleColor;
   final Widget? titleTrailing;
   final String? subtitle;
   final Widget? footer;
@@ -462,6 +490,7 @@ class SettingsItem extends StatelessWidget {
     this.iconColor,
     this.showIconInMosix = false,
     required this.title,
+    this.titleColor,
     this.titleTrailing,
     this.subtitle,
     this.footer,
@@ -485,7 +514,9 @@ class SettingsItem extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             splashColor: colorScheme.primary.withValues(alpha: 0.12),
-            highlightColor: Colors.transparent,
+            highlightColor: context.isMosix
+                ? MosixTheme.controlFill(context)
+                : Colors.transparent,
             child: Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: context.tokens.rowPaddingH,
@@ -515,7 +546,8 @@ class SettingsItem extends StatelessWidget {
                               Flexible(
                                 child: Text(
                                   title,
-                                  style: Theme.of(context).textTheme.bodyLarge,
+                                  style: Theme.of(context).textTheme.bodyLarge
+                                      ?.copyWith(color: titleColor),
                                 ),
                               ),
                               if (titleTrailing != null) ...[
@@ -622,7 +654,9 @@ class SettingsSwitchItem extends StatelessWidget {
             child: InkWell(
               onTap: isDisabled ? null : () => onChanged!(!value),
               splashColor: colorScheme.primary.withValues(alpha: 0.12),
-              highlightColor: Colors.transparent,
+              highlightColor: context.isMosix
+                  ? MosixTheme.controlFill(context)
+                  : Colors.transparent,
               child: Padding(
                 padding: EdgeInsets.symmetric(
                   horizontal: context.tokens.rowPaddingH,
@@ -730,7 +764,8 @@ class SettingsSectionHeader extends StatelessWidget {
     // Aligned with the row content of the groups below at any width.
     final content = LayoutBuilder(
       builder: (context, constraints) {
-        final inset = settingsHorizontalInset(constraints.maxWidth) + 16;
+        final inset =
+            settingsHorizontalInset(context, constraints.maxWidth) + 16;
         return Padding(
           padding: EdgeInsets.fromLTRB(inset, 24, inset, 8),
           child: Semantics(header: true, child: label),
@@ -760,6 +795,7 @@ class SettingsChoiceChip extends StatelessWidget {
     this.icon,
     this.layout = SettingsChipLayout.row,
     this.expand = false,
+    this.enabled = true,
   });
 
   final String label;
@@ -770,6 +806,9 @@ class SettingsChoiceChip extends StatelessWidget {
 
   /// Wraps the chip in [Expanded] so a row of chips divides the width evenly.
   final bool expand;
+
+  /// False dims the chip and ignores taps, keeping the selection visible.
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -782,7 +821,9 @@ class SettingsChoiceChip extends StatelessWidget {
     final unselectedColor = context.isMosix
         ? Colors.transparent
         : colorScheme.surfaceContainerHigh;
-    final foreground = context.isMosix && isSelected
+    final foreground = !enabled
+        ? colorScheme.onSurface.withValues(alpha: 0.38)
+        : context.isMosix && isSelected
         ? colorScheme.primary
         : isSelected
         ? colorScheme.onPrimaryContainer
@@ -797,7 +838,7 @@ class SettingsChoiceChip extends StatelessWidget {
         fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
         // Like an iOS segment, the filled chip marks the choice; accent text
         // on Mosix's grey fill falls below readable contrast.
-        color: context.isMosix && isSelected
+        color: enabled && context.isMosix && isSelected
             ? colorScheme.onSurface
             : foreground,
       ),
@@ -827,18 +868,21 @@ class SettingsChoiceChip extends StatelessWidget {
     }
 
     final chip = Material(
-      color: isSelected
-          ? (context.isMosix
-                ? colorScheme.surfaceContainerHighest
-                : colorScheme.primaryContainer)
-          : unselectedColor,
+      color: !isSelected
+          ? unselectedColor
+          : !enabled
+          ? colorScheme.onSurface.withValues(alpha: 0.12)
+          : context.isMosix
+          ? colorScheme.surfaceContainerHighest
+          : colorScheme.primaryContainer,
       borderRadius: borderRadius,
       child: Semantics(
         button: true,
+        enabled: enabled,
         selected: isSelected,
         inMutuallyExclusiveGroup: true,
         child: InkWell(
-          onTap: onTap,
+          onTap: enabled ? onTap : null,
           borderRadius: borderRadius,
           child: ConstrainedBox(
             // Keeps every chip a comfortable tap target regardless of layout.
@@ -885,12 +929,16 @@ class SettingsSegmentedChoice<T> extends StatelessWidget {
     required this.selected,
     required this.onChanged,
     this.semanticLabel,
+    this.enabled = true,
   });
 
   final List<SettingsSegmentOption<T>> options;
   final T selected;
   final ValueChanged<T> onChanged;
   final String? semanticLabel;
+
+  /// False shows every option in its disabled style and ignores taps.
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -912,6 +960,7 @@ class SettingsSegmentedChoice<T> extends StatelessWidget {
           actions: [
             for (final option in options)
               M3EButtonGroupAction(
+                enabled: enabled,
                 icon: option.icon == null
                     ? null
                     : AppIcon.adaptive(option.icon!, size: 18, fill: 0),
@@ -932,6 +981,7 @@ class SettingsSegmentedChoice<T> extends StatelessWidget {
           for (final option in options)
             ButtonSegment(
               value: option.value,
+              enabled: enabled,
               label: Text(option.label),
               icon: option.icon == null ? null : AppIcon(option.icon!),
             ),
@@ -950,6 +1000,7 @@ class SettingsSegmentedChoice<T> extends StatelessWidget {
             icon: option.icon,
             label: option.label,
             isSelected: option.value == selected,
+            enabled: enabled,
             onTap: () => onChanged(option.value),
           ),
         ],
@@ -1052,8 +1103,8 @@ class SettingsInfoCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (icon != null) ...[
-            AppIcon(
-              useGlass ? mosixIconFor(icon!) : icon,
+            AppIcon.adaptive(
+              icon!,
               size: 20,
               color: useGlass ? colorScheme.primary : foreground,
             ),
@@ -1110,7 +1161,8 @@ class SettingsInfoCard extends StatelessWidget {
     // Wide layouts center groups; the card keeps the same edges.
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = settingsHorizontalInset(constraints.maxWidth) - 16;
+        final wide =
+            settingsHorizontalInset(context, constraints.maxWidth) - 16;
         return Padding(
           padding: resolved.copyWith(
             left: resolved.left + wide,

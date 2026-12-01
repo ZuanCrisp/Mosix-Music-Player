@@ -1,10 +1,11 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_easy/liquid_glass_easy.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show LiquidGlassWidgets;
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
@@ -17,7 +18,7 @@ class MosixGlassWarmup {
   static bool _ready = false;
   static final _log = AppLogger('MosixGlass');
 
-  @visibleForTesting
+  /// Whether the one-time warmup has finished.
   static bool get isReady => _ready;
 
   static Future<void> prepare(ui.FlutterView view) {
@@ -32,7 +33,8 @@ class MosixGlassWarmup {
     // GLES needs the view's initialized graphics context. A first-frame
     // callback only means painting was submitted, not that rasterization ran.
     await Future.wait<void>([
-      LiquidGlassShaders.ensureLoaded(),
+      // The package's monitor reports slow frames as errors in debug builds.
+      LiquidGlassWidgets.initialize(enablePerformanceMonitor: false),
       WidgetsBinding.instance.waitUntilFirstFrameRasterized,
     ]);
     // Do not compete with an entrance, theme switch or scrolling animation.

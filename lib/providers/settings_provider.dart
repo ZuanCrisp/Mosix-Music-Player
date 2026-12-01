@@ -6,26 +6,36 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:mosix/models/settings.dart';
+import 'package:mosix/models/home_layout.dart';
+import 'package:mosix/models/home_shortcut.dart';
 import 'package:mosix/models/metadata_separators.dart';
 import 'package:mosix/models/automix_options.dart';
 import 'package:mosix/constants/app_info.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/services/folder_path_template.dart';
+import 'package:mosix/services/download_file_recovery.dart';
 import 'package:mosix/services/secure_storage_options.dart';
 import 'package:mosix/utils/artist_utils.dart';
 import 'package:mosix/utils/audio_format_utils.dart';
+import 'package:mosix/utils/audio_conversion_utils.dart';
+import 'package:mosix/utils/audio_quality_badge_policy.dart';
 import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/logger.dart';
 
 const _settingsKey = 'app_settings';
 const _settingsCorruptBackupKey = 'app_settings_corrupt_backup';
 const _migrationVersionKey = 'settings_migration_version';
-const _currentMigrationVersion = 15;
+const _currentMigrationVersion = 17;
+
+/// Set while someone who had the search field on Home has not yet seen the
+/// pointer to the Search tab.
+const searchMovedHintOwedKey = 'search_moved_hint_owed';
 
 /// Marked the removed rebrand tour as seen.
 const _retiredUpgradeIntroSeenKey = 'upgrade_intro_mosix_seen';
 const _legacyDefaultLyricsProviders = ['apple_music', 'lrclib'];
 const _spotifyClientSecretKey = 'spotify_client_secret';
+const _retiredSpotifyCleanupDoneKey = 'retired_spotify_secret_cleanup_v1';
 const _retiredBuiltInProviderIds = {'deezer', 'qobuz', 'tidal', 'youtube'};
 final _log = AppLogger('SettingsProvider');
 
@@ -36,24 +46,79 @@ final initialSettingsProvider = Provider<AppSettings>(
   (ref) => const AppSettings(),
 );
 
-/// Set during bootstrap when the saved Android SAF tree no longer has a valid
-/// persisted grant. MainShell consumes this once to block downloads until the
-/// user explicitly repairs or changes the destination.
-final initialSafAccessLostProvider = Provider<bool>((ref) => false);
+/// The startup check of the saved Android SAF tree: true when its grant is
+/// lost, null when it gave no answer. MainShell consumes this once.
+final initialSafValidationProvider = Provider<Future<bool?>?>((ref) => null);
 
 bool hasPersistedAppSettings(SharedPreferences prefs) {
   final rawSettings = prefs.getString(_settingsKey);
   return rawSettings != null && rawSettings.isNotEmpty;
 }
 
+String? _lastBootstrapRawSettings;
+AppSettings? _lastBootstrapSettings;
+
+AppSettings _normalizeLoadedSettings(AppSettings loaded) {
+  final sanitizedDownloadFallbackExtensionIds =
+      SettingsNotifier._sanitizeDownloadFallbackExtensionIds(
+        loaded.downloadFallbackExtensionIds,
+      );
+  final sanitizedDefaultSearchTab = SettingsNotifier._normalizeDefaultSearchTab(
+    loaded.defaultSearchTab,
+  );
+  return loaded.copyWith(
+    useExtensionProviders: true,
+    downloadFallbackExtensionIds: sanitizedDownloadFallbackExtensionIds,
+    clearDownloadFallbackExtensionIds:
+        loaded.downloadFallbackExtensionIds != null &&
+        sanitizedDownloadFallbackExtensionIds == null,
+    defaultSearchTab: sanitizedDefaultSearchTab,
+    defaultLibraryView: SettingsNotifier._normalizeDefaultLibraryView(
+      loaded.defaultLibraryView,
+    ),
+    libraryQualityLabelMode: normalizeLibraryQualityLabelMode(
+      loaded.libraryQualityLabelMode,
+    ),
+    autoConvertFormat: normalizeAutoConvertFormat(loaded.autoConvertFormat),
+    autoConvertBitrate: normalizeAutoConvertBitrate(loaded.autoConvertBitrate),
+    autoConvertMaxBitDepth: normalizeAutoConvertBitDepth(
+      loaded.autoConvertMaxBitDepth,
+    ),
+    autoConvertMaxSampleRate: normalizeAutoConvertSampleRate(
+      loaded.autoConvertMaxSampleRate,
+    ),
+    embeddedCoverMaxDimension:
+        SettingsNotifier._normalizeEmbeddedCoverMaxDimension(
+          loaded.embeddedCoverMaxDimension,
+        ),
+    defaultService: loaded.defaultService,
+    searchProvider: loaded.searchProvider,
+    extensionVerificationBrowserMode:
+        SettingsNotifier._normalizeExtensionVerificationBrowserMode(
+          loaded.extensionVerificationBrowserMode,
+        ),
+  );
+}
+
 AppSettings loadBootstrapSettings(SharedPreferences prefs) {
   final rawSettings = prefs.getString(_settingsKey);
-  if (rawSettings == null || rawSettings.isEmpty) return const AppSettings();
+  if (rawSettings == null || rawSettings.isEmpty) {
+    _lastBootstrapRawSettings = null;
+    _lastBootstrapSettings = null;
+    return const AppSettings();
+  }
   try {
     final decoded = jsonDecode(rawSettings);
     if (decoded is! Map) return const AppSettings();
-    return AppSettings.fromJson(Map<String, dynamic>.from(decoded));
+    final normalized = _normalizeLoadedSettings(
+      AppSettings.fromJson(Map<String, dynamic>.from(decoded)),
+    );
+    _lastBootstrapRawSettings = rawSettings;
+    _lastBootstrapSettings = normalized;
+    return normalized;
   } catch (_) {
+    _lastBootstrapRawSettings = null;
+    _lastBootstrapSettings = null;
     return const AppSettings();
   }
 }
@@ -117,7 +182,9 @@ class SettingsNotifier extends Notifier<AppSettings> {
     'albums',
     'singles',
     'artists',
+    'genres',
     'playlists',
+    'folders',
   };
   static const Set<String> _extensionVerificationBrowserModeValues = {
     'external_first',
@@ -138,6 +205,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
     mOptions: secureStorageMacOsOptions,
   );
   Future<void>? _saveSettingsFuture;
+  final _previousDownloadDirectories = <String>{};
   bool _saveQueued = false;
   String? _pendingSettingsJson;
   Future<void>? _loadSettingsFuture;
@@ -166,7 +234,16 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> _loadSettings() async {
     final prefs = await _prefs;
     final rawSettings = prefs.getString(_settingsKey);
-    if (rawSettings != null) {
+    final matchesBootstrap =
+        rawSettings != null &&
+        rawSettings == _lastBootstrapRawSettings &&
+        _lastBootstrapSettings != null &&
+        identical(state, _lastBootstrapSettings);
+    if (matchesBootstrap) {
+      await _runMigrations(prefs);
+      await _normalizeIosDownloadDirectoryIfNeeded();
+      await _normalizeSongLinkRegionIfNeeded();
+    } else if (rawSettings != null) {
       AppSettings? loaded;
       try {
         final decoded = jsonDecode(rawSettings);
@@ -185,42 +262,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
       }
 
       if (loaded != null) {
-        final sanitizedDownloadFallbackExtensionIds =
-            _sanitizeDownloadFallbackExtensionIds(
-              loaded.downloadFallbackExtensionIds,
-            );
-        final sanitizedDefaultSearchTab = _normalizeDefaultSearchTab(
-          loaded.defaultSearchTab,
-        );
-        state = loaded.copyWith(
-          useExtensionProviders: true,
-          downloadFallbackExtensionIds: sanitizedDownloadFallbackExtensionIds,
-          clearDownloadFallbackExtensionIds:
-              loaded.downloadFallbackExtensionIds != null &&
-              sanitizedDownloadFallbackExtensionIds == null,
-          defaultSearchTab: sanitizedDefaultSearchTab,
-          defaultLibraryView: _normalizeDefaultLibraryView(
-            loaded.defaultLibraryView,
-          ),
-          libraryQualityLabelMode: _normalizeLibraryQualityLabelMode(
-            loaded.libraryQualityLabelMode,
-          ),
-          autoConvertFormat: normalizeAutoConvertFormat(
-            loaded.autoConvertFormat,
-          ),
-          autoConvertBitrate: normalizeAutoConvertBitrate(
-            loaded.autoConvertBitrate,
-          ),
-          embeddedCoverMaxDimension: _normalizeEmbeddedCoverMaxDimension(
-            loaded.embeddedCoverMaxDimension,
-          ),
-          defaultService: loaded.defaultService,
-          searchProvider: loaded.searchProvider,
-          extensionVerificationBrowserMode:
-              _normalizeExtensionVerificationBrowserMode(
-                loaded.extensionVerificationBrowserMode,
-              ),
-        );
+        state = _normalizeLoadedSettings(loaded);
 
         await _runMigrations(prefs);
         await _normalizeIosDownloadDirectoryIfNeeded();
@@ -228,13 +270,15 @@ class SettingsNotifier extends Notifier<AppSettings> {
       }
     }
 
-    await _cleanupRetiredSpotifySettings();
+    await _cleanupRetiredSpotifySettings(prefs);
 
     LogBuffer.loggingEnabled = state.enableLogging;
 
-    await syncLyricsSettingsToBackend();
-    await _syncNetworkCompatibilitySettingsToBackend();
-    await _syncExtensionFallbackSettingsToBackend();
+    await Future.wait([
+      syncLyricsSettingsToBackend(),
+      _syncNetworkCompatibilitySettingsToBackend(),
+      _syncExtensionFallbackSettingsToBackend(),
+    ]);
   }
 
   void _syncLyricsSettingsToBackend() {
@@ -245,35 +289,37 @@ class SettingsNotifier extends Notifier<AppSettings> {
     final snapshot = settings ?? state;
     if (!PlatformBridge.supportsCoreBackend) return;
 
-    try {
-      await PlatformBridge.setLyricsProviders(snapshot.lyricsProviders);
-    } catch (e) {
-      _log.w('Failed to sync lyrics providers to backend: $e');
-    }
-
-    try {
-      await PlatformBridge.setLyricsFetchOptions(snapshot.lyricsFetchOptions);
-    } catch (e) {
-      _log.w('Failed to sync lyrics fetch options to backend: $e');
-    }
+    await Future.wait([
+      PlatformBridge.setLyricsProviders(snapshot.lyricsProviders).catchError((
+        Object e,
+      ) {
+        _log.w('Failed to sync lyrics providers to backend: $e');
+      }),
+      PlatformBridge.setLyricsFetchOptions(
+        snapshot.lyricsFetchOptions,
+      ).catchError((Object e) {
+        _log.w('Failed to sync lyrics fetch options to backend: $e');
+      }),
+    ]);
   }
 
   Future<void> _syncNetworkCompatibilitySettingsToBackend() async {
     if (!PlatformBridge.supportsCoreBackend) return;
 
     final compatibilityMode = state.networkCompatibilityMode;
-    await PlatformBridge.setNetworkCompatibilityOptions(
-      allowHttp: compatibilityMode,
-      insecureTls: false,
-    ).catchError((Object e) {
-      _log.w('Failed to sync network compatibility options to backend: $e');
-    });
-
-    await PlatformBridge.setAllowPrivateNetwork(
-      state.allowLocalNetwork,
-    ).catchError((Object e) {
-      _log.w('Failed to sync allow local network option to backend: $e');
-    });
+    await Future.wait([
+      PlatformBridge.setNetworkCompatibilityOptions(
+        allowHttp: compatibilityMode,
+        insecureTls: false,
+      ).catchError((Object e) {
+        _log.w('Failed to sync network compatibility options to backend: $e');
+      }),
+      PlatformBridge.setAllowPrivateNetwork(state.allowLocalNetwork).catchError(
+        (Object e) {
+          _log.w('Failed to sync allow local network option to backend: $e');
+        },
+      ),
+    ]);
   }
 
   Future<void> _syncExtensionFallbackSettingsToBackend() async {
@@ -349,9 +395,30 @@ class SettingsNotifier extends Notifier<AppSettings> {
       if (lastMigration < 15) {
         await prefs.remove(_retiredUpgradeIntroSeenKey);
       }
+      // Migration 16: Search left Home for its own tab. An install that ran
+      // an earlier build is owed one pointer to it; a new install is not.
+      if (lastMigration > 0 && lastMigration < 16 && !state.isFirstLaunch) {
+        await prefs.setBool(searchMovedHintOwedKey, true);
+      }
+      // Migration 17: Off used to mean "show my own Home, not the feed".
+      // Home is always that now, so the old choice no longer empties Search.
+      if (lastMigration > 0 &&
+          lastMigration < 17 &&
+          state.homeFeedProvider == AppSettings.homeFeedProviderOff) {
+        state = state.copyWith(clearHomeFeedProvider: true);
+      }
       await prefs.setInt(_migrationVersionKey, _currentMigrationVersion);
       await _saveSettings();
     }
+  }
+
+  Future<void> _commit(AppSettings next) {
+    if (isAbsoluteLocalPath(state.downloadDirectory) &&
+        state.downloadDirectory != next.downloadDirectory) {
+      _previousDownloadDirectories.add(state.downloadDirectory);
+    }
+    state = next;
+    return _saveSettings();
   }
 
   Future<void> _saveSettings() {
@@ -375,6 +442,16 @@ class SettingsNotifier extends Notifier<AppSettings> {
       do {
         final jsonToWrite = _pendingSettingsJson;
         _saveQueued = false;
+        if (_previousDownloadDirectories.isNotEmpty) {
+          final roots = _previousDownloadDirectories.toList();
+          _previousDownloadDirectories.clear();
+          try {
+            await DownloadFileRecovery.rememberDirectories(prefs, roots);
+          } catch (error) {
+            _previousDownloadDirectories.addAll(roots);
+            _log.w('Could not save previous download folders: $error');
+          }
+        }
         if (jsonToWrite != null) {
           await prefs.setString(_settingsKey, jsonToWrite);
         }
@@ -456,35 +533,19 @@ class SettingsNotifier extends Notifier<AppSettings> {
     return 'US';
   }
 
-  String _normalizeDefaultSearchTab(String value) {
+  static String _normalizeDefaultSearchTab(String value) {
     final normalized = value.trim().toLowerCase();
     if (_searchTabValues.contains(normalized)) return normalized;
     return 'all';
   }
 
-  String _normalizeDefaultLibraryView(String value) {
+  static String _normalizeDefaultLibraryView(String value) {
     final normalized = value.trim().toLowerCase();
     if (_libraryViewValues.contains(normalized)) return normalized;
     return 'last';
   }
 
-  String _normalizeLibraryQualityLabelMode(String value) {
-    return switch (value) {
-      AppSettings.libraryQualityLabelFileFormat =>
-        AppSettings.libraryQualityLabelFileFormat,
-      AppSettings.libraryQualityLabelBitDepthOnly =>
-        AppSettings.libraryQualityLabelBitDepthOnly,
-      AppSettings.libraryQualityLabelBitDepth =>
-        AppSettings.libraryQualityLabelBitDepth,
-      AppSettings.libraryQualityLabelBitDepthBitrate =>
-        AppSettings.libraryQualityLabelBitDepthBitrate,
-      AppSettings.libraryQualityLabelBitrate =>
-        AppSettings.libraryQualityLabelBitrate,
-      _ => AppSettings.libraryQualityLabelBitDepthOnly,
-    };
-  }
-
-  String _normalizeExtensionVerificationBrowserMode(String value) {
+  static String _normalizeExtensionVerificationBrowserMode(String value) {
     final normalized = value.trim().toLowerCase();
     if (_extensionVerificationBrowserModeValues.contains(normalized)) {
       return normalized;
@@ -492,7 +553,7 @@ class SettingsNotifier extends Notifier<AppSettings> {
     return 'in_app_first';
   }
 
-  int _normalizeEmbeddedCoverMaxDimension(int value) {
+  static int _normalizeEmbeddedCoverMaxDimension(int value) {
     return _embeddedCoverMaxDimensionValues.contains(value) ? value : 0;
   }
 
@@ -505,11 +566,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> _normalizeSongLinkRegionIfNeeded() async {
     final normalized = _normalizeSongLinkRegion(state.songLinkRegion);
     if (normalized == state.songLinkRegion) return;
-    state = state.copyWith(songLinkRegion: normalized);
-    await _saveSettings();
+    await _commit(state.copyWith(songLinkRegion: normalized));
   }
 
-  List<String>? _sanitizeDownloadFallbackExtensionIds(List<String>? ids) {
+  static List<String>? _sanitizeDownloadFallbackExtensionIds(
+    List<String>? ids,
+  ) {
     if (ids == null) {
       return null;
     }
@@ -525,59 +587,58 @@ class SettingsNotifier extends Notifier<AppSettings> {
     return result;
   }
 
-  Future<void> _cleanupRetiredSpotifySettings() async {
-    final storedSecret = await _secureStorage.read(
-      key: _spotifyClientSecretKey,
-    );
-    if (storedSecret != null && storedSecret.isNotEmpty) {
-      await _secureStorage.delete(key: _spotifyClientSecretKey);
+  Future<void> _cleanupRetiredSpotifySettings(SharedPreferences prefs) async {
+    if (prefs.getBool(_retiredSpotifyCleanupDoneKey) == true) return;
+    try {
+      final storedSecret = await _secureStorage.read(
+        key: _spotifyClientSecretKey,
+      );
+      if (storedSecret != null && storedSecret.isNotEmpty) {
+        await _secureStorage.delete(key: _spotifyClientSecretKey);
+      }
+      await prefs.setBool(_retiredSpotifyCleanupDoneKey, true);
+    } catch (e) {
+      // The retired secret is optional; active credentials share this vault.
+      _log.w(
+        'Could not clean up retired credentials; continuing settings load: $e',
+      );
     }
   }
 
-  void setDefaultService(String service) {
-    state = state.copyWith(
+  void setDefaultService(String service) => _commit(
+    state.copyWith(
       defaultService: _sanitizeRetiredBuiltInProviderId(service) ?? '',
-    );
-    _saveSettings();
-  }
+    ),
+  );
 
-  void setAudioQuality(String quality) {
-    state = state.copyWith(audioQuality: quality);
-    _saveSettings();
-  }
+  void setAudioQuality(String quality) =>
+      _commit(state.copyWith(audioQuality: quality));
 
-  void setFilenameFormat(String format) {
-    state = state.copyWith(filenameFormat: format);
-    _saveSettings();
-  }
+  void setFilenameFormat(String format) =>
+      _commit(state.copyWith(filenameFormat: format));
 
-  void setSingleFilenameFormat(String format) {
-    state = state.copyWith(singleFilenameFormat: format);
-    _saveSettings();
-  }
+  void setSingleFilenameFormat(String format) =>
+      _commit(state.copyWith(singleFilenameFormat: format));
 
-  void setDownloadDirectory(String directory, {String? iosBookmark}) {
-    state = state.copyWith(
+  void setDownloadDirectory(String directory, {String? iosBookmark}) => _commit(
+    state.copyWith(
       networkDownloadFolder: '',
       networkDownloadLabel: '',
       downloadDirectory: directory,
       downloadDirectoryBookmark: iosBookmark ?? '',
-    );
-    _saveSettings();
-  }
+    ),
+  );
 
-  void setStorageMode(String mode) {
-    final normalized = mode == 'saf' ? 'saf' : 'app';
-    state = state.copyWith(storageMode: normalized);
-    _saveSettings();
-  }
+  void setStorageMode(String mode) =>
+      _commit(state.copyWith(storageMode: mode == 'saf' ? 'saf' : 'app'));
 
   Future<void> setNetworkDownloadFolder(String source, String label) async {
-    state = state.copyWith(
-      networkDownloadFolder: source,
-      networkDownloadLabel: label,
+    await _commit(
+      state.copyWith(
+        networkDownloadFolder: source,
+        networkDownloadLabel: label,
+      ),
     );
-    await _saveSettings();
   }
 
   /// Atomically leaves SAF and persists a writable app-managed destination.
@@ -586,202 +647,228 @@ class SettingsNotifier extends Notifier<AppSettings> {
   /// where app-folder mode still points at the SAF display name, or where an
   /// invalid tree URI can switch the mode back to SAF.
   Future<void> useAppFolderStorage(String directory) async {
-    state = state.copyWith(
-      storageMode: 'app',
-      downloadDirectory: directory,
-      downloadDirectoryBookmark: '',
-      downloadTreeUri: '',
+    await _commit(
+      state.copyWith(
+        storageMode: 'app',
+        downloadDirectory: directory,
+        downloadDirectoryBookmark: '',
+        downloadTreeUri: '',
+      ),
     );
-    await _saveSettings();
   }
 
-  void setDownloadTreeUri(String uri, {String? displayName}) {
-    final nextDisplay = displayName ?? state.downloadDirectory;
-    state = state.copyWith(
+  void setDownloadTreeUri(String uri, {String? displayName}) => _commit(
+    state.copyWith(
       networkDownloadFolder: '',
       networkDownloadLabel: '',
       downloadTreeUri: uri,
       storageMode: uri.isNotEmpty ? 'saf' : state.storageMode,
-      downloadDirectory: nextDisplay,
+      downloadDirectory: displayName ?? state.downloadDirectory,
       downloadDirectoryBookmark: uri.isNotEmpty
           ? ''
           : state.downloadDirectoryBookmark,
-    );
-    _saveSettings();
-  }
+    ),
+  );
 
-  void setAutoFallback(bool enabled) {
-    state = state.copyWith(autoFallback: enabled);
-    _saveSettings();
-  }
+  void setAutoFallback(bool enabled) =>
+      _commit(state.copyWith(autoFallback: enabled));
 
-  void setEmbedLyrics(bool enabled) {
-    state = state.copyWith(embedLyrics: enabled);
-    _saveSettings();
-  }
+  void setEmbedLyrics(bool enabled) =>
+      _commit(state.copyWith(embedLyrics: enabled));
 
-  void setEmbedReplayGain(bool enabled) {
-    state = state.copyWith(embedReplayGain: enabled);
-    _saveSettings();
-  }
+  void setEmbedReplayGain(bool enabled) =>
+      _commit(state.copyWith(embedReplayGain: enabled));
 
-  void setPlaybackNormalization(bool enabled) {
-    state = state.copyWith(playbackNormalization: enabled);
-    _saveSettings();
-  }
+  void setPlaybackNormalization(bool enabled) =>
+      _commit(state.copyWith(playbackNormalization: enabled));
 
-  void setPlaybackNormalizationPreamp(double db) {
-    state = state.copyWith(
+  void setPlaybackNormalizationPreamp(double db) => _commit(
+    state.copyWith(
       playbackNormalizationPreamp: playbackNormalizationPreampFromJson(db),
-    );
-    _saveSettings();
-  }
+    ),
+  );
 
-  void setPlaybackNormalizationMode(String mode) {
-    state = state.copyWith(
+  void setPlaybackNormalizationMode(String mode) => _commit(
+    state.copyWith(
       playbackNormalizationMode: playbackNormalizationModeFromJson(mode),
-    );
-    _saveSettings();
+    ),
+  );
+
+  void setPlaybackNormalizationBoost(bool enabled) =>
+      _commit(state.copyWith(playbackNormalizationBoost: enabled));
+
+  void setConfirmLoudVolume(bool enabled) =>
+      _commit(state.copyWith(confirmLoudVolume: enabled));
+
+  void setLoudVolumeLevel(int percent) {
+    if (!loudVolumeLevels.contains(percent)) return;
+    _commit(state.copyWith(loudVolumeLevel: percent));
   }
 
-  void setPauseOnMute(bool enabled) {
-    state = state.copyWith(pauseOnMute: enabled);
-    _saveSettings();
+  void setPauseOnMute(bool enabled) =>
+      _commit(state.copyWith(pauseOnMute: enabled));
+
+  void setHeadphoneResume(String mode) {
+    if (!headphoneResumeModes.contains(mode)) return;
+    _commit(state.copyWith(headphoneResume: mode));
   }
 
-  void setPlayOnHeadphonesConnected(bool enabled) {
-    state = state.copyWith(playOnHeadphonesConnected: enabled);
-    _saveSettings();
-  }
+  void setGaplessPlayback(bool enabled) =>
+      _commit(state.copyWith(gaplessPlayback: enabled));
 
-  void setAutoMix(bool enabled) {
-    state = state.copyWith(autoMix: enabled);
-    _saveSettings();
-  }
+  void setAutoMix(bool enabled) => _commit(state.copyWith(autoMix: enabled));
 
-  void setAutoMixDuration(int seconds) {
-    state = state.copyWith(autoMixDuration: autoMixDurationFromJson(seconds));
-    _saveSettings();
-  }
+  void setAutoMixDuration(int seconds) => _commit(
+    state.copyWith(autoMixDuration: autoMixDurationFromJson(seconds)),
+  );
 
-  void setAutoMixEffect(AutoMixEffect effect) {
-    state = state.copyWith(
+  void setAutoMixEffect(AutoMixEffect effect) => _commit(
+    state.copyWith(
       autoMixEffect: effect,
       autoMixPitch: effect == AutoMixEffect.pitch && state.autoMixPitch == 0
           ? 2
           : state.autoMixPitch,
-    );
-    _saveSettings();
-  }
+    ),
+  );
 
-  void setAutoMixSpeed(double speed) {
-    state = state.copyWith(autoMixSpeed: autoMixSpeedFromJson(speed));
-    _saveSettings();
-  }
+  void setAutoMixSpeed(double speed) =>
+      _commit(state.copyWith(autoMixSpeed: autoMixSpeedFromJson(speed)));
 
-  void setAutoMixPitch(double semitones) {
-    state = state.copyWith(autoMixPitch: autoMixPitchFromJson(semitones));
-    _saveSettings();
-  }
+  void setAutoMixPitch(double semitones) =>
+      _commit(state.copyWith(autoMixPitch: autoMixPitchFromJson(semitones)));
 
-  void setAutoMixEcho(bool enabled) {
-    state = state.copyWith(autoMixEcho: enabled);
-    _saveSettings();
-  }
+  void setAutoMixEcho(bool enabled) =>
+      _commit(state.copyWith(autoMixEcho: enabled));
 
-  void setAutoMixLowPass(bool enabled) {
-    state = state.copyWith(autoMixLowPass: enabled);
-    _saveSettings();
-  }
+  void setAutoMixLowPass(bool enabled) =>
+      _commit(state.copyWith(autoMixLowPass: enabled));
 
-  void setDiscordRichPresenceEnabled(bool enabled) {
-    state = state.copyWith(discordRichPresenceEnabled: enabled);
-    _saveSettings();
-  }
+  void setAutoMixMatching(AutoMixMatching matching) =>
+      _commit(state.copyWith(autoMixMatching: matching));
 
-  void setAutoplay(bool enabled) {
-    state = state.copyWith(autoplay: enabled);
-    _saveSettings();
-  }
+  void setPlaybackSpeed(double speed) =>
+      _commit(state.copyWith(playbackSpeed: playbackSpeedFromJson(speed)));
 
-  void setAutoplayPersonalization(bool enabled) {
-    state = state.copyWith(autoplayPersonalization: enabled);
-    _saveSettings();
-  }
+  void setPlaybackKeepPitch(bool keep) =>
+      _commit(state.copyWith(playbackKeepPitch: keep));
 
-  void setMusicHaptics(bool enabled) {
-    state = state.copyWith(musicHaptics: enabled);
-    _saveSettings();
-  }
+  void setPlaybackPitch(double semitones) =>
+      _commit(state.copyWith(playbackPitch: playbackPitchFromJson(semitones)));
 
-  void setMusicHapticsSensitivity(double value) {
-    state = state.copyWith(
-      musicHapticsSensitivity: musicHapticsLevelFromJson(value),
-    );
-    _saveSettings();
-  }
+  void resetPlaybackTempo() => _commit(
+    state.copyWith(playbackSpeed: 1, playbackKeepPitch: true, playbackPitch: 0),
+  );
 
-  void setMusicHapticsStrength(double value) {
-    state = state.copyWith(
-      musicHapticsStrength: musicHapticsLevelFromJson(value),
-    );
-    _saveSettings();
-  }
+  void setDiscordRichPresenceEnabled(bool enabled) =>
+      _commit(state.copyWith(discordRichPresenceEnabled: enabled));
 
-  void setPlayerCoverStyle(String style) {
-    state = state.copyWith(playerCoverStyle: playerCoverStyleFromJson(style));
-    _saveSettings();
-  }
+  void setAutoplay(bool enabled) => _commit(state.copyWith(autoplay: enabled));
 
-  void setUsbBitPerfect(bool enabled) {
-    state = state.copyWith(usbBitPerfect: enabled);
-    _saveSettings();
-  }
+  void setAutoplayPersonalization(bool enabled) =>
+      _commit(state.copyWith(autoplayPersonalization: enabled));
 
-  void setUsbDirect(bool enabled) {
-    state = state.copyWith(
-      usbDirect: enabled,
-      dapExclusive: enabled ? false : null,
-    );
-    _saveSettings();
-  }
+  void setAutoplayRandomness(double value) => _commit(
+    state.copyWith(autoplayRandomness: autoplayRandomnessFromJson(value)),
+  );
 
-  void setUsbDsdOverPcm(bool enabled) {
-    state = state.copyWith(usbDsdOverPcm: enabled);
-    _saveSettings();
-  }
+  void setSongAnalysis(bool enabled) =>
+      _commit(state.copyWith(songAnalysis: enabled));
 
-  void setUsbAllowFixedVolume(bool enabled) {
-    state = state.copyWith(usbAllowFixedVolume: enabled);
-    _saveSettings();
-  }
+  void setSongAnalysisOnlyWhileCharging(bool enabled) =>
+      _commit(state.copyWith(songAnalysisOnlyWhileCharging: enabled));
 
-  void setDapExclusive(bool enabled) {
-    state = state.copyWith(
-      dapExclusive: enabled,
-      usbDirect: enabled ? false : null,
-    );
-    _saveSettings();
-  }
+  void setMusicHaptics(bool enabled) =>
+      _commit(state.copyWith(musicHaptics: enabled));
 
-  void setEmbedMetadata(bool enabled) {
-    state = state.copyWith(embedMetadata: enabled);
-    _saveSettings();
-  }
+  void setMusicHapticsSensitivity(double value) => _commit(
+    state.copyWith(musicHapticsSensitivity: musicHapticsLevelFromJson(value)),
+  );
 
-  void setEmbeddedCoverMaxDimension(int maxDimension) {
-    state = state.copyWith(
+  void setMusicHapticsStrength(double value) => _commit(
+    state.copyWith(musicHapticsStrength: musicHapticsLevelFromJson(value)),
+  );
+
+  void setPlayerCoverStyle(String style) => _commit(
+    state.copyWith(playerCoverStyle: playerCoverStyleFromJson(style)),
+  );
+
+  void setPlayerCoverFade(String fade) =>
+      _commit(state.copyWith(playerCoverFade: playerCoverFadeFromJson(fade)));
+
+  void setPlayerCoverWhole(bool whole) =>
+      _commit(state.copyWith(playerCoverWhole: whole));
+
+  void setLandscapeLyricsArtwork(bool enabled) =>
+      _commit(state.copyWith(landscapeLyricsArtwork: enabled));
+
+  void setAutoHideLyricsControls(bool enabled) => _commit(
+    state.copyWith(
+      autoHideLyricsControls: enabled,
+      autoHideLyricsControlsWithAccessibility: enabled,
+    ),
+  );
+
+  void setCompactPlayer(bool enabled) =>
+      _commit(state.copyWith(compactPlayer: enabled));
+
+  void setUsbBitPerfect(bool enabled) =>
+      _commit(state.copyWith(usbBitPerfect: enabled));
+
+  void setUsbDirect(bool enabled) => _commit(
+    state.copyWith(usbDirect: enabled, dapExclusive: enabled ? false : null),
+  );
+
+  void setUsbDsdOverPcm(bool enabled) =>
+      _commit(state.copyWith(usbDsdOverPcm: enabled));
+
+  void setUsbAllowFixedVolume(bool enabled) =>
+      _commit(state.copyWith(usbAllowFixedVolume: enabled));
+
+  void setUsbMaxSampleRate(int rate) =>
+      _commit(state.copyWith(usbMaxSampleRate: rate));
+
+  void setUsbDitherHighPass(bool enabled) =>
+      _commit(state.copyWith(usbDitherHighPass: enabled));
+
+  void setDapExclusive(bool enabled) => _commit(
+    state.copyWith(dapExclusive: enabled, usbDirect: enabled ? false : null),
+  );
+
+  void setMedia3Engine(bool enabled) =>
+      _commit(state.copyWith(media3Engine: enabled));
+
+  void setSkipSilence(bool enabled) =>
+      _commit(state.copyWith(skipSilence: enabled));
+
+  void setSpatialAudio(bool enabled) =>
+      _commit(state.copyWith(spatialAudio: enabled));
+
+  void setQueueNoDuplicates(bool enabled) =>
+      _commit(state.copyWith(queueNoDuplicates: enabled));
+
+  void setQueueLocked(bool locked) =>
+      _commit(state.copyWith(queueLocked: locked));
+
+  void setExclusiveOutput(bool enabled) =>
+      _commit(state.copyWith(exclusiveOutput: enabled));
+
+  void setExclusiveOutputDevice(String device) =>
+      _commit(state.copyWith(exclusiveOutputDevice: device));
+
+  void setEmbedMetadata(bool enabled) =>
+      _commit(state.copyWith(embedMetadata: enabled));
+
+  void setEmbeddedCoverMaxDimension(int maxDimension) => _commit(
+    state.copyWith(
       embeddedCoverMaxDimension: _normalizeEmbeddedCoverMaxDimension(
         maxDimension,
       ),
-    );
-    _saveSettings();
-  }
+    ),
+  );
 
   void setArtistTagMode(String mode) {
     if (artistTagModes.contains(mode)) {
-      state = state.copyWith(artistTagMode: mode);
-      _saveSettings();
+      _commit(state.copyWith(artistTagMode: mode));
     }
   }
 
@@ -790,71 +877,138 @@ class SettingsNotifier extends Notifier<AppSettings> {
         MetadataSeparators.validSeparator(separator) != separator) {
       return;
     }
-    state = state.copyWith(
-      metadataSeparators: state.metadataSeparators.withField(field, separator),
+    _commit(
+      state.copyWith(
+        metadataSeparators: state.metadataSeparators.withField(
+          field,
+          separator,
+        ),
+      ),
     );
-    _saveSettings();
   }
 
-  void setKeepScreenOnLyrics(bool enabled) {
-    state = state.copyWith(keepScreenOnLyrics: enabled);
-    _saveSettings();
-  }
+  void setKeepScreenOnLyrics(bool enabled) =>
+      _commit(state.copyWith(keepScreenOnLyrics: enabled));
 
-  void setMotionArtworkEnabled(bool enabled) {
-    state = state.copyWith(motionArtworkEnabled: enabled);
-    _saveSettings();
-  }
+  void setLockScreenLyrics(bool enabled) =>
+      _commit(state.copyWith(lockScreenLyrics: enabled));
 
-  void setListeningStatisticsEnabled(bool enabled) {
-    state = state.copyWith(listeningStatisticsEnabled: enabled);
-    _saveSettings();
-  }
+  void setLockScreenLyricsKeepTitle(bool keep) =>
+      _commit(state.copyWith(lockScreenLyricsKeepTitle: keep));
+
+  void setMotionArtworkEnabled(bool enabled) =>
+      _commit(state.copyWith(motionArtworkEnabled: enabled));
+
+  void setSaveMotionArtworkFile(bool enabled) =>
+      _commit(state.copyWith(saveMotionArtworkFile: enabled));
+
+  void setSaveFolderCover(bool enabled) =>
+      _commit(state.copyWith(saveFolderCover: enabled));
+
+  void setFolderCoverMaxDimension(int maxDimension) => _commit(
+    state.copyWith(
+      folderCoverMaxDimension: _normalizeEmbeddedCoverMaxDimension(
+        maxDimension,
+      ),
+    ),
+  );
+
+  void setRemoveEmptyFolders(bool enabled) =>
+      _commit(state.copyWith(removeEmptyFolders: enabled));
+
+  void setListeningStatisticsEnabled(bool enabled) =>
+      _commit(state.copyWith(listeningStatisticsEnabled: enabled));
 
   void setLyricsMode(String mode) {
     if (mode == 'embed' || mode == 'external' || mode == 'both') {
-      state = state.copyWith(lyricsMode: mode);
-      _saveSettings();
+      _commit(state.copyWith(lyricsMode: mode));
     }
   }
 
   void setLyricsProviders(List<String> providers) {
-    state = state.copyWith(lyricsProviders: providers);
-    _saveSettings();
+    _commit(state.copyWith(lyricsProviders: providers));
+    _syncLyricsSettingsToBackend();
+  }
+
+  void setLyricsPreferBestTiming(bool enabled) {
+    _commit(state.copyWith(lyricsPreferBestTiming: enabled));
     _syncLyricsSettingsToBackend();
   }
 
   void setLyricsIncludeTranslationNetease(bool enabled) {
-    state = state.copyWith(lyricsIncludeTranslationNetease: enabled);
-    _saveSettings();
+    _commit(state.copyWith(lyricsIncludeTranslationNetease: enabled));
     _syncLyricsSettingsToBackend();
   }
 
   void setLyricsIncludeRomanizationNetease(bool enabled) {
-    state = state.copyWith(lyricsIncludeRomanizationNetease: enabled);
-    _saveSettings();
+    _commit(state.copyWith(lyricsIncludeRomanizationNetease: enabled));
     _syncLyricsSettingsToBackend();
   }
 
   void setLyricsMultiPersonWordByWord(bool enabled) {
-    state = state.copyWith(lyricsMultiPersonWordByWord: enabled);
-    _saveSettings();
+    _commit(state.copyWith(lyricsMultiPersonWordByWord: enabled));
     _syncLyricsSettingsToBackend();
   }
 
   void setLyricsAppleElrcWordSync(bool enabled) {
-    state = state.copyWith(lyricsAppleElrcWordSync: enabled);
-    _saveSettings();
+    _commit(state.copyWith(lyricsAppleElrcWordSync: enabled));
     _syncLyricsSettingsToBackend();
   }
 
   void setMusixmatchLanguage(String languageCode) {
-    state = state.copyWith(
-      musixmatchLanguage: languageCode.trim().toLowerCase(),
+    _commit(
+      state.copyWith(musixmatchLanguage: languageCode.trim().toLowerCase()),
     );
-    _saveSettings();
     _syncLyricsSettingsToBackend();
   }
+
+  /// Switching provider resets the model to the new provider's default.
+  void setLyricsAiProvider(String provider) {
+    if (provider == state.lyricsAiProvider) return;
+    _commit(state.copyWith(lyricsAiProvider: provider, lyricsAiModel: ''));
+  }
+
+  void setLyricsAiBaseUrl(String url) =>
+      _commit(state.copyWith(lyricsAiBaseUrl: url.trim()));
+
+  void setLyricsAiModel(String model) =>
+      _commit(state.copyWith(lyricsAiModel: model.trim()));
+
+  void setLyricsTranslationLanguage(String code) =>
+      _commit(state.copyWith(lyricsTranslationLanguage: code.trim()));
+
+  void setLyricsTranslationSecondLanguage(String code) =>
+      _commit(state.copyWith(lyricsTranslationSecondLanguage: code.trim()));
+
+  void setLyricsAiInstruction(String instruction) =>
+      _commit(state.copyWith(lyricsAiInstruction: instruction.trim()));
+
+  void setLyricsAutoTranslate(bool enabled) =>
+      _commit(state.copyWith(lyricsAutoTranslate: enabled));
+
+  void setLyricsAiRomanize(bool enabled) =>
+      _commit(state.copyWith(lyricsAiRomanize: enabled));
+
+  void setLyricsRomanize(bool enabled) =>
+      _commit(state.copyWith(lyricsRomanize: enabled));
+
+  void setLyricsRomanizedMainLine(bool enabled) =>
+      _commit(state.copyWith(lyricsRomanizedMainLine: enabled));
+
+  void setLyricsAiWordSync(bool enabled) =>
+      _commit(state.copyWith(lyricsAiWordSync: enabled));
+
+  void setLyricsTranslationSaveTo(String target) => _commit(
+    state.copyWith(
+      lyricsTranslationSaveTo: lyricsTranslationSaveToFromJson(target),
+    ),
+  );
+
+  void setLyricsTranslationAutoSave(bool enabled) =>
+      _commit(state.copyWith(lyricsTranslationAutoSave: enabled));
+
+  void setLyricsTranslateDownloads(bool enabled) =>
+      _commit(state.copyWith(lyricsTranslateDownloads: enabled));
 
   Future<void> setFirstLaunchComplete() async {
     // The router leaves setup as soon as this flag changes. Persist the final
@@ -885,296 +1039,296 @@ class SettingsNotifier extends Notifier<AppSettings> {
     }
   }
 
-  void setCheckForUpdates(bool enabled) {
-    state = state.copyWith(checkForUpdates: enabled);
-    _saveSettings();
-  }
+  void setCheckForUpdates(bool enabled) =>
+      _commit(state.copyWith(checkForUpdates: enabled));
 
-  void setUpdateChannel(String channel) {
-    state = state.copyWith(updateChannel: channel);
-    _saveSettings();
-  }
+  void setUpdateChannel(String channel) =>
+      _commit(state.copyWith(updateChannel: channel));
 
   void setHasSearchedBefore() {
     if (!state.hasSearchedBefore) {
-      state = state.copyWith(hasSearchedBefore: true);
-      _saveSettings();
+      _commit(state.copyWith(hasSearchedBefore: true));
     }
   }
 
-  void setFolderOrganization(String organization) {
-    state = state.copyWith(folderOrganization: organization);
-    _saveSettings();
-  }
+  void setFolderOrganization(String organization) =>
+      _commit(state.copyWith(folderOrganization: organization));
 
   void setFolderPathTemplate(String template) {
     if (!FolderPathTemplate.isValid(template)) return;
-    state = state.copyWith(
-      folderPathTemplate: template.trim(),
-      folderOrganization: 'custom',
-      separateSingles: false,
+    _commit(
+      state.copyWith(
+        folderPathTemplate: template.trim(),
+        folderOrganization: 'custom',
+        separateSingles: false,
+      ),
     );
-    _saveSettings();
   }
 
-  void setCreatePlaylistFolder(bool enabled) {
-    state = state.copyWith(createPlaylistFolder: enabled);
-    _saveSettings();
-  }
+  void setCreatePlaylistFolder(bool enabled) =>
+      _commit(state.copyWith(createPlaylistFolder: enabled));
 
-  void setUseAlbumArtistForFolders(bool enabled) {
-    state = state.copyWith(useAlbumArtistForFolders: enabled);
-    _saveSettings();
-  }
+  void setUseAlbumArtistForFolders(bool enabled) =>
+      _commit(state.copyWith(useAlbumArtistForFolders: enabled));
 
-  void setUsePrimaryArtistOnly(bool enabled) {
-    state = state.copyWith(usePrimaryArtistOnly: enabled);
-    _saveSettings();
-  }
+  void setUsePrimaryArtistOnly(bool enabled) =>
+      _commit(state.copyWith(usePrimaryArtistOnly: enabled));
 
-  void setFilterContributingArtistsInAlbumArtist(bool enabled) {
-    state = state.copyWith(filterContributingArtistsInAlbumArtist: enabled);
-    _saveSettings();
-  }
+  void setFilterContributingArtistsInAlbumArtist(bool enabled) =>
+      _commit(state.copyWith(filterContributingArtistsInAlbumArtist: enabled));
 
-  void setHistoryViewMode(String mode) {
-    state = state.copyWith(historyViewMode: mode);
-    _saveSettings();
-  }
+  void setHistoryViewMode(String mode) =>
+      _commit(state.copyWith(historyViewMode: mode));
 
-  void setHistoryFilterMode(String mode) {
-    state = state.copyWith(historyFilterMode: mode);
-    _saveSettings();
-  }
+  void setHistoryFilterMode(String mode) =>
+      _commit(state.copyWith(historyFilterMode: mode));
 
-  void setAskQualityBeforeDownload(bool enabled) {
-    state = state.copyWith(askQualityBeforeDownload: enabled);
-    _saveSettings();
-  }
+  void setHistorySortMode(String mode) =>
+      _commit(state.copyWith(historySortMode: librarySortModeFromJson(mode)));
+
+  void setLibraryAlbumSortMode(String mode) => _commit(
+    state.copyWith(libraryAlbumSortMode: libraryAlbumSortModeFromJson(mode)),
+  );
+
+  void setLibraryArtistShowsSongs(bool songs) =>
+      _commit(state.copyWith(libraryArtistShowsSongs: songs));
+
+  void setAskQualityBeforeDownload(bool enabled) =>
+      _commit(state.copyWith(askQualityBeforeDownload: enabled));
 
   void setSearchProvider(String? provider) {
     final sanitized = _sanitizeRetiredBuiltInProviderId(provider);
-    if (sanitized == null || sanitized.isEmpty) {
-      state = state.copyWith(clearSearchProvider: true);
-    } else {
-      state = state.copyWith(searchProvider: sanitized);
-    }
-    _saveSettings();
-  }
-
-  void setDefaultSearchTab(String tab) {
-    state = state.copyWith(defaultSearchTab: _normalizeDefaultSearchTab(tab));
-    _saveSettings();
-  }
-
-  void setDefaultLibraryView(String view) {
-    state = state.copyWith(
-      defaultLibraryView: _normalizeDefaultLibraryView(view),
+    _commit(
+      sanitized == null || sanitized.isEmpty
+          ? state.copyWith(clearSearchProvider: true)
+          : state.copyWith(searchProvider: sanitized),
     );
-    _saveSettings();
   }
 
-  void setLibraryQualityLabelMode(String mode) {
-    state = state.copyWith(
-      libraryQualityLabelMode: _normalizeLibraryQualityLabelMode(mode),
-    );
-    _saveSettings();
-  }
+  void setDefaultSearchTab(String tab) => _commit(
+    state.copyWith(defaultSearchTab: _normalizeDefaultSearchTab(tab)),
+  );
 
-  void setHomeFeedProvider(String? provider) {
-    if (provider == null || provider.isEmpty) {
-      state = state.copyWith(clearHomeFeedProvider: true);
-    } else {
-      state = state.copyWith(homeFeedProvider: provider);
-    }
-    _saveSettings();
-  }
+  void setSearchViewMode(String mode) =>
+      _commit(state.copyWith(searchViewMode: mode));
+
+  void setHomeShortcuts(List<HomeShortcut> shortcuts) =>
+      _commit(state.copyWith(homeShortcuts: HomeShortcut.names(shortcuts)));
+
+  void setHomeContinueListening(bool enabled) =>
+      _commit(state.copyWith(homeContinueListening: enabled));
+
+  void setHomeRecommendations(bool enabled) =>
+      _commit(state.copyWith(homeRecommendations: enabled));
+
+  void setHomeLayout(HomeLayout layout) =>
+      _commit(state.copyWith(homeLayout: layout));
+
+  /// Shows or hides a Home section, through the switch it had before the
+  /// layout when it has one.
+  void setHomeSectionVisible(HomeSection section, bool visible) =>
+      _commit(switch (section) {
+        HomeSection.continueListening => state.copyWith(
+          homeContinueListening: visible,
+        ),
+        HomeSection.recommended => state.copyWith(homeRecommendations: visible),
+        _ => state.copyWith(
+          homeLayout: state.homeLayout.withVisible(section, visible),
+        ),
+      });
+
+  /// Home's sections as they ship: order and what shows.
+  void resetHomeLayout() => _commit(
+    state.copyWith(
+      homeLayout: const HomeLayout(),
+      homeShortcuts: HomeShortcut.names(HomeShortcut.defaults),
+      homeContinueListening: true,
+      homeRecommendations: true,
+    ),
+  );
+
+  void setDefaultLibraryView(String view) => _commit(
+    state.copyWith(defaultLibraryView: _normalizeDefaultLibraryView(view)),
+  );
+
+  void setLibraryQualityLabelMode(String mode) => _commit(
+    state.copyWith(
+      libraryQualityLabelMode: normalizeLibraryQualityLabelMode(mode),
+    ),
+  );
+
+  void setSwipeToQueue(bool enabled) =>
+      _commit(state.copyWith(swipeToQueue: enabled));
+
+  void setLibrarySongTap(String mode) => _commit(
+    state.copyWith(
+      librarySongTap: mode == AppSettings.librarySongTapPlay
+          ? AppSettings.librarySongTapPlay
+          : AppSettings.librarySongTapDetails,
+    ),
+  );
+
+  void setHomeFeedProvider(String? provider) => _commit(
+    provider == null || provider.isEmpty
+        ? state.copyWith(clearHomeFeedProvider: true)
+        : state.copyWith(homeFeedProvider: provider),
+  );
 
   void setEnableLogging(bool enabled) {
-    state = state.copyWith(enableLogging: enabled);
-    _saveSettings();
+    _commit(state.copyWith(enableLogging: enabled));
     LogBuffer.loggingEnabled = enabled;
   }
 
-  void setUseExtensionProviders(bool enabled) {
-    state = state.copyWith(useExtensionProviders: true);
-    _saveSettings();
-  }
-
   void setDownloadFallbackExtensionIds(List<String>? extensionIds) {
-    final sanitized = _sanitizeDownloadFallbackExtensionIds(extensionIds);
-    state = state.copyWith(
-      downloadFallbackExtensionIds: sanitized,
-      clearDownloadFallbackExtensionIds:
-          extensionIds == null && state.downloadFallbackExtensionIds != null,
+    _commit(
+      state.copyWith(
+        downloadFallbackExtensionIds: _sanitizeDownloadFallbackExtensionIds(
+          extensionIds,
+        ),
+        clearDownloadFallbackExtensionIds:
+            extensionIds == null && state.downloadFallbackExtensionIds != null,
+      ),
     );
-    _saveSettings();
     unawaited(_syncExtensionFallbackSettingsToBackend());
   }
 
-  void setSeparateSingles(bool enabled) {
-    state = state.copyWith(separateSingles: enabled);
-    _saveSettings();
-  }
+  void setSeparateSingles(bool enabled) =>
+      _commit(state.copyWith(separateSingles: enabled));
 
-  void setAlbumFolderStructure(String structure) {
-    state = state.copyWith(albumFolderStructure: structure);
-    _saveSettings();
-  }
+  void setAlbumFolderStructure(String structure) =>
+      _commit(state.copyWith(albumFolderStructure: structure));
 
-  void setShowExtensionStore(bool enabled) {
-    state = state.copyWith(showExtensionStore: enabled);
-    _saveSettings();
-  }
+  void setShowExtensionStore(bool enabled) =>
+      _commit(state.copyWith(showExtensionStore: enabled));
 
-  void setHeroAnimationsEnabled(bool enabled) {
-    state = state.copyWith(heroAnimationsEnabled: enabled);
-    _saveSettings();
-  }
+  void setAutoUpdateExtensions(bool enabled) =>
+      _commit(state.copyWith(autoUpdateExtensions: enabled));
 
-  void setForceBackdropBlur(bool enabled) {
-    state = state.copyWith(forceBackdropBlur: enabled);
-    _saveSettings();
-  }
+  void setHeroAnimationsEnabled(bool enabled) =>
+      _commit(state.copyWith(heroAnimationsEnabled: enabled));
 
-  void setExtensionVerificationBrowserMode(String mode) {
-    state = state.copyWith(
+  void setForceBackdropBlur(bool enabled) =>
+      _commit(state.copyWith(forceBackdropBlur: enabled));
+
+  void setInterfaceScale(double scale) =>
+      _commit(state.copyWith(interfaceScale: interfaceScaleFromJson(scale)));
+
+  void setAnimationSpeed(double speed) =>
+      _commit(state.copyWith(animationSpeed: animationSpeedFromJson(speed)));
+
+  void setExtensionVerificationBrowserMode(String mode) => _commit(
+    state.copyWith(
       extensionVerificationBrowserMode:
           _normalizeExtensionVerificationBrowserMode(mode),
-    );
-    _saveSettings();
-  }
+    ),
+  );
 
-  void setLocale(String locale) {
-    state = state.copyWith(locale: locale);
-    _saveSettings();
-  }
+  void setLocale(String locale) => _commit(state.copyWith(locale: locale));
 
-  void setAutoConvertDownloads(bool enabled) {
-    state = state.copyWith(autoConvertDownloads: enabled);
-    _saveSettings();
-  }
+  void setAutoConvertDownloads(bool enabled) =>
+      _commit(state.copyWith(autoConvertDownloads: enabled));
 
-  void setRedownloadFakeHiRes(bool enabled) {
-    state = state.copyWith(redownloadFakeHiRes: enabled);
-    _saveSettings();
-  }
+  void setRedownloadFakeHiRes(bool enabled) =>
+      _commit(state.copyWith(redownloadFakeHiRes: enabled));
 
-  void setAutoConvertFormat(String format) {
-    state = state.copyWith(
-      autoConvertFormat: normalizeAutoConvertFormat(format),
-    );
-    _saveSettings();
-  }
+  void setAutoConvertFormat(String format) => _commit(
+    state.copyWith(autoConvertFormat: normalizeAutoConvertFormat(format)),
+  );
 
-  void setAutoConvertBitrate(String bitrate) {
-    state = state.copyWith(
-      autoConvertBitrate: normalizeAutoConvertBitrate(bitrate),
-    );
-    _saveSettings();
-  }
+  void setAutoConvertBitrate(String bitrate) => _commit(
+    state.copyWith(autoConvertBitrate: normalizeAutoConvertBitrate(bitrate)),
+  );
 
-  void setUseAllFilesAccess(bool enabled) {
-    state = state.copyWith(useAllFilesAccess: enabled);
-    _saveSettings();
-  }
+  void setAutoConvertMaxBitDepth(int depth) => _commit(
+    state.copyWith(autoConvertMaxBitDepth: normalizeAutoConvertBitDepth(depth)),
+  );
 
-  void setAutoExportFailedDownloads(bool enabled) {
-    state = state.copyWith(autoExportFailedDownloads: enabled);
-    _saveSettings();
-  }
+  void setAutoConvertMaxSampleRate(int rate) => _commit(
+    state.copyWith(
+      autoConvertMaxSampleRate: normalizeAutoConvertSampleRate(rate),
+    ),
+  );
 
-  void setDownloadNetworkMode(String mode) {
-    state = state.copyWith(downloadNetworkMode: mode);
-    _saveSettings();
-  }
+  void setAutoConvertSmartDither(bool enabled) =>
+      _commit(state.copyWith(autoConvertSmartDither: enabled));
 
-  void setConcurrentDownloads(int count) {
-    state = state.copyWith(concurrentDownloads: count.clamp(1, 3));
-    _saveSettings();
-  }
+  void setAutoConvertSmartDitherHighPass(bool enabled) =>
+      _commit(state.copyWith(autoConvertSmartDitherHighPass: enabled));
+
+  void setUseAllFilesAccess(bool enabled) =>
+      _commit(state.copyWith(useAllFilesAccess: enabled));
+
+  void setAutoExportFailedDownloads(bool enabled) =>
+      _commit(state.copyWith(autoExportFailedDownloads: enabled));
+
+  void setDownloadNetworkMode(String mode) =>
+      _commit(state.copyWith(downloadNetworkMode: mode));
+
+  void setConcurrentDownloads(int count) =>
+      _commit(state.copyWith(concurrentDownloads: count.clamp(1, 3)));
 
   void setNetworkCompatibilityMode(bool enabled) {
-    state = state.copyWith(networkCompatibilityMode: enabled);
-    _saveSettings();
+    _commit(state.copyWith(networkCompatibilityMode: enabled));
     unawaited(_syncNetworkCompatibilitySettingsToBackend());
   }
 
   void setAllowLocalNetwork(bool enabled) {
-    state = state.copyWith(allowLocalNetwork: enabled);
-    _saveSettings();
+    _commit(state.copyWith(allowLocalNetwork: enabled));
     unawaited(_syncNetworkCompatibilitySettingsToBackend());
   }
 
-  void setSongLinkRegion(String region) {
-    final normalized = _normalizeSongLinkRegion(region);
-    state = state.copyWith(songLinkRegion: normalized);
-    _saveSettings();
-  }
+  void setSongLinkRegion(String region) =>
+      _commit(state.copyWith(songLinkRegion: _normalizeSongLinkRegion(region)));
 
-  void setNativeDownloadWorkerEnabled(bool enabled) {
-    state = state.copyWith(nativeDownloadWorkerEnabled: enabled);
-    _saveSettings();
-  }
+  void setNativeDownloadWorkerEnabled(bool enabled) =>
+      _commit(state.copyWith(nativeDownloadWorkerEnabled: enabled));
 
-  void setLocalLibraryEnabled(bool enabled) {
-    state = state.copyWith(localLibraryEnabled: enabled);
-    _saveSettings();
-  }
+  void setLocalLibraryEnabled(bool enabled) =>
+      _commit(state.copyWith(localLibraryEnabled: enabled));
 
-  void setLocalLibraryPathAndBookmark(String path, String bookmark) {
-    state = state.copyWith(
-      localLibraryPath: path,
-      localLibraryBookmark: bookmark,
-    );
-    _saveSettings();
-  }
+  void setLocalLibraryPathAndBookmark(String path, String bookmark) => _commit(
+    state.copyWith(localLibraryPath: path, localLibraryBookmark: bookmark),
+  );
 
-  void setLocalLibraryShowDuplicates(bool show) {
-    state = state.copyWith(localLibraryShowDuplicates: show);
-    _saveSettings();
-  }
+  void setLocalLibraryShowDuplicates(bool show) =>
+      _commit(state.copyWith(localLibraryShowDuplicates: show));
 
-  void setLocalLibraryAutoScan(String mode) {
-    state = state.copyWith(localLibraryAutoScan: mode);
-    _saveSettings();
-  }
+  void setLinkHideDisconnectedSongs(bool hide) =>
+      _commit(state.copyWith(linkHideDisconnectedSongs: hide));
 
-  void setTutorialComplete() {
-    state = state.copyWith(hasCompletedTutorial: true);
-    _saveSettings();
-  }
+  void setLocalLibraryAutoScan(String mode) =>
+      _commit(state.copyWith(localLibraryAutoScan: mode));
 
-  void setDeduplicateDownloads(bool enabled) {
-    state = state.copyWith(deduplicateDownloads: enabled);
-    _saveSettings();
-  }
+  void setTutorialComplete() =>
+      _commit(state.copyWith(hasCompletedTutorial: true));
 
-  void setAllowQualityVariants(bool enabled) {
-    state = state.copyWith(allowQualityVariants: enabled);
-    _saveSettings();
-  }
+  void setDeduplicateDownloads(bool enabled) =>
+      _commit(state.copyWith(deduplicateDownloads: enabled));
 
-  void setSaveDownloadHistory(bool enabled) {
-    state = state.copyWith(saveDownloadHistory: enabled);
-    _saveSettings();
-  }
+  void setAllowQualityVariants(bool enabled) =>
+      _commit(state.copyWith(allowQualityVariants: enabled));
 
-  void setPlayerMode(String mode) {
-    final normalized = mode == 'internal' ? 'internal' : 'external';
-    state = state.copyWith(playerMode: normalized);
-    _saveSettings();
-  }
+  void setSaveDownloadHistory(bool enabled) =>
+      _commit(state.copyWith(saveDownloadHistory: enabled));
 
-  void setPlayerShowPronunciation(bool visible) {
-    state = state.copyWith(playerShowPronunciation: visible);
-    _saveSettings();
-  }
+  void setPlayerMode(String mode) => _commit(
+    state.copyWith(playerMode: mode == 'internal' ? 'internal' : 'external'),
+  );
 
-  void setPlayerShowTranslation(bool visible) {
-    state = state.copyWith(playerShowTranslation: visible);
-    _saveSettings();
-  }
+  void setPlayerShowPronunciation(bool visible) =>
+      _commit(state.copyWith(playerShowPronunciation: visible));
+
+  void setPlayerShowTranslation(bool visible) =>
+      _commit(state.copyWith(playerShowTranslation: visible));
+
+  void setPlayerShowVolume(bool visible) =>
+      _commit(state.copyWith(playerShowVolume: visible));
+
+  void setPlayerShowLyricSnippet(bool visible) =>
+      _commit(state.copyWith(playerShowLyricSnippet: visible));
+
+  void setPlayerLyricSnippetTranslation(bool visible) =>
+      _commit(state.copyWith(playerLyricSnippetTranslation: visible));
 }
 
 final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(

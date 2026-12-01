@@ -1,15 +1,20 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/system_volume_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_slider.dart';
+import 'package:mosix/widgets/desktop/desktop_volume_scroll.dart';
 import 'package:mosix/widgets/mosix_player_slider.dart';
 import 'package:mosix/utils/logger.dart';
+import 'package:mosix/utils/loud_volume_guard.dart';
 import 'package:mosix/services/music_playback_deck.dart';
 
 export 'package:mosix/providers/system_volume_provider.dart';
@@ -33,6 +38,54 @@ class _PlayerVolumeControlState extends ConsumerState<PlayerVolumeControl> {
   double? _pendingVolume;
   bool _dragging = false;
   bool _writing = false;
+  final _loud = LoudVolumeGuard();
+
+  /// The volume the platform last reported, kept by [build].
+  double? _volume;
+
+  void _startGesture() {
+    _dragging = true;
+    _loud.startGesture();
+  }
+
+  /// A change made on the bar, including one it sends to a paired device.
+  /// With Confirm loud volume on, a move past the level stops there and
+  /// asks. Volume buttons and commands from a paired device never come
+  /// through here.
+  void _request(double value) {
+    final settings = ref.read(settingsProvider);
+    final level = settings.confirmLoudVolume
+        ? settings.loudVolumeLevel / 100
+        : null;
+    final step = _loud.request(
+      from: _preview ?? _volume ?? value,
+      to: value,
+      level: level,
+    );
+    _setVolume(step.value);
+    if (step.ask) unawaited(_confirmLoud(level!));
+  }
+
+  /// The end of a touch repeats a value the bar already had: the last one it
+  /// reported, or on the expressive slider the one it was given, which can
+  /// be a frame old. While asking, the guard already holds the finger's.
+  void _end(double value) {
+    if (!_loud.asking) _request(value);
+  }
+
+  Future<void> _confirmLoud(double level) async {
+    final l10n = context.l10n;
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: l10n.confirmLoudVolumeTitle,
+      message: l10n.confirmLoudVolumeMessage('${(level * 100).round()}%'),
+      confirmLabel: l10n.confirmLoudVolumeContinue,
+      cancelIsDefault: true,
+      filled: false,
+    );
+    final target = _loud.answer(confirmed: confirmed);
+    if (target != null && mounted) _setVolume(target);
+  }
 
   void _setVolume(double value) {
     setState(() => _preview = value);
@@ -42,7 +95,12 @@ class _PlayerVolumeControlState extends ConsumerState<PlayerVolumeControl> {
 
   Future<void> _flushVolume() async {
     _writing = true;
-    final write = ref.read(systemVolumeWriterProvider);
+    final remote = ref.read(soundsBesideRemoteProvider)
+        ? null
+        : ref.read(activeRemotePlaybackProvider);
+    final write = remote == null
+        ? ref.read(systemVolumeWriterProvider)
+        : remote.setVolume;
     final usbToken = usbHardwareVolume.value?.token;
     try {
       // Send changes during the gesture. If the platform is still processing
@@ -68,15 +126,25 @@ class _PlayerVolumeControlState extends ConsumerState<PlayerVolumeControl> {
 
   @override
   Widget build(BuildContext context) {
-    final usb = ref.watch(usbVolumeProvider).value ?? usbHardwareVolume.value;
-    final volume = usb == null
+    // While another device plays in this one's place, the slider sets its
+    // volume. While this one sounds too, it sets this one's.
+    final remote =
+        ref.watch(activeRemotePlaybackProvider) != null &&
+        !ref.watch(soundsBesideRemoteProvider);
+    final usb = remote
+        ? null
+        : ref.watch(usbVolumeProvider).value ?? usbHardwareVolume.value;
+    final volume = remote
+        ? ref.watch(activeRemoteVolumeProvider).value
+        : usb == null
         ? ref.watch(systemVolumeProvider).value
         : usb.available
         ? usb.fraction
         : null;
+    _volume = volume;
     final value = (_preview ?? volume ?? 0).clamp(0.0, 1.0);
     String percentage(double volume) => '${(volume * 100).round()}%';
-    return Semantics(
+    final control = Semantics(
       label: usb == null
           ? context.l10n.nowPlayingVolume
           : context.l10n.usbHardwareVolume,
@@ -92,10 +160,16 @@ class _PlayerVolumeControlState extends ConsumerState<PlayerVolumeControl> {
           : percentage((value - 0.05).clamp(0, 1)),
       onIncrease: volume == null
           ? null
-          : () => _setVolume((value + 0.05).clamp(0, 1)),
+          : () {
+              _loud.startGesture();
+              _request((value + 0.05).clamp(0, 1));
+            },
       onDecrease: volume == null
           ? null
-          : () => _setVolume((value - 0.05).clamp(0, 1)),
+          : () {
+              _loud.startGesture();
+              _request((value - 0.05).clamp(0, 1));
+            },
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 28),
         child: !context.isMosix
@@ -122,11 +196,11 @@ class _PlayerVolumeControlState extends ConsumerState<PlayerVolumeControl> {
                             inactiveColor: widget.foreground.withValues(
                               alpha: 0.12,
                             ),
-                            onChangeStart: (_) => _dragging = true,
-                            onChanged: _setVolume,
+                            onChangeStart: (_) => _startGesture(),
+                            onChanged: _request,
                             onChangeEnd: (value) {
                               _dragging = false;
-                              _setVolume(value);
+                              _end(value);
                             },
                           ),
                         ),
@@ -143,6 +217,7 @@ class _PlayerVolumeControlState extends ConsumerState<PlayerVolumeControl> {
               ),
       ),
     );
+    return DesktopVolumeScroll(child: control);
   }
 
   /// The expressive slider has no drag-start callback, so the pointer marks
@@ -173,17 +248,17 @@ class _PlayerVolumeControlState extends ConsumerState<PlayerVolumeControl> {
             child: Opacity(
               opacity: enabled ? 1 : 0.4,
               child: Listener(
-                onPointerDown: (_) => _dragging = true,
+                onPointerDown: (_) => _startGesture(),
                 onPointerUp: (_) => release(),
                 onPointerCancel: (_) => release(),
                 child: AppSlider(
-                  // Thinner than the default track: volume stays secondary
-                  // to the seek bar above it. The handle shrinks with it.
-                  trackThickness: 8,
-                  thumbLength: 24,
+                  // As thin as the seek bar above it, with a shorter handle,
+                  // so volume stays secondary to it.
+                  trackThickness: 4,
+                  thumbLength: 20,
                   value: value,
-                  onChanged: enabled ? _setVolume : null,
-                  onChangeEnd: _setVolume,
+                  onChanged: enabled ? _request : null,
+                  onChangeEnd: _end,
                 ),
               ),
             ),

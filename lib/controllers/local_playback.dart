@@ -1,14 +1,18 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
+import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 
 /// Plays [track] from download history or the local library when a matching
 /// file already exists on disk.
+///
+/// With [queue], the album or playlist holding [track] at [queueIndex], a
+/// local hit plays the whole list from there, skipping songs with no file.
 ///
 /// Returns true when playback started (or when an error was surfaced to the
 /// user), so callers can skip enqueueing a download; returns false when no
@@ -17,9 +21,20 @@ import 'package:mosix/widgets/app_snack_bar.dart';
 Future<bool> playLocalIfAvailable(
   BuildContext context,
   WidgetRef ref,
-  Track track,
-) async {
+  Track track, {
+  List<Track>? queue,
+  int queueIndex = 0,
+}) async {
   final historyNotifier = ref.read(downloadHistoryProvider.notifier);
+  final playsQueue =
+      queue != null &&
+      queue.length > 1 &&
+      queueIndex >= 0 &&
+      queueIndex < queue.length &&
+      queue[queueIndex].id == track.id;
+  Future<void> playQueue(String path) => ref
+      .read(playbackProvider.notifier)
+      .playTrackList(queue!, startIndex: queueIndex, startPath: path);
 
   try {
     DownloadHistoryItem? historyItem = await historyNotifier
@@ -35,6 +50,10 @@ Future<bool> playLocalIfAvailable(
 
     if (historyItem != null) {
       final exists = await fileExists(historyItem.filePath);
+      if (exists && playsQueue) {
+        await playQueue(historyItem.filePath);
+        return true;
+      }
       if (exists) {
         await ref
             .read(playbackProvider.notifier)
@@ -43,6 +62,7 @@ Future<bool> playLocalIfAvailable(
               title: track.name,
               artist: track.artistName,
               album: track.albumName,
+              genre: historyItem.genre ?? track.genre,
               coverUrl: track.coverUrl ?? '',
             );
         return true;
@@ -50,6 +70,7 @@ Future<bool> playLocalIfAvailable(
       historyNotifier.removeFromHistory(historyItem.id);
     }
 
+    if (!ref.read(settingsProvider).localLibraryEnabled) return false;
     final localItem = await ref
         .read(localLibraryProvider.notifier)
         .findExistingAsync(
@@ -59,6 +80,10 @@ Future<bool> playLocalIfAvailable(
         );
 
     if (localItem != null && await fileExists(localItem.filePath)) {
+      if (playsQueue) {
+        await playQueue(localItem.filePath);
+        return true;
+      }
       await ref
           .read(playbackProvider.notifier)
           .playLocalPath(
@@ -66,6 +91,7 @@ Future<bool> playLocalIfAvailable(
             title: localItem.trackName,
             artist: localItem.artistName,
             album: localItem.albumName,
+            genre: localItem.genre ?? track.genre,
             coverUrl: localItem.coverPath ?? track.coverUrl ?? '',
           );
       return true;

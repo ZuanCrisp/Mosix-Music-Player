@@ -1,16 +1,19 @@
 import 'package:mosix/models/extension.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/logger.dart';
+import 'package:mosix/utils/string_utils.dart';
 
 class MetadataAutofillResult {
   final Map<String, String> values;
   final String? coverUrl;
+  final String? headerVideoUrl;
   final String sourceId;
   final String? lyricsSource;
 
   const MetadataAutofillResult({
     required this.values,
     required this.coverUrl,
+    this.headerVideoUrl,
     required this.sourceId,
     required this.lyricsSource,
   });
@@ -77,7 +80,10 @@ class MetadataAutofillService {
         );
       }
     }
-    if (includeCover && coverUrl(resolved) == null) {
+    if (includeCover &&
+        (coverUrl(resolved) == null ||
+            normalizeRemoteHttpUrl(resolved['header_video']?.toString()) ==
+                null)) {
       final albumId = resolved['album_id']?.toString().trim() ?? '';
       if (albumId.isNotEmpty) {
         try {
@@ -87,8 +93,16 @@ class MetadataAutofillService {
             albumId,
           );
           final album = details['album_info'] ?? details['album'];
-          final url = coverUrl(album is Map<String, dynamic> ? album : details);
-          if (url != null) resolved = {...resolved, 'cover_url': url};
+          final artwork = album is Map<String, dynamic> ? album : details;
+          final url = coverUrl(artwork);
+          final video = normalizeRemoteHttpUrl(
+            artwork['header_video']?.toString(),
+          );
+          resolved = {
+            ...resolved,
+            if (coverUrl(resolved) == null && url != null) 'cover_url': url,
+            'header_video': ?video,
+          };
         } catch (error) {
           _log.w(
             'Album artwork lookup failed for $providerId/$albumId: $error',
@@ -108,6 +122,7 @@ class MetadataAutofillService {
     required int durationMs,
     required Future<void> Function() syncLyricsSettings,
     required bool Function() isCurrent,
+    String? lyricsExtensionId,
   }) async {
     if (!isCurrent()) return null;
     final title = currentValues['title']?.trim() ?? '';
@@ -222,12 +237,22 @@ class MetadataAutofillService {
 
       if (lyricsTitle.isNotEmpty && lyricsArtist.isNotEmpty) {
         try {
-          final lyricsResult = await PlatformBridge.getLyricsLRCWithSource(
-            rawSpotifyId ?? '',
-            lyricsTitle,
-            lyricsArtist,
-            durationMs: durationMs,
-          );
+          // A chosen lyrics extension answers alone; otherwise every enabled
+          // provider is asked in the order of the lyrics settings.
+          final lyricsResult = lyricsExtensionId == null
+              ? await PlatformBridge.getLyricsLRCWithSource(
+                  rawSpotifyId ?? '',
+                  lyricsTitle,
+                  lyricsArtist,
+                  durationMs: durationMs,
+                )
+              : await PlatformBridge.getLyricsFromProvider(
+                  'extension:${lyricsExtensionId.toLowerCase()}',
+                  trackName: lyricsTitle,
+                  artistName: lyricsArtist,
+                  spotifyId: rawSpotifyId ?? '',
+                  durationMs: durationMs,
+                );
           final lyricsText = lyricsResult['lyrics']?.toString().trim() ?? '';
           final lyricsSource = lyricsResult['source']?.toString().trim() ?? '';
           if (lyricsSource.isNotEmpty) lyricsSourceName = lyricsSource;
@@ -260,12 +285,32 @@ class MetadataAutofillService {
     return MetadataAutofillResult(
       values: availableValues,
       coverUrl: artworkUrl,
+      headerVideoUrl: fields.contains('cover')
+          ? normalizeRemoteHttpUrl(selectedBest?['header_video']?.toString())
+          : null,
       sourceId: providerId?.isNotEmpty == true
           ? providerId!
-          : selectedBest?['provider_id']?.toString().trim() ?? '',
+          : selectedBest?['provider_id']?.toString().trim() ??
+                lyricsExtensionId ??
+                '',
       lyricsSource: selectedBest == null ? lyricsSourceName : null,
     );
   }
+
+  /// Whether lyrics are the only thing [fields] asks for. The source choice
+  /// then lists [lyricsProviders], since a metadata source has no say in
+  /// where lyrics come from.
+  static bool lyricsOnly(Set<String> fields) =>
+      fields.length == 1 && fields.contains('lyrics');
+
+  List<Extension> lyricsProviders(ExtensionState state) =>
+      [
+        for (final extension in state.extensions)
+          if (extension.enabled && extension.hasLyricsProvider) extension,
+      ]..sort(
+        (a, b) =>
+            a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase()),
+      );
 
   List<Extension> orderedProviders(ExtensionState state) {
     final providersById = <String, Extension>{

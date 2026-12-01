@@ -1,6 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
+import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/expressive_button.dart';
@@ -10,7 +12,7 @@ class PrioritySettingsScaffold extends StatelessWidget {
   final bool hasChanges;
   final String title;
   final String description;
-  final String infoText;
+  final String? infoText;
   final EdgeInsetsGeometry descriptionPadding;
   final List<Widget> slivers;
   final Future<void> Function() onSave;
@@ -21,7 +23,7 @@ class PrioritySettingsScaffold extends StatelessWidget {
     required this.hasChanges,
     required this.title,
     required this.description,
-    required this.infoText,
+    this.infoText,
     required this.slivers,
     required this.onSave,
     required this.onConfirmDiscard,
@@ -44,65 +46,68 @@ class PrioritySettingsScaffold extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final wideInset = wideListInset(context);
 
-    return PopScope(
-      canPop: !hasChanges,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-        final shouldPop = await onConfirmDiscard(context);
-        if (shouldPop && context.mounted) {
-          Navigator.pop(context);
-        }
-      },
-      child: Scaffold(
-        body: CustomScrollView(
-          slivers: [
-            AppSliverHeader.page(
-              title: title,
-              leading: AppIconButton(
-                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => _handleBack(context),
+    return MosixSettingsTheme(
+      child: PopScope(
+        canPop: !hasChanges,
+        onPopInvokedWithResult: (didPop, result) async {
+          if (didPop) return;
+          final shouldPop = await onConfirmDiscard(context);
+          if (shouldPop && context.mounted) {
+            Navigator.pop(context);
+          }
+        },
+        child: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              AppSliverHeader.page(
+                title: title,
+                leading: AppIconButton(
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: () => _handleBack(context),
+                ),
+                actions: [
+                  if (hasChanges)
+                    ExpressiveButton(
+                      text: true,
+                      onPressed: onSave,
+                      child: Text(context.l10n.dialogSave),
+                    ),
+                ],
               ),
-              actions: [
-                if (hasChanges)
-                  ExpressiveButton(
-                    text: true,
-                    onPressed: onSave,
-                    child: Text(context.l10n.dialogSave),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: descriptionPadding.add(
+                    EdgeInsets.symmetric(horizontal: wideInset),
                   ),
-              ],
-            ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: descriptionPadding.add(
-                  EdgeInsets.symmetric(horizontal: wideInset),
-                ),
-                child: Text(
-                  description,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
+                  child: Text(
+                    description,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ),
-            ),
-            ...slivers,
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  16 + wideInset,
-                  16,
-                  16 + wideInset,
-                  16,
+              ...slivers,
+              if (infoText case final infoText?)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      16 + wideInset,
+                      16,
+                      16 + wideInset,
+                      16,
+                    ),
+                    child: SettingsInfoCard(
+                      icon: Icons.info_outline,
+                      message: infoText,
+                      margin: EdgeInsets.zero,
+                    ),
+                  ),
                 ),
-                child: SettingsInfoCard(
-                  icon: Icons.info_outline,
-                  message: infoText,
-                  margin: EdgeInsets.zero,
-                ),
-              ),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 32)),
-          ],
+              const NavBarSliverSpacer(),
+            ],
+          ),
         ),
       ),
     );

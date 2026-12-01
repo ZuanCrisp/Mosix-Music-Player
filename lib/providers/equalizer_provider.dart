@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mosix/models/equalizer_filter_text.dart';
 import 'package:mosix/models/equalizer_settings.dart';
 import 'package:mosix/services/playback_equalizer.dart';
 
@@ -23,9 +24,12 @@ final equalizerProvider = NotifierProvider<EqualizerController, EqualizerState>(
 
 class EqualizerController extends Notifier<EqualizerState> {
   static const storageKey = 'playback_equalizer_v1';
+
+  /// The most custom presets kept, as [savePreset] enforces.
+  static const maxPresets = 100;
   int _revision = 0;
   bool _disposed = false;
-  String? _pending;
+  EqualizerState? _pending;
   bool _saving = false;
   Timer? _saveTimer;
   late Future<void> _loading;
@@ -73,7 +77,7 @@ class EqualizerController extends Notifier<EqualizerState> {
           settings: state.settings,
           presets: merged.values.take(100).toList(),
         );
-        _pending = _serialize();
+        _pending = state;
       }
       playbackEqualizer.value = state.settings;
     } catch (_) {
@@ -85,7 +89,21 @@ class EqualizerController extends Notifier<EqualizerState> {
     }
   }
 
+  /// Completes once the saved settings were read (or failed to read).
+  Future<void> ensureLoaded() => _loading;
+
   void update(EqualizerSettings settings) => _commit(settings, state.presets);
+
+  /// Replaces the custom presets with [presets] (Mosix Link sound sync).
+  /// The curve playing now stays as it is.
+  void replacePresets(List<EqualizerPreset> presets) {
+    final names = {for (final preset in presets) preset.name};
+    for (final preset in state.presets) {
+      if (!names.contains(preset.name)) _deletedPresets.add(preset.name);
+    }
+    _deletedPresets.removeAll(names);
+    _commit(state.settings, presets.take(maxPresets).toList());
+  }
 
   void applyPreset(EqualizerPreset preset) =>
       update(state.settings.withToneOf(preset.settings));
@@ -121,6 +139,38 @@ class EqualizerController extends Notifier<EqualizerState> {
         ...EqualizerPreset(name, state.settings).toJson(),
       });
 
+  /// The filters playing now as a plain text filter list.
+  String exportFilters() => EqualizerFilterText.format(state.settings);
+
+  /// Takes a preset file of the app or a plain text filter list. Returns how
+  /// many filters of the list were of a kind the equalizer has none of.
+  int importFile(String source) {
+    if (source.trimLeft().startsWith('{')) {
+      importPreset(source);
+      return 0;
+    }
+    return importFilters(source);
+  }
+
+  /// Plays the filters of a plain text filter list. A list that names its
+  /// own preamp carries its headroom, so none is added on top.
+  int importFilters(String source) {
+    if (source.length > 65536) {
+      throw const FormatException('Preset file is too large.');
+    }
+    final text = EqualizerFilterText.parse(source);
+    final preamp = text.preamp;
+    update(
+      state.settings.copyWith(
+        parametric: true,
+        filters: text.filters,
+        preamp: preamp?.clamp(-24.0, 12.0),
+        autoHeadroom: preamp == null ? null : false,
+      ),
+    );
+    return text.skipped;
+  }
+
   void importPreset(String source) {
     if (source.length > 65536) {
       throw const FormatException('Preset file is too large.');
@@ -148,10 +198,12 @@ class EqualizerController extends Notifier<EqualizerState> {
     _revision++;
     state = EqualizerState(
       settings: settings,
-      presets: List.unmodifiable(presets),
+      presets: identical(presets, state.presets)
+          ? presets
+          : List.unmodifiable(presets),
     );
     playbackEqualizer.value = settings;
-    _pending = _serialize();
+    _pending = state;
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(milliseconds: 350), () {
       if (!_saving) unawaited(_save());
@@ -164,7 +216,7 @@ class EqualizerController extends Notifier<EqualizerState> {
       await _loading;
       final prefs = await SharedPreferences.getInstance();
       while (_pending != null) {
-        final value = _pending!;
+        final value = _serialize(_pending!);
         _pending = null;
         if (!await prefs.setString(storageKey, value)) {
           throw StateError('Write failed');
@@ -183,8 +235,8 @@ class EqualizerController extends Notifier<EqualizerState> {
     }
   }
 
-  String _serialize() => jsonEncode({
-    'settings': state.settings.toJson(),
-    'presets': state.presets.map((v) => v.toJson()).toList(),
+  String _serialize(EqualizerState snapshot) => jsonEncode({
+    'settings': snapshot.settings.toJson(),
+    'presets': snapshot.presets.map((v) => v.toJson()).toList(),
   });
 }

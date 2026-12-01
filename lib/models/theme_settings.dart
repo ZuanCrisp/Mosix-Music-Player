@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 
 const String kThemeModeKey = 'theme_mode';
@@ -9,6 +9,7 @@ const String kUseAmoledKey = 'use_amoled';
 const String kThemeStyleKey = 'theme_style';
 const String kMosixAccentKey = 'mosix_accent';
 const String kLegacyMosixAccentKey = 'mornye_accent';
+const String kMosixAccentMovedToBlueKey = 'mosix_accent_moved_to_blue';
 const String kUseSystemFontKey = 'use_system_font';
 const String kCustomFontIdKey = 'custom_font_id';
 const String kCustomFontNameKey = 'custom_font_name';
@@ -16,6 +17,21 @@ const String kLyricsTextScaleKey = 'lyrics_text_scale';
 
 double normalizeLyricsTextScale(num? value) =>
     value != null && value.isFinite ? value.toDouble().clamp(0.8, 1.4) : 1.0;
+const String kLyricsBlurKey = 'lyrics_blur';
+
+/// How strongly Mosix blurs the lyric lines around the current one: 0 turns
+/// it off, 1 is the default.
+double normalizeLyricsBlur(num? value) =>
+    value != null && value.isFinite ? value.toDouble().clamp(0.0, 1.5) : 1.0;
+const String kLyricsOffsetKey = 'lyrics_offset_ms';
+const int kMaxLyricsOffsetMs = 2000;
+
+/// How much later synced lyrics follow playback, in milliseconds, so they
+/// match audio that reaches the ears late (such as over Bluetooth). Negative
+/// values show them earlier.
+int normalizeLyricsOffsetMs(num? value) => value != null && value.isFinite
+    ? value.round().clamp(-kMaxLyricsOffsetMs, kMaxLyricsOffsetMs)
+    : 0;
 const String kMosixGlassClarityKey = 'mosix_glass_clarity';
 const String kMosixGlassOutlinesKey = 'mosix_glass_outlines';
 const String kLegacyMosixGlassClarityKey = 'mornye_glass_clarity';
@@ -33,7 +49,7 @@ enum MosixAccent { red, orange, green, teal, blue, purple, pink }
 MosixAccent mosixAccentFromString(String? value) =>
     MosixAccent.values.firstWhere(
       (accent) => accent.name == value,
-      orElse: () => MosixAccent.red,
+      orElse: () => MosixAccent.blue,
     );
 
 /// Style used until the person picks one: Mosix on Android and macOS,
@@ -52,7 +68,7 @@ AppThemeStyle themeStyleFromString(String? value) {
   );
 }
 
-/// Default Spotify green color for fallback
+/// Fallback seed when dynamic color and a custom seed are unavailable.
 const int kDefaultSeedColor = 0xFF1DB954;
 
 class ThemeSettings {
@@ -66,6 +82,8 @@ class ThemeSettings {
   final String customFontId;
   final String customFontName;
   final double lyricsTextScale;
+  final double lyricsBlur;
+  final int lyricsOffsetMs;
   final double mosixGlassClarity;
   final bool mosixGlassOutlines;
 
@@ -75,11 +93,13 @@ class ThemeSettings {
     this.seedColorValue = kDefaultSeedColor,
     this.useAmoled = false,
     this.style = AppThemeStyle.material,
-    this.mosixAccent = MosixAccent.red,
+    this.mosixAccent = MosixAccent.blue,
     this.useSystemFont = false,
     this.customFontId = '',
     this.customFontName = '',
     this.lyricsTextScale = 1,
+    this.lyricsBlur = 1,
+    this.lyricsOffsetMs = 0,
     this.mosixGlassClarity = kDefaultMosixGlassClarity,
     this.mosixGlassOutlines = true,
   });
@@ -97,6 +117,8 @@ class ThemeSettings {
     String? customFontId,
     String? customFontName,
     double? lyricsTextScale,
+    double? lyricsBlur,
+    int? lyricsOffsetMs,
     double? mosixGlassClarity,
     bool? mosixGlassOutlines,
   }) {
@@ -112,6 +134,10 @@ class ThemeSettings {
       customFontName: customFontName ?? this.customFontName,
       lyricsTextScale: normalizeLyricsTextScale(
         lyricsTextScale ?? this.lyricsTextScale,
+      ),
+      lyricsBlur: normalizeLyricsBlur(lyricsBlur ?? this.lyricsBlur),
+      lyricsOffsetMs: normalizeLyricsOffsetMs(
+        lyricsOffsetMs ?? this.lyricsOffsetMs,
       ),
       mosixGlassClarity: normalizeMosixGlassClarity(
         mosixGlassClarity ?? this.mosixGlassClarity,
@@ -131,6 +157,8 @@ class ThemeSettings {
     kCustomFontIdKey: customFontId,
     kCustomFontNameKey: customFontName,
     kLyricsTextScaleKey: lyricsTextScale,
+    kLyricsBlurKey: lyricsBlur,
+    kLyricsOffsetKey: lyricsOffsetMs,
     kMosixGlassClarityKey: mosixGlassClarity,
     kMosixGlassOutlinesKey: mosixGlassOutlines,
   };
@@ -151,6 +179,8 @@ class ThemeSettings {
       lyricsTextScale: normalizeLyricsTextScale(
         json[kLyricsTextScaleKey] as num?,
       ),
+      lyricsBlur: normalizeLyricsBlur(json[kLyricsBlurKey] as num?),
+      lyricsOffsetMs: normalizeLyricsOffsetMs(json[kLyricsOffsetKey] as num?),
       mosixGlassClarity: normalizeMosixGlassClarity(
         (json[kMosixGlassClarityKey] ?? json[kLegacyMosixGlassClarityKey])
             as num?,
@@ -176,6 +206,8 @@ class ThemeSettings {
         other.customFontId == customFontId &&
         other.customFontName == customFontName &&
         other.lyricsTextScale == lyricsTextScale &&
+        other.lyricsBlur == lyricsBlur &&
+        other.lyricsOffsetMs == lyricsOffsetMs &&
         other.mosixGlassClarity == mosixGlassClarity &&
         other.mosixGlassOutlines == mosixGlassOutlines;
   }
@@ -192,6 +224,8 @@ class ThemeSettings {
       customFontId.hashCode ^
       customFontName.hashCode ^
       lyricsTextScale.hashCode ^
+      lyricsBlur.hashCode ^
+      lyricsOffsetMs.hashCode ^
       mosixGlassClarity.hashCode ^
       mosixGlassOutlines.hashCode;
 }

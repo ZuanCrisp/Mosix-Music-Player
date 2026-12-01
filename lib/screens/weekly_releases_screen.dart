@@ -1,11 +1,13 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/weekly_releases_provider.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
-import 'package:mosix/utils/clickable_metadata.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
+import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_refresh_indicator.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
@@ -14,7 +16,9 @@ import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
 class WeeklyReleasesScreen extends ConsumerStatefulWidget {
-  const WeeklyReleasesScreen({super.key});
+  const WeeklyReleasesScreen({super.key, this.days = 7});
+
+  final int days;
 
   @override
   ConsumerState<WeeklyReleasesScreen> createState() =>
@@ -22,7 +26,7 @@ class WeeklyReleasesScreen extends ConsumerStatefulWidget {
 }
 
 class _WeeklyReleasesScreenState extends ConsumerState<WeeklyReleasesScreen> {
-  int _days = 7;
+  late int _days = widget.days;
   bool _refresh = false;
 
   Future<void> _reload() async {
@@ -48,6 +52,7 @@ class _WeeklyReleasesScreenState extends ConsumerState<WeeklyReleasesScreen> {
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             AppSliverHeader.page(title: context.l10n.weeklyReleases),
+            AppRefreshIndicator.sliver(),
             // Centered at the reading width on tablets, under the title.
             SliverPadding(
               padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
@@ -110,20 +115,27 @@ class _WeeklyReleasesScreenState extends ConsumerState<WeeklyReleasesScreen> {
                           ),
                         if (releases.isEmpty)
                           SliverToBoxAdapter(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Text(context.l10n.weeklyReleasesEmpty),
+                            child: EmptyState(
+                              icon: Icons.new_releases_outlined,
+                              title: context.l10n.weeklyReleasesEmpty,
                             ),
                           ),
-                        SliverList.list(
-                          children: [
-                            for (final release in releases)
-                              ListTile(
+                        if (releases.isNotEmpty)
+                          SliverList.separated(
+                            itemCount: releases.length,
+                            separatorBuilder: (_, _) => context.isMosix
+                                ? const Divider(height: 1, indent: 88)
+                                : const SizedBox(height: 2),
+                            itemBuilder: (context, index) {
+                              final release = releases[index];
+                              final tile = ListTile(
                                 leading: release.coverUrl == null
                                     ? const SizedBox(
                                         width: 56,
                                         height: 56,
-                                        child: Icon(Icons.album_outlined),
+                                        child: AppIcon.adaptive(
+                                          Icons.album_outlined,
+                                        ),
                                       )
                                     : CachedCoverImage(
                                         imageUrl: release.coverUrl!,
@@ -143,18 +155,32 @@ class _WeeklyReleasesScreenState extends ConsumerState<WeeklyReleasesScreen> {
                                   coverUrl: release.coverUrl,
                                   extensionId: release.providerId,
                                 ),
-                              ),
-                          ],
-                        ),
+                              );
+                              if (context.isMosix) return tile;
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                ),
+                                child: Material(
+                                  color: settingsGroupColor(context),
+                                  clipBehavior: Clip.antiAlias,
+                                  borderRadius: connectedRowRadius(
+                                    context,
+                                    first: index == 0,
+                                    last: index == releases.length - 1,
+                                  ),
+                                  child: tile,
+                                ),
+                              );
+                            },
+                          ),
                       ];
                     },
                   ),
                 ],
               ),
             ),
-            SliverToBoxAdapter(
-              child: SizedBox(height: context.navBarBottomInset),
-            ),
+            const NavBarSliverSpacer(),
           ],
         ),
       ),

@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/connected_icon_buttons.dart';
 
-enum _AppIconButtonVariant { standard, filled, tonal, outlined }
+enum _AppIconButtonVariant { standard, filled, tonal }
 
 /// Drop-in [IconButton] with the Material 3 Expressive shape and press motion.
 ///
@@ -55,21 +56,6 @@ class AppIconButton extends StatelessWidget {
     this.visualDensity,
   }) : _variant = _AppIconButtonVariant.tonal;
 
-  const AppIconButton.outlined({
-    super.key,
-    required this.icon,
-    required this.onPressed,
-    this.tooltip,
-    this.color,
-    this.iconSize,
-    this.isSelected,
-    this.selectedIcon,
-    this.style,
-    this.padding,
-    this.constraints,
-    this.visualDensity,
-  }) : _variant = _AppIconButtonVariant.outlined;
-
   final Widget icon;
   final VoidCallback? onPressed;
   final String? tooltip;
@@ -105,6 +91,19 @@ class AppIconButton extends StatelessWidget {
     final selectedIcon = this.selectedIcon == null
         ? null
         : symbolIconWidget(this.selectedIcon!);
+    final segment = ConnectedIconSegment.maybeOf(context);
+    if (segment != null) {
+      return ConnectedSegmentButton(
+        segment: segment,
+        icon: icon,
+        selectedIcon: selectedIcon,
+        onPressed: onPressed,
+        tooltip: tooltip,
+        color: color,
+        iconSize: iconSize,
+        isSelected: isSelected,
+      );
+    }
     if (!materialExpressiveEnabled(context) || _keepsMaterialLayout) {
       return switch (_variant) {
         _AppIconButtonVariant.standard => IconButton(
@@ -134,19 +133,6 @@ class AppIconButton extends StatelessWidget {
           visualDensity: visualDensity,
         ),
         _AppIconButtonVariant.tonal => IconButton.filledTonal(
-          icon: icon,
-          selectedIcon: selectedIcon,
-          onPressed: onPressed,
-          tooltip: tooltip,
-          color: color,
-          iconSize: iconSize,
-          isSelected: isSelected,
-          style: style,
-          padding: padding,
-          constraints: constraints,
-          visualDensity: visualDensity,
-        ),
-        _AppIconButtonVariant.outlined => IconButton.outlined(
           icon: icon,
           selectedIcon: selectedIcon,
           onPressed: onPressed,
@@ -190,7 +176,6 @@ class AppIconButton extends StatelessWidget {
             _AppIconButtonVariant.standard => M3EIconButtonVariant.standard,
             _AppIconButtonVariant.filled => M3EIconButtonVariant.filled,
             _AppIconButtonVariant.tonal => M3EIconButtonVariant.tonal,
-            _AppIconButtonVariant.outlined => M3EIconButtonVariant.outlined,
           },
           decoration: M3EIconButtonDecoration(
             foregroundColor: foreground,

@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
-import 'package:flutter/material.dart' show Icons;
-import 'package:material_symbols_icons/symbols.dart';
+import 'package:material_ui/material_ui.dart' show Icons;
+import 'package:mosix_symbols/symbols.dart';
 
 /// Material Symbols Rounded counterpart of a legacy Material icon.
 ///
@@ -111,11 +111,11 @@ final Map<IconData, IconData> _filledSymbols = {
   Icons.grid_view: Symbols.grid_view_rounded,
   Icons.grid_view_rounded: Symbols.grid_view_rounded,
   Icons.headphones: Symbols.headphones_rounded,
+  Icons.hearing: Symbols.hearing_rounded,
   Icons.high_quality: Symbols.high_quality_rounded,
   Icons.high_quality_rounded: Symbols.high_quality_rounded,
   Icons.history: Symbols.history_rounded,
   Icons.home: Symbols.home_rounded,
-  Icons.home_rounded: Symbols.home_rounded,
   Icons.hourglass_top_rounded: Symbols.hourglass_top_rounded,
   Icons.ios_share: Symbols.ios_share_rounded,
   Icons.keyboard_arrow_down: Symbols.keyboard_arrow_down_rounded,
@@ -132,11 +132,14 @@ final Map<IconData, IconData> _filledSymbols = {
   Icons.manage_search: Symbols.manage_search_rounded,
   Icons.memory: Symbols.memory_rounded,
   Icons.menu_book: Symbols.menu_book_rounded,
+  Icons.mic: Symbols.mic_rounded,
+  Icons.mic_off: Symbols.mic_off_rounded,
   Icons.more_vert: Symbols.more_vert_rounded,
   Icons.multiline_chart: Symbols.multiline_chart_rounded,
   Icons.multiline_chart_rounded: Symbols.multiline_chart_rounded,
   Icons.music_note: Symbols.music_note_rounded,
   Icons.music_note_rounded: Symbols.music_note_rounded,
+  Icons.music_off: Symbols.music_off_rounded,
   Icons.new_releases: Symbols.new_releases_rounded,
   Icons.notifications: Symbols.notifications_rounded,
   Icons.notifications_active: Symbols.notifications_active_rounded,
@@ -215,6 +218,7 @@ final Map<IconData, IconData> _filledSymbols = {
   Icons.trending_up: Symbols.trending_up_rounded,
   Icons.tune: Symbols.tune_rounded,
   Icons.tune_rounded: Symbols.tune_rounded,
+  Icons.undo: Symbols.undo_rounded,
   Icons.update: Symbols.update_rounded,
   Icons.usb: Symbols.usb_rounded,
   Icons.usb_rounded: Symbols.usb_rounded,
@@ -248,7 +252,6 @@ final Map<IconData, IconData> _outlinedSymbols = {
   Icons.build_outlined: Symbols.build_rounded,
   Icons.calendar_today_outlined: Symbols.calendar_today_rounded,
   Icons.camera_alt_outlined: Symbols.camera_alt_rounded,
-  Icons.campaign_outlined: Symbols.campaign_rounded,
   Icons.cancel_outlined: Symbols.cancel_rounded,
   Icons.category_outlined: Symbols.category_rounded,
   Icons.check_circle_outline: Symbols.check_circle_rounded,
@@ -256,6 +259,7 @@ final Map<IconData, IconData> _outlinedSymbols = {
   Icons.cleaning_services_outlined: Symbols.cleaning_services_rounded,
   Icons.cloud_download_outlined: Symbols.cloud_download_rounded,
   Icons.cloud_outlined: Symbols.cloud_rounded,
+  Icons.cloud_upload_outlined: Symbols.cloud_upload_rounded,
   Icons.color_lens_outlined: Symbols.color_lens_rounded,
   Icons.compress_outlined: Symbols.compress_rounded,
   Icons.content_copy_outlined: Symbols.content_copy_rounded,
@@ -267,6 +271,7 @@ final Map<IconData, IconData> _outlinedSymbols = {
   Icons.download_for_offline_outlined: Symbols.download_for_offline_rounded,
   Icons.download_outlined: Symbols.download_rounded,
   Icons.downloading_outlined: Symbols.downloading_rounded,
+  Icons.drive_file_move_outlined: Symbols.drive_file_move_rounded,
   Icons.dynamic_feed_outlined: Symbols.dynamic_feed_rounded,
   Icons.edit_outlined: Symbols.edit_rounded,
   Icons.error_outline: Symbols.error_rounded,
@@ -341,6 +346,7 @@ final Map<IconData, IconData> _outlinedSymbols = {
   Icons.remove_circle_outline: Symbols.remove_circle_rounded,
   Icons.report_gmailerrorred_outlined: Symbols.report_gmailerrorred_rounded,
   Icons.save_outlined: Symbols.save_rounded,
+  Icons.screen_lock_portrait_outlined: Symbols.screen_lock_portrait_rounded,
   Icons.sd_storage_outlined: Symbols.sd_storage_rounded,
   Icons.security_outlined: Symbols.security_rounded,
   Icons.segment_outlined: Symbols.segment_rounded,
@@ -349,6 +355,7 @@ final Map<IconData, IconData> _outlinedSymbols = {
   Icons.share_outlined: Symbols.share_rounded,
   Icons.smart_display_outlined: Symbols.smart_display_rounded,
   Icons.source_outlined: Symbols.source_rounded,
+  Icons.spatial_audio_outlined: Symbols.spatial_audio_rounded,
   Icons.speaker_group_outlined: Symbols.speaker_group_rounded,
   Icons.speed_outlined: Symbols.speed_rounded,
   Icons.storage_outlined: Symbols.storage_rounded,

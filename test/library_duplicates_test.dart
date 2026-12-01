@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mosix/services/library_database_models.dart';
+import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/services/library_duplicates.dart';
 import 'package:mosix/services/library_schema.dart';
 import 'package:mosix/services/network_storage_service.dart';

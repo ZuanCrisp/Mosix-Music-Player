@@ -1,8 +1,14 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'dart:math' as math;
+
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/desktop/desktop_inspector.dart';
+import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/mosix_glass_press.dart';
 
 /// Builds a horizontal list that scrolls with [controller].
 typedef DesktopScrollArrowsBuilder =
@@ -25,10 +31,30 @@ class DesktopScrollArrows extends StatefulWidget {
 
 class _DesktopScrollArrowsState extends State<DesktopScrollArrows> {
   final _controller = ScrollController();
-  bool _hovered = false;
+  // Hovering shows the arrows alone; the list and its cards keep their build.
+  final _hovered = ValueNotifier<bool>(false);
+  final _edges = ValueNotifier<(bool, bool)>((false, false));
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_syncEdges);
+  }
+
+  void _syncEdges() {
+    final position = _controller.hasClients ? _controller.position : null;
+    final ready = position != null && position.hasContentDimensions;
+    final next = ready
+        ? (position.extentBefore > 0, position.extentAfter > 0)
+        : (false, false);
+    if (_edges.value != next) _edges.value = next;
+  }
 
   @override
   void dispose() {
+    _controller.removeListener(_syncEdges);
+    _edges.dispose();
+    _hovered.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -44,10 +70,13 @@ class _DesktopScrollArrowsState extends State<DesktopScrollArrows> {
     if (MediaQuery.disableAnimationsOf(context)) {
       _controller.jumpTo(target);
     } else {
+      // Most of a viewport: a spring that stops at the target rather than
+      // running the row past it.
+      final motion = AppMotion.surface(context);
       _controller.animateTo(
         target,
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
+        duration: motion.duration,
+        curve: motion.curve,
       );
     }
   }
@@ -57,41 +86,134 @@ class _DesktopScrollArrowsState extends State<DesktopScrollArrows> {
     final list = widget.builder(context, _controller);
     if (!isDesktopPlatform) return list;
     return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onEnter: (_) {
+        _syncEdges();
+        _hovered.value = true;
+      },
+      onExit: (_) => _hovered.value = false,
       child: Stack(
         children: [
           list,
-          if (_hovered)
-            ListenableBuilder(
-              listenable: _controller,
-              builder: (context, _) {
-                final position = _controller.hasClients
-                    ? _controller.position
-                    : null;
-                final ready = position != null && position.hasContentDimensions;
-                return Stack(
-                  children: [
-                    if (ready && position.extentBefore > 0)
-                      _arrow(context, forward: false),
-                    if (ready && position.extentAfter > 0)
-                      _arrow(context, forward: true),
-                  ],
+          // A zero-size child paints and hits nothing, as no child did.
+          ValueListenableBuilder<bool>(
+            valueListenable: _hovered,
+            builder: (context, hovered, _) {
+              // Mosix fades on its effects springs and leaves faster.
+              if (context.isMosix) {
+                return _ArrowsFade(
+                  hovered: hovered,
+                  enter: MosixMotion.effects,
+                  exit: MosixMotion.effectsFast,
+                  child: _arrows(context),
                 );
-              },
-            ),
+              }
+              // Material fades on the effects spring and leaves faster.
+              return _ArrowsFade(
+                hovered: hovered,
+                enter: AppMotion.effectsFast(
+                  context,
+                  const AppMotionSpec(
+                    Duration(milliseconds: 150),
+                    Curves.easeOut,
+                  ),
+                ),
+                exit: AppMotionSpec(
+                  MotionPace.duration(const Duration(milliseconds: 100)),
+                  Curves.easeOut,
+                ),
+                child: _arrows(context),
+              );
+            },
+          ),
         ],
       ),
     );
+  }
+
+  Widget _arrows(BuildContext context) {
+    _syncEdges();
+    return ValueListenableBuilder<(bool, bool)>(
+      valueListenable: _edges,
+      builder: (context, edges, _) {
+        final (hasBack, hasForward) = edges;
+        return Stack(
+          children: [
+            if (hasBack) _arrow(context, forward: false),
+            if (hasForward) _arrow(context, forward: true),
+          ],
+        );
+      },
+    );
+  }
+
+  /// How far Mosix's glass inspector reaches over this shelf, so the forward
+  /// paddle stays beside it instead of beneath it.
+  double _glassCover(BuildContext context) {
+    if (desktopInspectorPanel.value == null) return 0;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return 0;
+    final windowWidth = MediaQuery.sizeOf(context).width;
+    if (!desktopInspectorOverlays(windowWidth, mosix: true)) return 0;
+    if (Directionality.of(context) == TextDirection.rtl) {
+      final shelfStart = box.localToGlobal(Offset.zero).dx;
+      return math.max(0, mosixGlassInspectorWidth - shelfStart);
+    }
+    final shelfEnd = box.localToGlobal(Offset(box.size.width, 0)).dx;
+    return math.max(0, shelfEnd - (windowWidth - mosixGlassInspectorWidth));
   }
 
   Widget _arrow(BuildContext context, {required bool forward}) {
     final l10n = context.l10n;
     final mosix = context.isMosix;
     final colorScheme = Theme.of(context).colorScheme;
-    final icon = forward
-        ? (mosix ? CupertinoIcons.forward : Icons.chevron_right)
-        : (mosix ? CupertinoIcons.back : Icons.chevron_left);
+    // Both icon sets mirror themselves in right-to-left layouts.
+    final icon = mosix
+        ? (forward ? CupertinoIcons.forward : CupertinoIcons.back)
+        : (forward ? Icons.chevron_right : Icons.chevron_left);
+    if (mosix) {
+      // A tall glass paddle stays close to the edge of the shelf.
+      return PositionedDirectional(
+        start: forward ? null : 6,
+        end: forward ? 6 + _glassCover(context) : null,
+        top: 0,
+        bottom: 0,
+        child: Center(
+          child: Tooltip(
+            message: forward
+                ? l10n.desktopScrollForward
+                : l10n.desktopScrollBack,
+            child: SizedBox(
+              width: 28,
+              height: 52,
+              child: MosixGlassPress(
+                radius: 14,
+                child: MosixGlassPanel(
+                  radius: 14,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      onTap: () => _page(forward ? 1 : -1),
+                      splashFactory: NoSplash.splashFactory,
+                      hoverColor: colorScheme.onSurface.withValues(alpha: 0.06),
+                      highlightColor: colorScheme.onSurface.withValues(
+                        alpha: 0.12,
+                      ),
+                      child: Center(
+                        child: Icon(
+                          icon,
+                          size: 16,
+                          color: colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return PositionedDirectional(
       start: forward ? null : 8,
       end: forward ? 8 : null,
@@ -101,9 +223,7 @@ class _DesktopScrollArrowsState extends State<DesktopScrollArrows> {
         child: Tooltip(
           message: forward ? l10n.desktopScrollForward : l10n.desktopScrollBack,
           child: Material(
-            color: mosix
-                ? colorScheme.surface.withValues(alpha: 0.86)
-                : colorScheme.secondaryContainer,
+            color: colorScheme.secondaryContainer,
             shape: const CircleBorder(),
             elevation: 2,
             shadowColor: Colors.black38,
@@ -114,15 +234,68 @@ class _DesktopScrollArrowsState extends State<DesktopScrollArrows> {
                 dimension: 40,
                 child: Icon(
                   icon,
-                  size: mosix ? 20 : 24,
-                  color: mosix
-                      ? colorScheme.onSurface
-                      : colorScheme.onSecondaryContainer,
+                  size: 24,
+                  color: colorScheme.onSecondaryContainer,
                 ),
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Fades the arrows in and out with the pointer, building them only while
+/// they show so a shelf at rest stays free of scroll listeners.
+class _ArrowsFade extends StatefulWidget {
+  const _ArrowsFade({
+    required this.hovered,
+    required this.child,
+    required this.enter,
+    required this.exit,
+  });
+
+  final bool hovered;
+  final Widget child;
+  final AppMotionSpec enter;
+  final AppMotionSpec exit;
+
+  @override
+  State<_ArrowsFade> createState() => _ArrowsFadeState();
+}
+
+class _ArrowsFadeState extends State<_ArrowsFade> {
+  late bool _shown = widget.hovered;
+
+  @override
+  void didUpdateWidget(_ArrowsFade oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.hovered) _shown = true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Reduced motion shows and hides at once. A zero-length fade would end
+    // during this build and set state inside it.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _shown = widget.hovered;
+      return widget.hovered ? widget.child : const SizedBox.shrink();
+    }
+    if (!_shown) return const SizedBox.shrink();
+    final motion = widget.hovered ? widget.enter : widget.exit;
+    return IgnorePointer(
+      ignoring: !widget.hovered,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: widget.hovered ? 1 : 0),
+        duration: motion.duration,
+        curve: motion.curve,
+        onEnd: () {
+          if (!widget.hovered) setState(() => _shown = false);
+        },
+        builder: (context, opacity, child) =>
+            Opacity(opacity: opacity, child: child),
+        child: widget.child,
       ),
     );
   }

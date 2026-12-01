@@ -1,12 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
-import 'package:mosix/theme/mosix_theme.dart';
-import 'package:mosix/utils/clickable_metadata.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/controllers/local_playback.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
 import 'package:mosix/widgets/track_card.dart';
@@ -29,10 +28,17 @@ class TrackListTile extends ConsumerWidget {
   final bool isSelectionMode;
   final bool isSelected;
   final VoidCallback? onToggleSelection;
+
+  /// A long press, which selects the row; called in selection mode too.
   final VoidCallback? onEnterSelectionMode;
 
   /// [leading] is cover art. See [TrackCard.leadingArtwork].
   final bool leadingArtwork;
+
+  /// The album or playlist holding [track] at [queueIndex]; a local tap plays
+  /// on through it. See [playLocalIfAvailable].
+  final List<Track>? queue;
+  final int queueIndex;
 
   const TrackListTile({
     super.key,
@@ -47,16 +53,16 @@ class TrackListTile extends ConsumerWidget {
     this.onToggleSelection,
     this.onEnterSelectionMode,
     this.leadingArtwork = false,
+    this.queue,
+    this.queueIndex = 0,
   }) : assert(!isSelectionMode || onToggleSelection != null);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colorScheme = Theme.of(context).colorScheme;
-    // Material rows mark the current track; Mosix rows show no
-    // current-track state.
-    final playback = context.isMosix
-        ? null
-        : ref.watch(catalogTrackPlaybackUiProvider(catalogTrackKey(track)));
+    final playback = ref.watch(
+      catalogTrackPlaybackUiProvider(catalogTrackKey(track)),
+    );
 
     final isQueued = ref.watch(
       downloadQueueLookupProvider.select(
@@ -82,11 +88,11 @@ class TrackListTile extends ConsumerWidget {
         : false;
 
     return TrackCard(
-      style: TrackCardStyle.flat,
+      style: collectionTrackCardStyle(context),
       isSelectionMode: isSelectionMode,
       isSelected: isSelected,
-      isCurrent: playback?.isCurrent ?? false,
-      isPlaying: playback?.isPlaying ?? false,
+      isCurrent: playback.isCurrent,
+      isPlaying: playback.isPlaying,
       leadingArtwork: leadingArtwork,
       leading: leading,
       title: track.name,
@@ -97,15 +103,11 @@ class TrackListTile extends ConsumerWidget {
                 artistId: track.artistId,
                 coverUrl: track.coverUrl,
                 extensionId: track.source,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: colorScheme.onSurfaceVariant),
               )
             : Text(
                 track.artistName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: colorScheme.onSurfaceVariant),
               ),
         badges: [
           ...buildQualityBadges(
@@ -135,15 +137,16 @@ class TrackListTile extends ConsumerWidget {
               isQueued: isQueued,
               isInLocalLibrary: isInLocalLibrary,
             ),
-      onLongPress: isSelectionMode
-          ? null
-          : onEnterSelectionMode ??
-                () => TrackCollectionQuickActions.showTrackOptionsSheet(
+      onLongPress:
+          onEnterSelectionMode ??
+          (isSelectionMode
+              ? null
+              : () => TrackCollectionQuickActions.showTrackOptionsSheet(
                   context,
                   ref,
                   track,
                   hasLocalPlaybackCandidate: isInHistory || isInLocalLibrary,
-                ),
+                )),
     );
   }
 
@@ -161,7 +164,13 @@ class TrackListTile extends ConsumerWidget {
       return;
     }
 
-    final playedLocal = await playLocalIfAvailable(context, ref, track);
+    final playedLocal = await playLocalIfAvailable(
+      context,
+      ref,
+      track,
+      queue: queue,
+      queueIndex: queueIndex,
+    );
     if (playedLocal) {
       return;
     }
@@ -177,6 +186,8 @@ class TrackListTile extends ConsumerWidget {
     Track track, {
     required bool isInHistory,
     required void Function({bool forceQualityPicker}) onDownload,
+    List<Track>? queue,
+    int queueIndex = 0,
   }) async {
     if (ref.read(downloadQueueLookupProvider).byTrackId.containsKey(track.id)) {
       return;
@@ -196,7 +207,15 @@ class TrackListTile extends ConsumerWidget {
       onDownload(forceQualityPicker: true);
       return;
     }
-    if (await playLocalIfAvailable(context, ref, track)) return;
+    if (await playLocalIfAvailable(
+      context,
+      ref,
+      track,
+      queue: queue,
+      queueIndex: queueIndex,
+    )) {
+      return;
+    }
     onDownload();
   }
 }

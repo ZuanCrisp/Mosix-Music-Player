@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
@@ -17,7 +19,9 @@ class AppSliverHeader extends StatelessWidget {
     super.key,
     required this.title,
     this.actions,
+    this.titleTrailing,
     this.alignToContent = false,
+    this.contentInset,
   }) : leading = null,
        _showLeading = false;
 
@@ -29,10 +33,18 @@ class AppSliverHeader extends StatelessWidget {
     this.actions,
     this.leading,
     this.alignToContent = true,
-  }) : _showLeading = true;
+  }) : contentInset = null,
+       titleTrailing = null,
+       _showLeading = true;
 
   final String title;
   final List<Widget>? actions;
+
+  /// One button on the title's line at its trailing end, such as Home's
+  /// account avatar, as beside iOS large titles. It follows the title as the
+  /// header collapses and ends centered in the bar; [actions] stay in the top
+  /// row. It must fit a [_titleTrailingExtent] square.
+  final Widget? titleTrailing;
 
   /// Overrides the default back button. Only used by the page variant.
   final Widget? leading;
@@ -40,6 +52,9 @@ class AppSliverHeader extends StatelessWidget {
   /// Lines the expanded title up with content centered by [wideListInset] on
   /// tablets. Full-bleed pages (carousels, grids) keep it at the screen edge.
   final bool alignToContent;
+
+  /// The content's own side inset, when it is not [wideListInset].
+  final double? contentInset;
 
   final bool _showLeading;
 
@@ -49,6 +64,41 @@ class AppSliverHeader extends StatelessWidget {
 
   /// Content margin the expanded title aligns to.
   static const double _contentMargin = 24;
+
+  /// Square slot for [titleTrailing]: a 44pt avatar in a 56pt touch target.
+  static const double _titleTrailingExtent = 56;
+
+  static final _titleLineHeightCache = <Object, double>{};
+
+  /// Height of the title's line, which [titleTrailing] centers on. The title
+  /// inherits the style [FlexibleSpaceBar] gives it under Material 3.
+  static double _titleLineHeight(
+    BuildContext context,
+    String text,
+    TextStyle style,
+  ) {
+    final resolvedStyle = Theme.of(context).textTheme.titleLarge!.merge(style);
+    final direction = Directionality.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final key = (text, resolvedStyle, direction, scaler, locale);
+    final cached = _titleLineHeightCache[key];
+    if (cached != null) return cached;
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: resolvedStyle),
+      textDirection: direction,
+      textScaler: scaler,
+      locale: locale,
+      maxLines: 1,
+    )..layout();
+    final height = painter.height;
+    painter.dispose();
+    if (_titleLineHeightCache.length >= 32) {
+      _titleLineHeightCache.remove(_titleLineHeightCache.keys.first);
+    }
+    _titleLineHeightCache[key] = height;
+    return height;
+  }
 
   static bool _isNestedNavigatorRoot(BuildContext context) {
     if (ModalRoute.of(context)?.canPop ?? true) return false;
@@ -62,19 +112,24 @@ class AppSliverHeader extends StatelessWidget {
     final tokens = context.tokens;
     final colorScheme = Theme.of(context).colorScheme;
     final topPadding = normalizedHeaderTopPadding(context);
-    // Short landscape windows give the large title less headroom so content
-    // starts higher. Portrait phones, even small ones, keep the full header.
-    final screenSize = MediaQuery.sizeOf(context);
-    final expandedHeight =
-        screenSize.height < screenSize.width && screenSize.height < 720
-        ? tokens.headerExpandedHeight - 24
-        : tokens.headerExpandedHeight;
-    final maxHeight = expandedHeight + topPadding;
-    final edgeInset = detailHeaderEdgeInset(context);
     // A page at the root of a nested navigator, such as the desktop settings
     // detail pane, has nothing to go back to.
     final showLeading =
         _showLeading && (leading != null || !_isNestedNavigatorRoot(context));
+    // Short landscape windows give the large title less headroom so content
+    // starts higher. Portrait phones, even small ones, keep the full header.
+    final screenSize = MediaQuery.sizeOf(context);
+    final shortened =
+        screenSize.height < screenSize.width && screenSize.height < 720
+        ? tokens.headerExpandedHeight - 24
+        : tokens.headerExpandedHeight;
+    // A back button needs the full phone header: the shorter desktop and
+    // landscape headers left the large title touching it.
+    final expandedHeight = showLeading
+        ? math.max(shortened, AppTokens.standard.headerExpandedHeight)
+        : shortened;
+    final maxHeight = expandedHeight + topPadding;
+    final edgeInset = detailHeaderEdgeInset(context);
 
     return SliverAppBar(
       expandedHeight: maxHeight,
@@ -95,7 +150,7 @@ class AppSliverHeader extends StatelessWidget {
                           tooltip: MaterialLocalizations.of(
                             context,
                           ).backButtonTooltip,
-                          icon: const AppIcon(Icons.chevron_left),
+                          icon: const AppIcon.adaptive(Icons.arrow_back),
                           onPressed: () => Navigator.pop(context),
                         )
                       // Expressive app bars hold navigation in a tonal circle.
@@ -135,8 +190,11 @@ class AppSliverHeader extends StatelessWidget {
           final expandRatio = extentDelta > 0
               ? ((currentExtent - minExtent) / extentDelta).clamp(0.0, 1.0)
               : 0.0;
-          final contentMargin =
-              _contentMargin + (alignToContent ? wideListInset(context) : 0);
+          final contentOffset = alignToContent
+              ? contentInset ?? wideListInset(context)
+              : 0.0;
+          final contentMargin = _contentMargin + contentOffset;
+          final trailingInset = edgeInset + contentOffset;
           final leftPadding = showLeading
               ? (_leadingClearance + edgeInset) -
                     (((_leadingClearance + edgeInset) - contentMargin) *
@@ -147,13 +205,22 @@ class AppSliverHeader extends StatelessWidget {
               (tokens.headerExpandedTitleSize -
                       tokens.headerCollapsedTitleSize) *
                   expandRatio;
+          final titleStyle = TextStyle(
+            fontSize: fontSize,
+            fontWeight: FontWeight.bold,
+            letterSpacing: context.isMosix ? -0.7 * expandRatio : null,
+            color: colorScheme.onSurface,
+          );
 
-          final bar = FlexibleSpaceBar(
+          final flexibleBar = FlexibleSpaceBar(
             centerTitle: false,
             expandedTitleScale: 1.0,
             titlePadding: EdgeInsetsDirectional.only(
               start: leftPadding,
-              end: tokens.gapLg,
+              // A long greeting ellipsizes before it reaches the avatar.
+              end: titleTrailing == null
+                  ? tokens.gapLg
+                  : trailingInset + _titleTrailingExtent + tokens.gapSm,
               bottom: tokens.gapLg,
             ),
             title: Semantics(
@@ -164,15 +231,42 @@ class AppSliverHeader extends StatelessWidget {
                 // localized title overflowed instead of ellipsizing.
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: fontSize,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: context.isMosix ? -0.7 * expandRatio : null,
-                  color: colorScheme.onSurface,
-                ),
+                style: titleStyle,
               ),
             ),
           );
+          final expandedTitleStyle = TextStyle(
+            fontSize: tokens.headerExpandedTitleSize,
+            fontWeight: FontWeight.bold,
+            letterSpacing: context.isMosix ? -0.7 : null,
+            color: colorScheme.onSurface,
+          );
+          final bar = titleTrailing == null
+              ? flexibleBar
+              : Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    flexibleBar,
+                    PositionedDirectional(
+                      end: trailingInset,
+                      bottom:
+                          tokens.gapLg +
+                          (_titleLineHeight(
+                                        context,
+                                        title,
+                                        expandedTitleStyle,
+                                      ) *
+                                      (fontSize /
+                                          tokens.headerExpandedTitleSize) -
+                                  _titleTrailingExtent) /
+                              2,
+                      child: SizedBox.square(
+                        dimension: _titleTrailingExtent,
+                        child: Center(child: titleTrailing),
+                      ),
+                    ),
+                  ],
+                );
           if (context.isMosix) return bar;
           // Collapsed expressive bars sit on a container tone, like a
           // scrolled-under app bar, and fade back to the surface on expand.

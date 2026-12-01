@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/models/equalizer_settings.dart';
 import 'package:mosix/services/media_kit_audio_filters.dart';
+import 'package:mosix/services/playback_deck.dart';
 
 void main() {
   test('a disabled equalizer clears the chain', () {
@@ -87,6 +88,59 @@ void main() {
     });
   });
 
+  test('parametric filters replace the bands with their own sections', () {
+    final settings = const EqualizerSettings(enabled: true).copyWith(
+      parametric: true,
+      gains: [6, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      bass: 4,
+      filters: const [
+        EqualizerFilter(frequency: 105, gain: -2.1, q: 0.7),
+        EqualizerFilter(
+          type: EqualizerFilterType.lowShelf,
+          frequency: 80,
+          gain: 4,
+          q: 0.71,
+        ),
+        EqualizerFilter(
+          type: EqualizerFilterType.highShelf,
+          frequency: 30000,
+          gain: -3,
+          q: 0.5,
+        ),
+        EqualizerFilter(frequency: 500, gain: 0),
+        EqualizerFilter(frequency: 900, gain: 5, enabled: false),
+      ],
+    );
+    final chain = MpvAudioFilterChain.fromEqualizer(
+      settings,
+      sampleRate: 48000,
+    );
+    final sections = chain.filters
+        .where((f) => f.id.startsWith('filter'))
+        .map((f) => f.spec)
+        .toList();
+    expect(sections, [
+      'equalizer@filter0=f=105:t=q:w=0.7:g=-2.1',
+      'lowshelf@filter1=f=80:t=q:w=0.71:g=4',
+      // Kept below 45% of the sample rate, like a band.
+      'highshelf@filter2=f=21600:t=q:w=0.5:g=-3',
+    ]);
+    expect(chain.filters.any((f) => f.id.startsWith('band')), isFalse);
+    // The headroom is the filters' own peak, not the waiting bands': the
+    // shelf's 4 dB less what the cut beside it takes off.
+    expect(chain.filters.first.options['volume'], '-3.8297dB');
+
+    final bare = MpvAudioFilterChain.fromEqualizer(
+      settings,
+      sampleRate: 48000,
+      unavailable: const {'lowshelf', 'highshelf'},
+    );
+    expect(
+      bare.filters.where((f) => f.id.startsWith('filter')).map((f) => f.name),
+      ['equalizer'],
+    );
+  });
+
   test('filters missing from libmpv are left out', () {
     final settings = const EqualizerSettings(
       enabled: true,
@@ -145,5 +199,73 @@ void main() {
     expect(compressor.options, containsPair('attack', '1'));
     expect(compressor.options, containsPair('release', '1000'));
     expect(compressor.options, containsPair('ratio', '20'));
+  });
+
+  group('tempo', () {
+    test('without a shift only speed and pitch correction change', () {
+      final kept = MpvTempo.of(1.5, PlaybackPitch.none);
+      expect(kept.speed, 1.5);
+      expect(kept.pitchCorrection, isTrue);
+      expect(kept.filters, isEmpty);
+      expect(kept.tempoScale, isNull);
+      final following = MpvTempo.of(
+        0.8,
+        const PlaybackPitch(followsRate: true),
+      );
+      expect(following.speed, 0.8);
+      expect(following.pitchCorrection, isFalse);
+      expect(MpvAudioFilterChain.empty.withTempo(following).spec, '');
+    });
+
+    test('a shift is a rubberband filter after the equalizer', () {
+      final tempo = MpvTempo.of(1.25, const PlaybackPitch(semitones: 12));
+      expect(tempo.speed, 1.25);
+      expect(tempo.pitchCorrection, isTrue);
+      final chain = MpvAudioFilterChain.fromEqualizer(
+        const EqualizerSettings(enabled: true, limiter: false),
+      ).withTempo(tempo);
+      expect(
+        chain.spec,
+        endsWith(
+          'equalizer@band9=f=16000:t=q:w=1.4142:g=0,'
+          'rubberband@pitch=pitch=2:pitchq=quality]',
+        ),
+      );
+      // Without the equalizer the shift still has its graph.
+      expect(
+        MpvAudioFilterChain.empty.withTempo(tempo).spec,
+        '@mosix_format:format=format=floatp,'
+        '@mosix_dsp:lavfi=[rubberband@pitch=pitch=2:pitchq=quality]',
+      );
+    });
+
+    test('without rubberband mpv resamples and scaletempo restores', () {
+      final kept = MpvTempo.of(
+        1.5,
+        const PlaybackPitch(semitones: 12),
+        unavailable: {'rubberband'},
+      );
+      // Resampled by the frequency factor, stretched back to 1.5x.
+      expect(kept.speed, 2);
+      expect(kept.pitchCorrection, isFalse);
+      expect(kept.filters, isEmpty);
+      expect(kept.tempoScale, 0.75);
+      final following = MpvTempo.of(
+        1.5,
+        const PlaybackPitch(semitones: -12, followsRate: true),
+        unavailable: {'rubberband'},
+      );
+      expect(following.speed, 0.75);
+      expect(following.tempoScale, 2);
+      final chain = MpvAudioFilterChain.fromEqualizer(
+        const EqualizerSettings(enabled: true),
+      ).withTempo(kept);
+      expect(chain.spec, endsWith('],@mosix_tempo:scaletempo=scale=0.75'));
+      expect(
+        MpvAudioFilterChain.empty.withTempo(kept).spec,
+        '@mosix_tempo:scaletempo=scale=0.75',
+      );
+      expect(MpvAudioFilterChain.empty.withTempo(kept).isEmpty, isFalse);
+    });
   });
 }

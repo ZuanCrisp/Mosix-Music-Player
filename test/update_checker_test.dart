@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -25,8 +28,7 @@ Map<String, Object?> release(String version) => {
     for (final abi in ['arm32', 'arm64'])
       {
         'name': 'Mosix-v$version-$abi.apk',
-        'browser_download_url':
-            'https://example.test/Mosix-v$version-$abi.apk',
+        'browser_download_url': 'https://example.test/Mosix-v$version-$abi.apk',
         'digest': 'sha256:${List.filled(64, 'a').join()}',
       },
   ],
@@ -34,13 +36,30 @@ Map<String, Object?> release(String version) => {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory root;
+  const paths = MethodChannel('plugins.flutter.io/path_provider');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  Future<Map<String, dynamic>> cached() async =>
+      jsonDecode(
+            await File(
+              '${root.path}/preference_blobs/update_releases.json',
+            ).readAsString(),
+          )
+          as Map<String, dynamic>;
 
-  setUp(() {
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('update-blob-');
+    messenger.setMockMethodCallHandler(paths, (_) async => root.path);
     SharedPreferences.setMockInitialValues({});
     LogBuffer().clear();
     LogBuffer.loggingEnabled = true;
   });
-  tearDown(() => LogBuffer.loggingEnabled = false);
+  tearDown(() async {
+    LogBuffer.loggingEnabled = false;
+    messenger.setMockMethodCallHandler(paths, null);
+    await root.delete(recursive: true);
+  });
 
   for (final (abi, asset) in [
     ('arm64-v8a', 'arm64'),
@@ -77,13 +96,14 @@ void main() {
       expect(update?.apkSha256, List.filled(64, 'a').join());
       final prefs = await SharedPreferences.getInstance();
       expect(
-        prefs.getString('update_checker_releases_etag'),
+        (await cached())['update_checker_releases_etag'],
         '"new-release-list"',
       );
       expect(
-        prefs.getString('update_checker_releases_json'),
+        (await cached())['update_checker_releases_json'],
         contains('v5.0.5'),
       );
+      expect(prefs.getKeys(), isEmpty);
     });
   }
 
@@ -93,8 +113,7 @@ void main() {
         for (final abi in ['arm32', 'arm64'])
           {
             'name': 'Mosix-5.2.1-$abi.apk',
-            'browser_download_url':
-                'https://example.test/Mosix-5.2.1-$abi.apk',
+            'browser_download_url': 'https://example.test/Mosix-5.2.1-$abi.apk',
             'digest': 'sha256:${List.filled(64, 'a').join()}',
           },
       ];
@@ -142,6 +161,45 @@ void main() {
     },
   );
 
+  test('a delayed 304 preserves a newer body and its matching ETag', () async {
+    SharedPreferences.setMockInitialValues({
+      'update_checker_releases_json': jsonEncode([release('5.0.1')]),
+      'update_checker_releases_etag': '"old"',
+    });
+    final requestStarted = Completer<void>();
+    final response = Completer<http.Response>();
+    final delayed = UpdateChecker(
+      isAndroid: true,
+      installedVersion: '5.0.0',
+      supportedAbis: ['arm64-v8a'],
+      client: MockClient((request) {
+        expect(request.headers['If-None-Match'], '"old"');
+        requestStarted.complete();
+        return response.future;
+      }),
+    );
+    final waiting = delayed.checkForUpdate();
+    await requestStarted.future;
+    final newer = UpdateChecker(
+      isAndroid: true,
+      installedVersion: '5.0.0',
+      supportedAbis: ['arm64-v8a'],
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode([release('5.0.6')]),
+          200,
+          headers: {'etag': '"new"'},
+        ),
+      ),
+    );
+    expect((await newer.checkForUpdate())?.version, '5.0.6');
+    response.complete(http.Response('', 304));
+    await waiting;
+    final stored = await cached();
+    expect(stored['update_checker_releases_json'], contains('5.0.6'));
+    expect(stored['update_checker_releases_etag'], '"new"');
+  });
+
   test(
     'replacing a body without an ETag removes the previous validator',
     () async {
@@ -158,12 +216,7 @@ void main() {
         ),
       );
       expect((await checker.checkForUpdate())?.version, '5.0.5');
-      expect(
-        (await SharedPreferences.getInstance()).getString(
-          'update_checker_releases_etag',
-        ),
-        isNull,
-      );
+      expect((await cached())['update_checker_releases_etag'], isNull);
     },
   );
 
@@ -191,8 +244,9 @@ void main() {
       expect(messages, contains('could not be verified'));
       expect(messages, isNot(contains('No update available')));
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('update_checker_releases_json'), cachedBody);
-      expect(prefs.getString('update_checker_releases_etag'), '"cached"');
+      expect((await cached())['update_checker_releases_json'], cachedBody);
+      expect((await cached())['update_checker_releases_etag'], '"cached"');
+      expect(prefs.getKeys(), isEmpty);
     });
   }
 
@@ -252,7 +306,7 @@ void main() {
     );
     final stable = await checker.checkForUpdate();
     expect(stable?.version, '5.0.5');
-    expect(stable?.releasesBehind, UpdateChecker.forceUpdateThreshold);
+    expect(stable?.releasesBehind, 3);
     expect(
       (await checker.checkForUpdate(channel: 'preview'))?.version,
       '5.0.6-preview',
@@ -285,57 +339,63 @@ void main() {
   });
 
   for (final mosix in [false, true]) {
-    testWidgets(
-      'freshly discovered release opens the update dialog ($mosix)',
-      (tester) async {
-        tester.view.physicalSize = const Size(390, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final checker = UpdateChecker(
-          installedVersion: '5.0.0',
-          isAndroid: true,
-          supportedAbis: ['arm64-v8a'],
-          client: MockClient(
-            (_) async => http.Response(jsonEncode([release('5.0.5')]), 200),
-          ),
-        );
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [lowEndDeviceProvider.overrideWithValue(false)],
-            child: MaterialApp(
-              theme: mosix ? MosixTheme.build(Brightness.dark) : null,
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              home: Scaffold(
-                body: Builder(
-                  builder: (context) => TextButton(
-                    onPressed: () async {
-                      final update = await checker.checkForUpdate();
-                      if (context.mounted && update != null) {
-                        await showUpdateDialog(
-                          context,
-                          updateInfo: update,
-                          onDisableUpdates: () {},
-                        );
-                      }
-                    },
-                    child: const Text('Check now'),
-                  ),
+    testWidgets('freshly discovered release opens the update dialog ($mosix)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final checker = UpdateChecker(
+        installedVersion: '5.0.0',
+        isAndroid: true,
+        supportedAbis: ['arm64-v8a'],
+        client: MockClient(
+          (_) async => http.Response(jsonEncode([release('5.0.5')]), 200),
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [lowEndDeviceProvider.overrideWithValue(false)],
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : null,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async {
+                    final update = await checker.checkForUpdate();
+                    if (context.mounted && update != null) {
+                      await showUpdateDialog(
+                        context,
+                        updateInfo: update,
+                        onDisableUpdates: () {},
+                      );
+                    }
+                  },
+                  child: const Text('Check now'),
                 ),
               ),
             ),
           ),
-        );
+        ),
+      );
+      await tester.runAsync(() async {
         await tester.tap(find.text('Check now'));
-        await tester.pumpAndSettle();
-        expect(find.byType(UpdateDialog), findsOneWidget);
-        expect(find.text('v5.0.5'), findsOneWidget);
-        expect(find.textContaining('Release notes'), findsOneWidget);
-        expect(find.text('Download & Install').hitTestable(), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      },
-    );
+        for (var i = 0; i < 100; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+          if (find.byType(UpdateDialog).evaluate().isNotEmpty) return;
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(find.byType(UpdateDialog), findsOneWidget);
+      expect(find.text('v5.0.5'), findsOneWidget);
+      expect(find.textContaining('Release notes'), findsOneWidget);
+      expect(find.text('Download & Install').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   }
 
   testWidgets('installs without a package offer the release page', (
@@ -360,7 +420,6 @@ void main() {
                     version: '5.3.0',
                     changelog: '- Desktop builds',
                     downloadUrl: 'https://example.test/releases/v5.3.0',
-                    publishedAt: DateTime(2026, 10, 20),
                     installKind: UpdateInstallKind.releasePage,
                   ),
                   onDisableUpdates: () {},
@@ -376,6 +435,63 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('View Release').hitTestable(), findsOneWidget);
     expect(find.text('Download & Install'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('written notes show whole, without the folded commit list', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final notes = [
+      for (var index = 0; index < 60; index++)
+        '- **Item $index**: ${'a change described in plain words ' * 2}',
+    ].join('\n');
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [lowEndDeviceProvider.overrideWithValue(false)],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showUpdateDialog(
+                  context,
+                  updateInfo: UpdateInfo(
+                    version: '5.5.0',
+                    changelog:
+                        "## What's New\n\n### New\n\n$notes\n"
+                        '- A *Style* pane, `URL` columns and 2 * 3 * 4\n\n---\n\n'
+                        '<details>\n<summary>All changes</summary>\n\n'
+                        '### New Features\n\n- **scope**: A commit subject\n\n'
+                        '</details>\n\n---\n\n### Downloads\n',
+                    downloadUrl: 'https://example.test/releases/v5.5.0',
+                    installKind: UpdateInstallKind.releasePage,
+                  ),
+                  onDisableUpdates: () {},
+                ),
+                child: const Text('Check now'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Check now'));
+    await tester.pumpAndSettle();
+    final shown = tester
+        .widget<Text>(find.textContaining('Item 0: a change'))
+        .data!;
+    // Well past the 2000 characters older versions stopped at.
+    expect(shown.length, greaterThan(4000));
+    expect(shown, startsWith('New\n• Item 0: a change'));
+    expect(shown, contains('• Item 59: '));
+    // Emphasis and code marks are dropped, a lone asterisk stays.
+    expect(shown, endsWith('• A Style pane, URL columns and 2 * 3 * 4'));
+    expect(shown, isNot(contains('commit subject')));
     expect(tester.takeException(), isNull);
   });
 }

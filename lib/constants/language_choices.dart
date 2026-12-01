@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/supported_locales.dart';
 
 /// Display choices shared by onboarding and appearance settings.
@@ -21,6 +21,7 @@ const appLanguageChoices = [
   ('ru', 'Русский', Icons.language),
   ('tr', 'Türkçe', Icons.language),
   ('uk', 'Українська', Icons.language),
+  ('vi', 'Tiếng Việt', Icons.language),
   ('zh_CN', '简体中文', Icons.language),
   ('zh_TW', '繁體中文', Icons.language),
 ];

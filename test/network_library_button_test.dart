@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -54,6 +54,8 @@ class _Library extends LocalLibraryNotifier {
   Future<void> startSourceScan(
     String sourceId, {
     bool forceFullScan = false,
+    bool notify = true,
+    bool waitForCurrentScan = false,
   }) async {
     _events.add('scan:$sourceId');
   }
@@ -81,9 +83,7 @@ void main() {
                 settingsProvider.overrideWith(_Settings.new),
               ],
               child: MaterialApp(
-                theme: mosix
-                    ? MosixTheme.build(Brightness.dark)
-                    : ThemeData(),
+                theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
                 localizationsDelegates: AppLocalizations.localizationsDelegates,
                 supportedLocales: AppLocalizations.supportedLocales,
                 home: NetworkStorageScreen(

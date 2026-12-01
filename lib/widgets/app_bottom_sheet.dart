@@ -1,13 +1,17 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart'
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, RenderViewport;
+import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoButton, CupertinoDynamicColor, kCupertinoModalBarrierColor;
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 
 /// The drag handle shown at the top of every modal sheet.
@@ -183,24 +187,17 @@ Future<T?> showAppBottomSheet<T>({
   String? title,
   String? subtitle,
   double? maxHeightFactor,
-  bool isScrollControlled = true,
-  bool isDismissible = true,
-  bool enableDrag = true,
   bool useRootNavigator = false,
-  bool showHandle = true,
   Color? backgroundColor,
   AppDialogSize dialogSize = AppDialogSize.medium,
 }) {
   return showAppModalBottomSheet<T>(
     context: context,
-    isScrollControlled: isScrollControlled,
-    isDismissible: isDismissible,
-    enableDrag: enableDrag,
+    isScrollControlled: true,
     useRootNavigator: useRootNavigator,
     backgroundColor: backgroundColor,
     dialogSize: dialogSize,
     builder: (sheetContext) => AppBottomSheet(
-      showHandle: showHandle,
       title: title,
       subtitle: subtitle,
       maxHeightFactor: maxHeightFactor,
@@ -211,9 +208,20 @@ Future<T?> showAppBottomSheet<T>({
 
 /// Fits short content and coordinates scrolling/dragging for longer sheets.
 class AppScrollableSheet extends StatefulWidget {
-  const AppScrollableSheet({super.key, required this.builder});
+  const AppScrollableSheet({
+    super.key,
+    required this.builder,
+    this.initialSize = 0.85,
+    this.maxSize = 0.95,
+  });
 
   final ScrollableWidgetBuilder builder;
+
+  /// The most of the screen the sheet opens at.
+  final double initialSize;
+
+  /// The most of the screen a drag up grows the sheet to.
+  final double maxSize;
 
   @override
   State<AppScrollableSheet> createState() => _AppScrollableSheetState();
@@ -224,9 +232,42 @@ class _AppScrollableSheetState extends State<AppScrollableSheet> {
   final _sheetController = DraggableScrollableController();
   ScrollController? _scrollController;
   double _availableHeight = 0;
-  double _initialSize = 0.85;
-  double _maxSize = 0.95;
+  late double _initialSize = widget.initialSize;
+  late double _maxSize = widget.maxSize;
   bool _fitScheduled = false;
+
+  /// The height a list leaves empty when it fills the sheet with fewer rows
+  /// than fit; a shrink-wrapped or single-child body leaves none.
+  double _unusedViewport(ScrollController scroll) {
+    if (scroll.positions.length != 1) return 0;
+    final position = scroll.position;
+    if (position.axis != Axis.vertical) return 0;
+    // The first viewport under the scrollable is its own.
+    RenderAbstractViewport? viewport;
+    void visit(RenderObject object) {
+      if (viewport != null) return;
+      if (object is RenderAbstractViewport) {
+        viewport = object;
+        return;
+      }
+      object.visitChildren(visit);
+    }
+
+    position.context.notificationContext?.findRenderObject()?.visitChildren(
+      visit,
+    );
+    final list = viewport;
+    if (list is! RenderViewport || !list.hasSize) return 0;
+    var content = 0.0;
+    for (
+      var sliver = list.firstChild;
+      sliver != null;
+      sliver = list.childAfter(sliver)
+    ) {
+      content += sliver.geometry?.scrollExtent ?? 0;
+    }
+    return (list.size.height - content).clamp(0.0, double.infinity);
+  }
 
   void _scheduleFit() {
     if (_fitScheduled) return;
@@ -244,9 +285,13 @@ class _AppScrollableSheetState extends State<AppScrollableSheet> {
       // Align lets the header/body shrink below the allocated sheet height.
       // Adding the scroll overflow recovers the full content height without
       // an intrinsic-layout pass or a second hidden copy of the form.
-      final contentFraction = (box.size.height + overflow) / _availableHeight;
-      final initial = contentFraction.clamp(0.01, 0.85);
-      final maximum = contentFraction.clamp(initial, 0.95);
+      final contentHeight =
+          box.size.height +
+          overflow -
+          (scroll.hasClients ? _unusedViewport(scroll) : 0.0);
+      final contentFraction = contentHeight / _availableHeight;
+      final initial = contentFraction.clamp(0.01, widget.initialSize);
+      final maximum = contentFraction.clamp(initial, widget.maxSize);
       if ((initial - _initialSize).abs() * _availableHeight < 1 &&
           (maximum - _maxSize).abs() * _availableHeight < 1) {
         return;
@@ -331,6 +376,59 @@ Future<T?> showAppScrollableBottomSheet<T>({
       title: title,
       subtitle: subtitle,
       child: builder(context, controller),
+    ),
+  ),
+);
+
+/// One row of [showAppChoiceSheet].
+class AppChoice<T> {
+  const AppChoice(this.value, this.icon, this.title, {this.subtitle});
+
+  final T value;
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+}
+
+/// A single-choice sheet: tapping a row reports its value through
+/// [onSelected], then closes the sheet. [bottomSpacing] of 0 adds no gap.
+Future<void> showAppChoiceSheet<T>({
+  required BuildContext context,
+  required String title,
+  String? subtitle,
+  required T selected,
+  required List<AppChoice<T>> choices,
+  required ValueChanged<T> onSelected,
+  double bottomSpacing = 16,
+}) => showAppScrollableBottomSheet<void>(
+  context: context,
+  title: title,
+  subtitle: subtitle,
+  builder: (sheetContext, controller) => SingleChildScrollView(
+    controller: controller,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AppSheetOptions(
+          children: [
+            for (final choice in choices)
+              AppSheetOption.choice(
+                leading: AppIcon(choice.icon),
+                title: Text(choice.title),
+                subtitle: choice.subtitle == null
+                    ? null
+                    : Text(choice.subtitle!),
+                selected: choice.value == selected,
+                onTap: () {
+                  onSelected(choice.value);
+                  Navigator.pop(sheetContext);
+                },
+              ),
+          ],
+        ),
+        if (bottomSpacing > 0) SizedBox(height: bottomSpacing),
+      ],
     ),
   ),
 );
@@ -429,20 +527,21 @@ Future<T?> showAppSheetDialog<T>({
   Color? backgroundColor,
   AppDialogSize dialogSize = AppDialogSize.medium,
 }) {
-  final mosix = context.isMosix;
-  return showDialog<T>(
+  // Presented like [showAppDialog], so Mosix glass is frosted from the
+  // first frame (no opacity layer over its backdrop) and Material shares
+  // the expressive dialog motion.
+  return showAppDialog<T>(
     context: context,
     barrierDismissible: isDismissible,
-    barrierColor: mosix
-        ? CupertinoDynamicColor.resolve(kCupertinoModalBarrierColor, context)
-        : null,
-    builder: (dialogContext) => AppSheetDialog(
-      isScrollControlled: isScrollControlled,
-      topInset: topInset,
-      mosixGlass: mosixGlass,
-      backgroundColor: backgroundColor,
-      dialogSize: dialogSize,
-      child: Builder(builder: builder),
+    builder: (dialogContext) => SafeArea(
+      child: AppSheetDialog(
+        isScrollControlled: isScrollControlled,
+        topInset: topInset,
+        mosixGlass: mosixGlass,
+        backgroundColor: backgroundColor,
+        dialogSize: dialogSize,
+        child: Builder(builder: builder),
+      ),
     ),
   );
 }
@@ -524,7 +623,25 @@ class AppSheetDialog extends StatelessWidget {
   }
 }
 
-/// Flat rows sit directly on a sheet's glass; Material keeps its ListTile.
+/// The options of a sheet as one group: Material joins them as connected
+/// rows, Mosix lists them on the sheet's glass.
+class AppSheetOptions extends StatelessWidget {
+  const AppSheetOptions({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => context.isMosix
+      ? Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        )
+      : SettingsGroup(connected: true, children: children);
+}
+
+/// Flat rows sit directly on a sheet's glass; Material keeps its ListTile,
+/// a row of the connected group when it sits in [AppSheetOptions].
 class AppSheetOption extends StatelessWidget {
   const AppSheetOption({
     super.key,
@@ -580,7 +697,12 @@ class AppSheetOption extends StatelessWidget {
         leading: leading == null ? null : symbolIconWidget(leading!),
         trailing: trailing == null ? null : symbolIconWidget(trailing),
         onTap: onTap,
-        contentPadding: contentPadding,
+        // In a group the row starts where a settings row does.
+        contentPadding:
+            contentPadding ??
+            (settingsRowsConnected(context)
+                ? EdgeInsets.symmetric(horizontal: context.tokens.rowPaddingH)
+                : null),
         enabled: enabled,
         // The checkmark already shows the choice; selection only feeds
         // screen readers, so the row keeps its ordinary text color.

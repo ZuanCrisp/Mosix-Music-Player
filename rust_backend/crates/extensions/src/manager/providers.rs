@@ -3,8 +3,6 @@
 use super::*;
 use mosix_core::matching::lowercase;
 use std::collections::BTreeSet;
-use std::sync::TryLockError;
-use std::time::Duration;
 
 #[derive(Default)]
 pub(super) struct Priorities {
@@ -235,6 +233,8 @@ impl ExtensionManager {
                     .is_some_and(|config| config.enabled && !config.patterns.is_empty()))
                 .then_some("does not support URL handling"),
                 "getHomeFeed" => None,
+                "getRelatedTracks" => (!manifest.has_capability("relatedTracks"))
+                    .then_some("does not suggest related tracks"),
                 _ => return Err(error(format!("unsupported provider method: {method}"))),
             };
         if let Some(requirement) = requirement {
@@ -243,21 +243,7 @@ impl ExtensionManager {
         if !entry.status.read().expect("extension status lock").enabled {
             return Err(error(format!("extension '{id}' is disabled")));
         }
-        let mut engine = loop {
-            self.check()?;
-            if let Some(lease) = &lease {
-                lease
-                    .check_active()
-                    .map_err(|failure| error(failure.to_string()))?;
-            }
-            match entry.engine.try_lock() {
-                Ok(engine) => break engine,
-                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(5)),
-                Err(TryLockError::Poisoned(_)) => {
-                    return Err(error("extension engine lock poisoned"));
-                }
-            }
-        };
+        let mut engine = self.download_engine(&entry, lease.as_ref())?;
         if !self.current(&entry) || !entry.status.read().expect("extension status lock").enabled {
             return Err(error("extension is disabled or no longer installed"));
         }
@@ -312,6 +298,7 @@ impl ExtensionManager {
             }
             let kind = match method {
                 "searchTracks" | "customSearch" => "search result",
+                "getRelatedTracks" => "related tracks",
                 "getAlbum" => "album",
                 "getPlaylist" => "playlist",
                 "getArtist" => "artist",
@@ -333,7 +320,7 @@ impl ExtensionManager {
             }
         }
         if value.is_null() {
-            return if method == "customSearch" {
+            return if method == "customSearch" || method == "getRelatedTracks" {
                 Ok(json!([]))
             } else if method == "handleUrl" {
                 Err(error("handleUrl returned null - URL not recognized"))
@@ -345,7 +332,7 @@ impl ExtensionManager {
             "getTrack" => stamp(&mut value, id),
             "getAlbum" | "getPlaylist" => stamp_album(&mut value, id),
             "searchTracks" => stamp_tracks(&mut value["tracks"], id),
-            "customSearch" => stamp_tracks(&mut value, id),
+            "customSearch" | "getRelatedTracks" => stamp_tracks(&mut value, id),
             "getArtist" => {
                 // Go stamps releases here; albums/top tracks keep their supplied
                 // provider fields until URL handling performs recursive stamping.

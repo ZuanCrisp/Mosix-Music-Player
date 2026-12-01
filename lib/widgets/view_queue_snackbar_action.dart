@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';

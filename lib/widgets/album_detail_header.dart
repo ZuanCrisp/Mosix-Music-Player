@@ -1,8 +1,8 @@
 import 'dart:math' as math;
-import 'dart:ui';
 
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderProxySliver;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -14,6 +14,7 @@ import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/mosix_glass_press.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/expressive_button.dart';
@@ -23,6 +24,11 @@ import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/detail_header.dart';
+import 'package:mosix/widgets/settled_blur.dart';
+import 'package:mosix/widgets/sliver_layout_info_builder.dart';
+
+/// Corner of the sheet the list under a Material header rises as.
+const materialHeaderSheetEdge = 28.0;
 
 /// Collapsing album-detail header shared by the album, local-album, and
 /// downloaded-album screens: full-bleed [background] (optionally blurred and
@@ -41,10 +47,12 @@ class AlbumDetailHeader extends StatelessWidget {
     required this.title,
     required this.expandedHeight,
     required this.showTitleInAppBar,
+    this.showTitleListenable,
     required this.background,
     this.paletteSource,
     this.blurAndScrimBackground = true,
     this.coverBuilder,
+    this.coverShadow = true,
     this.subtitle,
     this.meta,
     this.actions,
@@ -64,6 +72,9 @@ class AlbumDetailHeader extends StatelessWidget {
   final double expandedHeight;
   final bool showTitleInAppBar;
 
+  /// Replaces [showTitleInAppBar] when set; see [headerToolbarTitle].
+  final ValueListenable<bool>? showTitleListenable;
+
   /// Full-bleed background content (cover image, motion banner, placeholder).
   final Widget background;
 
@@ -78,6 +89,11 @@ class AlbumDetailHeader extends StatelessWidget {
   /// Builds the centered square cover for the given side length; null hides
   /// the cover block (the header wraps it in the shared shadow + rounding).
   final Widget Function(BuildContext context, double coverSize)? coverBuilder;
+
+  /// Whether the Material phone cover casts its shadow. A loading screen
+  /// turns it off: its cover is a flat placeholder, and a picture that has
+  /// not arrived would leave the shadow alone on the page as a grey blur.
+  final bool coverShadow;
 
   /// Artist line under the title (plain text or a clickable artist widget).
   final Widget? subtitle;
@@ -141,42 +157,58 @@ class AlbumDetailHeader extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final edgeInset = detailHeaderEdgeInset(context);
     final screenSize = MediaQuery.sizeOf(context);
-    // Landscape tablets are short: the artwork also yields to the height so
-    // the title and actions stay on the first screen.
+    // On a phone the artwork spans the width, however wide the phone or
+    // small its Interface size; only tablets cap it. Landscape screens are
+    // short: the artwork also yields to the height so the title and actions
+    // stay on the first screen.
     final artworkSize = math.min(
-      screenSize.width.clamp(0.0, 440.0),
+      screenSize.shortestSide >= 600
+          ? screenSize.width.clamp(0.0, 440.0)
+          : screenSize.width,
       math.max(240.0, screenSize.height * 0.55),
     );
     final details = _buildMosixDetails(context);
+    // Built once, so toolbar rebuilds keep the same glass button element.
+    final back = Padding(
+      padding: EdgeInsetsDirectional.only(start: edgeInset),
+      child:
+          leading ??
+          HeaderCircleButton(
+            icon: CupertinoIcons.back,
+            tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+            onPressed: () => Navigator.pop(context),
+          ),
+    );
+    // The title dissolves in on the effects spring, and with reduced motion
+    // as well.
+    final titleFade = AppMotion.effects(
+      context,
+      const AppMotionSpec(Duration(milliseconds: 180), Curves.linear),
+    );
     Widget toolbar({bool collapsed = true}) => SliverAppBar(
       pinned: true,
       backgroundColor: collapsed ? scheme.surface : Colors.transparent,
       surfaceTintColor: Colors.transparent,
       scrolledUnderElevation: 0,
-      title: AnimatedOpacity(
-        opacity:
-            showTitleInAppBar || appBarTitle != null || (immersive && collapsed)
-            ? 1
-            : 0,
-        duration: const Duration(milliseconds: 180),
-        child: Text(
-          appBarTitle ?? title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      title: headerToolbarTitle(
+        showTitleListenable,
+        showTitleInAppBar,
+        (showTitle) => AnimatedOpacity(
+          opacity: showTitle || appBarTitle != null || (immersive && collapsed)
+              ? 1
+              : 0,
+          duration: titleFade.duration,
+          curve: titleFade.curve,
+          child: Text(
+            appBarTitle ?? title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          ),
         ),
       ),
       leadingWidth: kToolbarHeight + edgeInset,
-      leading: Padding(
-        padding: EdgeInsetsDirectional.only(start: edgeInset),
-        child:
-            leading ??
-            HeaderCircleButton(
-              icon: CupertinoIcons.back,
-              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => Navigator.pop(context),
-            ),
-      ),
+      leading: back,
       actionsPadding: EdgeInsetsDirectional.only(end: edgeInset),
       actions: appBarActions,
     );
@@ -205,15 +237,16 @@ class AlbumDetailHeader extends StatelessWidget {
       return [
         // The toolbar paints above the header without reserving a second
         // status-bar inset. Metadata still has its natural, scrollable height.
-        SliverLayoutBuilder(
-          builder: (context, constraints) {
+        Builder(
+          builder: (context) {
             final toolbarHeight =
                 kToolbarHeight + MediaQuery.paddingOf(context).top;
-            return _AlbumOverlayToolbar(
-              child: toolbar(
-                collapsed:
-                    constraints.scrollOffset >= detailsTop - toolbarHeight,
-              ),
+            final collapseOffset = detailsTop - toolbarHeight;
+            return SliverLayoutInfoBuilder(
+              select: (constraints) =>
+                  constraints.scrollOffset >= collapseOffset,
+              builder: (context, collapsed) =>
+                  _AlbumOverlayToolbar(child: toolbar(collapsed: collapsed)),
             );
           },
         ),
@@ -321,6 +354,10 @@ class AlbumDetailHeader extends StatelessWidget {
   Widget _buildAppBar(BuildContext context, ColorScheme headerScheme) {
     final tokens = context.tokens;
     final plainArtworkHeader = context.isMosix && coverBuilder != null;
+    // Material: the list below comes forward as a sheet over the backdrop.
+    final sheetEdge = context.isMosix ? 0.0 : materialHeaderSheetEdge;
+    final contentBottom = sheetEdge == 0 ? 40.0 : sheetEdge + 24;
+    final sheetColor = Theme.of(context).colorScheme.surface;
     // iOS does not add horizontal safe-area padding in portrait. Give toolbar
     // controls and header content an explicit inset so circular actions do not
     // sit against the glass edge on either iPhone or iPad. Android uses a
@@ -335,27 +372,28 @@ class AlbumDetailHeader extends StatelessWidget {
     final fallbackMotion = AppMotionSpec(tokens.motionFast, Curves.linear);
     final titleSlide = AppMotion.spatial(context, fallbackMotion);
     final titleFade = AppMotion.effects(context, fallbackMotion);
-    Widget toolbarTitle = AnimatedOpacity(
-      duration: titleFade.duration,
-      curve: titleFade.curve,
-      opacity: showTitleInAppBar ? 1.0 : 0.0,
-      child: Text(
-        appBarTitle ?? title,
-        style: TextStyle(
-          color: onHeader,
-          fontWeight: FontWeight.w600,
-          fontSize: 16,
+    Widget toolbarTitle(bool showTitle) {
+      final fading = AnimatedOpacity(
+        duration: titleFade.duration,
+        curve: titleFade.curve,
+        opacity: showTitle ? 1.0 : 0.0,
+        child: Text(
+          appBarTitle ?? title,
+          style: TextStyle(
+            color: onHeader,
+            fontWeight: FontWeight.w600,
+            fontSize: 16,
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-    );
-    if (expressive) {
-      toolbarTitle = AnimatedSlide(
+      );
+      if (!expressive) return fading;
+      return AnimatedSlide(
         duration: titleSlide.duration,
         curve: titleSlide.curve,
-        offset: showTitleInAppBar ? Offset.zero : const Offset(0, 0.6),
-        child: toolbarTitle,
+        offset: showTitle ? Offset.zero : const Offset(0, 0.6),
+        child: fading,
       );
     }
 
@@ -365,7 +403,11 @@ class AlbumDetailHeader extends StatelessWidget {
       stretch: true,
       backgroundColor: backgroundColor ?? headerScheme.surface,
       surfaceTintColor: Colors.transparent,
-      title: toolbarTitle,
+      title: headerToolbarTitle(
+        showTitleListenable,
+        showTitleInAppBar,
+        toolbarTitle,
+      ),
       flexibleSpace: LayoutBuilder(
         builder: (context, constraints) {
           final collapseRatio =
@@ -377,80 +419,58 @@ class AlbumDetailHeader extends StatelessWidget {
           final contentProgress = Curves.easeOut.transform(
             ((collapseRatio - 0.3) / 0.5).clamp(0.0, 1.0),
           );
-          final content = Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (coverBuilder != null) ...[
-                Builder(
-                  builder: (context) {
-                    // Landscape headers are short: the cover also yields to
-                    // the height left below the toolbar once the title,
-                    // details and actions are placed, so it never rises
-                    // into the status bar or toolbar buttons.
-                    final toolbarBottom =
-                        MediaQuery.paddingOf(context).top + kToolbarHeight;
-                    final detailsHeight =
-                        40 +
-                        20 +
-                        58 +
-                        (subtitle == null ? 0 : 28) +
-                        (meta == null ? 0 : 34) +
-                        (actions == null ? 0 : 64);
-                    final coverSize = math.min(
-                      (constraints.maxWidth * 0.5).clamp(150.0, 210.0),
-                      math.max(
-                        96.0,
-                        expandedHeight - toolbarBottom - detailsHeight,
-                      ),
-                    );
-                    // Material uses the expressive extra-large corner.
-                    final coverRadius = context.isMosix
-                        ? tokens.radiusControl
-                        : 28.0;
-                    return Container(
-                      width: coverSize,
-                      height: coverSize,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(
-                          plainArtworkHeader ? tokens.radiusCover : coverRadius,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: headerScheme.shadow.withValues(alpha: 0.45),
-                            blurRadius: 24,
-                            offset: const Offset(0, 8),
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(coverRadius),
-                        child: coverBuilder!(context, coverSize),
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: 20),
-              ],
-              Text(
-                title,
-                style: TextStyle(
-                  color: onHeader,
-                  fontSize: _titleFontSize(),
-                  fontWeight: FontWeight.bold,
-                  height: 1.2,
-                ),
-                textAlign: TextAlign.center,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (subtitle != null) ...[const SizedBox(height: 6), subtitle!],
-              if (meta != null) ...[const SizedBox(height: 12), meta!],
-              if (actions != null) ...[const SizedBox(height: 16), actions!],
-            ],
+          final toolbarBottom =
+              MediaQuery.paddingOf(context).top + kToolbarHeight;
+          final detailsHeight =
+              contentBottom +
+              20 +
+              58 +
+              (subtitle == null ? 0 : 28) +
+              (meta == null ? 0 : 34) +
+              (actions == null ? 0 : 64);
+          final coverSize = math.min(
+            (constraints.maxWidth * 0.5).clamp(150.0, 210.0),
+            math.max(96.0, expandedHeight - toolbarBottom - detailsHeight),
+          );
+          final content = _AlbumHeaderBody(
+            coverBuilder: coverBuilder,
+            coverSize: coverSize,
+            coverShadow: coverShadow,
+            plainArtworkHeader: plainArtworkHeader,
+            shadowColor: headerScheme.shadow,
+            title: title,
+            titleColor: onHeader,
+            titleFontSize: _titleFontSize(),
+            subtitle: subtitle,
+            meta: meta,
+            actions: actions,
           );
 
-          return FlexibleSpaceBar(
+          // The sheet's rounded top edge covers the backdrop's end and
+          // flattens as the header docks under the toolbar.
+          final rise =
+              (constraints.maxHeight -
+                      MediaQuery.paddingOf(context).top -
+                      kToolbarHeight)
+                  .clamp(0.0, sheetEdge);
+          final sheet = Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: rise,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                key: const ValueKey('header-sheet-edge'),
+                decoration: BoxDecoration(
+                  color: sheetColor,
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(rise),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final bar = FlexibleSpaceBar(
             collapseMode: CollapseMode.pin,
             background: Stack(
               fit: StackFit.expand,
@@ -458,10 +478,7 @@ class AlbumDetailHeader extends StatelessWidget {
                 if (plainArtworkHeader)
                   ColoredBox(color: headerScheme.surface)
                 else if (blurAndScrimBackground)
-                  ImageFiltered(
-                    imageFilter: ImageFilter.blur(sigmaX: 32, sigmaY: 32),
-                    child: background,
-                  )
+                  SettledBlur(sigma: 32, child: background)
                 else
                   background,
                 if (!plainArtworkHeader && blurAndScrimBackground)
@@ -488,7 +505,7 @@ class AlbumDetailHeader extends StatelessWidget {
                 Positioned(
                   left: 20 + iosEdgeInset,
                   right: 20 + iosEdgeInset,
-                  bottom: 40,
+                  bottom: contentBottom,
                   child: expressive
                       ? IgnorePointer(
                           ignoring: contentProgress == 0,
@@ -502,7 +519,8 @@ class AlbumDetailHeader extends StatelessWidget {
                           ),
                         )
                       : AnimatedOpacity(
-                          duration: tokens.motionFast,
+                          duration: titleFade.duration,
+                          curve: titleFade.curve,
                           opacity: showContent ? 1.0 : 0.0,
                           child: content,
                         ),
@@ -510,6 +528,11 @@ class AlbumDetailHeader extends StatelessWidget {
               ],
             ),
             stretchModes: const [StretchMode.zoomBackground],
+          );
+          // One Stack either way, so docking keeps the bar's subtree.
+          return Stack(
+            fit: StackFit.expand,
+            children: [bar, if (rise > 0) sheet],
           );
         },
       ),
@@ -542,7 +565,130 @@ class AlbumDetailHeader extends StatelessWidget {
   }
 }
 
-/// Marks header buttons grouped in one desktop capsule, where they drop their
+/// Caches the header body widget across vertical scroll ticks so collapsing
+/// [LayoutBuilder] rebuilds do not reconstruct cover artwork and metadata.
+class _AlbumHeaderBody extends StatefulWidget {
+  const _AlbumHeaderBody({
+    required this.coverBuilder,
+    required this.coverSize,
+    required this.coverShadow,
+    required this.plainArtworkHeader,
+    required this.shadowColor,
+    required this.title,
+    required this.titleColor,
+    required this.titleFontSize,
+    required this.subtitle,
+    required this.meta,
+    required this.actions,
+  });
+
+  final Widget Function(BuildContext context, double coverSize)? coverBuilder;
+  final double coverSize;
+  final bool coverShadow;
+  final bool plainArtworkHeader;
+  final Color shadowColor;
+  final String title;
+  final Color titleColor;
+  final double titleFontSize;
+  final Widget? subtitle;
+  final Widget? meta;
+  final Widget? actions;
+
+  @override
+  State<_AlbumHeaderBody> createState() => _AlbumHeaderBodyState();
+}
+
+class _AlbumHeaderBodyState extends State<_AlbumHeaderBody> {
+  Widget? _cached;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _cached = null;
+  }
+
+  @override
+  void didUpdateWidget(_AlbumHeaderBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.coverBuilder != widget.coverBuilder ||
+        oldWidget.coverSize != widget.coverSize ||
+        oldWidget.coverShadow != widget.coverShadow ||
+        oldWidget.plainArtworkHeader != widget.plainArtworkHeader ||
+        oldWidget.shadowColor != widget.shadowColor ||
+        oldWidget.title != widget.title ||
+        oldWidget.titleColor != widget.titleColor ||
+        oldWidget.titleFontSize != widget.titleFontSize ||
+        oldWidget.subtitle != widget.subtitle ||
+        oldWidget.meta != widget.meta ||
+        oldWidget.actions != widget.actions) {
+      _cached = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cached = _cached;
+    if (cached != null) return cached;
+    final tokens = context.tokens;
+    // Material uses the expressive extra-large corner.
+    final coverRadius = context.isMosix ? tokens.radiusControl : 28.0;
+    final built = Column(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.coverBuilder != null) ...[
+          Container(
+            width: widget.coverSize,
+            height: widget.coverSize,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(
+                widget.plainArtworkHeader ? tokens.radiusCover : coverRadius,
+              ),
+              boxShadow: [
+                if (widget.coverShadow)
+                  BoxShadow(
+                    color: widget.shadowColor.withValues(alpha: 0.45),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(coverRadius),
+              child: widget.coverBuilder!(context, widget.coverSize),
+            ),
+          ),
+          const SizedBox(height: 20),
+        ],
+        Text(
+          widget.title,
+          style: TextStyle(
+            color: widget.titleColor,
+            fontSize: widget.titleFontSize,
+            fontWeight: FontWeight.bold,
+            height: 1.2,
+          ),
+          textAlign: TextAlign.center,
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+        ),
+        if (widget.subtitle != null) ...[
+          const SizedBox(height: 6),
+          widget.subtitle!,
+        ],
+        if (widget.meta != null) ...[const SizedBox(height: 12), widget.meta!],
+        if (widget.actions != null) ...[
+          const SizedBox(height: 16),
+          widget.actions!,
+        ],
+      ],
+    );
+    _cached = built;
+    return built;
+  }
+}
+
+/// Marks header buttons grouped in one glass capsule, where they drop their
 /// own glass circle.
 class HeaderActionGroup extends InheritedWidget {
   const HeaderActionGroup({super.key, required super.child});
@@ -554,43 +700,122 @@ class HeaderActionGroup extends InheritedWidget {
   bool updateShouldNotify(HeaderActionGroup oldWidget) => false;
 }
 
-class _AlbumStretchArtwork extends StatelessWidget {
+/// Mosix page actions grouped in one glass capsule.
+class MosixActionCapsule extends ConsumerWidget {
+  const MosixActionCapsule({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Level with the round back button beside it.
+    const radius = 22.0;
+    return Center(
+      widthFactor: 1,
+      child: MosixGlassPress(
+        radius: radius,
+        child: MosixGlass.navigation(
+          radius: radius,
+          tintColor: dark ? Colors.black : Colors.white,
+          tintOpacity: dark ? 0.45 : 0.55,
+          blurEnabled: ref.watch(mosixBlurEnabledProvider),
+          child: HeaderActionGroup(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Row(mainAxisSize: MainAxisSize.min, children: children),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AlbumStretchArtwork extends StatefulWidget {
   const _AlbumStretchArtwork({required this.child});
 
   final Widget child;
 
   @override
+  State<_AlbumStretchArtwork> createState() => _AlbumStretchArtworkState();
+}
+
+class _AlbumStretchArtworkState extends State<_AlbumStretchArtwork> {
+  final GlobalKey _artworkKey = GlobalKey();
+  ScrollPosition? _position;
+  double _overscroll = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = MediaQuery.disableAnimationsOf(context)
+        ? null
+        : Scrollable.maybeOf(context)?.position;
+    if (next == _position) return;
+    _position?.removeListener(_onScroll);
+    _position = next;
+    _position?.addListener(_onScroll);
+    _overscroll = _readOverscroll();
+  }
+
+  double _readOverscroll() {
+    final position = _position;
+    if (position == null || !position.hasContentDimensions) return 0;
+    return (position.minScrollExtent - position.pixels).clamp(
+      0.0,
+      double.infinity,
+    );
+  }
+
+  void _onScroll() {
+    final next = _readOverscroll();
+    if (next != _overscroll && mounted) {
+      setState(() => _overscroll = next);
+    }
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_onScroll);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) return child;
-    final position = Scrollable.of(context).position;
+    final artwork = RepaintBoundary(key: _artworkKey, child: widget.child);
+    if (_position == null || _overscroll <= 0) return artwork;
     return LayoutBuilder(
-      builder: (context, constraints) => AnimatedBuilder(
-        animation: position,
-        child: RepaintBoundary(child: child),
-        builder: (context, artwork) {
-          final overscroll = position.hasContentDimensions
-              ? (position.minScrollExtent - position.pixels).clamp(
-                  0.0,
-                  double.infinity,
-                )
-              : 0.0;
-          final height = constraints.maxHeight;
-          final scale = height > 0 ? 1 + overscroll / height : 1.0;
-          // The viewport moves the details down during a pull. Keep the image
-          // at the top and enlarge it without changing the scrollable layout.
-          return Transform.translate(
-            offset: Offset(0, -overscroll),
-            child: Transform.scale(
-              scale: scale,
-              alignment: Alignment.topCenter,
-              child: artwork,
-            ),
-          );
-        },
-      ),
+      builder: (context, constraints) {
+        final height = constraints.maxHeight;
+        final scale = height > 0 ? 1 + _overscroll / height : 1.0;
+        // The viewport moves the details down during a pull. Keep the image
+        // at the top and enlarge it without changing the scrollable layout.
+        return Transform.translate(
+          offset: Offset(0, -_overscroll),
+          child: Transform.scale(
+            scale: scale,
+            alignment: Alignment.topCenter,
+            child: artwork,
+          ),
+        );
+      },
     );
   }
 }
+
+/// Builds a collapsing toolbar title with [showTitle], or with [listenable]'s
+/// value when one is given, so crossing the threshold rebuilds only the title.
+Widget headerToolbarTitle(
+  ValueListenable<bool>? listenable,
+  bool showTitle,
+  Widget Function(bool showTitle) builder,
+) => listenable == null
+    ? builder(showTitle)
+    : ValueListenableBuilder<bool>(
+        valueListenable: listenable,
+        builder: (_, showTitle, _) => builder(showTitle),
+      );
 
 /// Keeps the pinned toolbar above the artwork without shifting the artwork or
 /// metadata down by the toolbar's safe-area height.
@@ -625,18 +850,24 @@ class AlbumPlayActions extends StatelessWidget {
     required this.shuffleTooltip,
     required this.onPlay,
     required this.onShuffle,
+    this.showShuffle = true,
     this.isPlaying = false,
     this.onAddToPlaylist,
+    this.onDownload,
   });
 
   final String playLabel;
   final String shuffleTooltip;
   final VoidCallback onPlay;
   final VoidCallback onShuffle;
+
+  /// Off while another app plays the music: it takes one song at a time.
+  final bool showShuffle;
   final bool isPlaying;
 
   /// Desktop only: a round "+" after Play that adds the songs to a playlist.
   final VoidCallback? onAddToPlaylist;
+  final VoidCallback? onDownload;
 
   @override
   Widget build(BuildContext context) {
@@ -646,6 +877,15 @@ class AlbumPlayActions extends StatelessWidget {
     if (context.isMosix) {
       return Row(
         children: [
+          if (onDownload != null) ...[
+            HeaderCircleButton(
+              icon: Icons.download_for_offline_outlined,
+              tooltip: context.l10n.offlineSave,
+              tonal: true,
+              onPressed: onDownload,
+            ),
+            const SizedBox(width: 12),
+          ],
           Expanded(
             child: HeaderFilledButton(
               icon: isPlaying
@@ -655,22 +895,30 @@ class AlbumPlayActions extends StatelessWidget {
               onPressed: onPlay,
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _MosixHeaderButton(
-              icon: CupertinoIcons.shuffle,
-              label: shuffleTooltip,
-              onPressed: onShuffle,
+          if (showShuffle) ...[
+            const SizedBox(width: 12),
+            Expanded(
+              child: _MosixHeaderButton(
+                icon: CupertinoIcons.shuffle,
+                label: shuffleTooltip,
+                onPressed: onShuffle,
+              ),
             ),
-          ),
+          ],
         ],
       );
     }
     return ExpressiveButtonGroup(
-      flexible: const {0},
+      flexible: {onDownload == null ? 0 : 1},
       spacing: tokens.gapMd,
       slotWidth: tokens.minTouchTarget,
       children: [
+        if (onDownload != null)
+          HeaderCircleButton(
+            icon: Icons.download_for_offline_outlined,
+            tooltip: context.l10n.offlineSave,
+            onPressed: onDownload,
+          ),
         ExpressiveButton(
           onPressed: onPlay,
           icon: AppIcon(isPlaying ? Icons.pause : Icons.play_arrow, size: 20),
@@ -682,14 +930,15 @@ class AlbumPlayActions extends StatelessWidget {
           ),
           child: Text(playLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
-        ExpressiveIconButton(
-          tooltip: shuffleTooltip,
-          onPressed: onShuffle,
-          icon: const AppIcon(Icons.shuffle),
-          size: tokens.minTouchTarget,
-          backgroundColor: scheme.secondaryContainer.withValues(alpha: 0.8),
-          foregroundColor: scheme.onSecondaryContainer,
-        ),
+        if (showShuffle)
+          ExpressiveIconButton(
+            tooltip: shuffleTooltip,
+            onPressed: onShuffle,
+            icon: const AppIcon(Icons.shuffle),
+            size: tokens.minTouchTarget,
+            backgroundColor: scheme.secondaryContainer,
+            foregroundColor: scheme.onSecondaryContainer,
+          ),
       ],
     );
   }
@@ -704,12 +953,20 @@ class AlbumPlayActions extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         spacing: 10,
         children: [
-          HeaderCircleButton(
-            icon: CupertinoIcons.shuffle,
-            tooltip: shuffleTooltip,
-            tonal: true,
-            onPressed: onShuffle,
-          ),
+          if (onDownload != null)
+            HeaderCircleButton(
+              icon: Icons.download_for_offline_outlined,
+              tooltip: context.l10n.offlineSave,
+              tonal: true,
+              onPressed: onDownload,
+            ),
+          if (showShuffle)
+            HeaderCircleButton(
+              icon: CupertinoIcons.shuffle,
+              tooltip: shuffleTooltip,
+              tonal: true,
+              onPressed: onShuffle,
+            ),
           _MosixHeaderButton(
             icon: isPlaying
                 ? CupertinoIcons.pause_fill
@@ -731,17 +988,30 @@ class AlbumPlayActions extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       spacing: 8,
       children: [
+        if (onDownload != null)
+          HeaderCircleButton(
+            icon: Icons.download_for_offline_outlined,
+            tooltip: context.l10n.offlineSave,
+            onPressed: onDownload,
+          ),
         FilledButton.icon(
           onPressed: onPlay,
           icon: AppIcon(isPlaying ? Icons.pause : Icons.play_arrow, size: 20),
           label: Text(playLabel),
-          style: FilledButton.styleFrom(minimumSize: const Size(112, 40)),
+          // As tall as the 40dp icon buttons beside it, whatever the theme's
+          // button height and the desktop's compact density say.
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(112, 40),
+            fixedSize: const Size.fromHeight(40),
+            visualDensity: VisualDensity.standard,
+          ),
         ),
-        IconButton.filledTonal(
-          tooltip: shuffleTooltip,
-          onPressed: onShuffle,
-          icon: const AppIcon(Icons.shuffle),
-        ),
+        if (showShuffle)
+          IconButton.filledTonal(
+            tooltip: shuffleTooltip,
+            onPressed: onShuffle,
+            icon: const AppIcon(Icons.shuffle),
+          ),
         if (onAddToPlaylist != null)
           IconButton.filledTonal(
             tooltip: addLabel,
@@ -811,6 +1081,7 @@ class HeaderCircleButton extends ConsumerWidget {
     this.glassTintOpacity,
     this.buttonSize,
     this.iconSize = 22,
+    this.selected,
   });
 
   final IconData icon;
@@ -819,6 +1090,11 @@ class HeaderCircleButton extends ConsumerWidget {
 
   /// Overrides the palette foreground, e.g. to mark an active "loved" state.
   final Color? iconColor;
+
+  /// Makes the Material button a toggle: it morphs its shape on the
+  /// expressive toggle springs and crossfades a changed [icon]. Null keeps
+  /// a plain action. Mosix ignores it.
+  final bool? selected;
 
   /// Uses the same translucent fill as the local album's Play/Shuffle pills.
   final bool tonal;
@@ -835,16 +1111,25 @@ class HeaderCircleButton extends ConsumerWidget {
     final scheme = HeaderPalette.of(context);
     // Desktop headers use pointer-sized controls.
     final desktop = isDesktopPlatform;
+    // Tonal circles stay level with the action pills beside them.
+    final toolbarGlass = context.isMosix && !tonal;
     final buttonSize =
-        this.buttonSize ?? (desktop ? (context.isMosix ? 36.0 : 40.0) : null);
-    final iconSize = desktop && this.iconSize == 22 ? 18.0 : this.iconSize;
+        this.buttonSize ??
+        (desktop ? (context.isMosix ? (tonal ? 36.0 : 44.0) : 40.0) : null);
+    final iconSize = desktop && this.iconSize == 22 && !toolbarGlass
+        ? 18.0
+        : this.iconSize;
     if (context.isMosix && HeaderActionGroup.of(context)) {
       return IconButton(
         onPressed: onPressed,
         tooltip: tooltip,
         icon: AppIcon(mosixIconFor(icon), size: iconSize),
         style: IconButton.styleFrom(
-          minimumSize: Size.square(buttonSize ?? 36),
+          // Pointer controls use a compact width within the shared capsule.
+          minimumSize: desktop
+              ? Size(42, buttonSize ?? 44)
+              : Size.square(buttonSize ?? 44),
+          padding: desktop ? EdgeInsets.zero : null,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           foregroundColor: iconColor ?? scheme.onSurface,
         ),
@@ -856,20 +1141,24 @@ class HeaderCircleButton extends ConsumerWidget {
           message: tooltip,
           child: SizedBox.square(
             dimension: buttonSize ?? 44,
-            child: CupertinoButton(
-              padding: EdgeInsets.zero,
-              minimumSize: Size.square(buttonSize ?? 44),
-              borderRadius: BorderRadius.circular((buttonSize ?? 48) / 2),
-              color: scheme.onSurface.withValues(
-                alpha: scheme.brightness == Brightness.dark ? 0.10 : 0.06,
-              ),
-              onPressed: onPressed,
-              child: AppIcon(
-                mosixIconFor(icon),
-                size: iconSize,
-                color: onPressed == null
-                    ? scheme.onSurfaceVariant
-                    : iconColor ?? scheme.primary,
+            child: MosixGlassPress(
+              radius: (buttonSize ?? 44) / 2,
+              enabled: onPressed != null,
+              child: CupertinoButton(
+                padding: EdgeInsets.zero,
+                minimumSize: Size.square(buttonSize ?? 44),
+                borderRadius: BorderRadius.circular((buttonSize ?? 48) / 2),
+                color: scheme.onSurface.withValues(
+                  alpha: scheme.brightness == Brightness.dark ? 0.10 : 0.06,
+                ),
+                onPressed: onPressed,
+                child: AppIcon(
+                  mosixIconFor(icon),
+                  size: iconSize,
+                  color: onPressed == null
+                      ? scheme.onSurfaceVariant
+                      : iconColor ?? scheme.primary,
+                ),
               ),
             ),
           ),
@@ -889,30 +1178,78 @@ class HeaderCircleButton extends ConsumerWidget {
       );
       return Center(
         widthFactor: 1,
-        child: MosixGlass.navigation(
+        child: MosixGlassPress(
           radius: (buttonSize ?? 48) / 2,
-          tintColor:
-              glassTintColor ??
-              (scheme.brightness == Brightness.dark
-                  ? Colors.black
-                  : Colors.white),
-          tintOpacity:
-              glassTintOpacity ??
-              (scheme.brightness == Brightness.dark ? 0.45 : 0.55),
-          blurEnabled: blurEnabled,
-          child: button,
+          enabled: onPressed != null,
+          child: MosixGlass.navigation(
+            radius: (buttonSize ?? 48) / 2,
+            tintColor:
+                glassTintColor ??
+                (scheme.brightness == Brightness.dark
+                    ? Colors.black
+                    : Colors.white),
+            tintOpacity:
+                glassTintOpacity ??
+                (scheme.brightness == Brightness.dark ? 0.45 : 0.55),
+            blurEnabled: blurEnabled,
+            child: button,
+          ),
         ),
       );
     }
+    final foreground = iconColor ?? scheme.onSurfaceVariant;
+    // A toggle's glyph carries its own colour, so the outgoing one keeps
+    // the old colour while it fades instead of taking the new one.
+    final glyph = AppIcon(
+      icon,
+      key: ValueKey(icon),
+      size: iconSize,
+      color: selected == null
+          ? null
+          : onPressed == null
+          ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.38)
+          : foreground,
+    );
     return ExpressiveIconButton(
       onPressed: onPressed,
-      icon: AppIcon(icon, size: iconSize),
+      icon: selected == null
+          ? glyph
+          : AnimatedSwitcher(
+              duration: AppMotion.effectsFast(
+                context,
+                const AppMotionSpec(Duration.zero, Curves.linear),
+              ).duration,
+              child: glyph,
+            ),
+      selected: selected,
       tooltip: tooltip,
       size: buttonSize ?? tokens.minTouchTarget,
       backgroundColor: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
-      foregroundColor: iconColor ?? scheme.onSurfaceVariant,
+      foregroundColor: foreground,
     );
   }
+}
+
+/// The page's More button, opening [groups] below itself.
+class HeaderMoreButton extends StatelessWidget {
+  const HeaderMoreButton({super.key, required this.groups});
+
+  final List<List<ContextMenuAction>> Function() groups;
+
+  @override
+  Widget build(BuildContext context) => HeaderCircleButton(
+    icon: context.isMosix ? CupertinoIcons.ellipsis : Icons.more_horiz,
+    tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+    onPressed: () => showContextMenu(
+      context,
+      position:
+          contextMenuPositionBelow(context) ??
+          contextMenuOriginOf(context) ??
+          Offset.zero,
+      origin: contextMenuOriginOf(context),
+      groups: groups(),
+    ),
+  );
 }
 
 class _MosixHeaderButton extends StatelessWidget {
@@ -931,7 +1268,7 @@ class _MosixHeaderButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = HeaderPalette.of(context);
-    // Desktop pills are the compact gray capsules of Apple Music.
+    // Desktop action pills use a compact, neutral fill.
     final desktop = isDesktopPlatform;
     final filled = prominent && !desktop;
     final foreground = onPressed == null
@@ -943,37 +1280,41 @@ class _MosixHeaderButton extends StatelessWidget {
       constraints: desktop
           ? const BoxConstraints(minHeight: 36, maxHeight: 36, minWidth: 130)
           : const BoxConstraints(minHeight: 50),
-      child: CupertinoButton(
-        padding: desktop
-            ? const EdgeInsets.symmetric(horizontal: 18)
-            : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        minimumSize: desktop ? const Size(130, 36) : null,
-        borderRadius: BorderRadius.circular(desktop ? 18 : 28),
-        color: filled
-            ? scheme.primary
-            : scheme.onSurface.withValues(
-                alpha: scheme.brightness == Brightness.dark ? 0.10 : 0.06,
-              ),
-        onPressed: onPressed,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppIcon(icon, size: desktop ? 16 : 20, color: foreground),
-            SizedBox(width: desktop ? 6 : 8),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: desktop ? 15 : 17,
-                  fontWeight: FontWeight.w600,
-                  color: foreground,
+      child: MosixGlassPress(
+        radius: desktop ? 18 : 28,
+        enabled: onPressed != null,
+        child: CupertinoButton(
+          padding: desktop
+              ? const EdgeInsets.symmetric(horizontal: 18)
+              : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          minimumSize: desktop ? const Size(130, 36) : null,
+          borderRadius: BorderRadius.circular(desktop ? 18 : 28),
+          color: filled
+              ? scheme.primary
+              : scheme.onSurface.withValues(
+                  alpha: scheme.brightness == Brightness.dark ? 0.10 : 0.06,
+                ),
+          onPressed: onPressed,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppIcon(icon, size: desktop ? 16 : 20, color: foreground),
+              SizedBox(width: desktop ? 6 : 8),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: desktop ? 15 : 17,
+                    fontWeight: FontWeight.w600,
+                    color: foreground,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

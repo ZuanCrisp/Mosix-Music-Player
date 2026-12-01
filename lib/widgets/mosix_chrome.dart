@@ -1,11 +1,12 @@
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show ImageFilter, lerpDouble;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_easy/liquid_glass_easy.dart';
+import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/mosix_glass_press.dart';
 import 'package:mosix/widgets/mosix_selection_pill.dart';
 import 'package:mosix/widgets/mosix_liquid_backdrop.dart';
 import 'package:mosix/widgets/mosix_squircle_border.dart';
@@ -17,50 +18,63 @@ class MosixSegmentedControl extends ConsumerWidget {
     required this.labels,
     required this.selectedIndex,
     required this.onChanged,
+    this.samplesBackdrop = true,
+    this.compact = false,
   });
 
   final List<String> labels;
   final int selectedIndex;
   final ValueChanged<int> onChanged;
 
+  /// See [MosixGlass.samplesBackdrop].
+  final bool samplesBackdrop;
+
+  /// A pointer-sized control for a desktop toolbar, 36 tall.
+  final bool compact;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
     // At least 56 so each segment keeps a 48 dp target inside the pill inset.
-    final height = (MediaQuery.textScalerOf(context).scale(15) + 36).clamp(
-      56.0,
-      double.infinity,
-    );
+    final height = compact
+        ? scaler.scale(36)
+        : (scaler.scale(15) + 36).clamp(56.0, double.infinity);
     final contrastBlocked = ref.watch(
       mosixGlassContrastBlockedProvider(MediaQuery.highContrastOf(context)),
     );
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: EdgeInsets.symmetric(vertical: compact ? 0 : 8),
       child: SizedBox(
         height: height,
-        child: MosixGlass.navigation(
-          blurEnabled: ref.watch(mosixBlurEnabledProvider),
+        child: MosixGlassPress(
           radius: height / 2,
-          child: MosixSelectionPill(
-            contrastBlocked: contrastBlocked,
-            // The held lens follows a finger. A click never holds it, and over
-            // an opaque toolbar it only refracts a flat fill, so desktop skips
-            // it.
-            liquidInteraction:
-                !isDesktopPlatform &&
-                ref.watch(mosixLiquidGlassProvider) &&
-                MosixTheme.glassClarityOf(context) > 0.2,
-            labels: labels,
-            selectedIndex: selectedIndex,
-            onChanged: onChanged,
-            itemBuilder: (context, index, selected) => Center(
-              child: Text(
-                labels[index],
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurface,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          child: MosixGlass.navigation(
+            blurEnabled: ref.watch(mosixBlurEnabledProvider),
+            radius: height / 2,
+            samplesBackdrop: samplesBackdrop,
+            child: MosixSelectionPill(
+              contrastBlocked: contrastBlocked,
+              // The held lens follows a finger. A click never holds it, and
+              // over an opaque toolbar it only refracts a flat fill, so desktop
+              // skips it.
+              liquidInteraction:
+                  !isDesktopPlatform &&
+                  ref.watch(mosixLiquidGlassProvider) &&
+                  MosixTheme.glassClarityOf(context) > 0.2,
+              labels: labels,
+              selectedIndex: selectedIndex,
+              onChanged: onChanged,
+              padding: EdgeInsets.all(compact ? 3 : 4),
+              itemBuilder: (context, index, selected) => Center(
+                child: Text(
+                  labels[index],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  ),
                 ),
               ),
             ),
@@ -83,11 +97,12 @@ class MosixGlassPanel extends ConsumerWidget {
     this.tintOpacity,
     this.tintColor,
     this.blurEnabled = true,
+    this.samplesBackdrop = true,
     this.highlightBorder = false,
     this.smoothCorners = false,
     this.highlightIntensity = 1,
     this.glassProgress = 1,
-  }) : _composedBackdrop = false;
+  });
 
   const MosixGlassPanel.overlay({
     super.key,
@@ -98,12 +113,12 @@ class MosixGlassPanel extends ConsumerWidget {
     this.tintOpacity = 0.78,
     this.tintColor,
     this.blurEnabled = true,
+    this.samplesBackdrop = true,
     this.highlightBorder = false,
     this.smoothCorners = false,
     this.highlightIntensity = 1,
     this.glassProgress = 1,
-  }) : strongTint = true,
-       _composedBackdrop = true;
+  }) : strongTint = true;
 
   final Widget child;
   final double radius;
@@ -113,15 +128,17 @@ class MosixGlassPanel extends ConsumerWidget {
   final double? tintOpacity;
   final Color? tintColor;
   final bool blurEnabled;
+
+  /// See [MosixGlass.samplesBackdrop].
+  final bool samplesBackdrop;
   final bool highlightBorder;
   final bool smoothCorners;
   final double highlightIntensity;
   final double glassProgress;
-  final bool _composedBackdrop;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final glass = MosixGlass.navigation(
+    return MosixGlass.navigation(
       radius: radius,
       firstInGroup: firstInGroup,
       lastInGroup: lastInGroup,
@@ -129,6 +146,7 @@ class MosixGlassPanel extends ConsumerWidget {
       tintOpacity: tintOpacity,
       tintColor: tintColor,
       blurEnabled: blurEnabled && ref.watch(mosixBlurEnabledProvider),
+      samplesBackdrop: samplesBackdrop,
       highlightBorder: highlightBorder,
       smoothCorners: smoothCorners,
       highlightIntensity: highlightIntensity,
@@ -136,33 +154,12 @@ class MosixGlassPanel extends ConsumerWidget {
       // Tile ink must paint above the glass tint rather than beneath it.
       child: Material(type: MaterialType.transparency, child: child),
     );
-    // One overlay gets its own key: the package composes blur and refraction
-    // into one backdrop read, including while the route moves. Sharing that
-    // key with the page or another overlapping menu would lose their glass.
-    return _composedBackdrop ? LiquidGlassBatch(child: glass) : glass;
   }
 }
 
 /// Bounded glass: Impeller lenses refract a blurred backdrop, while frosted
 /// surfaces share ordinary blur passes. Foreground content stays above glass.
 class MosixGlass extends ConsumerWidget {
-  const MosixGlass({
-    super.key,
-    required this.child,
-    required this.blurEnabled,
-    this.radius = 32,
-    this.strongTint = false,
-    this.tintOpacity,
-    this.tintColor,
-    this.highlightBorder = false,
-    this.refractionDepth = 0.30,
-    this.smoothCorners = false,
-    this.highlightIntensity = 1,
-    this.glassProgress = 1,
-  }) : firstInGroup = true,
-       lastInGroup = true,
-       samplesBackdrop = true;
-
   const MosixGlass.navigation({
     super.key,
     required this.child,
@@ -188,6 +185,29 @@ class MosixGlass extends ConsumerWidget {
     for (final sigma in _blurSigmas)
       ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
   ];
+
+  // The lens softens the backdrop with its frost; this blur adds to it as the
+  // clarity setting falls below its default.
+  static const _tintedLensBlur = 6.0;
+
+  // How much of the material's frost the clearest setting drops.
+  static const _thinnedShare = 0.5;
+
+  // A colored tint is a meaning, such as a state, and stays at every clarity.
+  // A neutral one is only density, which the material sets by itself.
+  static bool _isColored(Color? tint) {
+    if (tint == null) return false;
+    final channels = [tint.r, tint.g, tint.b]..sort();
+    return channels.last - channels.first > 0.08;
+  }
+
+  /// Host tests cannot run shader filters; this lets them build the lens.
+  @visibleForTesting
+  static bool? debugShaderFilterSupport;
+
+  /// Whether this device can draw a lens, honoring the test override.
+  static bool get shaderFiltersSupported =>
+      debugShaderFilterSupport ?? ImageFilter.isShaderFilterSupported;
 
   final Widget child;
   final bool blurEnabled;
@@ -222,9 +242,7 @@ class MosixGlass extends ConsumerWidget {
         level != MosixGlassLevel.flat &&
         clarity > 0 &&
         !ref.watch(
-          mosixGlassContrastBlockedProvider(
-            MediaQuery.highContrastOf(context),
-          ),
+          mosixGlassContrastBlockedProvider(MediaQuery.highContrastOf(context)),
         );
     final dark = scheme.brightness == Brightness.dark;
     final outlines = MosixTheme.glassOutlinesOf(context);
@@ -232,45 +250,46 @@ class MosixGlass extends ConsumerWidget {
       top: firstInGroup ? Radius.circular(radius) : Radius.zero,
       bottom: lastInGroup ? Radius.circular(radius) : Radius.zero,
     );
-    final artworkTint = Theme.of(
-      context,
-    ).extension<MosixTheme>()?.chromeSurface;
-    var tintSource =
-        tintColor ?? (dark ? scheme.surfaceContainerHigh : Colors.white);
-    var opacity = tintOpacity ?? (strongTint ? 0.80 : 0.60);
-    if (tintColor == null && artworkTint != null) {
-      // The artwork color is already known; retain its hue with a richer tint
-      // instead of a saturation filter over changing page content.
-      final hsl = HSLColor.fromColor(scheme.surfaceContainerHigh);
-      final coverTint = hsl
-          .withSaturation((hsl.saturation * 1.6).clamp(0, 1))
-          .toColor();
-      tintSource = dark
-          ? coverTint
-          : Color.lerp(Colors.white, coverTint, 0.15)!;
-      opacity = opacity.clamp(0.60, 1.0);
-    }
-    // Light glass needs a white veil over saturated or dark artwork.
-    // Keep this in the existing fill so whitening adds no backdrop pass.
-    var baseTint = tintSource.withValues(
-      alpha: dark ? opacity * 0.82 : (opacity * 0.88).clamp(0.50, 1.0),
-    );
-    if (dark) {
-      // Bound bright artwork with paint instead of filtering backdrop luma.
-      baseTint = Color.alphaBlend(
+    var tint = scheme.surfaceContainerHigh;
+    if (translucent) {
+      final artworkTint = Theme.of(
+        context,
+      ).extension<MosixTheme>()?.chromeSurface;
+      var tintSource =
+          tintColor ?? (dark ? scheme.surfaceContainerHigh : Colors.white);
+      var opacity = tintOpacity ?? (strongTint ? 0.80 : 0.60);
+      if (tintColor == null && artworkTint != null) {
+        // The artwork color is already known; retain its hue with a richer
+        // tint instead of a saturation filter over changing page content.
+        final hsl = HSLColor.fromColor(scheme.surfaceContainerHigh);
+        final coverTint = hsl
+            .withSaturation((hsl.saturation * 1.6).clamp(0, 1))
+            .toColor();
+        tintSource = dark
+            ? coverTint
+            : Color.lerp(Colors.white, coverTint, 0.15)!;
+        opacity = opacity.clamp(0.60, 1.0);
+      }
+      // Light glass needs a white veil over saturated or dark artwork.
+      // Keep this in the existing fill so whitening adds no backdrop pass.
+      var baseTint = tintSource.withValues(
+        alpha: dark ? opacity * 0.82 : (opacity * 0.88).clamp(0.50, 1.0),
+      );
+      if (dark) {
+        // Bound bright artwork with paint instead of filtering backdrop luma.
+        baseTint = Color.alphaBlend(
+          baseTint,
+          Colors.black.withValues(alpha: 0.35),
+        );
+      }
+      // Let the upper end of the clarity slider reveal more of the page. Keep
+      // the tinted endpoint opaque and the single-pass blur budget unchanged.
+      final tintStrength = (1 - clarity) * (1 - clarity);
+      tint = Color.alphaBlend(
+        scheme.surfaceContainerHigh.withValues(alpha: tintStrength),
         baseTint,
-        Colors.black.withValues(alpha: 0.35),
       );
     }
-    // Let the upper end of the clarity slider reveal more of the page. Keep
-    // the tinted endpoint opaque and the single-pass blur budget unchanged.
-    final tintStrength = (1 - clarity) * (1 - clarity);
-    final tint = translucent
-        ? Color.alphaBlend(
-            scheme.surfaceContainerHigh.withValues(alpha: tintStrength),
-            baseTint,
-          )
-        : scheme.surfaceContainerHigh;
     final insideGlass =
         context.dependOnInheritedWidgetOfExactType<_GlassBackdropScope>() !=
         null;
@@ -287,7 +306,7 @@ class MosixGlass extends ConsumerWidget {
         firstInGroup &&
         lastInGroup &&
         level == MosixGlassLevel.liquid &&
-        ImageFilter.isShaderFilterSupported;
+        shaderFiltersSupported;
     // Clear glass softens the backdrop less. Keep the mid-range fallback at
     // its small blur budget, and reuse these filters in the lens renderer too.
     final filterIndex = level == MosixGlassLevel.frosted
@@ -297,46 +316,72 @@ class MosixGlass extends ConsumerWidget {
         : clarity >= 0.6
         ? 2
         : 3;
-    final clearFill = (dark ? const Color(0xff999999) : Colors.white)
-        .withValues(alpha: dark ? 0.17 : 0.46);
+    // At the default clarity the lens is the glass package's iOS 27 material
+    // untouched. Lower clarity lays Mosix's tint into it, higher thins it.
+    final material = MosixLiquidBackdrop.material(scheme.brightness);
+    const rest = kDefaultMosixGlassClarity;
+    final tinted = ((rest - clarity) / (rest - 0.2)).clamp(0.0, 1.0);
+    final thinned = ((clarity - rest) / (1 - rest)).clamp(0.0, 1.0);
+    final ownMaterial = useLens && !strongTint && !_isColored(tintColor);
+    final density = ownMaterial ? 1 - _thinnedShare * thinned : 1.0;
     final fill = Color.lerp(
       scheme.surfaceContainerHigh,
-      useLens && !strongTint
-          ? Color.lerp(tint, clearFill, ((clarity - 0.2) / 0.8).clamp(0, 1))
-          : tint,
+      ownMaterial ? Color.lerp(material.glassColor, tint, tinted) : tint,
       reveal,
-    );
+    )!;
     final squircle = smoothCorners && firstInGroup && lastInGroup;
+    // Child controls paint on this surface; never re-blur their parent.
+    final content = _GlassBackdropScope(child: child);
     final surface = DecoratedBox(
       decoration: squircle
           ? ShapeDecoration(color: fill, shape: MosixSquircleBorder(radius))
           : BoxDecoration(color: fill, borderRadius: shape),
-      // Child controls paint on this surface; never re-blur their parent.
-      child: _GlassBackdropScope(child: child),
+      child: content,
     );
-    final shadows = firstInGroup && lastInGroup
-        ? [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: dark ? 0.14 : 0.08),
-              blurRadius: 8,
-              blurStyle: BlurStyle.outer,
-              offset: const Offset(0, 2),
-            ),
-          ]
-        : null;
-    final backdrop = useLens
+    final ownShadows = [
+      BoxShadow(
+        color: Colors.black.withValues(alpha: dark ? 0.14 : 0.08),
+        blurRadius: 8,
+        blurStyle: BlurStyle.outer,
+        offset: const Offset(0, 2),
+      ),
+    ];
+    // The lens takes its material's shadow, which the dark material lacks.
+    final shadows = !firstInGroup || !lastInGroup
+        ? null
+        : !useLens
+        ? ownShadows
+        : BoxShadow.lerpList(ownShadows, [
+            for (final shadow in material.shadow ?? const <BoxShadow>[])
+              BoxShadow(
+                color: shadow.color,
+                blurRadius: shadow.blurRadius,
+                blurStyle: BlurStyle.outer,
+                offset: shadow.offset,
+              ),
+          ], reveal);
+    // The lens tints, blurs and clips by itself, and reads the backdrop with
+    // its group (`GlassBackdropGroup`) or alone.
+    final lens = useLens
         ? MosixLiquidBackdrop(
             borderRadius: shape,
-            clarity: clarity,
-            blurSigma: _blurSigmas[filterIndex],
+            tint: ownMaterial && tinted == 0 && reveal == 1 ? null : fill,
+            blurSigma: lerpDouble(material.blur, _tintedLensBlur, tinted),
+            density: density,
             refractionDepth: refractionDepth * reveal,
             smoothCorners: squircle,
             highlightIntensity: highlightIntensity * reveal,
-            child: surface,
+            child: content,
           )
-        : sampleBackdrop
-        ? BackdropFilter.grouped(filter: _blurs[filterIndex], child: surface)
-        : surface;
+        : null;
+    final backdrop =
+        lens ??
+        (sampleBackdrop
+            ? BackdropFilter.grouped(
+                filter: _blurs[filterIndex],
+                child: surface,
+              )
+            : surface);
     return DecoratedBox(
       decoration: squircle
           ? ShapeDecoration(
@@ -359,7 +404,9 @@ class MosixGlass extends ConsumerWidget {
                 highlightIntensity: highlightIntensity * reveal,
               )
             : null,
-        child: squircle
+        child: lens != null
+            ? backdrop
+            : squircle
             ? ClipPath.shape(
                 shape: MosixSquircleBorder(radius),
                 child: backdrop,
@@ -479,16 +526,14 @@ class _MosixGlassRim extends CustomPainter {
       dark != oldDelegate.dark;
 }
 
-/// A searchable category uses the same material as the navigation capsule.
-class MosixFilterChip extends ConsumerWidget {
+/// A searchable category chip; callers supply any glass around it.
+class MosixFilterChip extends StatelessWidget {
   const MosixFilterChip({
     super.key,
     required this.label,
     required this.selected,
     required this.onTap,
     this.icon,
-    this.blurEnabled = true,
-    this.glass = true,
     this.tonal = true,
   });
 
@@ -496,24 +541,20 @@ class MosixFilterChip extends ConsumerWidget {
   final bool selected;
   final VoidCallback? onTap;
   final IconData? icon;
-  final bool blurEnabled;
-  final bool glass;
   final bool tonal;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final content = Semantics(
       button: true,
       selected: selected,
       enabled: onTap != null,
       child: Material(
-        color: !glass && !tonal
+        color: !tonal
             ? Colors.transparent
             : selected
             ? scheme.primary.withValues(alpha: 0.12)
-            : glass
-            ? Colors.transparent
             : MosixTheme.controlFill(context, enabled: onTap != null),
         child: InkWell(
           onTap: onTap,
@@ -539,13 +580,10 @@ class MosixFilterChip extends ConsumerWidget {
         ),
       ),
     );
-    if (!glass) {
-      return ClipRRect(borderRadius: BorderRadius.circular(24), child: content);
-    }
-    return MosixGlass.navigation(
+    return MosixGlassPress(
       radius: 24,
-      blurEnabled: blurEnabled && ref.watch(mosixBlurEnabledProvider),
-      child: content,
+      enabled: onTap != null,
+      child: ClipRRect(borderRadius: BorderRadius.circular(24), child: content),
     );
   }
 }
@@ -581,7 +619,11 @@ class MosixTabBar extends ConsumerWidget {
     this.liquidGlass = true,
     this.hiddenIconIndices = const {},
     this.contentOpacity = const AlwaysStoppedAnimation(1),
+    this.fold = const AlwaysStoppedAnimation(0),
   });
+
+  /// Side of the circle the glass folds into.
+  static const double foldedSize = 52;
 
   final List<NavigationDestination> destinations;
   final int selectedIndex;
@@ -592,6 +634,10 @@ class MosixTabBar extends ConsumerWidget {
 
   /// Fade only the foreground so the backdrop can keep sampling the page.
   final Animation<double> contentOpacity;
+
+  /// From 0, the full bar, to 1, the glass narrowed into a leading circle of
+  /// [foldedSize]. It may overshoot, which makes the shape wobble as it lands.
+  final Animation<double> fold;
 
   /// The floating layout also supplies the coordinates for collapsing icons.
   static bool usesLiquidGlass(
@@ -624,8 +670,7 @@ class MosixTabBar extends ConsumerWidget {
         contrastBlocked: contrastBlocked,
         selectionColor: scheme.primary,
         maskItemForeground: false,
-        liquidInteraction:
-            floating && MosixTheme.glassClarityOf(context) > 0.2,
+        liquidInteraction: floating && MosixTheme.glassClarityOf(context) > 0.2,
         labels: [for (final destination in destinations) destination.label],
         selectedIndex: selectedIndex,
         onChanged: onSelected,
@@ -642,12 +687,35 @@ class MosixTabBar extends ConsumerWidget {
               child: Transform.scale(
                 scaleX: 1 + 0.025 * progress,
                 scaleY: 1 + 0.06 * progress,
-                child: MosixGlass.navigation(
-                  blurEnabled: blurEnabled,
-                  strongTint: true,
-                  tintOpacity: MosixTheme.navigationOpacity(context),
-                  refractionDepth: 0.45 + 0.15 * progress,
-                  child: const SizedBox.expand(),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => AnimatedBuilder(
+                    animation: fold,
+                    builder: (context, _) {
+                      final amount = fold.value;
+                      return Align(
+                        alignment: AlignmentDirectional.bottomStart,
+                        child: SizedBox(
+                          width: lerpDouble(
+                            constraints.maxWidth,
+                            foldedSize,
+                            amount,
+                          ),
+                          height: lerpDouble(
+                            constraints.maxHeight,
+                            foldedSize,
+                            amount,
+                          ),
+                          child: MosixGlass.navigation(
+                            blurEnabled: blurEnabled,
+                            tintOpacity: MosixTheme.navigationOpacity(context),
+                            refractionDepth: 0.45 + 0.15 * progress,
+                            radius: lerpDouble(32, foldedSize / 2, amount)!,
+                            child: const SizedBox.expand(),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

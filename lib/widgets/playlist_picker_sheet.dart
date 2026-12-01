@@ -1,17 +1,19 @@
 import 'dart:io';
 
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
+import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_text_field.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
@@ -213,48 +215,52 @@ class _PlaylistPickerSheetContentState
               subtitle: Text(subtitle),
             ),
           if (context.isMosix) const Divider(height: 1),
-          _PlaylistPickerRow(
-            leading: Icon(
-              context.isMosix
-                  ? CupertinoIcons.add_circled
-                  : Icons.add_circle_outline,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            title: Text(context.l10n.collectionCreatePlaylist),
-            enabled: !_isSubmitting,
-            onTap: () async {
-              if (_isSubmitting) return;
-              final name = await promptPlaylistName(
-                context,
-                title: context.l10n.collectionCreatePlaylist,
-                confirmLabel: context.l10n.actionCreate,
-                initialName: widget.playlistNamePrefill,
-                textInputAction: TextInputAction.done,
-                isDefault: true,
-              );
-              if (name == null || name.trim().isEmpty || !context.mounted) {
-                return;
-              }
-              final playlistId = await notifier.createPlaylist(name.trim());
-              await notifier.addTracksToPlaylist(
-                playlistId,
-                widget.tracks,
-                preserveOccurrences: widget.preserveOccurrences,
-              );
-              if (!mounted) return;
-              setState(() {
-                _committedPlaylistIds.add(playlistId);
-                _selectedPlaylistIds.remove(playlistId);
-              });
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    context.l10n.collectionAddedToPlaylist(name.trim()),
+          ConnectedGroupRow(
+            index: 0,
+            count: 1,
+            child: _PlaylistPickerRow(
+              leading: Icon(
+                context.isMosix
+                    ? CupertinoIcons.add_circled
+                    : Icons.add_circle_outline,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              title: Text(context.l10n.collectionCreatePlaylist),
+              enabled: !_isSubmitting,
+              onTap: () async {
+                if (_isSubmitting) return;
+                final name = await promptPlaylistName(
+                  context,
+                  title: context.l10n.collectionCreatePlaylist,
+                  confirmLabel: context.l10n.actionCreate,
+                  initialName: widget.playlistNamePrefill,
+                  textInputAction: TextInputAction.done,
+                  isDefault: true,
+                );
+                if (name == null || name.trim().isEmpty || !context.mounted) {
+                  return;
+                }
+                final playlistId = await notifier.createPlaylist(name.trim());
+                await notifier.addTracksToPlaylist(
+                  playlistId,
+                  widget.tracks,
+                  preserveOccurrences: widget.preserveOccurrences,
+                );
+                if (!mounted) return;
+                setState(() {
+                  _committedPlaylistIds.add(playlistId);
+                  _selectedPlaylistIds.remove(playlistId);
+                });
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      context.l10n.collectionAddedToPlaylist(name.trim()),
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
           Flexible(
             child: ConstrainedBox(
@@ -273,6 +279,9 @@ class _PlaylistPickerSheetContentState
                     );
                   }
                   return ListView.builder(
+                    // Small lists hug their content; long lists scroll lazily.
+                    shrinkWrap: playlists.length <= 8,
+                    padding: EdgeInsets.only(top: context.isMosix ? 0 : 8),
                     itemCount: playlists.length,
                     itemBuilder: (context, index) {
                       final playlist = playlists[index];
@@ -283,39 +292,47 @@ class _PlaylistPickerSheetContentState
                           _selectedPlaylistIds.contains(playlist.id) ||
                           isAlreadyIn;
 
-                      return _PlaylistPickerRow(
-                        leading: _PlaylistPickerThumbnail(
-                          playlist: playlist,
-                          isSelected: !context.isMosix && isSelected,
-                        ),
-                        title: Text(playlist.name),
-                        subtitle: Text(
-                          context.l10n.collectionPlaylistTracks(
-                            playlist.trackCount,
+                      return ConnectedGroupRow(
+                        index: index,
+                        count: playlists.length,
+                        child: _PlaylistPickerRow(
+                          leading: _PlaylistPickerThumbnail(
+                            playlist: playlist,
+                            isSelected: !context.isMosix && isSelected,
                           ),
+                          title: Text(playlist.name),
+                          subtitle: Text(
+                            context.l10n.collectionPlaylistTracks(
+                              playlist.trackCount,
+                            ),
+                          ),
+                          enabled: !isAlreadyIn && !_isSubmitting,
+                          selected: isSelected,
+                          onTap: !isAlreadyIn && !_isSubmitting
+                              ? () {
+                                  if (_isSubmitting) return;
+                                  setState(() {
+                                    if (_selectedPlaylistIds.contains(
+                                      playlist.id,
+                                    )) {
+                                      _selectedPlaylistIds.remove(playlist.id);
+                                    } else {
+                                      _selectedPlaylistIds.add(playlist.id);
+                                    }
+                                  });
+                                }
+                              : null,
                         ),
-                        enabled: !isAlreadyIn && !_isSubmitting,
-                        selected: isSelected,
-                        onTap: !isAlreadyIn && !_isSubmitting
-                            ? () {
-                                if (_isSubmitting) return;
-                                setState(() {
-                                  if (_selectedPlaylistIds.contains(
-                                    playlist.id,
-                                  )) {
-                                    _selectedPlaylistIds.remove(playlist.id);
-                                  } else {
-                                    _selectedPlaylistIds.add(playlist.id);
-                                  }
-                                });
-                              }
-                            : null,
                       );
                     },
                   );
                 },
-                loading: () => const Center(
-                  child: AppLoadingIndicator(size: 24, strokeWidth: 2),
+                loading: () => const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(
+                    heightFactor: 1,
+                    child: AppLoadingIndicator(size: 24, strokeWidth: 2),
+                  ),
                 ),
                 error: (_, _) => Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
@@ -607,18 +624,35 @@ class _PlaylistPickerThumbnail extends StatelessWidget {
       );
     }
 
-    final firstCoverUrl = playlist.previewCover;
-    if (firstCoverUrl != null) {
-      return LocalOrNetworkCoverImage(
-        url: firstCoverUrl,
-        width: size,
-        height: size,
-        networkCacheWidth: (size * 2).toInt(),
-        placeholder: (_) => _iconFallback(context, colorScheme, size),
-      );
-    }
+    Widget image(String? cover) => cover == null
+        ? _iconFallback(context, colorScheme, size)
+        : LocalOrNetworkCoverImage(
+            url: cover,
+            width: size,
+            height: size,
+            networkCacheWidth: (size * 2).toInt(),
+            placeholder: (_) => _iconFallback(context, colorScheme, size),
+          );
 
-    return _iconFallback(context, colorScheme, size);
+    final firstCoverUrl = playlist.previewCover;
+    if (collectionCoverIsPortable(firstCoverUrl) || playlist.trackCount == 0) {
+      return image(firstCoverUrl);
+    }
+    // As the Library's playlist tiles: the Library answers a cover this
+    // device cannot load from the first song's stored path.
+    return Consumer(
+      builder: (context, ref, _) => image(
+        ref
+            .watch(
+              playlistCoverProvider((
+                id: playlist.id,
+                cover: firstCoverUrl,
+                updatedAt: null,
+              )),
+            )
+            .maybeWhen(data: (cover) => cover, orElse: () => firstCoverUrl),
+      ),
+    );
   }
 
   Widget _iconFallback(

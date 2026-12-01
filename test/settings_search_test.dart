@@ -1,131 +1,33 @@
-import 'dart:async';
-import 'dart:convert';
-
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/screens/settings/about_page.dart';
 import 'package:mosix/screens/settings/settings_tab.dart';
-import 'package:mosix/services/app_remote_config_service.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
-import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/settings_group.dart';
+
+import 'support/page_back.dart';
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  Future<void> pumpSettings(
-    WidgetTester tester, {
-    AppRemoteConfigService? service,
-    ThemeData? theme,
-  }) async {
+  Future<void> pumpSettings(WidgetTester tester, {ThemeData? theme}) async {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
           theme: theme ?? AppTheme.light(),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(
-            body: SettingsTab(
-              remoteConfigService:
-                  service ??
-                  AppRemoteConfigService(
-                    client: MockClient((_) async => http.Response('{}', 200)),
-                  ),
-            ),
-          ),
+          home: Scaffold(body: SettingsTab()),
         ),
       ),
     );
     await tester.pumpAndSettle();
-  }
-
-  Map<String, Object?> goalConfig({
-    double progress = 0.09,
-    bool active = true,
-    bool percentage = true,
-  }) => {
-    'donate': {
-      'monthly_goal': {
-        'enabled': true,
-        'active': active,
-        'progress_ratio': progress,
-        'progress_percent': progress * 100,
-        'display': {'percentage': percentage},
-      },
-    },
-  };
-
-  for (final mosix in [false, true]) {
-    testWidgets('support row updates cached progress after refresh ($mosix)', (
-      tester,
-    ) async {
-      SharedPreferences.setMockInitialValues({
-        'app_remote_config_cached_json': jsonEncode(goalConfig()),
-      });
-      final response = Completer<http.Response>();
-      final service = AppRemoteConfigService(
-        client: MockClient((_) => response.future),
-      );
-      await pumpSettings(
-        tester,
-        service: service,
-        theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
-      );
-      final support = find.byWidgetPredicate(
-        (widget) =>
-            widget is SettingsItem && widget.title == 'Support Development',
-      );
-      final progress = find.descendant(
-        of: support,
-        matching: find.byType(AppProgressIndicator),
-      );
-      expect(
-        find.descendant(of: support, matching: find.text('9%')),
-        findsOneWidget,
-      );
-      expect(tester.widget<AppProgressIndicator>(progress).value, 0.09);
-
-      response.complete(
-        http.Response(jsonEncode(goalConfig(progress: 0.27)), 200),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.descendant(of: support, matching: find.text('27%')),
-        findsOneWidget,
-      );
-      expect(tester.widget<AppProgressIndicator>(progress).value, 0.27);
-      expect(find.text('9%'), findsNothing);
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  for (final active in [false, true]) {
-    testWidgets('support row respects active and percentage flags ($active)', (
-      tester,
-    ) async {
-      final service = AppRemoteConfigService(
-        client: MockClient(
-          (_) async => http.Response(
-            jsonEncode(goalConfig(active: active, percentage: false)),
-            200,
-          ),
-        ),
-      );
-      await pumpSettings(tester, service: service);
-      expect(find.text('9%'), findsNothing);
-      expect(
-        find.byType(AppProgressIndicator),
-        active ? findsOneWidget : findsNothing,
-      );
-    });
   }
 
   testWidgets('finds controls nested inside a settings page', (tester) async {
@@ -199,7 +101,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AboutPage), findsOneWidget);
 
-      await tester.pageBack();
+      await pageBack(tester);
       await tester.pumpAndSettle();
 
       final restoredField = tester.widget<TextField>(find.byType(TextField));

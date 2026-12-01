@@ -295,12 +295,13 @@ final class RustCoreBackend: CoreBackend {
             throw failure("Missing native data job lease")
         }
         defer { finishDataJob(id, lease) }
-        guard let raw = args["request_json"] as? String,
-              var request = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
+        guard let raw = args["request_json"] as? String else {
             throw failure("Missing native data job request")
         }
         let bytes = (args["bytes"] as? FlutterStandardTypedData)?.data ?? Data()
-        if request["operation"] as? String == "library_scan_incremental" {
+        if raw.contains("\"library_scan_incremental\""),
+           var request = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+           request["operation"] as? String == "library_scan_incremental" {
             guard let folder = request["folder_path"] as? String else { throw failure("Missing library folder") }
             return try withLibraryDirectories([folder]) { current in
                 let staged = root.appendingPathComponent("files", isDirectory: true)
@@ -557,8 +558,16 @@ final class RustCoreBackend: CoreBackend {
 
     func editFileMetadata(path: String, metadataJson: String) throws -> String {
         let fields = try JSONSerialization.jsonObject(with: Data(metadataJson.utf8), options: [.fragmentsAllowed]) as? [String: Any]
-        return try withMediaFiles([path, fields?["cover_path"] as? String ?? ""]) {
-            try $0.editFileMetadata(path: mediaPath(path), metadataJson: metadataJson, lease: nil)
+        let cover = fields?["cover_path"] as? String ?? ""
+        var resolved = metadataJson
+        // The cover's folder is granted under its standardized spelling, which
+        // drops /private from a temporary path; the cover must use it too.
+        if var object = fields, cover.hasPrefix("/") {
+            object["cover_path"] = mediaPath(cover)
+            resolved = String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        }
+        return try withMediaFiles([path, cover]) {
+            try $0.editFileMetadata(path: mediaPath(path), metadataJson: resolved, lease: nil)
         }
     }
 
@@ -659,11 +668,14 @@ final class RustCoreBackend: CoreBackend {
             defer { ownerLock.unlock() }
             try requestRegistryLocked().cancel(id: string("request_id"))
             return nil
-        case "customSearchWithExtension", "getExtensionHomeFeed":
+        case "customSearchWithExtension", "getExtensionHomeFeed", "getExtensionRelatedTracks":
             let (current, lease) = try acquireRequest(string("request_id"))
             defer { lease.release() }
             if method == "customSearchWithExtension" {
                 return try current.customSearchJson(extensionId: string("extension_id"), query: string("query"), optionsJson: string("options"), lease: lease)
+            }
+            if method == "getExtensionRelatedTracks" {
+                return try current.getExtensionRelatedTracksJson(extensionId: string("extension_id"), seedsJson: string("seeds"), optionsJson: string("options"), lease: lease)
             }
             return try current.getExtensionHomeFeedJson(extensionId: string("extension_id"), lease: lease)
         case "initExtensionSystem": try initializeOwner(args); return nil
@@ -691,11 +703,15 @@ final class RustCoreBackend: CoreBackend {
             scope?.close()
             return nil
         case "initExtensionRepo": try initializeRepository(string("cache_dir")); return nil
-        case "getRepoRegistryUrl": return try repositoryOwner().registryUrl()
-        case "setRepoRegistryUrl": try repositoryOwner().setRegistryUrl(url: string("registry_url")); return nil
-        case "clearRepoRegistryUrl": try repositoryOwner().clearRegistryUrl(); return nil
-        case "getRepoExtensions": return try repositoryOwner().extensions(forceRefresh: args["force_refresh"] as? Bool ?? false)
-        case "downloadRepoExtension": return try repositoryOwner().download(extensionId: string("extension_id"), destinationDirectory: string("dest_dir"))
+        case "setRepoRegistryUrls":
+            guard let urls = args["registry_urls"] as? [String] else {
+                throw failure("Expected registry_urls string list")
+            }
+            try repositoryOwner().setRegistryUrls(registryUrls: urls)
+            return nil
+        case "resolveRepoRegistryUrl": return try repositoryOwner().resolveRegistryUrl(registryUrl: string("registry_url"))
+        case "getRepoCatalog": return try repositoryOwner().catalog(forceRefresh: args["force_refresh"] as? Bool ?? false)
+        case "downloadRepoExtension": return try repositoryOwner().download(extensionId: string("extension_id"), destinationDirectory: string("dest_dir"), registryUrl: string("registry_url"))
         case "cleanupExtensions": shutdownOwner(); return nil
         case "buildFilename": return try buildFilename(template: string("template"), metadataJson: string("metadata", "{}"))
         case "sanitizeFilename": return sanitizeFilename(filename: string("filename"))

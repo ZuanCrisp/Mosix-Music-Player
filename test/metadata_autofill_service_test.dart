@@ -9,6 +9,61 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final service = MetadataAutofillService();
 
+  test(
+    'album video is resolved even when the track has a still cover',
+    () async {
+      const channel = MethodChannel('com.zuancrisp.mosix/backend');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final resources = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'getProviderMetadata');
+        final arguments = call.arguments as Map;
+        resources.add(arguments['resource_type'] as String);
+        return jsonEncode(
+          arguments['resource_type'] == 'track'
+              ? {
+                  'track': {
+                    'id': 'motion-track',
+                    'album_id': 'motion-album',
+                    'cover_url': 'https://example.invalid/track.jpg',
+                  },
+                }
+              : {
+                  'album_info': {
+                    'cover_url': 'https://example.invalid/album.jpg',
+                    'header_video': 'https://example.invalid/motion.m3u8',
+                  },
+                },
+        );
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final details = await service.resolveDetails(
+        {'id': 'motion-track'},
+        providerId: 'motion-provider',
+        includeCover: true,
+      );
+      expect(resources, ['track', 'album']);
+      expect(details['cover_url'], 'https://example.invalid/track.jpg');
+      for (final includeCover in [true, false]) {
+        final result = await service.enrich(
+          details,
+          currentValues: const {},
+          fields: includeCover ? {'cover'} : {},
+          providerId: 'motion-provider',
+          sourceTrackId: null,
+          durationMs: 0,
+          syncLyricsSettings: () async {},
+          isCurrent: () => true,
+        );
+        expect(
+          result!.headerVideoUrl,
+          includeCover ? 'https://example.invalid/motion.m3u8' : null,
+        );
+      }
+    },
+  );
+
   Extension provider(String id, String name, {bool enabled = true}) =>
       Extension(
         id: id,
@@ -157,4 +212,60 @@ void main() {
       expect(result.values.containsKey('lyrics'), !instrumental);
     });
   }
+
+  test('a chosen lyrics extension is the only provider asked', () async {
+    const channel = MethodChannel('com.zuancrisp.mosix/backend');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'getLyricsFromProvider');
+      expect((call.arguments as Map)['provider'], 'extension:example.lyrics');
+      return jsonEncode({'lyrics': '[00:01.00]Lyric'});
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final result = await service.enrich(
+      null,
+      currentValues: const {'title': 'Song', 'artist': 'Artist'},
+      fields: {'lyrics'},
+      providerId: null,
+      sourceTrackId: null,
+      durationMs: 180000,
+      syncLyricsSettings: () async {},
+      isCurrent: () => true,
+      lyricsExtensionId: 'Example.Lyrics',
+    );
+    expect(result!.values['lyrics'], '[00:01.00]Lyric');
+    expect(result.sourceId, 'Example.Lyrics');
+  });
+
+  test('the source choice for lyrics alone lists lyrics extensions only', () {
+    Extension extension(String id, {bool lyrics = false, bool on = true}) =>
+        Extension(
+          id: id,
+          name: id,
+          displayName: id,
+          version: '1.0.0',
+          description: '',
+          enabled: on,
+          status: 'loaded',
+          hasMetadataProvider: !lyrics,
+          hasLyricsProvider: lyrics,
+        );
+    final state = ExtensionState(
+      extensions: [
+        extension('metadata'),
+        extension('words-b', lyrics: true),
+        extension('words-a', lyrics: true),
+        extension('words-off', lyrics: true, on: false),
+      ],
+    );
+    expect(MetadataAutofillService.lyricsOnly({'lyrics'}), isTrue);
+    expect(MetadataAutofillService.lyricsOnly({'lyrics', 'cover'}), isFalse);
+    expect(MetadataAutofillService.lyricsOnly({'cover'}), isFalse);
+    expect(service.lyricsProviders(state).map((e) => e.id), [
+      'words-a',
+      'words-b',
+    ]);
+    expect(service.orderedProviders(state).map((e) => e.id), ['metadata']);
+  });
 }

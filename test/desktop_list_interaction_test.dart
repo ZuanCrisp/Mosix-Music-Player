@@ -2,12 +2,13 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_3_expressive/material_3_expressive.dart';
+import 'package:mosix/controllers/selection_mode_mixin.dart';
 import 'package:mosix/l10n/app_localizations.dart';
-import 'package:mosix/screens/selection_mode_mixin.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
@@ -18,6 +19,8 @@ import 'package:mosix/widgets/desktop/library_drop_target.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
 import 'package:mosix/widgets/track_card.dart';
+
+import 'support/tooltip_finder.dart';
 
 Widget _app(Widget child, {bool mosix = false}) => ProviderScope(
   child: MaterialApp(
@@ -168,13 +171,19 @@ void main() {
       await tester.pumpWidget(_app(card(log)));
 
       await _rightClick(tester, find.text('Song'));
-      expect(find.byType(MenuItemButton), findsNWidgets(2));
+      final menu = find.byType(M3EMenuPopup<int>);
+      expect(menu, findsOneWidget);
       expect(find.text('Play'), findsOneWidget);
+      // The rows grow from the pointer, Play first.
+      final point = tester.getCenter(find.text('Song'));
+      final play = tester.getRect(find.text('Play'));
+      expect(play.top, greaterThanOrEqualTo(point.dy));
+      expect(play.top, lessThan(tester.getRect(find.text('Delete')).top));
 
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
       expect(log, ['delete']);
-      expect(find.byType(MenuItemButton), findsNothing);
+      expect(menu, findsNothing);
     });
 
     testWidgets('Escape closes the Material menu without an action', (
@@ -186,9 +195,100 @@ void main() {
       await _rightClick(tester, find.text('Song'));
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(find.byType(MenuItemButton), findsNothing);
+      expect(find.byType(M3EMenuPopup<int>), findsNothing);
       expect(log, isEmpty);
     });
+
+    double menuOpacity(WidgetTester tester, String label) => tester
+        .widgetList<Opacity>(
+          find.ancestor(of: find.text(label), matching: find.byType(Opacity)),
+        )
+        .fold(1.0, (opacity, fade) => opacity * fade.opacity);
+
+    for (final reducedMotion in [false, true]) {
+      testWidgets('Material menu motion (reduced motion: $reducedMotion)', (
+        tester,
+      ) async {
+        final log = <String>[];
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(disableAnimations: reducedMotion),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TextButton(
+                        onPressed: () => log.add('behind'),
+                        child: const Text('Behind'),
+                      ),
+                      TextButton(
+                        onPressed: () => showContextMenu(
+                          context,
+                          position: const Offset(300, 300),
+                          groups: menu(log),
+                        ),
+                        child: const Text('Open'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // Reduced motion keeps the instant menu; expressive motion grows
+        // the More menus' popup from the pointer.
+        final menuFinder = find.byType(
+          reducedMotion ? MenuItemButton : M3EMenuPopup<int>,
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 30));
+        expect(menuFinder, findsWidgets);
+        if (reducedMotion) {
+          expect(menuOpacity(tester, 'Delete'), 1);
+        } else {
+          expect(menuOpacity(tester, 'Delete'), lessThan(1));
+          // The rows take clicks while the menu grows.
+          await tester.tap(find.text('Play'));
+          await tester.pumpAndSettle();
+          expect(log, ['play']);
+          expect(menuFinder, findsNothing);
+          await tester.tap(find.text('Open'));
+          await tester.pump();
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(menuOpacity(tester, 'Delete'), closeTo(1, 0.001));
+
+        // The first row has focus, so the arrows and Enter choose a row.
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(log.last, 'delete');
+        expect(menuFinder, findsNothing);
+
+        // Escape closes the menu; a click right after it reaches the page.
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.tap(find.text('Behind'));
+        await tester.pumpAndSettle();
+        expect(log.last, 'behind');
+        expect(menuFinder, findsNothing);
+      });
+    }
 
     testWidgets('Mosix right-click opens the Mosix context menu', (
       tester,
@@ -426,6 +526,47 @@ void main() {
       ),
     );
 
+    testWidgets('Mosix dims the artwork under a small corner button', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          Center(
+            child: SizedBox.square(
+              dimension: 160,
+              child: Stack(
+                children: [
+                  const Positioned.fill(child: ColoredBox(color: Colors.grey)),
+                  DesktopHoverPlayButton(tooltip: 'Play', onPlay: () {}),
+                ],
+              ),
+            ),
+          ),
+          mosix: true,
+        ),
+      );
+      final scrim = find.byKey(const ValueKey('desktop-hover-scrim'));
+      expect(tester.widget<AnimatedOpacity>(scrim).opacity, 0);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      final tile = tester.getRect(find.byType(ColoredBox).last);
+      await mouse.addPointer(location: tile.center);
+      await tester.pumpAndSettle();
+      expect(tester.widget<AnimatedOpacity>(scrim).opacity, 1);
+      expect(tester.getSize(scrim), tile.size);
+
+      final disc = tester.getRect(
+        find.descendant(
+          of: find.byType(IconButton),
+          matching: find.byType(Container),
+        ),
+      );
+      expect(disc.size, const Size.square(30));
+      expect(disc.left - tile.left, 10);
+      expect(tile.bottom - disc.bottom, 10);
+      await mouse.removePointer();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     testWidgets('appears while the pointer is on the artwork', (tester) async {
       var played = 0;
       await tester.pumpWidget(tile(() => played++));
@@ -442,15 +583,66 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<AnimatedOpacity>(opacity).opacity, 1);
 
-      await tester.tap(find.byTooltip('Play'));
+      await tester.tap(findByTooltip('Play'));
       expect(played, 1);
       await mouse.removePointer();
+    });
+
+    testWidgets('builds the button on the first hover', (tester) async {
+      await tester.pumpWidget(tile(() {}));
+      expect(find.byType(IconButton), findsNothing);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(
+        location: tester.getCenter(find.byType(ColoredBox).last),
+      );
+      await tester.pump();
+      expect(find.byType(IconButton), findsOneWidget);
+
+      // It stays built so it fades out.
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+      expect(find.byType(IconButton), findsOneWidget);
+      await tester.pumpAndSettle();
+      await mouse.removePointer();
+    });
+
+    testWidgets('Tab reaches the button before it is built', (tester) async {
+      var played = 0;
+      await tester.pumpWidget(tile(() => played++));
+      final opacity = find.descendant(
+        of: find.byType(DesktopHoverPlayButton),
+        matching: find.byType(AnimatedOpacity),
+      );
+      expect(find.byType(IconButton), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(tester.widget<AnimatedOpacity>(opacity).opacity, 1);
+      final button = find.byType(IconButton);
+      expect(button, findsOneWidget);
+      expect(
+        Focus.of(
+          tester.element(
+            find.descendant(of: button, matching: find.byType(Icon)),
+          ),
+        ).hasPrimaryFocus,
+        isTrue,
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(played, 1);
+
+      FocusManager.instance.primaryFocus!.unfocus();
+      await tester.pumpAndSettle();
+      expect(tester.widget<AnimatedOpacity>(opacity).opacity, 0);
     });
 
     testWidgets('phones show no hover button', (tester) async {
       debugDesktopPlatformOverride = false;
       await tester.pumpWidget(tile(() {}));
-      expect(find.byTooltip('Play'), findsNothing);
+      expect(findByTooltip('Play'), findsNothing);
     });
   });
 

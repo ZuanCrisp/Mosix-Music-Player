@@ -4,7 +4,10 @@ class _AudioInfoCard extends StatelessWidget {
   final AudioAnalysisData data;
   final VoidCallback? onRescan;
 
-  const _AudioInfoCard({required this.data, this.onRescan});
+  /// Opens the null test against another file; null hides the action.
+  final VoidCallback? onCompare;
+
+  const _AudioInfoCard({required this.data, this.onRescan, this.onCompare});
 
   @override
   Widget build(BuildContext context) {
@@ -14,10 +17,7 @@ class _AudioInfoCard extends StatelessWidget {
     return AppContentCard(
       elevation: 0,
       color: settingsGroupColor(context),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.5)),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -91,8 +91,10 @@ class _AudioInfoCard extends StatelessWidget {
                 if (data.bitrate > 0)
                   _MetricChip(
                     icon: Icons.speed,
-                    label: context.l10n.trackConvertBitrate,
-                    value: _formatBitrate(data.bitrate),
+                    label: data.bitrateIsFileAverage
+                        ? context.l10n.audioAnalysisFileBitrate
+                        : context.l10n.trackConvertBitrate,
+                    value: formatAudioAnalysisBitrate(data.bitrate),
                     cs: cs,
                   ),
                 _MetricChip(
@@ -122,6 +124,13 @@ class _AudioInfoCard extends StatelessWidget {
                   ),
               ],
             ),
+            if (data.bitrate > 0 && data.bitrateIsFileAverage) ...[
+              const SizedBox(height: 8),
+              Text(
+                context.l10n.audioAnalysisFileBitrateHint,
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+              ),
+            ],
             const SizedBox(height: 8),
             Divider(color: cs.outlineVariant),
             const SizedBox(height: 8),
@@ -211,6 +220,39 @@ class _AudioInfoCard extends StatelessWidget {
                 }).toList(),
               ),
             ],
+            if (onCompare != null) ...[
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: context.isMosix
+                    ? AppActionButton(
+                        key: const ValueKey('audio-analysis-compare'),
+                        outlined: true,
+                        tonal: true,
+                        onPressed: onCompare,
+                        icon: const Icon(Icons.compare_arrows),
+                        label: Text(context.l10n.audioCompareAction),
+                      )
+                    : ExpressiveButton(
+                        key: const ValueKey('audio-analysis-compare'),
+                        tonal: true,
+                        onPressed: onCompare,
+                        icon: const Icon(Icons.compare_arrows, size: 20),
+                        child: Text(context.l10n.audioCompareAction),
+                      ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                context.l10n.audioCompareActionHint,
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+              ),
+            ] else if (!audioCompareAvailable) ...[
+              const SizedBox(height: 16),
+              Text(
+                context.l10n.audioCompareUnavailable,
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+              ),
+            ],
           ],
         ),
       ),
@@ -225,13 +267,6 @@ class _AudioInfoCard extends StatelessWidget {
     if (data.channels == 2) return context.l10n.audioAnalysisStereo;
     if (data.channels == 1) return context.l10n.audioAnalysisMono;
     return data.channels > 0 ? '${data.channels}' : 'N/A';
-  }
-
-  String _formatBitrate(int bitsPerSecond) {
-    if (bitsPerSecond >= 1000000) {
-      return '${(bitsPerSecond / 1000000).toStringAsFixed(2)} Mbps';
-    }
-    return '${(bitsPerSecond / 1000).round()} kbps';
   }
 
   String _formatClipping(BuildContext context, int samples) {
@@ -261,6 +296,14 @@ class _AudioInfoCard extends StatelessWidget {
     if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}K';
     return n.toString();
   }
+}
+
+/// Match file metadata's whole-kbps precision without rounding it up by 1 kbps.
+String formatAudioAnalysisBitrate(int bitsPerSecond) {
+  if (bitsPerSecond >= 1000000) {
+    return '${(bitsPerSecond / 1000000).toStringAsFixed(2)} Mbps';
+  }
+  return '${bitsPerSecond ~/ 1000} kbps';
 }
 
 class _MetricChip extends StatelessWidget {

@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -68,9 +68,7 @@ void main() {
   }
 
   for (final mosix in [false, true]) {
-    testWidgets('internal music bypasses Files (Mosix=$mosix)', (
-      tester,
-    ) async {
+    testWidgets('internal music bypasses Files (Mosix=$mosix)', (tester) async {
       final music = File('${documents.path}/Mosix/example.flac');
       music.parent.createSync(recursive: true);
       music.writeAsBytesSync([1, 2, 3]);

@@ -6,20 +6,23 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:mosix/services/native_file_hash.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/file_access.dart';
 
 class _EmbeddedCoverCacheEntry {
   final String previewPath;
   final int? sourceModTimeMillis;
-  final bool isPersistent;
   DateTime? lastValidatedAt;
 
   _EmbeddedCoverCacheEntry({
     required this.previewPath,
-    required this.isPersistent,
     this.sourceModTimeMillis,
   });
+}
+
+class _PreviewsCleared extends ChangeNotifier {
+  void fire() => notifyListeners();
 }
 
 class _PendingPreviewValidation {
@@ -97,7 +100,7 @@ class DownloadedEmbeddedCoverResolver {
   static const _maxPendingPreviewValidations = 64;
   static DateTime Function() _validationClock = DateTime.now;
   static final _failedExtract = <String, DateTime>{};
-  static const _documentFailureRetryDelay = Duration(seconds: 30);
+  static const _failureRetryDelay = Duration(seconds: 30);
 
   static Directory? _persistentCacheDirectoryOverride;
   static Future<String>? _persistentCacheRootFuture;
@@ -111,6 +114,14 @@ class DownloadedEmbeddedCoverResolver {
       return filePath.substring(7);
     }
     return filePath;
+  }
+
+  /// Whether [filePath] names a song on this device to read artwork from:
+  /// a plain path or a SAF document, not network storage.
+  static bool isLocalSource(String? filePath) {
+    final cleanPath = cleanFilePath(filePath);
+    return cleanPath.isNotEmpty &&
+        (isContentUri(cleanPath) || p.isAbsolute(cleanPath));
   }
 
   static Future<int?> readFileModTimeMillis(String? filePath) async {
@@ -246,9 +257,22 @@ class DownloadedEmbeddedCoverResolver {
     await _deletePersistentVariantsForSource(cleanPath);
   }
 
+  /// Fires once previews were deleted from outside a song's own refresh, as
+  /// when the user clears the app cache. A widget that keeps a resolved path
+  /// listens and resolves again: its file is gone and nothing else says so,
+  /// so it would show an empty cover until the app restarts.
+  static Listenable get previewsCleared => _previewsCleared;
+  static final _previewsCleared = _PreviewsCleared();
+
+  /// Tells [previewsCleared] listeners to resolve again. Call it after the
+  /// last delete of a clear: a preview extracted any earlier could be wiped
+  /// with the directory it was written to.
+  static void announcePreviewsCleared() => _previewsCleared.fire();
+
   /// Clears resolver state together with its App Cache-backed disk entries.
   /// Running native work is generation-cancelled and awaited before the disk
   /// directory is wiped, so a completed clear leaves no late staging output.
+  /// Follow it with [announcePreviewsCleared].
   static Future<void> clearPersistentCache() async {
     final keys = <String>{..._cache.keys, ..._pendingExtract.keys};
     for (final key in keys) {
@@ -261,15 +285,11 @@ class DownloadedEmbeddedCoverResolver {
     }
     _cacheGeneration.clear();
 
-    final entries = _cache.values.toList(growable: false);
     _cache.clear();
     _pendingRefresh.clear();
     _pendingPreviewValidation.clear();
     await _previewValidationFuture;
     _failedExtract.clear();
-    for (final entry in entries) {
-      if (!entry.isPersistent) await _cleanupTempCoverPath(entry.previewPath);
-    }
 
     final maintenance = _persistentMaintenanceFuture;
     if (maintenance != null) await maintenance;
@@ -306,7 +326,6 @@ class DownloadedEmbeddedCoverResolver {
       await Future<void>.delayed(const Duration(milliseconds: 1));
     }
 
-    final entries = _cache.values.toList(growable: false);
     _cache.clear();
     _pendingExtract.clear();
     _foregroundExtractionQueue.clear();
@@ -318,9 +337,6 @@ class DownloadedEmbeddedCoverResolver {
     _failedExtract.clear();
     _cacheGeneration.clear();
     _drainScheduled = false;
-    for (final entry in entries) {
-      if (!entry.isPersistent) await _cleanupTempCoverPath(entry.previewPath);
-    }
 
     if (!preservePersistentFiles) {
       final directory = await _getPersistentCacheDirectory();
@@ -353,11 +369,10 @@ class DownloadedEmbeddedCoverResolver {
 
   static void _trimCacheIfNeeded() {
     while (_cache.length > _maxCacheEntries) {
+      // The preview file stays: players and sessions may still show it.
+      // Only the disk budget in _runPersistentCacheMaintenance removes it.
       final oldestKey = _cache.keys.first;
-      final removed = _cache.remove(oldestKey);
-      if (removed != null && !removed.isPersistent) {
-        _scheduleTempCoverCleanup(removed.previewPath);
-      }
+      _cache.remove(oldestKey);
       _cacheGeneration[oldestKey] = (_cacheGeneration[oldestKey] ?? 0) + 1;
       _cancelPendingExtraction(oldestKey);
       _cacheGeneration.remove(oldestKey);
@@ -515,10 +530,12 @@ class DownloadedEmbeddedCoverResolver {
       // A SAF provider may temporarily be offline or still opening its remote
       // file. Do not turn that failure into "no artwork" for the whole session.
       // Retry on demand, with a cooldown so scrolling cannot flood the NAS.
+      // A plain file can fail as well, such as a read before the desktop
+      // backend has started: playing or opening the song asks again, a list
+      // does not, so files without a cover are not read at every scroll.
       final failedAt = _failedExtract[cleanPath]!;
-      if (!isContentUri(cleanPath) ||
-          _validationClock().difference(failedAt) <
-              _documentFailureRetryDelay) {
+      if ((!isContentUri(cleanPath) && !isForeground) ||
+          _validationClock().difference(failedAt) < _failureRetryDelay) {
         return Future<String?>.value();
       }
       _failedExtract.remove(cleanPath);
@@ -614,7 +631,6 @@ class DownloadedEmbeddedCoverResolver {
   ) async {
     final cleanPath = job.cleanPath;
     String? outputPath;
-    var outputIsPersistent = false;
     try {
       if (!_isCurrentExtraction(job)) return null;
       final candidateModTime =
@@ -624,44 +640,35 @@ class DownloadedEmbeddedCoverResolver {
           : null;
       if (!_isCurrentExtraction(job)) return null;
 
-      String? persistentPath;
-      if (modTime != null) {
-        final directory = await _getPersistentCacheDirectory();
-        persistentPath = p.join(
-          directory.path,
-          _persistentFileName(cleanPath, modTime),
+      final directory = await _getPersistentCacheDirectory();
+      final persistentPath = p.join(
+        directory.path,
+        _persistentFileName(cleanPath, modTime),
+      );
+      // Without a timestamp a disk copy cannot be validated: it is extracted
+      // again once per memory miss and named by its content below.
+      if (modTime != null &&
+          !job.forceRefresh &&
+          await _isReusablePersistentPreview(persistentPath, cleanPath)) {
+        if (!_isCurrentExtraction(job)) return null;
+        await _touchPersistentPreview(persistentPath);
+        final next = _EmbeddedCoverCacheEntry(
+          previewPath: persistentPath,
+          sourceModTimeMillis: modTime,
         );
-        if (!job.forceRefresh &&
-            await _isReusablePersistentPreview(persistentPath, cleanPath)) {
-          if (!_isCurrentExtraction(job)) return null;
-          await _touchPersistentPreview(persistentPath);
-          final next = _EmbeddedCoverCacheEntry(
-            previewPath: persistentPath,
-            sourceModTimeMillis: modTime,
-            isPersistent: true,
-          );
-          _touch(cleanPath, next);
-          _failedExtract.remove(cleanPath);
-          _trimCacheIfNeeded();
-          _notifyCoverChanged(job);
-          _schedulePersistentMaintenance();
-          return persistentPath;
-        }
+        _touch(cleanPath, next);
+        _failedExtract.remove(cleanPath);
+        _trimCacheIfNeeded();
+        _notifyCoverChanged(job);
+        _schedulePersistentMaintenance();
+        return persistentPath;
       }
 
-      if (persistentPath != null) {
-        final directory = File(persistentPath).parent;
-        outputPath = p.join(
-          directory.path,
-          '.${p.basenameWithoutExtension(persistentPath)}.stage_'
-          '${DateTime.now().microsecondsSinceEpoch}_${_stagingSequence++}.jpg',
-        );
-      } else {
-        final tempDir = await Directory.systemTemp.createTemp(
-          'download_cover_preview_',
-        );
-        outputPath = p.join(tempDir.path, 'cover_preview.jpg');
-      }
+      outputPath = p.join(
+        directory.path,
+        '.${p.basenameWithoutExtension(persistentPath)}.stage_'
+        '${DateTime.now().microsecondsSinceEpoch}_${_stagingSequence++}.jpg',
+      );
 
       final result = await PlatformBridge.extractCoverToFile(
         cleanPath,
@@ -695,16 +702,28 @@ class DownloadedEmbeddedCoverResolver {
         return null;
       }
 
-      var finalPath = outputPath;
-      if (persistentPath != null) {
-        finalPath = await _publishPersistentPreview(
-          stagingPath: outputPath,
-          targetPath: persistentPath,
-          cleanPath: cleanPath,
-        );
-        outputPath = finalPath;
-        outputIsPersistent = true;
+      // An unchanged cover keeps its path; an edited one gets a new path, so
+      // no decoded image of the old cover is shown for it.
+      final targetPath = modTime != null
+          ? persistentPath
+          : p.join(
+              directory.path,
+              _persistentFileName(
+                cleanPath,
+                null,
+                content: await _contentHash(outputPath),
+              ),
+            );
+      if (!_isCurrentExtraction(job)) {
+        await _cleanupCoverPath(outputPath);
+        return null;
       }
+      final finalPath = await _publishPersistentPreview(
+        stagingPath: outputPath,
+        targetPath: targetPath,
+        cleanPath: cleanPath,
+      );
+      outputPath = finalPath;
 
       if (!_isCurrentExtraction(job)) {
         await _cleanupCoverPath(finalPath);
@@ -715,7 +734,6 @@ class DownloadedEmbeddedCoverResolver {
       final next = _EmbeddedCoverCacheEntry(
         previewPath: finalPath,
         sourceModTimeMillis: modTime,
-        isPersistent: outputIsPersistent,
       );
       _touch(cleanPath, next);
       _failedExtract.remove(cleanPath);
@@ -724,13 +742,11 @@ class DownloadedEmbeddedCoverResolver {
       if (previous != null && previous.previewPath != finalPath) {
         await _cleanupCacheEntry(previous);
       }
-      if (outputIsPersistent) {
-        await _deletePersistentVariantsForSource(
-          cleanPath,
-          exceptPath: finalPath,
-        );
-        _schedulePersistentMaintenance();
-      }
+      await _deletePersistentVariantsForSource(
+        cleanPath,
+        exceptPath: finalPath,
+      );
+      _schedulePersistentMaintenance();
       _notifyCoverChanged(job);
       return finalPath;
     } catch (_) {
@@ -786,9 +802,20 @@ class DownloadedEmbeddedCoverResolver {
     return directory;
   }
 
-  static String _persistentFileName(String cleanPath, int modTime) {
+  /// A source without a timestamp (null [modTime]) is named `_0_<content>`
+  /// by a hash of the extracted preview.
+  static String _persistentFileName(
+    String cleanPath,
+    int? modTime, {
+    String? content,
+  }) {
     return '${_persistentCacheVersion}_${_stablePathHash(cleanPath)}_'
-        '${modTime.toRadixString(16)}.jpg';
+        '${(modTime ?? 0).toRadixString(16)}'
+        '${content == null ? '' : '_$content'}.jpg';
+  }
+
+  static Future<String> _contentHash(String path) async {
+    return (await hashFileSha256(path)).substring(0, 16);
   }
 
   /// Two independently mixed 63-bit FNV-1a lanes keep filenames compact.
@@ -855,8 +882,8 @@ class DownloadedEmbeddedCoverResolver {
       if (await sidecar.exists()) await sidecar.delete();
       await sidecarStaging.rename(sidecar.path);
 
-      if (await target.exists()) await target.delete();
-      await File(stagingPath).rename(targetPath);
+      // Rename replaces the target atomically, so readers never miss it.
+      await File(stagingPath).rename(target.path);
       return targetPath;
     } finally {
       await _deleteFileIfPresent(sidecarStaging);
@@ -903,7 +930,6 @@ class DownloadedEmbeddedCoverResolver {
     if (!await directory.exists()) return;
 
     final activePaths = _cache.values
-        .where((entry) => entry.isPersistent)
         .map((entry) => _normalizedAbsolutePath(entry.previewPath))
         .toSet();
     final files = <File>[];
@@ -1019,42 +1045,18 @@ class DownloadedEmbeddedCoverResolver {
   static String _normalizedAbsolutePath(String path) =>
       p.normalize(p.absolute(path));
 
-  static Future<void> _cleanupCacheEntry(_EmbeddedCoverCacheEntry entry) async {
-    if (entry.isPersistent) {
-      await _cleanupPersistentCoverPath(entry.previewPath);
-    } else {
-      await _cleanupTempCoverPath(entry.previewPath);
-    }
-  }
+  static Future<void> _cleanupCacheEntry(_EmbeddedCoverCacheEntry entry) =>
+      _cleanupCoverPath(entry.previewPath);
 
+  /// Only files inside the persistent root are ever deleted here.
   static Future<void> _cleanupCoverPath(String? coverPath) async {
-    if (coverPath == null || coverPath.isEmpty) return;
-    if (_isPathInsidePersistentRoot(coverPath)) {
-      await _cleanupPersistentCoverPath(coverPath);
-    } else {
-      await _cleanupTempCoverPath(coverPath);
+    if (coverPath == null ||
+        coverPath.isEmpty ||
+        !_isPathInsidePersistentRoot(coverPath)) {
+      return;
     }
-  }
-
-  static void _scheduleTempCoverCleanup(String? coverPath) {
-    unawaited(_cleanupTempCoverPath(coverPath));
-  }
-
-  static Future<void> _cleanupPersistentCoverPath(String? coverPath) async {
-    if (coverPath == null || coverPath.isEmpty) return;
     await _deleteFileIfPresent(File(coverPath));
     await _deleteFileIfPresent(File(_persistentSourceSidecarPath(coverPath)));
-  }
-
-  static Future<void> _cleanupTempCoverPath(String? coverPath) async {
-    if (coverPath == null || coverPath.isEmpty) return;
-    try {
-      final file = File(coverPath);
-      await _deleteFileIfPresent(file);
-      try {
-        await file.parent.delete(recursive: true);
-      } catch (_) {}
-    } catch (_) {}
   }
 
   static Future<void> _deleteFileIfPresent(File file) async {

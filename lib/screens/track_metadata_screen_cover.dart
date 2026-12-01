@@ -147,9 +147,7 @@ extension _TrackMetadataCover on _TrackMetadataScreenState {
         if (cachedCover != null && cachedCover.previewPath == newPreviewPath) {
           newDimensions = cachedCover.dimensions;
         } else {
-          newDimensions = await FFmpegService.probeImageDimensions(
-            newPreviewPath,
-          );
+          newDimensions = await FFmpegProbe.imageDimensions(newPreviewPath);
           await _cacheEmbeddedCoverPreview(
             cacheKey,
             sourcePath,
@@ -164,6 +162,30 @@ extension _TrackMetadataCover on _TrackMetadataScreenState {
         generation != _metadataLoadGeneration ||
         sourcePath != cleanFilePath) {
       return;
+    }
+    // A song opened on its library cover changes to the file's own picture
+    // here, often while the cover still flies in. Decoded first, the new
+    // picture is there in the frame the cover lands or changes; otherwise
+    // the cover blinks empty for a frame.
+    if (newPreviewPath != null && newPreviewPath != oldPreviewPath) {
+      final cover = coverImageProvider(
+        newPreviewPath,
+        cacheWidth: coverCacheWidthForViewport(context),
+      );
+      await Future.wait([
+        if (cover != null)
+          precacheImage(
+            cover,
+            context,
+            onError: (_, _) {},
+          ).timeout(const Duration(milliseconds: 400), onTimeout: () {}),
+        precacheMetadataBackdrop(context, newPreviewPath),
+      ]);
+      if (!mounted ||
+          generation != _metadataLoadGeneration ||
+          sourcePath != cleanFilePath) {
+        return;
+      }
     }
 
     setState(() {
@@ -317,7 +339,8 @@ extension _TrackMetadataCover on _TrackMetadataScreenState {
       : highResCoverUrl(normalizeRemoteHttpUrl(_downloadItem!.coverUrl));
 
   String? get _localCoverPath =>
-      _isLocalItem ? _localLibraryItem!.coverPath : null;
+      normalizeOptionalString(_editedMetadata?['cover_path']?.toString()) ??
+      (_isLocalItem ? _localLibraryItem!.coverPath : null);
   String? get _spotifyId => _isLocalItem ? null : _downloadItem!.spotifyId;
   String get _service =>
       _isLocalItem ? MusicServices.local : _downloadItem!.service;

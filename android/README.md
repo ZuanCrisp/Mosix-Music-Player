@@ -189,6 +189,7 @@ without checking with the maintainer.
 | --- | --- |
 | `com.zuancrisp.mosix/concert_calendar`, `com.zuancrisp.mosix/audio_output` | `android/app/src/main/kotlin/com/zuancrisp/mosix/MainActivitySmallChannels.kt` |
 | `com.zuancrisp.mosix/usb_pcm`, `com.zuancrisp.mosix/usb_pcm/events` (EventChannel), `com.zuancrisp.mosix/audio_route` | `android/app/src/main/kotlin/com/zuancrisp/mosix/UsbBitPerfectPlugin.kt` |
+| `com.zuancrisp.mosix/media3_player`, `com.zuancrisp.mosix/media3_player/events/<playerId>` (EventChannel) | `android/app/src/main/kotlin/com/zuancrisp/mosix/Media3PlayerPlugin.kt` |
 | `com.zuancrisp.mosix/haptics` | `android/app/src/main/kotlin/com/zuancrisp/mosix/MusicHapticsPlugin.kt` |
 | `com.zuancrisp.mosix/local_network` | `android/app/src/main/kotlin/com/zuancrisp/mosix/LocalNetworkPlugin.kt` |
 | `com.zuancrisp.mosix/player_widget` | `android/app/src/main/kotlin/com/zuancrisp/mosix/PlayerWidgetProvider.kt` |

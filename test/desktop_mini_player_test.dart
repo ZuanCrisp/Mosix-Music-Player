@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/material.dart';
+import 'package:clock/clock.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -88,6 +89,7 @@ void main() {
     debugDesktopTitleBarInContentOverride = null;
     desktopMiniPlayerOpen.value = false;
     desktopMiniPlayerLyrics.value = false;
+    desktopPlayerDismissed.value = false;
   });
 
   test('shrinks the window and returns it', () async {
@@ -116,8 +118,10 @@ void main() {
 
   test('shrinks the framed Windows and Linux window too', () async {
     debugDesktopTitleBarInContentOverride = false;
+    desktopPlayerDismissed.value = true;
     await setDesktopMiniPlayer(open: true);
     expect(desktopMiniPlayerOpen.value, isTrue);
+    expect(desktopPlayerDismissed.value, isFalse);
     expect(calls.single.method, 'openMiniPlayer');
   });
 
@@ -233,6 +237,97 @@ void main() {
   for (final mosix in [false, true]) {
     final style = mosix ? 'Mosix' : 'Material';
 
+    for (final hiddenByLifecycle in [false, true]) {
+      testWidgets(
+        '$style compact lyrics suspend while hidden ($hiddenByLifecycle)',
+        (tester) async {
+          var now = DateTime(2026);
+          await withClock(Clock(() => now), () async {
+            tester.view.physicalSize = const Size(360, 248);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.resetPhysicalSize);
+            addTearDown(tester.view.resetDevicePixelRatio);
+            addTearDown(
+              () => tester.binding.handleAppLifecycleStateChanged(
+                AppLifecycleState.resumed,
+              ),
+            );
+            final playback = StreamController<PlaybackState>();
+            final visible = ValueNotifier(true);
+            addTearDown(playback.close);
+            addTearDown(visible.dispose);
+            void report(int seconds, {bool playing = false}) => playback.add(
+              PlaybackState(
+                processingState: AudioProcessingState.ready,
+                updatePosition: Duration(seconds: seconds),
+                playing: playing,
+              ),
+            );
+            report(1);
+            desktopMiniPlayerLyrics.value = true;
+            await tester.pumpWidget(
+              ProviderScope(
+                overrides: [
+                  currentMediaItemProvider.overrideWithBuild(
+                    (ref, notifier) => Stream.value(_track),
+                  ),
+                  playbackStateProvider.overrideWith((ref) => playback.stream),
+                ],
+                child: MaterialApp(
+                  theme: mosix
+                      ? MosixTheme.build(Brightness.dark)
+                      : AppTheme.dark(),
+                  localizationsDelegates:
+                      AppLocalizations.localizationsDelegates,
+                  supportedLocales: AppLocalizations.supportedLocales,
+                  home: ValueListenableBuilder<bool>(
+                    valueListenable: visible,
+                    builder: (context, visible, child) =>
+                        TickerMode(enabled: visible, child: child!),
+                    child: DesktopMiniPlayer(
+                      metadataControllerFactory: () => PlayerMetadataController(
+                        readMetadata: (_) async => {'lyrics': _lrc},
+                        parseLyrics: (raw) async => LyricsParser.parse(raw!),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(find.text('First line'), findsOneWidget);
+            report(1, playing: true);
+            await tester.pump();
+            if (hiddenByLifecycle) {
+              tester.binding.handleAppLifecycleStateChanged(
+                AppLifecycleState.paused,
+              );
+            } else {
+              visible.value = false;
+            }
+            await tester.pump();
+            now = now.add(const Duration(seconds: 11));
+            await tester.pump(const Duration(seconds: 11));
+            expect(find.text('First line'), findsOneWidget);
+            expect(find.text('Third line'), findsNothing);
+            if (hiddenByLifecycle) {
+              tester.binding.handleAppLifecycleStateChanged(
+                AppLifecycleState.resumed,
+              );
+            } else {
+              visible.value = true;
+            }
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 500));
+            expect(find.text('First line'), findsNothing);
+            expect(find.text('Third line'), findsOneWidget);
+            expect(tester.takeException(), isNull);
+            await tester.pumpWidget(const SizedBox.shrink());
+          });
+        },
+      );
+    }
+
     testWidgets(
       '$style TTML words follow pause and seeks during panel resizing',
       (tester) async {
@@ -306,6 +401,65 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
+
+    for (final reducedMotion in [false, true]) {
+      testWidgets('$style panel fades the title on a track change '
+          '(reduced motion: $reducedMotion)', (tester) async {
+        tester.view.physicalSize = const Size(360, 140);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        if (reducedMotion) {
+          tester.platformDispatcher.accessibilityFeaturesTestValue =
+              const FakeAccessibilityFeatures(disableAnimations: true);
+          addTearDown(
+            tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+          );
+        }
+        final items = StreamController<MediaItem?>();
+        addTearDown(items.close);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              currentMediaItemProvider.overrideWithBuild(
+                (ref, notifier) => items.stream,
+              ),
+              playbackStateProvider.overrideWith(
+                (ref) => Stream.value(PlaybackState()),
+              ),
+            ],
+            child: MaterialApp(
+              theme: mosix
+                  ? MosixTheme.build(Brightness.dark)
+                  : AppTheme.dark(),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: DesktopMiniPlayer(
+                metadataControllerFactory: () => PlayerMetadataController(
+                  readMetadata: (_) async => const {},
+                ),
+              ),
+            ),
+          ),
+        );
+        items.add(_track);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        items.add(_track.copyWith(id: 'next', title: 'Next song'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(
+          find.text('A song'),
+          reducedMotion ? findsNothing : findsOneWidget,
+        );
+        expect(find.text('Next song'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('A song'), findsNothing);
+        expect(find.text('Next song'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
 
     testWidgets('$style switches the retained shell through native resizing', (
       tester,

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:mosix/services/audio_metadata_mapper.dart';
 import 'package:mosix/services/ffmpeg_metadata.dart';
 import 'package:mosix/services/ffmpeg_models.dart';
@@ -12,28 +13,41 @@ import 'package:mosix/utils/logger.dart';
 final _log = AppLogger('FFmpeg');
 
 class _ResolvedLosslessQuality {
+  final int? sourceBitDepth;
   final int? targetBitDepth;
   final int? targetSampleRate;
 
-  const _ResolvedLosslessQuality({this.targetBitDepth, this.targetSampleRate});
+  const _ResolvedLosslessQuality({
+    this.sourceBitDepth,
+    this.targetBitDepth,
+    this.targetSampleRate,
+  });
 }
 
 /// Encoding and track splitting depend on inspection, tagging and output
 /// publication directly, without routing through the compatibility facade.
 abstract final class FFmpegConversion {
+  // FFmpeg's balanced FLAC preset keeps PCM unchanged with less encoder work.
+  static const _flacCompressionLevel = '5';
+
   static Future<_ResolvedLosslessQuality> _resolveLosslessQuality({
     required String inputPath,
     required LosslessConversionQuality quality,
     int? sourceBitDepth,
   }) async {
+    if (sourceBitDepth != null && sourceBitDepth <= 0) sourceBitDepth = null;
     final needsDepth = sourceBitDepth == null && quality.maxBitDepth != null;
     final needsRate = quality.maxSampleRate != null;
     final probe = needsDepth || needsRate
         ? await FFmpegProbe.audioProperties(inputPath)
         : const PrimaryAudioProperties();
-    final depth = sourceBitDepth ?? probe.bitDepth;
+    final probedDepth = probe.bitDepth;
+    final depth =
+        sourceBitDepth ??
+        (probedDepth != null && probedDepth > 0 ? probedDepth : null);
     final rate = needsRate ? probe.sampleRate : null;
     return _ResolvedLosslessQuality(
+      sourceBitDepth: depth,
       targetBitDepth:
           quality.maxBitDepth != null &&
               (depth == null || depth > quality.maxBitDepth!)
@@ -60,6 +74,7 @@ abstract final class FFmpegConversion {
     List<String> arguments, {
     int? targetSampleRate,
     String? outputSampleFormat,
+    int? outputBitDepth,
     required LosslessConversionProcessing processing,
   }) {
     final hasRate = targetSampleRate != null && targetSampleRate > 0;
@@ -71,6 +86,10 @@ abstract final class FFmpegConversion {
       if (hasRate) 'osr=$targetSampleRate',
       if (hasFormat) 'osf=${outputSampleFormat.trim()}',
       if (processing.hasDither) 'dither_method=${processing.normalizedDither}',
+      // 24-bit encoders use s32 buffers. Dither at the encoded precision,
+      // before the encoder discards the unused low bits.
+      if (processing.hasDither && outputBitDepth != null && outputBitDepth > 0)
+        'output_sample_bits=$outputBitDepth',
     ];
     arguments.addAll(['-af', 'aresample=${options.join(':')}']);
   }
@@ -86,6 +105,7 @@ abstract final class FFmpegConversion {
       arguments,
       targetSampleRate: targetSampleRate,
       outputSampleFormat: _sampleFormat(codec, targetBitDepth),
+      outputBitDepth: targetBitDepth,
       processing: processing,
     );
     if (targetBitDepth == null || targetBitDepth <= 0) return;
@@ -107,7 +127,7 @@ abstract final class FFmpegConversion {
   static Future<String?> convertM4aToFlac(
     String inputPath, {
     String? sourceCodec,
-    Future<FFmpegResult> Function(List<String>)? execute,
+    @visibleForTesting Future<FFmpegResult> Function(List<String>)? execute,
   }) async {
     final plan = await FFmpegOutput.plan(
       inputPath,
@@ -255,7 +275,10 @@ abstract final class FFmpegConversion {
         artistTagMode: artistTagMode,
         targetBitDepth: quality.targetBitDepth,
         targetSampleRate: quality.targetSampleRate,
-        processing: losslessProcessing,
+        processing: losslessProcessing.resolveDither(
+          sourceBitDepth: quality.sourceBitDepth,
+          targetBitDepth: quality.targetBitDepth,
+        ),
         deleteOriginal: deleteOriginal,
       );
     }
@@ -265,7 +288,7 @@ abstract final class FFmpegConversion {
         metadata: metadata,
         coverPath: coverPath,
         container: format == 'wav' ? 'wav' : 'aiff',
-        sourceBitDepth: sourceBitDepth,
+        sourceBitDepth: quality.sourceBitDepth,
         targetBitDepth: quality.targetBitDepth,
         targetSampleRate: quality.targetSampleRate,
         processing: losslessProcessing,
@@ -379,8 +402,20 @@ abstract final class FFmpegConversion {
     if (hasCover) arguments.addAll(['-i', coverPath]);
     arguments.addAll(['-map', '0:a']);
     if (hasCover) FFmpegMetadata.appendCoverInputArguments(arguments);
+    if (!hasCover && !isAlac) {
+      arguments.addAll([
+        '-map',
+        '0:v?',
+        '-c:v',
+        'copy',
+        '-disposition:v',
+        'attached_pic',
+      ]);
+    }
     arguments.addAll(['-c:a', codec]);
-    if (!isAlac) arguments.addAll(['-compression_level', '8']);
+    if (!isAlac) {
+      arguments.addAll(['-compression_level', _flacCompressionLevel]);
+    }
     _appendLosslessQuality(
       arguments,
       codec: codec,
@@ -408,7 +443,8 @@ abstract final class FFmpegConversion {
       '${targetBitDepth != null ? ' $targetBitDepth-bit' : ''}'
       '${targetSampleRate != null ? ' @ ${targetSampleRate}Hz' : ''}'
       '${processing.hasDither ? ' dither=${processing.normalizedDither}' : ''}'
-      '${processing.normalizedResampler != 'swr' ? ' resampler=${processing.normalizedResampler}' : ''}',
+      '${processing.normalizedResampler != 'swr' ? ' resampler=${processing.normalizedResampler}' : ''}'
+      '${processing.hasDefaultResamplerQuality ? '' : ' quality=${processing.normalizedResamplerQuality}'}',
     );
     final result = await FFmpegExecution.arguments(arguments);
     if (!result.success) {
@@ -452,11 +488,16 @@ abstract final class FFmpegConversion {
       deleteOriginal: deleteOriginal,
     );
     final outputPath = plan.workingPath;
-    var depth = targetBitDepth ?? sourceBitDepth;
-    if (depth == null || depth <= 0) {
-      depth = (await FFmpegProbe.audioProperties(inputPath)).bitDepth;
+    if (sourceBitDepth == null || sourceBitDepth <= 0) {
+      sourceBitDepth = (await FFmpegProbe.audioProperties(inputPath)).bitDepth;
     }
+    final depth = targetBitDepth ?? sourceBitDepth;
     final use24 = depth != null && depth >= 24;
+    final outputBitDepth = use24 ? 24 : 16;
+    processing = processing.resolveDither(
+      sourceBitDepth: sourceBitDepth,
+      targetBitDepth: outputBitDepth,
+    );
     final codec = isAiff
         ? (use24 ? 'pcm_s24be' : 'pcm_s16be')
         : (use24 ? 'pcm_s24le' : 'pcm_s16le');
@@ -472,7 +513,8 @@ abstract final class FFmpegConversion {
     _appendResampleFilter(
       arguments,
       targetSampleRate: targetSampleRate,
-      outputSampleFormat: _sampleFormat('pcm', targetBitDepth),
+      outputSampleFormat: _sampleFormat('pcm', outputBitDepth),
+      outputBitDepth: outputBitDepth,
       processing: processing,
     );
     arguments.addAll(['-c:a', codec, '-map_metadata', '-1']);
@@ -488,7 +530,8 @@ abstract final class FFmpegConversion {
       '${container.toUpperCase()} (${use24 ? 24 : 16}-bit'
       '${targetSampleRate != null ? ', ${targetSampleRate}Hz' : ''}'
       '${processing.hasDither ? ', dither=${processing.normalizedDither}' : ''}'
-      '${processing.normalizedResampler != 'swr' ? ', resampler=${processing.normalizedResampler}' : ''})',
+      '${processing.normalizedResampler != 'swr' ? ', resampler=${processing.normalizedResampler}' : ''}'
+      '${processing.hasDefaultResamplerQuality ? '' : ', quality=${processing.normalizedResamplerQuality}'})',
     );
     final result = await FFmpegExecution.arguments(arguments);
     if (!result.success) {
@@ -522,6 +565,7 @@ abstract final class FFmpegConversion {
     required Map<String, String> albumMetadata,
     String? coverPath,
     void Function(int current, int total)? onProgress,
+    @visibleForTesting Future<FFmpegResult> Function(List<String>)? execute,
   }) async {
     if (tracks.isEmpty) {
       _log.e('No tracks to split');
@@ -541,7 +585,6 @@ abstract final class FFmpegConversion {
           .trim();
       final outputName =
           '${track.number.toString().padLeft(2, '0')} - $title.$outputExt';
-      final outputPath = '$outputDir${Platform.pathSeparator}$outputName';
       final arguments = <String>[
         '-v',
         'error',
@@ -556,7 +599,7 @@ abstract final class FFmpegConversion {
       }
       arguments.addAll(
         outputExt == 'flac'
-            ? ['-c:a', 'flac', '-compression_level', '8']
+            ? ['-c:a', 'flac', '-compression_level', _flacCompressionLevel]
             : ['-c:a', 'copy'],
       );
       final metadata = <String, String>{
@@ -573,16 +616,39 @@ abstract final class FFmpegConversion {
         'COMPOSER': track.composer,
       }..removeWhere((_, value) => value.isEmpty);
       AudioMetadataMapper.appendMappedMetadataArguments(arguments, metadata);
-      arguments.addAll([outputPath, '-y']);
-      _log.d('CUE split track ${track.number}');
-      final result = await FFmpegExecution.arguments(arguments);
-      if (!result.success) {
-        _log.e('CUE split failed for track ${track.number}: ${result.output}');
-        continue;
+      String? outputPath;
+      try {
+        outputPath = await FFmpegOutput.reserve(
+          '$outputDir${Platform.pathSeparator}$outputName',
+        );
+        arguments.addAll([outputPath, '-y']);
+        _log.d('CUE split track ${track.number}');
+        final result = await (execute ?? FFmpegExecution.arguments)(arguments);
+        if (!result.success) {
+          _log.e(
+            'CUE split failed for track ${track.number}: ${result.output}',
+          );
+          continue;
+        }
+        final finalized = await FFmpegOutput.finalize(
+          plan: FFmpegOutputPlan(
+            workingPath: outputPath,
+            finalPath: outputPath,
+          ),
+          inputPath: audioPath,
+          deleteOriginal: false,
+        );
+        if (finalized == null) continue;
+        outputPaths.add(finalized);
+        outputPath = null;
+        _log.i(
+          'CUE split: track ${track.number} -> ${finalized.split(Platform.pathSeparator).last}',
+        );
+      } catch (error) {
+        _log.e('CUE split failed for track ${track.number}: $error');
+      } finally {
+        if (outputPath != null) await FFmpegOutput.cleanup(outputPath);
       }
-      outputPaths.add(outputPath);
-      FFmpegProbe.invalidate(outputPath);
-      _log.i('CUE split: track ${track.number} -> $outputName');
     }
     if (outputPaths.isEmpty) {
       _log.e('CUE split: no tracks were successfully extracted');

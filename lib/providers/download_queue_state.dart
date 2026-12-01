@@ -285,7 +285,6 @@ class DownloadQueueState {
       ? lookup._queuedPositions.indices.map((index) => items[index])
       : items.where((item) => item.status == DownloadStatus.queued);
 
-  /// Replaces items and updates their lookup from this same queue snapshot.
   DownloadQueueState withItemReplacements(Map<int, DownloadItem> replacements) {
     if (replacements.isEmpty) return this;
     final nextItems = ChunkedList<DownloadItem>.from(
@@ -310,9 +309,7 @@ class DownloadQueueState {
       return copyWith(items: items.where((item) => item.id != id).toList());
     }
     if (index == null) return this;
-    final nextItems = ChunkedList<DownloadItem>.from(
-      List<DownloadItem>.of(items)..removeAt(index),
-    );
+    final nextItems = ChunkedList<DownloadItem>.from(items).withoutAt(index);
     return copyWith(
       items: nextItems,
       lookup: lookup.withoutIndex(items, nextItems, index),
@@ -338,6 +335,10 @@ class DownloadQueueLookup {
   final Map<String, int> indexByItemId;
   final List<String> itemIds;
   final List<String> notCompletedItemIds;
+
+  /// Waiting, downloading and finalizing rows, in queue order. Progress-only
+  /// snapshots share this list so panels can watch membership separately.
+  final List<String> activeItemIds;
   final int queuedCount;
   final int completedCount;
   final int failedCount;
@@ -348,11 +349,23 @@ class DownloadQueueLookup {
   final int? _firstFinalizingIndex;
   final _QueuedPositions _queuedPositions;
   final Map<String, List<int>>? _duplicateTrackPositions;
+  final int _lookupId;
+  final int? _sparseParentId;
+  final List<String> _justCompletedItemIds;
+
+  static int _nextLookupId = 1;
 
   DownloadItem? get firstDownloading =>
       _firstDownloadingIndex == null ? null : _items[_firstDownloadingIndex];
   DownloadItem? get firstFinalizing =>
       _firstFinalizingIndex == null ? null : _items[_firstFinalizingIndex];
+
+  /// The items a sparse update of [previous] completed, or null when this
+  /// lookup did not come from one and [previous.notCompletedItemIds] is needed.
+  List<String>? justCompletedFrom(DownloadQueueLookup previous) =>
+      _sparseParentId != null && _sparseParentId == previous._lookupId
+      ? _justCompletedItemIds
+      : null;
 
   const DownloadQueueLookup.empty()
     : byTrackId = const {},
@@ -360,6 +373,7 @@ class DownloadQueueLookup {
       indexByItemId = const {},
       itemIds = const [],
       notCompletedItemIds = const [],
+      activeItemIds = const [],
       queuedCount = 0,
       completedCount = 0,
       failedCount = 0,
@@ -369,7 +383,10 @@ class DownloadQueueLookup {
       _firstDownloadingIndex = null,
       _firstFinalizingIndex = null,
       _queuedPositions = const _QueuedPositions.empty(),
-      _duplicateTrackPositions = null;
+      _duplicateTrackPositions = null,
+      _lookupId = 0,
+      _sparseParentId = null,
+      _justCompletedItemIds = const [];
 
   DownloadQueueLookup._({
     required this.byTrackId,
@@ -377,6 +394,7 @@ class DownloadQueueLookup {
     required this.indexByItemId,
     required this.itemIds,
     required this.notCompletedItemIds,
+    required this.activeItemIds,
     required this.queuedCount,
     required this.completedCount,
     required this.failedCount,
@@ -387,11 +405,16 @@ class DownloadQueueLookup {
     required int? firstFinalizingIndex,
     required _QueuedPositions queuedPositions,
     Map<String, List<int>>? duplicateTrackPositions,
+    int? sparseParentId,
+    List<String> justCompletedItemIds = const [],
   }) : _items = items,
        _firstDownloadingIndex = firstDownloadingIndex,
        _firstFinalizingIndex = firstFinalizingIndex,
        _queuedPositions = queuedPositions,
-       _duplicateTrackPositions = duplicateTrackPositions;
+       _duplicateTrackPositions = duplicateTrackPositions,
+       _lookupId = _nextLookupId++,
+       _sparseParentId = sparseParentId,
+       _justCompletedItemIds = justCompletedItemIds;
 
   static int? _firstAfterRemoval(
     int? first,
@@ -502,6 +525,9 @@ class DownloadQueueLookup {
           : List.unmodifiable(
               notCompletedItemIds.where((id) => id != removed.id),
             ),
+      activeItemIds: _countsAsQueued(removed.status)
+          ? List.unmodifiable(activeItemIds.where((id) => id != removed.id))
+          : activeItemIds,
       queuedCount: queuedCount - (_countsAsQueued(removed.status) ? 1 : 0),
       completedCount:
           completedCount - (removed.status == DownloadStatus.completed ? 1 : 0),
@@ -538,6 +564,7 @@ class DownloadQueueLookup {
     final indexByItemId = <String, int>{};
     final itemIds = <String>[];
     final notCompletedItemIds = <String>[];
+    final activeItemIds = <String>[];
     var queuedCount = 0;
     var completedCount = 0;
     var failedCount = 0;
@@ -554,7 +581,10 @@ class DownloadQueueLookup {
       if (item.status != DownloadStatus.completed) {
         notCompletedItemIds.add(item.id);
       }
-      if (_countsAsQueued(item.status)) queuedCount++;
+      if (_countsAsQueued(item.status)) {
+        queuedCount++;
+        activeItemIds.add(item.id);
+      }
       if (item.status == DownloadStatus.queued) {
         queuedWords[index >> 5] |= 1 << (index & 31);
       }
@@ -577,6 +607,7 @@ class DownloadQueueLookup {
       indexByItemId: itemIndex,
       itemIds: List.unmodifiable(itemIds),
       notCompletedItemIds: List.unmodifiable(notCompletedItemIds),
+      activeItemIds: List.unmodifiable(activeItemIds),
       queuedCount: queuedCount,
       completedCount: completedCount,
       failedCount: failedCount,
@@ -631,6 +662,8 @@ class DownloadQueueLookup {
     var nextActiveDownloadsCount = activeDownloadsCount;
     var nextFinalizingCount = finalizingCount;
     var notCompletedMembershipChanged = false;
+    var activeMembershipChanged = false;
+    List<String>? justCompletedItemIds;
 
     for (final index in normalizedChanged) {
       final previous = previousItems[index];
@@ -642,6 +675,13 @@ class DownloadQueueLookup {
       if ((previous.status == DownloadStatus.completed) !=
           (next.status == DownloadStatus.completed)) {
         notCompletedMembershipChanged = true;
+        if (_countsAsQueued(previous.status) &&
+            next.status == DownloadStatus.completed) {
+          (justCompletedItemIds ??= <String>[]).add(next.id);
+        }
+      }
+      if (_countsAsQueued(previous.status) != _countsAsQueued(next.status)) {
+        activeMembershipChanged = true;
       }
 
       nextQueuedCount += _deltaForStatus(
@@ -689,6 +729,12 @@ class DownloadQueueLookup {
                 if (item.status != DownloadStatus.completed) item.id,
             ])
           : notCompletedItemIds,
+      activeItemIds: activeMembershipChanged
+          ? List.unmodifiable([
+              for (final item in nextItems)
+                if (_countsAsQueued(item.status)) item.id,
+            ])
+          : activeItemIds,
       queuedCount: nextQueuedCount,
       completedCount: nextCompletedCount,
       failedCount: nextFailedCount,
@@ -715,6 +761,10 @@ class DownloadQueueLookup {
         normalizedChanged,
       ),
       duplicateTrackPositions: _duplicateTrackPositions,
+      sparseParentId: _lookupId,
+      justCompletedItemIds: justCompletedItemIds == null
+          ? const []
+          : List.unmodifiable(justCompletedItemIds),
     );
   }
 }

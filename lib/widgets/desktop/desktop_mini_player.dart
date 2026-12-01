@@ -27,7 +27,7 @@ Future<void> toggleDesktopMiniPlayer() =>
     setDesktopMiniPlayer(open: !desktopMiniPlayerOpen.value);
 
 /// Shrinks the window into a small panel that floats above other windows,
-/// like Music's MiniPlayer, or returns it to its full size and place.
+/// or returns it to its full size and place.
 Future<void> setDesktopMiniPlayer({required bool open}) async {
   if (!desktopMiniPlayerSupported ||
       _miniPlayerBusy ||
@@ -37,6 +37,7 @@ Future<void> setDesktopMiniPlayer({required bool open}) async {
   _miniPlayerBusy = true;
   try {
     if (open) {
+      desktopPlayerDismissed.value = false;
       desktopMiniPlayerOpen.value = true;
       final opened = await openDesktopMiniPlayerWindow(desktopMiniPlayerSize);
       if (!opened) desktopMiniPlayerOpen.value = false;
@@ -115,8 +116,12 @@ class _DesktopMiniPlayerState extends ConsumerState<DesktopMiniPlayer> {
   Widget build(BuildContext context) {
     final mediaItem = ref.watch(currentMediaItemProvider).value;
     if (context.isMosix) return _buildPanel(context, mediaItem);
+    // Only the fill fades; moving the whole scheme rebuilt the panel on
+    // every frame of a song change.
     return PlayerArtworkTheme(
       artUri: mediaItem?.artUri?.toString(),
+      fadesSurfaceOnly: true,
+      background: _barFill,
       child: Builder(builder: (context) => _buildPanel(context, mediaItem)),
     );
   }
@@ -137,7 +142,7 @@ class _DesktopMiniPlayerState extends ConsumerState<DesktopMiniPlayer> {
             if (mosix)
               MosixPlayerBackground(artUri: mediaItem?.artUri)
             else
-              ColoredBox(color: colorScheme.surfaceContainer),
+              PlayerArtworkSurface(surface: colorScheme.surfaceContainer),
             // Behind the content, so empty space and text drag the window
             // while the controls keep their clicks.
             const Positioned.fill(
@@ -276,28 +281,107 @@ class _MiniPlayerLyrics extends ConsumerStatefulWidget {
   ConsumerState<_MiniPlayerLyrics> createState() => _MiniPlayerLyricsState();
 }
 
-class _MiniPlayerLyricsState extends ConsumerState<_MiniPlayerLyrics> {
+class _MiniPlayerLyricsState extends ConsumerState<_MiniPlayerLyrics>
+    with WidgetsBindingObserver {
   Timer? _nextLine;
   final _seekPreview = ValueNotifier<Duration?>(null);
+  bool _tickerEnabled = true;
+
+  bool get _visible =>
+      _tickerEnabled &&
+      switch (WidgetsBinding.instance.lifecycleState) {
+        null || AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+        _ => false,
+      };
 
   PlayerMetadataController get metadata => widget.metadata;
 
+  List<LyricLine>? _shiftedSource;
+  int _shiftedOffsetMs = 0;
+  List<LyricLine> _shifted = const [];
+
+  /// [lines] with the lyrics timing (app-wide plus the song's) applied, kept
+  /// while neither
+  /// changes so word-timed lines keep their sweep across rebuilds.
+  List<LyricLine> _withOffset(List<LyricLine> lines, int offsetMs) {
+    if (!identical(lines, _shiftedSource) || offsetMs != _shiftedOffsetMs) {
+      _shiftedSource = lines;
+      _shiftedOffsetMs = offsetMs;
+      _shifted = lyricsShiftedBy(lines, Duration(milliseconds: offsetMs));
+    }
+    return _shifted;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    if (!_visible) _nextLine?.cancel();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_visible) _nextLine?.cancel();
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _nextLine?.cancel();
     _seekPreview.dispose();
     super.dispose();
+  }
+
+  static bool _shouldRebuildForPlayback(
+    PlaybackState? previous,
+    PlaybackState? next,
+  ) {
+    if (previous == null || next == null) return previous != next;
+    if (previous.playing != next.playing ||
+        previous.processingState != next.processingState ||
+        previous.speed != next.speed ||
+        previous.queueIndex != next.queueIndex) {
+      return true;
+    }
+    if (!next.playing) {
+      return previous.updatePosition != next.updatePosition;
+    }
+    return (next.position - previous.position).abs() >
+        const Duration(milliseconds: 350);
   }
 
   /// The lead line playing now. Playback reports its position only when its
   /// state changes, so a timer rebuilds the view when the next line starts.
   int _followPlayback(WidgetRef ref, List<LyricLine> lines) {
     _nextLine?.cancel();
-    final state = ref.watch(playbackStateProvider).value;
+    if (_visible) {
+      ref.listen<AsyncValue<PlaybackState>>(playbackStateProvider, (
+        previous,
+        next,
+      ) {
+        if (_shouldRebuildForPlayback(previous?.value, next.value) && mounted) {
+          setState(() {});
+        }
+      });
+    }
+    final state = ref.read(playbackStateProvider).value;
     final position = state?.position ?? Duration.zero;
     final current = _sungLineAt(lines, position);
     final next = _leadLineAfter(lines, current);
-    if (state != null && state.playing && state.speed > 0 && next >= 0) {
+    if (_visible &&
+        state != null &&
+        state.playing &&
+        state.processingState == AudioProcessingState.ready &&
+        state.speed.isFinite &&
+        state.speed > 0 &&
+        next >= 0) {
       final wait = lines[next].time - position;
       _nextLine = Timer(
         Duration(microseconds: (wait.inMicroseconds / state.speed).ceil()),
@@ -342,16 +426,29 @@ class _MiniPlayerLyricsState extends ConsumerState<_MiniPlayerLyrics> {
       }
       return Consumer(
         builder: (context, ref, _) {
-          final lines = lyrics.lines;
+          final lines = _withOffset(
+            lyrics.lines,
+            ref.watch(
+              lyricsOffsetMsForSongProvider(
+                songLyricsOffsetKeyOf(metadata.item),
+              ),
+            ),
+          );
           final current = _followPlayback(ref, lines);
           final next = _leadLineAfter(lines, current);
+          final lineFade = AppMotion.effects(
+            context,
+            const AppMotionSpec(Duration.zero, Curves.linear),
+            mosix: MosixMotion.effects,
+          );
           return Padding(
             padding: const EdgeInsets.only(top: 10),
             child: SingleChildScrollView(
+              // The lines cross-fade on the effects spring of the style.
               child: AnimatedSwitcher(
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
+                duration: lineFade.duration,
+                switchInCurve: lineFade.curve,
+                switchOutCurve: lineFade.leaving,
                 layoutBuilder: (current, previous) => Stack(
                   alignment: AlignmentDirectional.topStart,
                   children: [...previous, ?current],
@@ -359,17 +456,14 @@ class _MiniPlayerLyricsState extends ConsumerState<_MiniPlayerLyrics> {
                 child: Column(
                   key: ValueKey(current),
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (current >= 0)
                       if (lines[current].hasWordTiming)
                         WordTimedLyricLine(
                           line: lines[current],
                           initialPosition:
-                              ref
-                                  .watch(playbackStateProvider)
-                                  .value
-                                  ?.position ??
+                              ref.read(playbackStateProvider).value?.position ??
                               Duration.zero,
                           seekPreview: _seekPreview,
                           style: textTheme.titleLarge!.copyWith(
@@ -380,6 +474,11 @@ class _MiniPlayerLyricsState extends ConsumerState<_MiniPlayerLyrics> {
                       else
                         Text(
                           lines[current].text,
+                          // Each line reads, and aligns, in its own
+                          // direction.
+                          textDirection: strongTextDirection(
+                            lines[current].text,
+                          ),
                           style: textTheme.titleLarge?.copyWith(
                             fontWeight: FontWeight.w700,
                             color: colorScheme.onSurface,
@@ -390,6 +489,7 @@ class _MiniPlayerLyricsState extends ConsumerState<_MiniPlayerLyrics> {
                     if (next >= 0)
                       Text(
                         lines[next].text,
+                        textDirection: strongTextDirection(lines[next].text),
                         style: textTheme.bodyLarge?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),

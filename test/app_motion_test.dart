@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/theme/app_motion.dart';
@@ -34,10 +35,61 @@ void main() {
     expect(peak(SpringCurve(M3EMotion.effectsDefault)), lessThanOrEqualTo(1));
   });
 
+  test('a leaving child goes the way the spring moves, fastest first', () {
+    for (final spec in [
+      MosixMotion.standard,
+      MosixMotion.effects,
+      AppMotionSpec(
+        SpringCurve(M3EMotion.effectsDefault).duration,
+        SpringCurve(M3EMotion.effectsDefault),
+      ),
+    ]) {
+      // A switcher runs the leaving curve from 1 down to 0: a quarter of the
+      // way through the time it reads the curve at 0.75.
+      final shown = spec.leaving.transform(0.75);
+      expect(shown, closeTo(1 - spec.curve.transform(0.25), 1e-9));
+      expect(shown, lessThan(0.6));
+      // The entrance curve run backwards would still show nearly all of it.
+      expect(spec.curve.transform(0.75), greaterThan(0.9));
+      expect(spec.leaving.transform(1), 1);
+      expect(spec.leaving.transform(0), 0);
+    }
+  });
+
+  test('Mosix springs settle without overshoot, except the snappy one', () {
+    double peak(AppMotionSpec spec) => [
+      for (var t = 0.0; t <= 1; t += 0.005) spec.curve.transform(t),
+    ].reduce((a, b) => a > b ? a : b);
+
+    for (final spec in [
+      MosixMotion.fast,
+      MosixMotion.standard,
+      MosixMotion.slow,
+      MosixMotion.effectsFast,
+      MosixMotion.effects,
+    ]) {
+      expect(spec.curve.transform(0), 0);
+      expect(spec.curve.transform(1), 1);
+      expect(peak(spec), lessThanOrEqualTo(1));
+      expect(spec.duration.inMilliseconds, inInclusiveRange(150, 800));
+    }
+    expect(peak(MosixMotion.snappy), inExclusiveRange(1, 1.05));
+    expect(peak(MosixMotion.glassPress), inExclusiveRange(1.01, 1.05));
+    expect(peak(MosixMotion.glassMorph), inExclusiveRange(1.01, 1.04));
+    // Most of the way early: a spring is not a slow ease.
+    expect(MosixMotion.standard.curve.transform(0.5), greaterThan(0.9));
+    expect(MosixMotion.fast.duration, lessThan(MosixMotion.standard.duration));
+    expect(MosixMotion.standard.duration, lessThan(MosixMotion.slow.duration));
+  });
+
+  const eased = AppMotionSpec(Duration(milliseconds: 250), Curves.easeOutCubic);
+
   Future<AppMotionSpec> resolve(
     WidgetTester tester, {
     required ThemeData theme,
     bool reduceMotion = false,
+    AppMotionSpec fallback = eased,
+    AppMotionSpec? mosix,
   }) async {
     late AppMotionSpec spec;
     await tester.pumpWidget(
@@ -47,13 +99,7 @@ void main() {
           data: MediaQueryData(disableAnimations: reduceMotion),
           child: Builder(
             builder: (context) {
-              spec = AppMotion.spatial(
-                context,
-                const AppMotionSpec(
-                  Duration(milliseconds: 250),
-                  Curves.easeOutCubic,
-                ),
-              );
+              spec = AppMotion.spatial(context, fallback, mosix: mosix);
               return const SizedBox();
             },
           ),
@@ -65,19 +111,254 @@ void main() {
     return spec;
   }
 
-  testWidgets(
-    'Material uses springs; Mosix and reduced motion keep fallback',
-    (tester) async {
+  testWidgets('Material uses its springs; reduced motion keeps the fallback', (
+    tester,
+  ) async {
+    final material = await resolve(tester, theme: AppTheme.light());
+    expect(material.curve, isA<SpringCurve>());
+    expect(material, isNot(same(MosixMotion.standard)));
+    for (final theme in [
+      AppTheme.light(),
+      MosixTheme.build(Brightness.light),
+    ]) {
+      final spec = await resolve(tester, theme: theme, reduceMotion: true);
+      expect(spec.curve, Curves.easeOutCubic);
+      expect(spec.duration, const Duration(milliseconds: 250));
+    }
+  });
+
+  group('a steady start', () {
+    // One second at the test display's 60 frames a second.
+    const frame = 1 / 60;
+
+    // The caller disposes it: a test checks its tickers before tear down.
+    AnimationController run(WidgetTester tester) => AnimationController(
+      vsync: SteadyStartTicks(tester),
+      duration: const Duration(seconds: 1),
+    );
+
+    Future<void> onTime(WidgetTester tester, int frames) async {
+      for (var i = 0; i < frames; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    Matcher near(double value) => moreOrLessEquals(value, epsilon: 1e-5);
+
+    testWidgets('follows frames that come on time', (tester) async {
+      final controller = run(tester)..forward();
+      await tester.pump();
+      for (var i = 1; i <= 20; i++) {
+        await onTime(tester, 1);
+        expect(controller.value, near(0.016 * i));
+      }
+      controller.dispose();
+    });
+
+    testWidgets('a late frame near the start counts as one frame', (
+      tester,
+    ) async {
+      final controller = run(tester)..forward();
+      await tester.pump();
+      // The first frame took a fifth of the run, and the next one as long.
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(controller.value, near(frame));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(controller.value, near(frame * 2));
+      await onTime(tester, 10);
+      expect(controller.value, near(frame * 2 + 0.16));
+      // The run plays whole: it is not over when its own time is.
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(controller.isAnimating, isTrue);
+      expect(controller.value, near(frame * 2 + 0.96));
+      await onTime(tester, 1);
+      expect(controller.isCompleted, isTrue);
+      controller.dispose();
+    });
+
+    testWidgets('a late frame further in keeps the time it took', (
+      tester,
+    ) async {
+      final controller = run(tester)..forward();
+      await tester.pump();
+      await onTime(tester, 10);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(controller.value, near(0.36));
+      controller.dispose();
+    });
+
+    testWidgets('frames that stay slow are not waited for', (tester) async {
+      final controller = run(tester)..forward();
+      await tester.pump();
+      // A device at 20 frames a second: only the first three count as late.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(controller.value, near(frame * 3 + 0.05 * 7));
+      controller.dispose();
+    });
+
+    testWidgets('each run counts from its own start', (tester) async {
+      final controller = run(tester)..forward();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await onTime(tester, 10);
+      await tester.pump(const Duration(milliseconds: 1000));
+      expect(controller.isCompleted, isTrue);
+      controller.reverse();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(controller.value, near(1 - frame));
+      await onTime(tester, 1);
+      expect(controller.value, near(1 - frame - 0.016));
+      controller.dispose();
+    });
+
+    testWidgets('a value set by hand is not a late frame', (tester) async {
+      final controller = run(tester);
+      controller.value = 0.4;
+      expect(controller.value, 0.4);
+      controller.forward();
+      await tester.pump();
+      await onTime(tester, 1);
+      expect(controller.value, near(0.416));
+      controller.dispose();
+    });
+  });
+
+  group('Animation speed', () {
+    tearDown(() => MotionPace.speed = 1);
+
+    test('leaves the designed motion alone at normal speed', () {
+      final designed = MosixMotion.standard;
+      expect(MosixMotion.standard, same(designed));
       expect(
-        (await resolve(tester, theme: AppTheme.light())).curve,
-        isA<SpringCurve>(),
+        MotionPace.duration(const Duration(milliseconds: 300)),
+        const Duration(milliseconds: 300),
       );
-      for (final spec in [
-        await resolve(tester, theme: MosixTheme.build(Brightness.light)),
-        await resolve(tester, theme: AppTheme.light(), reduceMotion: true),
+      expect(MosixMotion.standardSpring, same(MosixMotion.standardSpring));
+    });
+
+    test('shortens and lengthens the presets, keeping their curves', () {
+      final designed = MosixMotion.standard;
+      final page = AppMotion.materialPage;
+      MotionPace.speed = 2;
+      expect(MosixMotion.standard.duration, designed.duration * 0.5);
+      expect(MosixMotion.standard.curve, same(designed.curve));
+      expect(AppMotion.materialPage.duration, page.duration * 0.5);
+      MotionPace.speed = 0.5;
+      expect(MosixMotion.standard.duration, designed.duration * 2);
+      for (final invalid in [0.0, -1.0, double.nan, double.infinity]) {
+        MotionPace.speed = invalid;
+        expect(MosixMotion.standard, same(designed));
+      }
+    });
+
+    test('a paced spring is the designed spring on a faster clock', () {
+      final designed = MosixMotion.snappySpring;
+      MotionPace.speed = 2;
+      final paced = MosixMotion.snappySpring;
+      final a = SpringSimulation(designed, 0, 1, 0);
+      final b = SpringSimulation(paced, 0, 1, 0);
+      for (final t in [0.05, 0.1, 0.2, 0.35, 0.6]) {
+        expect(b.x(t / 2), closeTo(a.x(t), 1e-9));
+      }
+    });
+
+    testWidgets('Material and Mosix sites follow it; reduced motion does '
+        'not', (tester) async {
+      final themes = [AppTheme.light(), MosixTheme.build(Brightness.light)];
+      for (final theme in themes) {
+        final designed = await resolve(tester, theme: theme);
+        MotionPace.speed = 2;
+        final fast = await resolve(tester, theme: theme);
+        expect(fast.duration, designed.duration * 0.5);
+        expect(fast.curve, same(designed.curve));
+        final reduced = await resolve(tester, theme: theme, reduceMotion: true);
+        expect(reduced.duration, const Duration(milliseconds: 250));
+        MotionPace.speed = 1;
+      }
+    });
+  });
+
+  testWidgets('Mosix uses its own spring where the site animates', (
+    tester,
+  ) async {
+    final theme = MosixTheme.build(Brightness.light);
+    expect(await resolve(tester, theme: theme), same(MosixMotion.standard));
+
+    // A site that does not move outside Material stays still.
+    const still = AppMotionSpec(Duration.zero, Curves.linear);
+    expect(await resolve(tester, theme: theme, fallback: still), same(still));
+
+    // A site may name its own Mosix motion.
+    expect(
+      await resolve(tester, theme: theme, mosix: MosixMotion.snappy),
+      same(MosixMotion.snappy),
+    );
+    expect(
+      await resolve(tester, theme: AppTheme.light(), mosix: MosixMotion.snappy),
+      isNot(same(MosixMotion.snappy)),
+    );
+  });
+
+  testWidgets(
+    'surfaceEntrance uses style springs, leaving curves, MotionPace and Reduce Motion',
+    (tester) async {
+      addTearDown(() => MotionPace.speed = 1);
+      Future<AnimationStyle?> readStyle(
+        ThemeData theme, {
+        bool reduceMotion = false,
+      }) async {
+        AnimationStyle? style;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: MediaQuery(
+              data: MediaQueryData(disableAnimations: reduceMotion),
+              child: Builder(
+                builder: (context) {
+                  style = AppMotion.surfaceEntrance(context);
+                  return const SizedBox();
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        return style;
+      }
+
+      final mosixStyle = await readStyle(MosixTheme.build(Brightness.light));
+      expect(mosixStyle, isNotNull);
+      expect(mosixStyle!.duration, MosixMotion.slow.duration);
+      expect(mosixStyle.curve, MosixMotion.slow.curve);
+      expect(mosixStyle.reverseDuration, MosixMotion.fast.duration);
+      expect(mosixStyle.reverseCurve, same(MosixMotion.fastLeaving));
+      expect(
+        mosixStyle.reverseCurve!.transform(0.75),
+        closeTo(MosixMotion.fast.leaving.transform(0.75), 1e-9),
+      );
+
+      final materialStyle = await readStyle(AppTheme.light());
+      expect(materialStyle, isNotNull);
+      expect(materialStyle!.curve, isA<SpringCurve>());
+      expect(materialStyle.reverseCurve, isNotNull);
+      // Reversing must move fastest-first rather than holding near open.
+      expect(materialStyle.reverseCurve!.transform(0.75), lessThan(0.6));
+
+      MotionPace.speed = 2;
+      final fastMosix = await readStyle(MosixTheme.build(Brightness.light));
+      expect(fastMosix!.duration, mosixStyle.duration! * 0.5);
+      expect(fastMosix.reverseDuration, mosixStyle.reverseDuration! * 0.5);
+      MotionPace.speed = 1;
+
+      for (final theme in [
+        AppTheme.light(),
+        MosixTheme.build(Brightness.light),
       ]) {
-        expect(spec.curve, Curves.easeOutCubic);
-        expect(spec.duration, const Duration(milliseconds: 250));
+        final reduced = await readStyle(theme, reduceMotion: true);
+        expect(reduced, AnimationStyle.noAnimation);
       }
     },
   );

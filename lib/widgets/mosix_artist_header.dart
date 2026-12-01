@@ -1,15 +1,18 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 
 /// Share the same artwork-derived dark surface while loading and after the
 /// artist metadata arrives, including when the app itself uses light mode.
@@ -34,114 +37,183 @@ class MosixArtistSurface extends StatefulWidget {
 }
 
 class _MosixArtistSurfaceState extends State<MosixArtistSurface> {
+  // Page rebuilds reuse the derived themes while their inputs are unchanged.
+  ThemeData? _baseTheme;
+  TargetPlatform? _basePlatform;
+  late ThemeData _darkTheme;
+  late ThemeData _outerTheme;
+  (Color, Color, Color, bool)? _innerKey;
+  late ThemeData _innerTheme;
+
   @override
   void dispose() {
     ShellNavigationService.clearChromeBrightness(this);
     super.dispose();
   }
 
+  /// The sidebar's artwork scrolls with the hero it continues.
+  bool _onPageScroll(ScrollNotification notification) {
+    final metrics = notification.metrics;
+    if (notification.depth == 0 && metrics.axis == Axis.vertical) {
+      ShellNavigationService.setChromeBackdropOffset(
+        this,
+        math.max(metrics.pixels, 0),
+      );
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     // Desktop album and playlist pages keep the plain pane background and
-    // app accent; artist pages keep their artwork tint, as in Apple Music.
+    // app accent; artist pages keep their artwork tint.
     if (isDesktopPlatform && widget.neutralActions) return widget.child;
-    final darkTheme = MosixTheme.fromContext(
-      context,
-      brightness: Brightness.dark,
-    );
-    return Theme(
-      data: darkTheme.copyWith(
-        colorScheme: darkTheme.colorScheme.copyWith(primary: Colors.grey),
-      ),
-      child: CoverPaletteBuilder(
-        imageSource: widget.imageSource,
-        builder: (context, palette) {
-          final source = widget.imageSource;
-          final dominant = HSLColor.fromColor(
-            source == null
+    final baseTheme = Theme.of(context);
+    if (!identical(baseTheme, _baseTheme) ||
+        defaultTargetPlatform != _basePlatform) {
+      _baseTheme = baseTheme;
+      _basePlatform = defaultTargetPlatform;
+      _innerKey = null;
+      _darkTheme = MosixTheme.fromContext(context, brightness: Brightness.dark);
+      _outerTheme = _darkTheme.copyWith(
+        colorScheme: _darkTheme.colorScheme.copyWith(primary: Colors.grey),
+      );
+    }
+    final darkTheme = _darkTheme;
+    Widget buildFromPalette(
+      BuildContext context, {
+      required ColorScheme palette,
+      required Color? resolvedSourceColor,
+    }) {
+      final source = widget.imageSource;
+      // Album surfaces use only the source colour, which the player may
+      // already have resolved without a scheme.
+      final dominant = HSLColor.fromColor(
+        resolvedSourceColor ??
+            (source == null
                 ? Colors.grey
                 : CoverPalette.sourceColor(source, Brightness.dark) ??
-                      Colors.grey,
-          );
-          // Averaging a portrait mixes its highlights and foliage into gray.
-          // Artist pages use the extracted accent at a deeper tone instead;
-          // album surfaces and monochrome artwork keep their neutral shading.
-          final useAccent =
-              !widget.neutralActions && dominant.saturation >= 0.08;
-          final accent = HSLColor.fromColor(palette.primary);
-          final surface = useAccent
-              ? accent
-                    .withSaturation((accent.saturation * 0.9).clamp(0.0, 0.88))
-                    .withLightness(0.14 + dominant.lightness * 0.05)
-                    .toColor()
-              : dominant
-                    .withSaturation(
-                      (dominant.saturation * 0.45).clamp(0.0, 0.22),
-                    )
-                    .withLightness(0.24 + dominant.lightness * 0.20)
-                    .toColor();
-          final route = ModalRoute.of(context);
-          if (route != null) {
-            ShellNavigationService.setChromeBrightness(
-              owner: this,
-              route: route,
-              brightness: Brightness.dark,
+                      Colors.grey),
+      );
+      // Averaging a portrait mixes its highlights and foliage into gray.
+      // Artist pages use the extracted accent at a deeper tone instead;
+      // album surfaces and monochrome artwork keep their neutral shading.
+      final useAccent = !widget.neutralActions && dominant.saturation >= 0.08;
+      final accent = HSLColor.fromColor(palette.primary);
+      // Keep a faint artwork tint on artist pages; album pages use the
+      // lighter neutral surface.
+      final surface = useAccent
+          ? accent
+                .withSaturation((accent.saturation * 0.6).clamp(0.0, 0.6))
+                .withLightness(0.08 + dominant.lightness * 0.03)
+                .toColor()
+          : dominant
+                .withSaturation((dominant.saturation * 0.45).clamp(0.0, 0.22))
+                .withLightness(
+                  widget.neutralActions
+                      ? 0.24 + dominant.lightness * 0.20
+                      : 0.05,
+                )
+                .toColor();
+      final route = ModalRoute.of(context);
+      if (route != null) {
+        ShellNavigationService.setChromeBrightness(
+          owner: this,
+          route: route,
+          brightness: Brightness.dark,
+          surface: surface,
+          backdrop: isDesktopPlatform && !widget.neutralActions ? source : null,
+        );
+      }
+      Widget finish(BuildContext context) {
+        final logo = widget.logoSource;
+        // Use the logo's original pixels, including white lettering,
+        // without Material's pastel accent mapping.
+        final logoColor = logo == null
+            ? null
+            : CoverPalette.peekSourceColor(logo) ??
+                  CoverPalette.sourceColor(logo, Brightness.dark);
+        // Keep the artwork accent for colorful portraits. A neutral
+        // portrait can acquire a blue Material accent; use white there,
+        // while allowing an explicit logo color to take precedence.
+        final primary = widget.neutralActions
+            ? Colors.white
+            : logoColor ?? (useAccent ? palette.primary : Colors.white);
+        final primaryLuminance = primary.computeLuminance();
+        final surfaceContrast =
+            (primaryLuminance + 0.05) / (surface.computeLuminance() + 0.05);
+        final onPrimary = widget.neutralActions
+            ? Colors.black
+            : logoColor == null && useAccent
+            ? palette.onPrimary
+            : surfaceContrast >= 4.5
+            ? surface
+            : primaryLuminance > 0.179
+            ? Colors.black
+            : Colors.white;
+        final innerKey = (surface, primary, onPrimary, widget.neutralActions);
+        if (innerKey != _innerKey) {
+          _innerKey = innerKey;
+          _innerTheme = darkTheme.copyWith(
+            scaffoldBackgroundColor: surface,
+            colorScheme: darkTheme.colorScheme.copyWith(
+              primary: primary,
+              onPrimary: onPrimary,
+              onSurfaceVariant: widget.neutralActions ? Colors.white70 : null,
               surface: surface,
-            );
-          }
-          return CoverPaletteBuilder(
-            imageSource: widget.neutralActions ? null : widget.logoSource,
-            builder: (context, _) {
-              final logo = widget.logoSource;
-              // Use the logo's original pixels, including white lettering,
-              // without Material's pastel accent mapping.
-              final logoColor = logo == null
-                  ? null
-                  : CoverPalette.sourceColor(logo, Brightness.dark);
-              // Keep the artwork accent for colorful portraits. A neutral
-              // portrait can acquire a blue Material accent; use white there,
-              // while allowing an explicit logo color to take precedence.
-              final primary = widget.neutralActions
-                  ? Colors.white
-                  : logoColor ?? (useAccent ? palette.primary : Colors.white);
-              final primaryLuminance = primary.computeLuminance();
-              final surfaceContrast =
-                  (primaryLuminance + 0.05) /
-                  (surface.computeLuminance() + 0.05);
-              final onPrimary = widget.neutralActions
-                  ? Colors.black
-                  : logoColor == null && useAccent
-                  ? palette.onPrimary
-                  : surfaceContrast >= 4.5
-                  ? surface
-                  : primaryLuminance > 0.179
-                  ? Colors.black
-                  : Colors.white;
-              final scheme = darkTheme.colorScheme.copyWith(
-                primary: primary,
-                onPrimary: onPrimary,
-                onSurfaceVariant: widget.neutralActions ? Colors.white70 : null,
-                surface: surface,
-                surfaceContainer: Color.alphaBlend(
-                  Colors.white.withValues(alpha: 0.08),
-                  surface,
-                ),
-                surfaceContainerHigh: Color.alphaBlend(
-                  Colors.white.withValues(alpha: 0.12),
-                  surface,
-                ),
-              );
-              return Theme(
-                data: darkTheme.copyWith(
-                  scaffoldBackgroundColor: surface,
-                  colorScheme: scheme,
-                ),
-                child: HeaderPalette(scheme: scheme, child: widget.child),
-              );
-            },
+              surfaceContainer: Color.alphaBlend(
+                Colors.white.withValues(alpha: 0.08),
+                surface,
+              ),
+              surfaceContainerHigh: Color.alphaBlend(
+                Colors.white.withValues(alpha: 0.12),
+                surface,
+              ),
+            ),
           );
-        },
-      ),
+        }
+        final page = HeaderPalette(
+          scheme: _innerTheme.colorScheme,
+          child: widget.child,
+        );
+        return Theme(
+          data: _innerTheme,
+          child: isDesktopPlatform && !widget.neutralActions
+              ? NotificationListener<ScrollNotification>(
+                  onNotification: _onPageScroll,
+                  child: page,
+                )
+              : page,
+        );
+      }
+
+      if (widget.neutralActions) return finish(context);
+      // Built before the logo is known, so its arrival keeps the page's state.
+      return CoverSourceColorBuilder(
+        imageSource: widget.logoSource,
+        builder: (context, _) => finish(context),
+      );
+    }
+
+    return Theme(
+      data: _outerTheme,
+      child: widget.neutralActions
+          ? CoverSourceColorBuilder(
+              imageSource: widget.imageSource,
+              builder: (context, sourceColor) => buildFromPalette(
+                context,
+                palette: _outerTheme.colorScheme,
+                resolvedSourceColor: sourceColor,
+              ),
+            )
+          : CoverPaletteBuilder(
+              imageSource: widget.imageSource,
+              builder: (context, palette) => buildFromPalette(
+                context,
+                palette: palette,
+                resolvedSourceColor: null,
+              ),
+            ),
     );
   }
 }
@@ -155,6 +227,8 @@ class MosixArtistHeader extends StatelessWidget {
     required this.artwork,
     required this.actions,
     required this.showTitle,
+    this.toolbarActions = const [],
+    this.showTitleListenable,
     this.listeners,
     this.logoUrl,
     this.badge,
@@ -163,7 +237,13 @@ class MosixArtistHeader extends StatelessWidget {
   final String name;
   final Widget artwork;
   final List<Widget> actions;
+
+  /// Grouped in the glass capsule at the toolbar's trailing end.
+  final List<Widget> toolbarActions;
   final bool showTitle;
+
+  /// Replaces [showTitle] when set; see [headerToolbarTitle].
+  final ValueListenable<bool>? showTitleListenable;
   final String? listeners;
   final String? logoUrl;
   final Widget? badge;
@@ -175,12 +255,34 @@ class MosixArtistHeader extends StatelessWidget {
 
   List<Widget> buildSlivers(BuildContext context) {
     final surface = Theme.of(context).colorScheme.surface;
+    // The title dissolves in on the effects spring, and with reduced motion
+    // as well.
+    final titleFade = AppMotion.effects(
+      context,
+      const AppMotionSpec(Duration(milliseconds: 180), Curves.linear),
+    );
+    final back = Padding(
+      padding: EdgeInsetsDirectional.only(start: isDesktopPlatform ? 8 : 12),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        widthFactor: 1,
+        child: HeaderCircleButton(
+          icon: Icons.arrow_back,
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+          onPressed: () => Navigator.pop(context),
+        ),
+      ),
+    );
     return [
       // Keep safe-area dependencies inside this sliver: folding the shell
       // navigation must not rebuild the artist's entire discography.
-      SliverLayoutBuilder(
-        builder: (context, constraints) {
-          final width = constraints.crossAxisExtent;
+      SliverLayoutInfoBuilder(
+        select: (constraints) => (
+          constraints.crossAxisExtent,
+          isDesktopPlatform ? constraints.viewportMainAxisExtent : 0.0,
+        ),
+        builder: (context, extents) {
+          final (width, viewportHeight) = extents;
           final textWidth = (width - 48).clamp(0.0, double.infinity);
           final textScaler = MediaQuery.textScalerOf(context);
           double textHeight(String text, TextStyle style) {
@@ -215,15 +317,11 @@ class MosixArtistHeader extends StatelessWidget {
               listenersHeight +
               (actions.isEmpty ? 0 : 94) +
               32;
-          // Desktop: the portrait fills most of the pane, as in Apple Music
-          // on the Mac.
+          // The desktop portrait fills most of the content pane.
           final expandedHeight = isDesktopPlatform
               ? math.max(
                   contentHeight + 160,
-                  (constraints.viewportMainAxisExtent * 0.82).clamp(
-                    420.0,
-                    820.0,
-                  ),
+                  (viewportHeight * 0.82).clamp(420.0, 820.0),
                 )
               : photoHeight + contentHeight;
           return SliverAppBar(
@@ -233,33 +331,34 @@ class MosixArtistHeader extends StatelessWidget {
             backgroundColor: surface,
             surfaceTintColor: Colors.transparent,
             leadingWidth: 64,
-            leading: Padding(
-              padding: EdgeInsetsDirectional.only(
-                start: isDesktopPlatform ? 16 : 12,
-              ),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                widthFactor: 1,
-                child: HeaderCircleButton(
-                  icon: Icons.arrow_back,
-                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ),
+            leading: back,
+            actions: toolbarActions.isEmpty
+                ? null
+                : [MosixActionCapsule(children: toolbarActions)],
+            actionsPadding: EdgeInsetsDirectional.only(
+              end: isDesktopPlatform ? 8 : 12,
             ),
-            title: AnimatedOpacity(
-              opacity: showTitle ? 1 : 0,
-              duration: const Duration(milliseconds: 180),
-              child: Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
+            // The desktop hero already displays the artist's name.
+            title: isDesktopPlatform
+                ? null
+                : headerToolbarTitle(
+                    showTitleListenable,
+                    showTitle,
+                    (showTitle) => AnimatedOpacity(
+                      opacity: showTitle ? 1 : 0,
+                      duration: titleFade.duration,
+                      curve: titleFade.curve,
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
             flexibleSpace: FlexibleSpaceBar(
               collapseMode: CollapseMode.pin,
               stretchModes: const [StretchMode.zoomBackground],
@@ -371,6 +470,26 @@ class _ArtistCollapsingArtwork extends ConsumerWidget {
   final Color surface;
   final Widget child;
 
+  static final _zeroBlur = ImageFilter.blur(
+    sigmaX: 0,
+    sigmaY: 0,
+    tileMode: TileMode.clamp,
+  );
+  static final _blurCache = <int, ImageFilter>{};
+
+  static ImageFilter _blurFor(double sigma) {
+    final step = (sigma * 2).round().clamp(0, 36);
+    if (step == 0) return _zeroBlur;
+    return _blurCache.putIfAbsent(step, () {
+      final value = step * 0.5;
+      return ImageFilter.blur(
+        sigmaX: value,
+        sigmaY: value,
+        tileMode: TileMode.clamp,
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = context
@@ -394,6 +513,7 @@ class _ArtistCollapsingArtwork extends ConsumerWidget {
         !MediaQuery.disableAnimationsOf(context) &&
         // The collapse blur and masked backdrop re-filter on every scroll frame.
         ref.watch(mosixLiquidGlassProvider);
+    final applyBlur = blurEnabled && blur > 0 && fade < 1;
 
     return ClipRect(
       child: Stack(
@@ -402,12 +522,8 @@ class _ArtistCollapsingArtwork extends ConsumerWidget {
           TickerMode(
             enabled: fade < 1,
             child: ImageFiltered(
-              enabled: blurEnabled && blur > 0 && fade < 1,
-              imageFilter: ImageFilter.blur(
-                sigmaX: blur,
-                sigmaY: blur,
-                tileMode: TileMode.clamp,
-              ),
+              enabled: applyBlur,
+              imageFilter: applyBlur ? _blurFor(blur) : _zeroBlur,
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final height = settings?.maxExtent ?? constraints.maxHeight;

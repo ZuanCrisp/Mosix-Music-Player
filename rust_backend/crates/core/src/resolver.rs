@@ -167,10 +167,16 @@ pub fn artists_match(expected: &str, found: &str) -> bool {
 
 /// Album/title matching used by Go's metadata enrichment policy.
 pub fn titles_match(expected: &str, found: &str) -> bool {
+    edition_titles_match(expected, found, true)
+}
+
+/// Without containment, one title only matches another that names the same
+/// work once edition words, brackets and a " - " suffix are set aside.
+fn edition_titles_match(expected: &str, found: &str, containment: bool) -> bool {
     use crate::lyrics::matching::normalize_title;
     use crate::matching::lowercase;
     let (expected, found) = (lowercase(expected.trim()), lowercase(found.trim()));
-    let contains = |a: &str, b: &str| a.contains(b) || b.contains(a);
+    let contains = |a: &str, b: &str| a == b || (containment && (a.contains(b) || b.contains(a)));
     if contains(&expected, &found) {
         return true;
     }
@@ -280,12 +286,36 @@ pub fn track_identity_title(value: &str) -> String {
 
 fn track_title_without_annotations(value: &str) -> std::borrow::Cow<'_, str> {
     static ANNOTATION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"(?i)[(\[][\t\n\f\r ]*(?:(?:feat\.?|ft\.?|featuring)[\t\n\f\r ]+[^)\]]+|from[\t\n\f\r ]+["“][^)\]]+["”][\t\n\f\r ]*)[)\]]"#).unwrap()
+        regex::Regex::new(r#"(?i)[(\[][\t\n\f\r ]*(?:(feat\.?|ft\.?|featuring|with)[\t\n\f\r ]+[^)\]]+|from[\t\n\f\r ]+["“][^)\]]+["”][\t\n\f\r ]*)[)\]]"#).unwrap()
     });
-    ANNOTATION.replace_all(value, " ")
+    static VERSION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(?:mix|remix|live|acoustic|demo|instrumental|karaoke|edit|extended|slowed|sped)\b").unwrap()
+    });
+    ANNOTATION.replace_all(value, |captures: &regex::Captures<'_>| {
+        if captures
+            .get(1)
+            .is_some_and(|credit| credit.as_str().eq_ignore_ascii_case("with"))
+            && VERSION.is_match(&captures[0])
+        {
+            captures[0].to_owned()
+        } else {
+            " ".to_owned()
+        }
+    })
 }
 
 pub fn track_titles_match(expected: &str, found: &str) -> bool {
+    track_titles_match_with(expected, found, true)
+}
+
+/// Like `track_titles_match`, but a title that merely contains the other is
+/// another song: "Name" is not "Name Forever". Credits, a From "Film" note and
+/// edition suffixes such as " - Remastered 2011" still name the same song.
+pub fn same_track_title(expected: &str, found: &str) -> bool {
+    track_titles_match_with(expected, found, false)
+}
+
+fn track_titles_match_with(expected: &str, found: &str, containment: bool) -> bool {
     let (expected, found) = (
         track_title_without_annotations(expected),
         track_title_without_annotations(found),
@@ -318,12 +348,47 @@ pub fn track_titles_match(expected: &str, found: &str) -> bool {
     {
         return false;
     }
-    titles_match(&expected, &found)
+    edition_titles_match(&expected, &found, containment)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contributor_annotations_keep_the_recording_identity() {
+        assert_eq!(
+            track_identity_title("Signal (with Guest Artist)"),
+            track_identity_title("Signal")
+        );
+        assert!(track_titles_match("Signal (with Guest Artist)", "Signal"));
+        for version in ["[Live]", "(Club Mix)", "(Acoustic)"] {
+            assert!(!track_titles_match(
+                &format!("Signal (with Guest Artist) {version}"),
+                "Signal"
+            ));
+        }
+        assert!(!track_titles_match("Signal (with Live Band)", "Signal"));
+    }
+
+    #[test]
+    fn same_track_title_rejects_a_longer_title_that_contains_the_song() {
+        assert!(track_titles_match("Signal", "Signal Night Dance"));
+        assert!(!same_track_title("Signal", "Signal Night Dance"));
+        assert!(!same_track_title("Signal Night Dance", "Signal"));
+        for found in [
+            "Signal",
+            "signal",
+            "Signal (feat. Guest Artist)",
+            "Signal (From \"Example Film\")",
+            "Signal - Remastered 2011",
+            "Signal (2011 Remaster)",
+        ] {
+            assert!(same_track_title("Signal", found), "{found}");
+        }
+        assert!(!same_track_title("Signal", "Signal (Live)"));
+        assert!(!same_track_title("Signal", ""));
+    }
 
     #[test]
     fn repeated_maps_merge_but_null_resets_and_nested_structs_retain_fields() {

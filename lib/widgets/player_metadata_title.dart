@@ -1,5 +1,5 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
@@ -13,7 +13,6 @@ class PlayerMetadataTitle extends StatelessWidget {
     this.style,
     this.textAlign,
     this.maxLines,
-    this.overflow = TextOverflow.clip,
   });
 
   final MediaItem mediaItem;
@@ -21,7 +20,6 @@ class PlayerMetadataTitle extends StatelessWidget {
   final TextStyle? style;
   final TextAlign? textAlign;
   final int? maxLines;
-  final TextOverflow overflow;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -38,7 +36,7 @@ class PlayerMetadataTitle extends StatelessWidget {
         style: style,
         textAlign: textAlign,
         maxLines: maxLines,
-        overflow: overflow,
+        overflow: TextOverflow.ellipsis,
       );
     },
   );

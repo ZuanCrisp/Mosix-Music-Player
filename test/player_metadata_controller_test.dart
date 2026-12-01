@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/controllers/player_metadata_controller.dart';
+import 'package:mosix/services/playback_metadata.dart';
+import 'package:mosix/services/source_metadata_events.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
 
 MediaItem _item(
@@ -22,8 +24,42 @@ MediaItem _item(
   },
 );
 
+class _EditEvents extends SourceMetadataEvents {
+  final published = <String>[];
+
+  @override
+  Future<void> publish(String source) async => published.add(source);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'file changes refresh cached lyrics and tags without changing tracks',
+    () async {
+      final events = SourceMetadataEvents();
+      var reads = 0;
+      final controller = PlayerMetadataController(
+        metadataEvents: events,
+        readMetadata: (_) async => {
+          'title': 'Title ${++reads}',
+          'lyrics': '[00:01]Verse $reads',
+          'replaygain_track_gain': '-$reads dB',
+        },
+      );
+      await controller.load(_item('a'));
+      expect(controller.lyrics.lines.single.text, 'Verse 1');
+      await events.publish('/other.flac');
+      expect(reads, 1);
+      await events.publish('/music/a.flac');
+      expect(controller.metadata!['title'], 'Title 2');
+      expect(controller.lyrics.lines.single.text, 'Verse 2');
+      expect(controller.metadata!['replaygain_track_gain'], '-2 dB');
+      controller.dispose();
+      await events.publish('/music/a.flac');
+      expect(reads, 2);
+    },
+  );
 
   test(
     'new metadata is visible immediately while lyrics parse is pending',
@@ -167,6 +203,51 @@ void main() {
   });
 
   test(
+    'a tag change reloads a document from its URI, not its playback copy',
+    () async {
+      final events = SourceMetadataEvents();
+      final paths = <String>[];
+      const source = 'content://library/song.flac';
+      final controller = PlayerMetadataController(
+        metadataEvents: events,
+        readMetadata: (path) async {
+          paths.add(path);
+          return {
+            'lyrics': path == source ? '[00:02.00]Fresh' : '[00:01.00]Copy',
+          };
+        },
+      );
+      addTearDown(controller.dispose);
+      await controller.load(
+        _item('a', source: source, resolved: '/tmp/song.flac'),
+      );
+      expect(controller.lyrics.lines.single.text, 'Copy');
+      await events.publish(source);
+      expect(paths, ['/tmp/song.flac', source]);
+      expect(controller.lyrics.lines.single.text, 'Fresh');
+      expect(controller.filePath, source);
+    },
+  );
+
+  test('a tag change leaves an unread document unread', () async {
+    final events = SourceMetadataEvents();
+    final paths = <String>[];
+    const source = 'content://library/song.flac';
+    final controller = PlayerMetadataController(
+      metadataEvents: events,
+      readMetadata: (path) async {
+        paths.add(path);
+        return {'lyrics': '[00:01.00]Read'};
+      },
+    );
+    addTearDown(controller.dispose);
+    await controller.load(_item('a', source: source));
+    await events.publish(source);
+    expect(paths, isEmpty);
+    expect(controller.source, source);
+  });
+
+  test(
     'disposal prevents outstanding reads from notifying or mutating',
     () async {
       final read = Completer<Map<String, dynamic>>();
@@ -293,6 +374,26 @@ void main() {
     );
   });
 
+  test('inspecting loaded stream tags preserves online lyrics', () async {
+    final controller = PlayerMetadataController(
+      readMetadata: (_) async => fail('Streams must not probe a local file'),
+      parseLyrics: (raw) async => LyricsParser.parse(raw),
+      fetchOnlineLyrics: (_) async => '[00:01.00]Online lyrics',
+    );
+    addTearDown(controller.dispose);
+    await controller.load(
+      _item(
+        'stream',
+        source: 'https://audio.test/song.opus',
+        metadata: {'format': 'opus'},
+      ),
+    );
+    await controller.searchOnline();
+    await controller.ensureFileMetadata();
+    expect(controller.lyrics.lines.single.text, 'Online lyrics');
+    expect(controller.qualityLabel, 'OPUS');
+  });
+
   test('details snapshot probes SAF without changing lyrics state', () async {
     final controller = PlayerMetadataController(
       readMetadata: (_) async => {
@@ -343,14 +444,123 @@ void main() {
     },
   );
 
+  group('edited lyrics ownership', () {
+    for (final phase in ['parse', 'write']) {
+      test(
+        'SAF edit stays on the original document while $phase is pending',
+        () async {
+          const raw = '[00:01.00]Edited original';
+          final parse = Completer<ParsedLyrics>();
+          final write = Completer<void>();
+          final writes = <(String, String)>[];
+          final events = _EditEvents();
+          final controller = PlayerMetadataController(
+            readMetadata: (path) async => {
+              'lyrics': path == '/music/b.flac'
+                  ? '[00:02.00]Track B lyrics'
+                  : '[00:01.00]Original lyrics',
+            },
+            parseLyrics: (text) async => text == raw && phase == 'parse'
+                ? await parse.future
+                : LyricsParser.parse(text),
+            saveOnlineLyrics: (source, lyrics) async {
+              writes.add((source, lyrics));
+              if (phase == 'write') await write.future;
+            },
+            metadataEvents: events,
+          );
+          addTearDown(controller.dispose);
+          const source =
+              'content://example.documents/tree/music/document/a.flac';
+          await controller.load(
+            _item('a', source: source, resolved: '/cache/a.flac'),
+          );
+          final edit = controller.beginLyricsEdit()!;
+          final pending = controller.saveEditedLyrics(raw, edit: edit);
+          await Future<void>.delayed(Duration.zero);
+          await controller.load(_item('b'));
+          if (phase == 'parse') {
+            parse.complete(LyricsParser.parse(raw));
+          } else {
+            write.complete();
+          }
+          await pending;
+          expect(writes, [(source, raw)]);
+          expect(events.published, [source]);
+          expect(edit.rawLyrics, '[00:01.00]Original lyrics');
+          expect(controller.source, '/music/b.flac');
+          expect(controller.rawLyrics, '[00:02.00]Track B lyrics');
+        },
+      );
+    }
+
+    test(
+      'a saved edit cannot update another source with the same queue ID',
+      () async {
+        final writes = <String>[];
+        final controller = PlayerMetadataController(
+          readMetadata: (source) async => {'lyrics': '[00:01.00]$source'},
+          parseLyrics: (raw) async => LyricsParser.parse(raw),
+          saveOnlineLyrics: (source, _) async => writes.add(source),
+          metadataEvents: _EditEvents(),
+        );
+        addTearDown(controller.dispose);
+        await controller.load(_item('same', source: '/music/a.flac'));
+        final edit = controller.beginLyricsEdit()!;
+        await controller.load(_item('same', source: '/music/b.flac'));
+        await controller.saveEditedLyrics('[00:01.00]Edited A', edit: edit);
+        expect(writes, ['/music/a.flac']);
+        expect(controller.rawLyrics, '[00:01.00]/music/b.flac');
+      },
+    );
+
+    test(
+      'failed writes preserve the original editor snapshot for retry',
+      () async {
+        var fail = true;
+        final sources = <String>[];
+        final events = _EditEvents();
+        final controller = PlayerMetadataController(
+          readMetadata: (_) async => {'lyrics': '[00:01.00]Original'},
+          parseLyrics: (raw) async => LyricsParser.parse(raw),
+          saveOnlineLyrics: (source, _) async {
+            sources.add(source);
+            if (fail) throw StateError('Document write failed');
+          },
+          metadataEvents: events,
+        );
+        addTearDown(controller.dispose);
+        await controller.load(_item('a'));
+        final edit = controller.beginLyricsEdit()!;
+        await expectLater(
+          controller.saveEditedLyrics('[00:01.00]Edited', edit: edit),
+          throwsStateError,
+        );
+        expect(controller.rawLyrics, '[00:01.00]Original');
+        expect(events.published, isEmpty);
+        await controller.load(_item('b'));
+        fail = false;
+        await controller.saveEditedLyrics('[00:01.00]Edited', edit: edit);
+        expect(sources, ['/music/a.flac', '/music/a.flac']);
+        expect(events.published, ['/music/a.flac']);
+        expect(controller.rawLyrics, '[00:01.00]Original');
+      },
+    );
+  });
+
   group('online lyrics search', () {
     PlayerMetadataController controllerFor(
-      Future<String> Function(MediaItem) fetch,
-    ) {
+      Future<String> Function(MediaItem) fetch, {
+      OnlineLyricsSaver? save,
+      PlaybackMetadataReader? read,
+      SourceMetadataEvents? events,
+    }) {
       final controller = PlayerMetadataController(
-        readMetadata: (_) async => const {},
+        readMetadata: read ?? (_) async => const {},
         parseLyrics: (raw) async => LyricsParser.parse(raw),
         fetchOnlineLyrics: fetch,
+        saveOnlineLyrics: save ?? (_, _) async {},
+        metadataEvents: events,
       );
       addTearDown(controller.dispose);
       return controller;
@@ -402,6 +612,173 @@ void main() {
       expect(controller.lyrics.isEmpty, isTrue);
       expect(controller.onlineSearchMissed, isFalse);
     });
+
+    test(
+      'embeds raw timed lyrics and reloads them without another search',
+      () async {
+        const raw = '[ar:Artist]\n[00:01.00]Found\n[00:02.00]Offline';
+        final stored = <String, String>{};
+        final events = SourceMetadataEvents();
+        final changes = <String>[];
+        final unsubscribe = events.subscribe(
+          (source) async => changes.add(source),
+        );
+        addTearDown(unsubscribe);
+        var fetches = 0;
+        Future<Map<String, dynamic>> read(String path) async => {
+          'lyrics': stored[path] ?? '',
+          'format': 'FLAC',
+        };
+        final controller = controllerFor(
+          (_) async {
+            fetches++;
+            return raw;
+          },
+          read: read,
+          save: (source, lyrics) async {
+            stored[source] = lyrics;
+          },
+          events: events,
+        );
+        await controller.load(_item('a'));
+        await controller.searchOnline();
+        expect(stored, {'/music/a.flac': raw});
+        expect(changes, ['/music/a.flac']);
+        expect(controller.metadata!['lyrics'], raw);
+        expect(controller.onlineLyricsSaveFailed, isFalse);
+
+        final reopened = controllerFor(
+          (_) async => fail('Embedded lyrics must load offline'),
+          read: read,
+        );
+        await reopened.load(_item('a'));
+        expect(reopened.lyrics.lines.map((line) => line.text), [
+          'Found',
+          'Offline',
+        ]);
+        expect(fetches, 1);
+      },
+    );
+
+    test(
+      'SAF saves to the original URI instead of the playback temp file',
+      () async {
+        final saves = <String>[];
+        final controller = controllerFor(
+          (_) async => '[00:01.00]Found',
+          save: (source, _) async => saves.add(source),
+        );
+        const source = 'content://library/song.flac';
+        await controller.load(
+          _item('a', source: source, resolved: '/tmp/song.flac'),
+        );
+        await controller.searchOnline();
+        expect(saves, [source]);
+      },
+    );
+
+    test(
+      'a save failure retains found lyrics and exposes the failure',
+      () async {
+        final controller = controllerFor(
+          (_) async => '[00:01.00]Found',
+          save: (_, _) async => throw StateError('Read-only file'),
+        );
+        await controller.load(_item('a'));
+        await controller.searchOnline();
+        expect(controller.lyrics.lines.single.text, 'Found');
+        expect(controller.onlineLyricsSaveFailed, isTrue);
+        expect(controller.onlineSearchMissed, isFalse);
+        await controller.load(_item('b'));
+        expect(controller.onlineLyricsSaveFailed, isFalse);
+      },
+    );
+
+    test(
+      'switching tracks during parsing never saves a stale result',
+      () async {
+        final parse = Completer<ParsedLyrics>();
+        final saves = <String>[];
+        final controller = PlayerMetadataController(
+          readMetadata: (_) async => const {},
+          fetchOnlineLyrics: (_) async => '[00:01.00]Old',
+          parseLyrics: (_) => parse.future,
+          saveOnlineLyrics: (source, _) async => saves.add(source),
+        );
+        addTearDown(controller.dispose);
+        await controller.load(_item('a'));
+        final pending = controller.searchOnline();
+        await Future<void>.delayed(Duration.zero);
+        await controller.load(_item('b'));
+        parse.complete(LyricsParser.parse('[00:01.00]Old'));
+        await pending;
+        expect(saves, isEmpty);
+      },
+    );
+
+    test(
+      'an in-flight save finishes on its original file after a track change',
+      () async {
+        final saved = Completer<void>();
+        final saves = <String>[];
+        final controller = controllerFor(
+          (_) async => '[00:01.00]First',
+          save: (source, _) async {
+            saves.add(source);
+            await saved.future;
+          },
+        );
+        await controller.load(_item('a'));
+        final pending = controller.searchOnline();
+        await Future<void>.delayed(Duration.zero);
+        expect(controller.lyrics.lines.single.text, 'First');
+        await controller.load(_item('b'));
+        saved.complete();
+        await pending;
+        expect(saves, ['/music/a.flac']);
+        expect(controller.lyrics.isEmpty, isTrue);
+        expect(controller.onlineLyricsSaveFailed, isFalse);
+      },
+    );
+
+    test('empty results never write tags', () async {
+      final controller = controllerFor(
+        (_) async => '',
+        save: (_, _) async => fail('Empty lyrics must not change the file'),
+      );
+      await controller.load(_item('a'));
+      await controller.searchOnline();
+      expect(controller.onlineSearchMissed, isTrue);
+    });
+
+    test(
+      'closing the player during a save still finishes the original file',
+      () async {
+        final saved = Completer<void>();
+        final writes = <String>[];
+        final controller = PlayerMetadataController(
+          readMetadata: (_) async => const {},
+          parseLyrics: (raw) async => LyricsParser.parse(raw),
+          fetchOnlineLyrics: (_) async => '[00:01.00]Found',
+          saveOnlineLyrics: (source, _) async {
+            await saved.future;
+            writes.add(source);
+          },
+        );
+        var notifications = 0;
+        controller.addListener(() => notifications++);
+        await controller.load(_item('a'));
+        final pending = controller.searchOnline();
+        await Future<void>.delayed(Duration.zero);
+        await controller.searchOnline();
+        controller.dispose();
+        final before = notifications;
+        saved.complete();
+        await pending;
+        expect(writes, ['/music/a.flac']);
+        expect(notifications, before);
+      },
+    );
 
     test('needs a title and artist to search', () async {
       final controller = controllerFor((_) async => '[00:01.00]Found');

@@ -1,8 +1,11 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_choice_chip.dart';
+import 'package:mosix/widgets/app_slider.dart';
+import 'package:mosix/widgets/slider_value_header.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
@@ -53,15 +56,19 @@ class BatchConvertSheet extends StatefulWidget {
 }
 
 class _BatchConvertSheetState extends State<BatchConvertSheet> {
-  static const _bitrates = ['128k', '192k', '256k', '320k'];
+  static const _bitrates = ['128k', '160k', '192k', '256k', '320k'];
 
   late String _selectedFormat;
   late bool _isLosslessTarget;
   late String _selectedBitrate;
   int? _selectedMaxBitDepth;
   int? _selectedMaxSampleRate;
-  String _selectedDither = 'none';
+  String _selectedDither = 'auto';
+  bool _smartDitherHighPass = false;
   String _selectedResampler = 'swr';
+
+  /// Null while the resampler's default level stands.
+  String? _selectedResamplerQuality;
   bool _keepOriginal = false;
 
   String _defaultBitrateForFormat(String format) {
@@ -91,357 +98,353 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
       widget.sourceSampleRate,
     );
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: DraggableScrollableSheet(
-        initialChildSize: 0.85,
-        minChildSize: 0.5,
-        maxChildSize: 0.95,
-        expand: false,
-        builder: (context, scrollController) => _sheetSurface(
-          child: SingleChildScrollView(
-            controller: scrollController,
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const AppSheetHandle(),
-                const SizedBox(height: 18),
+    // Isolate viewInsets so keyboard animation frames do not rebuild the
+    // conversion option list.
+    final sheet = AppScrollableSheet(
+      builder: (context, scrollController) => _sheetSurface(
+        child: SingleChildScrollView(
+          controller: scrollController,
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const AppSheetHandle(),
+              const SizedBox(height: 18),
+              Text(
+                widget.title,
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              if (widget.subtitle != null) ...[
+                const SizedBox(height: 4),
                 Text(
-                  widget.title,
+                  widget.subtitle!,
                   style: Theme.of(
                     context,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                  ).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                 ),
-                if (widget.subtitle != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    widget.subtitle!,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: cs.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 20),
+              ],
+              const SizedBox(height: 20),
 
-                _card(
+              _choiceSection(
+                cs,
+                context.l10n.trackConvertTargetFormat,
+                values: widget.formats,
+                labelOf: (format) => format,
+                selected: _selectedFormat,
+                onSelect: (format) {
+                  _selectedFormat = format;
+                  _isLosslessTarget = isLosslessConversionTarget(format);
+                  if (!_isLosslessTarget) {
+                    _selectedBitrate = _defaultBitrateForFormat(format);
+                  } else {
+                    _selectedMaxBitDepth = null;
+                    _selectedMaxSampleRate = null;
+                    _selectedDither = 'auto';
+                    _smartDitherHighPass = false;
+                    _selectedResampler = 'swr';
+                    _selectedResamplerQuality = null;
+                  }
+                },
+              ),
+
+              if (!_isLosslessTarget)
+                _choiceSection(
                   cs,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  context.l10n.trackConvertBitrate,
+                  values: _bitrates,
+                  labelOf: (br) => br,
+                  selected: _selectedBitrate,
+                  onSelect: (br) => _selectedBitrate = br,
+                ),
+
+              if (_isLosslessTarget && bitDepthOptions.isNotEmpty)
+                _choiceSection<int?>(
+                  cs,
+                  context.l10n.audioAnalysisBitDepth,
+                  values: [null, ...bitDepthOptions],
+                  labelOf: (depth) => losslessBitDepthLabel(
+                    depth,
+                    originalLabel: labels.original,
+                  ),
+                  selected: _selectedMaxBitDepth,
+                  onSelect: (depth) {
+                    _selectedMaxBitDepth = depth;
+                    if (depth == null) _selectedDither = 'auto';
+                  },
+                ),
+
+              if (_isLosslessTarget && sampleRateOptions.isNotEmpty)
+                _choiceSection<int?>(
+                  cs,
+                  context.l10n.audioAnalysisSampleRate,
+                  values: [null, ...sampleRateOptions],
+                  labelOf: (rate) => losslessSampleRateLabel(
+                    rate,
+                    originalLabel: labels.original,
+                  ),
+                  selected: _selectedMaxSampleRate,
+                  onSelect: (rate) {
+                    _selectedMaxSampleRate = rate;
+                    if (rate == null) {
+                      _selectedResampler = 'swr';
+                      _selectedResamplerQuality = null;
+                    }
+                  },
+                ),
+
+              if (_isLosslessTarget && _selectedMaxBitDepth != null)
+                _choiceSection(
+                  cs,
+                  context.l10n.trackConvertDithering,
+                  values: losslessDitherOptions,
+                  labelOf: context.l10n.losslessDitherOptionLabel,
+                  selected: _selectedDither,
+                  onSelect: (mode) => _selectedDither = mode,
+                  description: _selectedDither == 'auto'
+                      ? context.l10n.trackConvertDitherSmartDescription
+                      : null,
+                  footer: _selectedDither == 'auto'
+                      ? _smartDitherType(cs)
+                      : null,
+                ),
+
+              if (_isLosslessTarget && _selectedMaxSampleRate != null)
+                _choiceSection(
+                  cs,
+                  context.l10n.trackConvertResampler,
+                  values: losslessResamplerOptions,
+                  labelOf: context.l10n.losslessResamplerOptionLabel,
+                  selected: _selectedResampler,
+                  onSelect: (mode) {
+                    if (mode == _selectedResampler) return;
+                    _selectedResampler = mode;
+                    // Each resampler has its own levels and default.
+                    _selectedResamplerQuality = null;
+                  },
+                  footer: _resamplerQuality(cs),
+                ),
+
+              if (_isLosslessTarget && widget.sourceIsLossless)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  decoration: context.isMosix
+                      ? null
+                      : BoxDecoration(
+                          color: cs.primaryContainer,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                  child: Row(
                     children: [
-                      _sectionLabel(cs, context.l10n.trackConvertTargetFormat),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: widget.formats.map((format) {
-                          return _choice(
-                            cs,
-                            label: format,
-                            selected: format == _selectedFormat,
-                            onTap: () {
-                              setState(() {
-                                _selectedFormat = format;
-                                _isLosslessTarget = isLosslessConversionTarget(
-                                  format,
-                                );
-                                if (!_isLosslessTarget) {
-                                  _selectedBitrate = _defaultBitrateForFormat(
-                                    format,
-                                  );
-                                } else {
-                                  _selectedMaxBitDepth = null;
-                                  _selectedMaxSampleRate = null;
-                                  _selectedDither = 'none';
-                                  _selectedResampler = 'swr';
-                                }
-                              });
-                            },
-                          );
-                        }).toList(),
+                      Icon(
+                        context.isMosix
+                            ? CupertinoIcons.checkmark_seal
+                            : Icons.verified,
+                        size: 18,
+                        color: context.isMosix
+                            ? cs.primary
+                            : cs.onPrimaryContainer,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _selectedMaxBitDepth == null &&
+                                  _selectedMaxSampleRate == null
+                              ? context.l10n.trackConvertLosslessHint
+                              : context.l10n.trackConvertLosslessOutputWithCap(
+                                  losslessQualityLabel(
+                                    LosslessConversionQuality(
+                                      maxBitDepth: _selectedMaxBitDepth,
+                                      maxSampleRate: _selectedMaxSampleRate,
+                                    ),
+                                    originalLabel: labels.original,
+                                    originalQualityLabel:
+                                        labels.originalQuality,
+                                  ),
+                                ),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: context.isMosix
+                                    ? cs.primary
+                                    : cs.onPrimaryContainer,
+                              ),
+                        ),
                       ),
                     ],
                   ),
                 ),
 
-                if (!_isLosslessTarget)
-                  _card(
-                    cs,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _sectionLabel(cs, context.l10n.trackConvertBitrate),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: _bitrates.map((br) {
-                            return _choice(
-                              cs,
-                              label: br,
-                              selected: br == _selectedBitrate,
-                              onTap: () =>
-                                  setState(() => _selectedBitrate = br),
-                            );
-                          }).toList(),
-                        ),
-                      ],
-                    ),
+              _card(
+                cs,
+                showDivider: false,
+                child: AppSwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(context.l10n.trackConvertKeepOriginal),
+                  subtitle: Text(
+                    context.l10n.trackConvertKeepOriginalDescription,
                   ),
+                  value: _keepOriginal,
+                  onChanged: (value) => setState(() => _keepOriginal = value),
+                ),
+              ),
 
-                if (_isLosslessTarget && bitDepthOptions.isNotEmpty)
-                  _card(
-                    cs,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _sectionLabel(cs, context.l10n.audioAnalysisBitDepth),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            _choice(
-                              cs,
-                              label: losslessBitDepthLabel(
-                                null,
-                                originalLabel: labels.original,
-                              ),
-                              selected: _selectedMaxBitDepth == null,
-                              onTap: () => setState(() {
-                                _selectedMaxBitDepth = null;
-                                _selectedDither = 'none';
-                              }),
-                            ),
-                            ...bitDepthOptions.map((depth) {
-                              return _choice(
-                                cs,
-                                label: losslessBitDepthLabel(
-                                  depth,
-                                  originalLabel: labels.original,
-                                ),
-                                selected: depth == _selectedMaxBitDepth,
-                                onTap: () => setState(
-                                  () => _selectedMaxBitDepth = depth,
-                                ),
-                              );
-                            }),
-                          ],
-                        ),
-                      ],
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: AppActionButton(
+                  onPressed: () => widget.onConvert(
+                    _selectedFormat,
+                    _selectedBitrate,
+                    LosslessConversionQuality(
+                      maxBitDepth: _selectedMaxBitDepth,
+                      maxSampleRate: _selectedMaxSampleRate,
                     ),
+                    LosslessConversionProcessing(
+                      dither: _selectedDither,
+                      resampler: _selectedResampler,
+                      resamplerQuality: _selectedResamplerQuality,
+                      highPass: _smartDitherHighPass,
+                    ),
+                    _keepOriginal,
                   ),
-
-                if (_isLosslessTarget && sampleRateOptions.isNotEmpty)
-                  _card(
-                    cs,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _sectionLabel(cs, context.l10n.audioAnalysisSampleRate),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            _choice(
-                              cs,
-                              label: losslessSampleRateLabel(
-                                null,
-                                originalLabel: labels.original,
-                              ),
-                              selected: _selectedMaxSampleRate == null,
-                              onTap: () => setState(() {
-                                _selectedMaxSampleRate = null;
-                                _selectedResampler = 'swr';
-                              }),
-                            ),
-                            ...sampleRateOptions.map((rate) {
-                              return _choice(
-                                cs,
-                                label: losslessSampleRateLabel(
-                                  rate,
-                                  originalLabel: labels.original,
-                                ),
-                                selected: rate == _selectedMaxSampleRate,
-                                onTap: () => setState(
-                                  () => _selectedMaxSampleRate = rate,
-                                ),
-                              );
-                            }),
-                          ],
-                        ),
-                      ],
-                    ),
+                  icon: const Icon(Icons.swap_horiz),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
                   ),
-
-                if (_isLosslessTarget && _selectedMaxBitDepth != null)
-                  _card(
-                    cs,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _sectionLabel(cs, context.l10n.trackConvertDithering),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: losslessDitherOptions.map((mode) {
-                            return _choice(
-                              cs,
-                              label: context.l10n.losslessDitherOptionLabel(
-                                mode,
-                              ),
-                              selected: mode == _selectedDither,
-                              onTap: () =>
-                                  setState(() => _selectedDither = mode),
-                            );
-                          }).toList(),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                if (_isLosslessTarget && _selectedMaxSampleRate != null)
-                  _card(
-                    cs,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _sectionLabel(cs, context.l10n.trackConvertResampler),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: losslessResamplerOptions.map((mode) {
-                            return _choice(
-                              cs,
-                              label: context.l10n.losslessResamplerOptionLabel(
-                                mode,
-                              ),
-                              selected: mode == _selectedResampler,
-                              onTap: () =>
-                                  setState(() => _selectedResampler = mode),
-                            );
-                          }).toList(),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                if (_isLosslessTarget && widget.sourceIsLossless)
-                  Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    decoration: context.isMosix
-                        ? null
-                        : BoxDecoration(
-                            color: cs.primaryContainer.withValues(alpha: 0.4),
-                            borderRadius: BorderRadius.circular(14),
+                  label: Text(
+                    widget.confirmLabelBuilder?.call(
+                          _selectedFormat,
+                          _selectedBitrate,
+                          _isLosslessTarget,
+                          LosslessConversionQuality(
+                            maxBitDepth: _selectedMaxBitDepth,
+                            maxSampleRate: _selectedMaxSampleRate,
                           ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          context.isMosix
-                              ? CupertinoIcons.checkmark_seal
-                              : Icons.verified,
-                          size: 18,
-                          color: cs.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _selectedMaxBitDepth == null &&
-                                    _selectedMaxSampleRate == null
-                                ? context.l10n.trackConvertLosslessHint
-                                : context.l10n
-                                      .trackConvertLosslessOutputWithCap(
-                                        losslessQualityLabel(
-                                          LosslessConversionQuality(
-                                            maxBitDepth: _selectedMaxBitDepth,
-                                            maxSampleRate:
-                                                _selectedMaxSampleRate,
-                                          ),
-                                          originalLabel: labels.original,
-                                          originalQualityLabel:
-                                              labels.originalQuality,
-                                        ),
-                                      ),
-                            style: Theme.of(
-                              context,
-                            ).textTheme.bodySmall?.copyWith(color: cs.primary),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                _card(
-                  cs,
-                  child: AppSwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(context.l10n.trackConvertKeepOriginal),
-                    subtitle: Text(
-                      context.l10n.trackConvertKeepOriginalDescription,
-                    ),
-                    value: _keepOriginal,
-                    onChanged: (value) => setState(() => _keepOriginal = value),
+                        ) ??
+                        widget.confirmLabel!,
                   ),
                 ),
-
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: AppActionButton(
-                    onPressed: () => widget.onConvert(
-                      _selectedFormat,
-                      _selectedBitrate,
-                      LosslessConversionQuality(
-                        maxBitDepth: _selectedMaxBitDepth,
-                        maxSampleRate: _selectedMaxSampleRate,
-                      ),
-                      LosslessConversionProcessing(
-                        dither: _selectedDither,
-                        resampler: _selectedResampler,
-                      ),
-                      _keepOriginal,
-                    ),
-                    icon: const Icon(Icons.swap_horiz),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    label: Text(
-                      widget.confirmLabelBuilder?.call(
-                            _selectedFormat,
-                            _selectedBitrate,
-                            _isLosslessTarget,
-                            LosslessConversionQuality(
-                              maxBitDepth: _selectedMaxBitDepth,
-                              maxSampleRate: _selectedMaxSampleRate,
-                            ),
-                          ) ??
-                          widget.confirmLabel!,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
+      ),
+    );
+    return Builder(
+      builder: (context) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: sheet,
       ),
     );
   }
 
   Widget _sheetSurface({required Widget child}) {
     final content = SafeArea(child: child);
-    return context.isMosix
-        ? MosixGlassPanel.overlay(child: content)
-        : content;
+    return context.isMosix ? MosixGlassPanel.overlay(child: content) : content;
   }
 
-  Widget _card(ColorScheme cs, {required Widget child}) {
+  /// Which TPDF Smart dither adds: plain or high-pass.
+  Widget _smartDitherType(ColorScheme cs) {
+    final l10n = context.l10n;
+    final textTheme = Theme.of(context).textTheme;
+    final title = l10n.trackConvertDitherSmartType;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 2, bottom: 8),
+          child: Text(
+            title,
+            style: textTheme.labelMedium?.copyWith(
+              color: cs.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.1,
+            ),
+          ),
+        ),
+        SettingsSegmentedChoice<bool>(
+          key: const ValueKey('smart-dither-type'),
+          selected: _smartDitherHighPass,
+          onChanged: (value) => setState(() => _smartDitherHighPass = value),
+          semanticLabel: title,
+          options: [
+            SettingsSegmentOption(
+              value: false,
+              label: l10n.trackConvertDitherTriangular,
+            ),
+            SettingsSegmentOption(
+              value: true,
+              label: l10n.trackConvertDitherTriangularHp,
+            ),
+          ],
+        ),
+        Padding(
+          padding: EdgeInsets.only(top: context.tokens.gapMd),
+          child: Text(
+            _smartDitherHighPass
+                ? l10n.trackConvertDitherHighPassDescription
+                : l10n.trackConvertDitherPlainDescription,
+            style: textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// How carefully the chosen resampler works: a slider with one stop per
+  /// level, moved by dragging or by a tap anywhere on its track.
+  Widget _resamplerQuality(ColorScheme cs) {
+    final l10n = context.l10n;
+    final textTheme = Theme.of(context).textTheme;
+    final levels = losslessResamplerQualityOptionsFor(_selectedResampler);
+    final quality =
+        _selectedResamplerQuality ??
+        defaultLosslessResamplerQuality(_selectedResampler);
+    final label = l10n.losslessResamplerQualityLabel(quality);
+    final note = textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SliderValueHeader(
+          title: l10n.trackConvertResamplerQuality,
+          value: label,
+        ),
+        AppSlider(
+          key: const ValueKey('resampler-quality'),
+          value: levels.indexOf(quality).toDouble(),
+          max: (levels.length - 1).toDouble(),
+          divisions: levels.length - 1,
+          label: label,
+          semanticLabel: l10n.trackConvertResamplerQuality,
+          semanticFormatterCallback: (value) =>
+              l10n.losslessResamplerQualityLabel(levels[value.round()]),
+          onChanged: (value) =>
+              setState(() => _selectedResamplerQuality = levels[value.round()]),
+        ),
+        Text(
+          l10n.losslessResamplerQualityDetail(_selectedResampler, quality),
+          style: note,
+        ),
+        SizedBox(height: context.tokens.gapSm),
+        Text(l10n.trackConvertResamplerQualityDescription, style: note),
+      ],
+    );
+  }
+
+  Widget _card(
+    ColorScheme cs, {
+    required Widget child,
+    bool showDivider = true,
+  }) {
     if (context.isMosix) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 20),
@@ -449,8 +452,10 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             child,
-            const SizedBox(height: 20),
-            const Divider(height: 1),
+            if (showDivider) ...[
+              const SizedBox(height: 20),
+              const Divider(height: 1),
+            ],
           ],
         ),
       );
@@ -470,16 +475,61 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
     );
   }
 
-  Widget _sectionLabel(ColorScheme cs, String text) {
-    return Padding(
-      padding: const EdgeInsetsDirectional.only(start: 2, bottom: 12),
-      child: Text(
-        text,
-        style: Theme.of(context).textTheme.labelMedium?.copyWith(
-          color: cs.onSurfaceVariant,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.1,
-        ),
+  Widget _choiceSection<T>(
+    ColorScheme cs,
+    String label, {
+    required Iterable<T> values,
+    required String Function(T value) labelOf,
+    required T selected,
+    required void Function(T value) onSelect,
+    String? description,
+    Widget? footer,
+  }) {
+    return _card(
+      cs,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 2, bottom: 12),
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: cs.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.1,
+              ),
+            ),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final value in values)
+                _choice(
+                  cs,
+                  label: labelOf(value),
+                  selected: value == selected,
+                  onTap: () => setState(() => onSelect(value)),
+                ),
+            ],
+          ),
+          if (description != null)
+            Padding(
+              padding: EdgeInsets.only(top: context.tokens.gapMd),
+              child: Text(
+                description,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ),
+          if (footer != null)
+            Padding(
+              padding: EdgeInsets.only(top: context.tokens.gapMd),
+              child: footer,
+            ),
+        ],
       ),
     );
   }
@@ -496,7 +546,6 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
         selected: selected,
         onTap: onTap,
         icon: selected ? CupertinoIcons.checkmark : null,
-        glass: false,
       );
     }
     return AppChoiceChip(

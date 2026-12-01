@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,9 +14,11 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
+import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
+import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/track_collection_quick_actions.dart';
 
 const _track = Track(
@@ -83,8 +85,6 @@ PlaylistPickerSummary _playlist(String name, {bool contains = false}) =>
     PlaylistPickerSummary(
       id: name,
       name: name,
-      createdAt: DateTime(2026),
-      updatedAt: DateTime(2026),
       trackCount: 2,
       containsAllRequestedTracks: contains,
     );
@@ -129,6 +129,149 @@ void main() {
           rootBundle.load('packages/cupertino_icons/assets/CupertinoIcons.ttf'),
         ))
         .load();
+  });
+
+  for (final mosix in [true, false]) {
+    testWidgets('track menu copies the service link (Mosix: $mosix)', (
+      tester,
+    ) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      const linked = Track(
+        id: 'example-track',
+        name: 'Example track',
+        artistName: 'Example artist',
+        albumName: 'Example album',
+        duration: 180,
+        deezerId: '42',
+      );
+      await tester.pumpWidget(
+        _app(
+          const TrackCollectionQuickActions(track: linked),
+          _Collections(),
+          brightness: Brightness.light,
+          mosix: mosix,
+        ),
+      );
+      await tester.tap(find.byType(TrackCollectionQuickActions));
+      await tester.pumpAndSettle();
+      final action = find.text('Copy Deezer link');
+      await tester.ensureVisible(action);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(copied, 'https://www.deezer.com/track/42');
+      expect(find.text('Deezer URL copied to clipboard'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('desktop track menu offers the link only when known', (
+    tester,
+  ) async {
+    final labels = <String, List<String>>{};
+    const linked = Track(
+      id: 'deezer:42',
+      name: 'Example track',
+      artistName: 'Example artist',
+      albumName: 'Example album',
+      duration: 180,
+    );
+    await tester.pumpWidget(
+      _app(
+        Consumer(
+          builder: (context, ref, _) {
+            for (final track in [_track, linked]) {
+              labels[track.id] = [
+                for (final group in trackOptionMenuGroups(context, ref, track))
+                  for (final action in group) action.label,
+              ];
+            }
+            return const SizedBox();
+          },
+        ),
+        _Collections(),
+        brightness: Brightness.light,
+      ),
+    );
+    expect(labels['deezer:42'], contains('Copy Deezer link'));
+    expect(labels['example-track']!.where((l) => l.contains('link')), isEmpty);
+  });
+
+  testWidgets('track menu hides the link for an unknown service', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        const TrackCollectionQuickActions(track: _track),
+        _Collections(),
+        brightness: Brightness.light,
+      ),
+    );
+    await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('link'), findsNothing);
+  });
+
+  testWidgets('a pull down closes the Material track menu when rows scroll', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 420);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _app(
+        const TrackCollectionQuickActions(track: _track),
+        _Collections(),
+        brightness: Brightness.light,
+        mosix: false,
+      ),
+    );
+    await tester.tap(find.byType(TrackCollectionQuickActions));
+    await tester.pumpAndSettle();
+    final rows = tester.state<ScrollableState>(
+      find.descendant(
+        of: find.byType(AppScrollableSheet),
+        matching: find.byType(Scrollable),
+      ),
+    );
+
+    // A drag up grows the sheet, the next one reaches the last row.
+    await tester.drag(find.text('Copy track name'), const Offset(0, -100));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('Copy track name'), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(rows.position.pixels, greaterThan(0));
+    expect(find.text('Add to playlist').hitTestable(), findsOneWidget);
+    // The rows are one connected group under the song, which stays put.
+    expect(
+      find.descendant(
+        of: find.byType(SettingsGroup),
+        matching: find.byType(SettingsItem),
+      ),
+      findsNWidgets(7),
+    );
+    expect(find.text('Example track').hitTestable(), findsOneWidget);
+
+    await tester.drag(find.text('Add to playlist'), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(rows.position.pixels, 0);
+    await tester.drag(find.text('Copy track name'), const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppScrollableSheet), findsNothing);
   });
 
   for (final brightness in Brightness.values) {

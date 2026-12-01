@@ -8,11 +8,24 @@ import 'package:mosix/models/settings.dart';
 import 'package:mosix/services/playback_notification.dart';
 import 'package:mosix/models/automix_options.dart';
 import 'package:mosix/services/automix_status.dart';
+import 'package:mosix/services/playback_deck.dart';
 
 import 'support/music_player_automix_harness.dart';
 
 const _tracks = testTracks;
 const _until = waitUntil;
+
+/// Enough songs that a reshuffled pass repeats the previous order only about
+/// once in 360,000 draws.
+final _passTracks = [
+  for (var i = 0; i < 10; i++)
+    PlayableMedia(
+      id: 'song-$i',
+      source: '/song-$i.flac',
+      title: 'Song $i',
+      artist: 'Artist',
+    ),
+];
 
 void main() {
   setUpMusicPlayerHarness();
@@ -25,6 +38,8 @@ void main() {
       expect(defaults.usbDirect, isFalse);
       expect(defaults.usbDsdOverPcm, isFalse);
       expect(defaults.usbAllowFixedVolume, isFalse);
+      expect(defaults.usbMaxSampleRate, 0);
+      expect(defaults.usbDitherHighPass, isFalse);
       expect(defaults.dapExclusive, isFalse);
       final upgraded = AppSettings.fromJson({
         'usbBitPerfect': true,
@@ -36,6 +51,8 @@ void main() {
         usbDirect: true,
         usbDsdOverPcm: true,
         usbAllowFixedVolume: true,
+        usbMaxSampleRate: 48000,
+        usbDitherHighPass: true,
         autoMix: true,
         playbackNormalization: true,
       );
@@ -44,6 +61,8 @@ void main() {
       expect(restored.usbDirect, isTrue);
       expect(restored.usbDsdOverPcm, isTrue);
       expect(restored.usbAllowFixedVolume, isTrue);
+      expect(restored.usbMaxSampleRate, 48000);
+      expect(restored.usbDitherHighPass, isTrue);
       expect(
         AppSettings.fromJson(
           defaults.copyWith(dapExclusive: true).toJson(),
@@ -106,6 +125,16 @@ void main() {
       );
       await handler.enqueue(manual);
       expect(handler.queue.value[1].id, 'manual');
+      musicPlayerRuntime.configure(
+        musicPlayerRuntime.settings.copyWith(autoplayRandomness: 0.75),
+      );
+      await _until(() => handler.queue.value.length == 4);
+      expect(handler.queue.value.take(2).map((item) => item.id), [
+        'one',
+        'manual',
+      ]);
+      expect(handler.mediaItem.value?.id, 'one');
+      expect(handler.playbackState.value.playing, isTrue);
       await handler.setShuffleMode(AudioServiceShuffleMode.all);
       expect(handler.queue.value[1].id, 'manual');
       await handler.setShuffleMode(AudioServiceShuffleMode.none);
@@ -118,6 +147,66 @@ void main() {
       expect(handler.queue.value.map((item) => item.id), ['one', 'manual']);
     },
   );
+
+  for (final refresh in [
+    'new search',
+    'new search after shuffle',
+    'toggle',
+    'randomness',
+  ]) {
+    test('Autoplay rotates recent suggestions after $refresh', () async {
+      final candidates = [
+        for (var i = 0; i < 12; i++)
+          PlayableMedia(
+            id: 'suggestion-$i',
+            source: '/suggestion-$i.flac',
+            title: 'Suggestion $i',
+            artist: 'Artist $i',
+            genre: i < 6 ? 'Pop; Dance' : 'Rock',
+          ),
+      ];
+      autoplayLoader = (_) async => candidates;
+      setAutoplayEnabled(true);
+      await handler.setQueueAndPlay([
+        const PlayableMedia(
+          id: 'search-pop',
+          source: '/search-pop.flac',
+          title: 'Search Pop',
+          artist: 'Seed',
+          genre: 'Pop',
+        ),
+      ]);
+      await _until(() => handler.queue.value.length == 7);
+      final first = handler.queue.value.skip(1).map((item) => item.id).toSet();
+      expect(first, candidates.take(6).map((item) => item.id).toSet());
+
+      if (refresh == 'new search after shuffle') {
+        await handler.setShuffleMode(AudioServiceShuffleMode.all);
+      }
+      if (refresh == 'toggle') {
+        setAutoplayEnabled(false);
+        setAutoplayEnabled(true);
+      } else if (refresh == 'randomness') {
+        musicPlayerRuntime.configure(
+          musicPlayerRuntime.settings.copyWith(autoplayRandomness: 1),
+        );
+      } else {
+        await handler.setQueueAndPlay([
+          const PlayableMedia(
+            id: 'search-dance',
+            source: '/search-dance.flac',
+            title: 'Search Dance',
+            artist: 'Another seed',
+            genre: 'Dance',
+          ),
+        ]);
+      }
+      await _until(() => handler.queue.value.length == 7);
+      final next = handler.queue.value.skip(1).map((item) => item.id).toSet();
+      expect(next.intersection(first), isEmpty);
+      expect(next, candidates.skip(6).map((item) => item.id).toSet());
+    });
+  }
 
   test(
     'pending Autoplay is discarded after disabling or replacing the queue',
@@ -134,6 +223,28 @@ void main() {
       expect(native.sources['music-player'], '/three.flac');
     },
   );
+
+  test('Autoplay remembers a manual play from a replaced queue', () async {
+    final played = _tracks.first;
+    await handler.setQueueAndPlay([played]);
+    final fresh = [
+      for (var i = 0; i < 6; i++)
+        PlayableMedia(
+          id: 'fresh-$i',
+          source: '/fresh-$i.flac',
+          title: 'Fresh $i',
+          artist: played.artist,
+        ),
+    ];
+    autoplayLoader = (_) async => [played, ...fresh];
+    await handler.setQueueAndPlay([_tracks.last]);
+    setAutoplayEnabled(true);
+    await _until(() => handler.queue.value.length == 7);
+    expect(
+      handler.queue.value.skip(1).map((item) => item.id).toSet(),
+      fresh.map((item) => item.id).toSet(),
+    );
+  });
 
   test('pause during an Autoplay refill prevents automatic resume', () async {
     final pending = Completer<List<PlayableMedia>>();
@@ -312,6 +423,20 @@ void main() {
     expect(native.resumedSources, ['/two.flac']);
   });
 
+  test('a song still preparing does not hold up the next one', () async {
+    // A server that never answers keeps the first song preparing.
+    final gate = Completer<void>();
+    native.sourceGates['/one.flac'] = gate;
+    final first = handler.setQueueAndPlay(_tracks);
+    await _until(() => native.calls.any((c) => c.$2 == 'setSourceUrl'));
+    await handler.skipToNext();
+    await first;
+    expect(handler.mediaItem.value?.id, 'two');
+    expect(native.sources['music-player'], '/two.flac');
+    expect(native.resumedSources, ['/two.flac']);
+    gate.complete();
+  });
+
   for (final stop in [false, true]) {
     test(
       'a pending prepare cannot resume after ${stop ? 'stop' : 'pause'}',
@@ -329,6 +454,29 @@ void main() {
         if (stop) expect(handler.mediaItem.value, isNull);
       },
     );
+  }
+
+  for (final action in ['pause', 'stop', 'dispose']) {
+    test('$action cancels a source that never finishes preparing', () async {
+      final gate = Completer<void>();
+      native.sourceGates['/one.flac'] = gate;
+      final first = handler.setQueueAndPlay(_tracks);
+      await _until(() => native.calls.any((c) => c.$2 == 'setSourceUrl'));
+      final cancel = switch (action) {
+        'pause' => handler.pause(),
+        'stop' => handler.stop(),
+        _ => handler.dispose(),
+      };
+      try {
+        await cancel.timeout(const Duration(seconds: 1));
+        await first;
+        expect(native.resumedSources, isEmpty);
+        expect(native.playing, isEmpty);
+      } finally {
+        gate.complete();
+        await Future.wait([first, cancel]);
+      }
+    });
   }
 
   test('notification actions survive theme changes', () async {
@@ -525,6 +673,37 @@ void main() {
     },
   );
 
+  test('repeat all plays each shuffled pass in a new order', () async {
+    await handler.setQueueAndPlay(_passTracks);
+    await handler.setShuffleMode(AudioServiceShuffleMode.all);
+    await handler.setRepeatMode(AudioServiceRepeatMode.all);
+    final planned = handler.queue.value.map((item) => item.id).toList();
+    bool ready() =>
+        handler.playbackState.value.processingState ==
+        AudioProcessingState.ready;
+    for (var i = 1; i < planned.length; i++) {
+      await native.event('music-player', 'audio.onComplete');
+      await _until(() => handler.mediaItem.value?.id == planned[i] && ready());
+    }
+    await native.event('music-player', 'audio.onComplete');
+    await _until(
+      () =>
+          handler.playbackState.value.queueIndex == 0 &&
+          handler.mediaItem.value?.id != planned.last &&
+          ready(),
+    );
+    final pass = handler.queue.value.map((item) => item.id).toList();
+    expect(handler.mediaItem.value?.id, pass.first);
+    expect(pass.toSet(), planned.toSet());
+    expect(pass, isNot(orderedEquals(planned)));
+    await handler.skipToPrevious();
+    expect(handler.mediaItem.value?.id, planned.last);
+    await handler.setShuffleMode(AudioServiceShuffleMode.none);
+    expect(handler.queue.value.map((item) => item.id), [
+      for (final track in _passTracks) track.id,
+    ]);
+  });
+
   test(
     'shuffle restoration retains duplicate entries and explicit queue edits',
     () async {
@@ -565,6 +744,88 @@ void main() {
       expect(handler.playbackState.value.queueIndex, 0);
     },
   );
+
+  group('no duplicates in queue', () {
+    const four = PlayableMedia(
+      id: 'four',
+      source: '/four.flac',
+      title: 'Four',
+      artist: 'Artist',
+    );
+
+    void setNoDuplicates(bool enabled) => musicPlayerRuntime.configure(
+      musicPlayerRuntime.settings.copyWith(queueNoDuplicates: enabled),
+    );
+
+    List<String> ids() => [for (final item in handler.queue.value) item.id];
+
+    setUp(() {
+      setNoDuplicates(true);
+      addTearDown(() => setNoDuplicates(false));
+    });
+
+    test('Play next and Add to queue move an upcoming entry', () async {
+      await handler.setQueueAndPlay([..._tracks, four]);
+      await handler.enqueue(four, playNext: true);
+      expect(ids(), ['one', 'four', 'two', 'three']);
+      await handler.enqueue(_tracks[1]);
+      expect(ids(), ['one', 'four', 'three', 'two']);
+      expect(handler.playbackState.value.queueIndex, 0);
+      expect(handler.mediaItem.value?.id, 'one');
+    });
+
+    test('the current and played songs are queued again', () async {
+      await handler.setQueueAndPlay(_tracks);
+      await handler.skipToQueueItem(1);
+      await handler.enqueueAll([_tracks[0], _tracks[1]]);
+      expect(ids(), ['one', 'two', 'three', 'one', 'two']);
+      expect(handler.playbackState.value.queueIndex, 1);
+      expect(handler.mediaItem.value?.id, 'two');
+    });
+
+    test('adding many keeps each song once, in the order given', () async {
+      await handler.setQueueAndPlay(_tracks);
+      await handler.enqueueAll([four, _tracks[2], four], playNext: true);
+      expect(ids(), ['one', 'four', 'three', 'two']);
+    });
+
+    test('a song matches by its source, whatever its id', () async {
+      await handler.setQueueAndPlay(_tracks);
+      await handler.enqueue(
+        const PlayableMedia(
+          id: 'library-3',
+          source: '/three.flac',
+          title: 'Three',
+          artist: 'Artist',
+        ),
+        playNext: true,
+      );
+      expect(ids(), ['one', 'library-3', 'two']);
+    });
+
+    test('shuffle keeps one entry, also once unshuffled', () async {
+      await handler.setQueueAndPlay(_tracks);
+      await handler.setShuffleMode(AudioServiceShuffleMode.all);
+      final current = handler.mediaItem.value!.id;
+      final upcoming = ids().skip(1).first;
+      await handler.enqueue(
+        _tracks.firstWhere((track) => track.id == upcoming),
+      );
+      expect(ids().where((id) => id == upcoming), hasLength(1));
+      expect(ids().last, upcoming);
+      await handler.setShuffleMode(AudioServiceShuffleMode.none);
+      expect(ids().toSet(), {'one', 'two', 'three'});
+      expect(ids(), hasLength(3));
+      expect(handler.mediaItem.value!.id, current);
+    });
+
+    test('off: a second copy is queued', () async {
+      setNoDuplicates(false);
+      await handler.setQueueAndPlay(_tracks);
+      await handler.enqueue(_tracks[1]);
+      expect(ids(), ['one', 'two', 'three', 'two']);
+    });
+  });
 
   test(
     'queue removal preserves duplicates, current audio and unshuffled order',
@@ -737,6 +998,40 @@ void main() {
     return incoming;
   }
 
+  test('the end-of-song sleep timer drops a prepared mix', () async {
+    await prepare();
+    expect(native.live, hasLength(2));
+    handler.setSleepTimerEndOfSong();
+    await _until(() => native.live.length == 1);
+    // The planned start passes without a mix.
+    native.positions['music-player'] = 55000;
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(handler.mediaItem.value?.id, 'one');
+    expect(native.live, {'music-player'});
+
+    await native.event('music-player', 'audio.onComplete');
+    await _until(() => handler.mediaItem.value?.id == 'two');
+    expect(handler.playbackState.value.playing, isFalse);
+    expect(native.playing, isEmpty);
+    expect(handler.sleepAtEndOfSong, isFalse);
+  });
+
+  test(
+    'a crossfade under way finishes; the song it brought in ends the session',
+    () async {
+      final incoming = await startMix();
+      handler.setSleepTimerEndOfSong();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(native.playing, contains(incoming));
+      expect(handler.mediaItem.value?.id, 'two');
+
+      await native.event(incoming, 'audio.onComplete');
+      await _until(() => handler.mediaItem.value?.id == 'three');
+      expect(handler.playbackState.value.playing, isFalse);
+      expect(handler.sleepAtEndOfSong, isFalse);
+    },
+  );
+
   test(
     'haptics survives an AutoMix handoff followed by a manual skip',
     () async {
@@ -776,6 +1071,32 @@ void main() {
       await _until(() => handler.mediaItem.value?.id == planned[1]);
       expect(handler.queue.value.map((item) => item.id), planned);
       expect(handler.playbackState.value.queueIndex, 1);
+    },
+  );
+
+  test(
+    'AutoMix into a repeat-all wrap opens the newly shuffled pass',
+    () async {
+      await handler.setShuffleMode(AudioServiceShuffleMode.all);
+      await handler.setRepeatMode(AudioServiceRepeatMode.all);
+      await handler.setQueueAndPlay(_passTracks);
+      final planned = handler.queue.value.map((item) => item.id).toList();
+      await handler.skipToQueueItem(planned.length - 1);
+      setAutoMixEnabled(true);
+      await _until(
+        () => native.calls.any(
+          (call) => call.$1 != 'music-player' && call.$2 == 'setPlaybackRate',
+        ),
+      );
+      final opener = native.sources[native.prepared];
+      expect(opener, isNot('/${planned.last}.flac'));
+      native.positions['music-player'] = 55000;
+      await _until(() => handler.playbackState.value.queueIndex == 0);
+      final pass = handler.queue.value.map((item) => item.id).toList();
+      expect('/${pass.first}.flac', opener);
+      expect(handler.mediaItem.value?.id, pass.first);
+      expect(pass.toSet(), planned.toSet());
+      expect(pass, isNot(orderedEquals(planned)));
     },
   );
 
@@ -1220,6 +1541,23 @@ void main() {
     },
   );
 
+  fakeTimeTest('a next song still arriving is not mixed in', () async {
+    // A paired phone still sends it, or sends it again after the received
+    // folder pruned it.
+    final arrived = Completer<void>();
+    addTearDown(arrived.complete);
+    musicPlayerRuntime.streamWhileArriving(
+      '/two.flac',
+      url: 'http://127.0.0.1:1/two.flac',
+      done: arrived.future,
+    );
+    setAutoMixEnabled(true);
+    await handler.setQueueAndPlay(_tracks);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(native.live, {'music-player'});
+    expect(analyzer.calls, isEmpty);
+  });
+
   fakeTimeTest('repeat one never prepares another deck', () async {
     setAutoMixEnabled(true);
     await handler.setRepeatMode(AudioServiceRepeatMode.one);
@@ -1228,4 +1566,498 @@ void main() {
     expect(native.live, {'music-player'});
     expect(analyzer.calls, isEmpty);
   });
+
+  const four = PlayableMedia(
+    id: 'four',
+    source: '/four.flac',
+    title: 'Four',
+    artist: 'Artist',
+  );
+
+  void setLengths(Duration length) {
+    for (final track in [..._tracks, four]) {
+      native.durations[track.source] = length.inMilliseconds;
+    }
+  }
+
+  /// Plays deck [id] on from [milliseconds], its position following the
+  /// clock as a song does.
+  void playFrom(int milliseconds, [String id = 'music-player']) {
+    native.positions[id] = milliseconds;
+    native.clocks[id] = time.stopwatch()..start();
+  }
+
+  /// Waits for [ready] while the songs play, up to [limit] of their time.
+  Future<void> playUntil(bool Function() ready, Duration limit) async {
+    final clock = time.stopwatch()..start();
+    while (!ready()) {
+      if (clock.elapsed > limit) {
+        fail('Playback did not reach the expected state');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  }
+
+  List<String> mixDecks() => [
+    for (final call in native.calls)
+      if (call.$2 == 'create' && call.$1.startsWith('music-mix-')) call.$1,
+  ];
+
+  /// Where [outgoing] was when [incoming] began to play, and how [incoming]
+  /// was cued: the start, cue and rate of the plan.
+  ({int at, int cue, double rate}) mixStart(
+    String incoming, [
+    String outgoing = 'music-player',
+  ]) {
+    Map<Object?, Object?> first(String method) => native.calls
+        .firstWhere((call) => call.$1 == incoming && call.$2 == method)
+        .$3;
+    return (
+      at: native.positionsAtResume[incoming]![outgoing]!,
+      cue: first('seek')['position']! as int,
+      rate: (first('setPlaybackRate')['playbackRate']! as num).toDouble(),
+    );
+  }
+
+  fakeTimeTest('a long song prepares its mix only in its last 150 s', () async {
+    setLengths(const Duration(minutes: 4));
+    setAutoMixEnabled(true);
+    await handler.setQueueAndPlay(_tracks);
+    native.positions['music-player'] = 89000;
+    await Future<void>.delayed(const Duration(seconds: 2));
+    expect(analyzer.calls, isEmpty);
+    expect(native.live, {'music-player'});
+    expect(autoMixPreparing.value, isFalse);
+
+    native.positions['music-player'] = 90500;
+    await _until(() => native.calls.any((c) => c.$2 == 'setPlaybackRate'));
+    expect(analyzer.calls, ['/one.flac', '/two.flac']);
+    expect(mixDecks(), hasLength(1));
+    native.positions['music-player'] = 235000;
+    await _until(() => handler.mediaItem.value?.id == 'two');
+  });
+
+  fakeTimeTest(
+    'songs skipped before their last 150 s decode and open nothing',
+    () async {
+      setLengths(const Duration(minutes: 4));
+      setAutoMixEnabled(true);
+      await handler.setQueueAndPlay([..._tracks, four]);
+      native.positions['music-player'] = 10000;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await handler.skipToNext();
+      native.positions['music-player'] = 60000;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await handler.skipToNext();
+      native.positions['music-player'] = 85000;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(handler.mediaItem.value?.id, 'three');
+      expect(analyzer.calls, isEmpty);
+      expect(mixDecks(), isEmpty);
+
+      native.positions['music-player'] = 200000;
+      await _until(() => native.calls.any((c) => c.$2 == 'setPlaybackRate'));
+      expect(analyzer.calls, ['/three.flac', '/four.flac']);
+      expect(mixDecks(), hasLength(1));
+      native.positions['music-player'] = 235000;
+      await _until(() => handler.mediaItem.value?.id == 'four');
+      expect(analyzer.calls, hasLength(2));
+      expect(mixDecks(), hasLength(1));
+    },
+  );
+
+  fakeTimeTest('a short song still prepares in its first seconds', () async {
+    setLengths(const Duration(seconds: 150));
+    setAutoMixEnabled(true);
+    await handler.setQueueAndPlay(_tracks);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(analyzer.calls, ['/one.flac', '/two.flac']);
+    expect(mixDecks(), hasLength(1));
+  });
+
+  fakeTimeTest(
+    'a shorter duration brings the preparation lead forward',
+    () async {
+      setLengths(const Duration(minutes: 4));
+      setAutoMixEnabled(true);
+      await handler.setQueueAndPlay(_tracks);
+      playFrom(60000);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(analyzer.calls, isEmpty);
+
+      await native.event('music-player', 'audio.onDuration', 200000);
+      await _until(() => mixDecks().isNotEmpty);
+      expect(analyzer.calls, ['/one.flac', '/two.flac']);
+      await playUntil(
+        () => handler.mediaItem.value?.id == 'two',
+        const Duration(seconds: 140),
+      );
+      expect(mixStart(mixDecks().single).at, inInclusiveRange(195000, 195100));
+    },
+  );
+
+  fakeTimeTest('a longer duration postpones the preparation lead', () async {
+    setLengths(const Duration(minutes: 4));
+    setAutoMixEnabled(true);
+    await handler.setQueueAndPlay(_tracks);
+    playFrom(89000);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(analyzer.calls, isEmpty);
+
+    await native.event('music-player', 'audio.onDuration', 300000);
+    playFrom(100000);
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(analyzer.calls, isEmpty);
+    playFrom(149000);
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(analyzer.calls, isEmpty);
+    await playUntil(() => mixDecks().isNotEmpty, const Duration(seconds: 2));
+    expect(analyzer.calls, ['/one.flac', '/two.flac']);
+    await playUntil(
+      () => handler.mediaItem.value?.id == 'two',
+      const Duration(seconds: 150),
+    );
+    expect(mixStart(mixDecks().single).at, inInclusiveRange(295000, 295100));
+  });
+
+  fakeTimeTest('preparation is reported until it ends or is dropped', () async {
+    analyzer.pending = Completer<AutoMixBeatGrid?>();
+    setAutoMixEnabled(true);
+    await handler.setQueueAndPlay(_tracks);
+    await _until(() => analyzer.calls.isNotEmpty);
+    expect(autoMixPreparing.value, isTrue);
+    analyzer.pending!.complete(null);
+    analyzer.pending = null;
+    await _until(() => native.calls.any((c) => c.$2 == 'setPlaybackRate'));
+    await _until(() => !autoMixPreparing.value);
+
+    analyzer.pending = Completer<AutoMixBeatGrid?>();
+    await handler.skipToNext();
+    await _until(() => analyzer.calls.length == 3);
+    expect(autoMixPreparing.value, isTrue);
+    await handler.skipToNext();
+    expect(autoMixPreparing.value, isFalse);
+    await handler.skipToPrevious();
+    await _until(() => analyzer.calls.length == 4);
+    expect(autoMixPreparing.value, isTrue);
+    await handler.dispose();
+    expect(autoMixPreparing.value, isFalse);
+  });
+
+  fakeTimeTest('a pending mix sets its start timer once per song', () async {
+    var arms = 0;
+    time.onTimer = (_) {
+      if (StackTrace.current.toString().contains('_MusicAutoMix.onPosition')) {
+        arms++;
+      }
+    };
+    addTearDown(() => time.onTimer = null);
+    setAutoMixEnabled(true);
+    await handler.setQueueAndPlay(_tracks);
+    playFrom(0);
+    await playUntil(
+      () => handler.mediaItem.value?.id == 'two',
+      const Duration(seconds: 60),
+    );
+    expect(mixStart(mixDecks().single).at, inInclusiveRange(55000, 55100));
+    // One timer from the end of preparation; the 270 ticks since then
+    // followed the clock. A loaded machine may move a few by over 20 ms.
+    expect(arms, inInclusiveRange(1, 6));
+  });
+
+  for (final action in ['pause', 'stop', 'queue replacement']) {
+    fakeTimeTest('$action cancels a pending mix start', () async {
+      setAutoMixEnabled(true);
+      await handler.setQueueAndPlay(_tracks);
+      playFrom(0);
+      await _until(() => native.calls.any((c) => c.$2 == 'setPlaybackRate'));
+      final incoming = mixDecks().single;
+      await Future<void>.delayed(const Duration(seconds: 1));
+
+      switch (action) {
+        case 'pause':
+          await handler.pause();
+        case 'stop':
+          await handler.stop();
+        default:
+          native.durations[four.source] = 240000;
+          await handler.setQueueAndPlay([four, _tracks[2]]);
+          playFrom(0);
+      }
+      await Future<void>.delayed(const Duration(seconds: 60));
+      expect(native.live, {'music-player'});
+      expect(
+        native.calls.where((c) => c.$1 == incoming && c.$2 == 'resume'),
+        isEmpty,
+      );
+      expect(mixDecks(), hasLength(1));
+      expect(autoMixPreparing.value, isFalse);
+      expect(autoMixStatus.value, AutoMixStatus.idle);
+    });
+  }
+
+  fakeTimeTest('a long song mixes at its planned moment', () async {
+    setLengths(const Duration(seconds: 200));
+    setAutoMixEnabled(true);
+    await handler.setQueueAndPlay(_tracks);
+    playFrom(0);
+    await playUntil(
+      () => handler.mediaItem.value?.id == 'two',
+      const Duration(seconds: 200),
+    );
+    final start = mixStart(mixDecks().single);
+    expect(start.at, inInclusiveRange(195000, 195100));
+    expect(start.cue, 0);
+    expect(start.rate, 1);
+  });
+
+  group('at double speed', () {
+    setUp(
+      () => musicPlayerRuntime.configure(
+        musicPlayerRuntime.settings.copyWith(playbackSpeed: 2),
+      ),
+    );
+    tearDown(
+      () => musicPlayerRuntime.configure(
+        musicPlayerRuntime.settings.copyWith(playbackSpeed: 1),
+      ),
+    );
+
+    fakeTimeTest('a song mixes at its planned moment in song time', () async {
+      setLengths(const Duration(seconds: 200));
+      setAutoMixEnabled(true);
+      await handler.setQueueAndPlay(_tracks);
+      expect(native.rates['music-player'], 2);
+      expect(handler.playbackState.value.speed, 2);
+      playFrom(0);
+      final clock = time.stopwatch()..start();
+      await playUntil(
+        () => handler.mediaItem.value?.id == 'two',
+        const Duration(seconds: 100),
+      );
+      // 195 s of song in under 100 s.
+      expect(clock.elapsed, lessThan(const Duration(seconds: 99)));
+      final incoming = mixDecks().single;
+      final start = mixStart(incoming);
+      expect(start.at, inInclusiveRange(195000, 195200));
+      expect(start.cue, 0);
+      // The incoming deck plays at the listener's speed as well.
+      expect(start.rate, 2);
+      expect(handler.playbackState.value.speed, 2);
+
+      // The 5 s fade covers the same 5 s of song, which take 2.5 s.
+      final fade = time.stopwatch()..start();
+      await playUntil(
+        () => !native.live.contains('music-player'),
+        const Duration(seconds: 5),
+      );
+      expect(fade.elapsed.inMilliseconds, inInclusiveRange(2200, 2900));
+      expect(native.lastVolume(incoming), closeTo(1, 0.0001));
+    });
+
+    fakeTimeTest(
+      'the session reports each new speed from where it was',
+      () async {
+        await handler.setQueueAndPlay(_tracks);
+        playFrom(10000);
+        await Future<void>.delayed(const Duration(seconds: 1));
+        final before = handler.playbackState.value.position;
+        musicPlayerRuntime.configure(
+          musicPlayerRuntime.settings.copyWith(playbackSpeed: 0.5),
+        );
+        final state = handler.playbackState.value;
+        expect(state.speed, 0.5);
+        expect(state.updatePosition, greaterThanOrEqualTo(before));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(native.rates['music-player'], 0.5);
+        expect(playbackTempoSupport.value, isNot(PlaybackTempoSupport.none));
+      },
+    );
+
+    fakeTimeTest('the preparation lead grows with the speed', () async {
+      setLengths(const Duration(minutes: 6));
+      setAutoMixEnabled(true);
+      await handler.setQueueAndPlay(_tracks);
+      // 300 s of song before the end still leave 150 s to prepare.
+      native.positions['music-player'] = 59000;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(analyzer.calls, isEmpty);
+      native.positions['music-player'] = 61000;
+      await _until(() => analyzer.calls.isNotEmpty);
+      expect(analyzer.calls, ['/one.flac', '/two.flac']);
+    });
+  });
+
+  fakeTimeTest('a long beat-matched song mixes on its planned beat', () async {
+    analyzer.matchBeats = true;
+    setLengths(const Duration(seconds: 200));
+    setAutoMixEnabled(true);
+    await handler.setQueueAndPlay(_tracks);
+    playFrom(0);
+    await playUntil(
+      () => handler.mediaItem.value?.id == 'two',
+      const Duration(seconds: 200),
+    );
+    final start = mixStart(mixDecks().single);
+    // 176.17 s (outro window plus phase) and 39 beats of 0.5 s, 4 s from
+    // the end.
+    expect(start.at, inInclusiveRange(195670, 195770));
+    expect(start.cue, 170);
+    expect(start.rate, closeTo(120 / 124, 1e-9));
+    expect(autoMixStatus.value, AutoMixStatus.mixing);
+  });
+
+  fakeTimeTest(
+    'a seek into the last 150 s prepares and mixes on time',
+    () async {
+      setLengths(const Duration(minutes: 4));
+      setAutoMixEnabled(true);
+      await handler.setQueueAndPlay(_tracks);
+      playFrom(0);
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await handler.seek(const Duration(seconds: 200));
+      await playUntil(
+        () => handler.mediaItem.value?.id == 'two',
+        const Duration(seconds: 40),
+      );
+      final start = mixStart(mixDecks().last);
+      expect(start.at, inInclusiveRange(235000, 235100));
+      expect(start.cue, 0);
+      expect(start.rate, 1);
+    },
+  );
+
+  fakeTimeTest(
+    'a seek back out of the last 150 s drops the mix until it returns',
+    () async {
+      setLengths(const Duration(minutes: 4));
+      setAutoMixEnabled(true);
+      await handler.setQueueAndPlay(_tracks);
+      playFrom(100000);
+      await _until(() => native.calls.any((c) => c.$2 == 'setPlaybackRate'));
+      final dropped = native.prepared;
+      expect(analyzer.calls, hasLength(2));
+
+      await handler.seek(const Duration(seconds: 30));
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(native.live, {'music-player'});
+      expect(native.live, isNot(contains(dropped)));
+      expect(analyzer.calls, hasLength(2));
+
+      await handler.seek(const Duration(seconds: 89));
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(analyzer.calls, hasLength(2));
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(analyzer.calls, hasLength(4));
+      await playUntil(
+        () => handler.mediaItem.value?.id == 'two',
+        const Duration(seconds: 150),
+      );
+      expect(mixStart(mixDecks().last).at, inInclusiveRange(235000, 235100));
+    },
+  );
+
+  fakeTimeTest('a mix after a beat-matched one starts on time', () async {
+    analyzer.matchBeats = true;
+    setAutoMixEnabled(true);
+    await handler.setQueueAndPlay(_tracks);
+    playFrom(0);
+    await playUntil(
+      () => handler.mediaItem.value?.id == 'two',
+      const Duration(seconds: 60),
+    );
+    final second = mixDecks().single;
+    expect(mixStart(second).at, inInclusiveRange(55670, 55770));
+    expect(handler.playbackState.value.speed, closeTo(120 / 124, 1e-9));
+    // The second song plays slowed while the first fades, then recovers
+    // before its own mix is prepared.
+    await playUntil(() => mixDecks().length == 2, const Duration(seconds: 20));
+    expect(handler.playbackState.value.speed, 1);
+    await playUntil(
+      () => handler.mediaItem.value?.id == 'three',
+      const Duration(seconds: 60),
+    );
+    expect(
+      mixStart(mixDecks().last, second).at,
+      inInclusiveRange(55670, 55770),
+    );
+    expect(analyzer.calls, hasLength(4));
+  });
+
+  fakeTimeTest(
+    'a queue edit before the last 150 s costs no preparation',
+    () async {
+      setLengths(const Duration(minutes: 4));
+      setAutoMixEnabled(true);
+      await handler.setQueueAndPlay(_tracks);
+      playFrom(0);
+      await Future<void>.delayed(const Duration(seconds: 10));
+      await handler.enqueue(four, playNext: true);
+      await Future<void>.delayed(const Duration(seconds: 5));
+      expect(analyzer.calls, isEmpty);
+      await handler.seek(const Duration(seconds: 100));
+      await _until(() => native.calls.any((c) => c.$2 == 'setPlaybackRate'));
+      expect(analyzer.calls, ['/one.flac', '/four.flac']);
+      final incoming = native.prepared;
+      expect(native.sources[incoming], '/four.flac');
+      await playUntil(
+        () => handler.mediaItem.value?.id == 'four',
+        const Duration(seconds: 140),
+      );
+      expect(mixStart(incoming).at, inInclusiveRange(235000, 235100));
+    },
+  );
+
+  fakeTimeTest('repeat all prepares the wrap in the last 150 s', () async {
+    setLengths(const Duration(minutes: 4));
+    setAutoMixEnabled(true);
+    await handler.setRepeatMode(AudioServiceRepeatMode.all);
+    await handler.setQueueAndPlay(_tracks.take(2).toList());
+    await handler.skipToNext();
+    native.positions['music-player'] = 60000;
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(analyzer.calls, isEmpty);
+    native.positions['music-player'] = 200000;
+    await _until(() => native.calls.any((c) => c.$2 == 'setPlaybackRate'));
+    expect(analyzer.calls, ['/two.flac', '/one.flac']);
+    native.positions['music-player'] = 235000;
+    await _until(() => handler.mediaItem.value?.id == 'one');
+  });
+
+  fakeTimeTest('exclusive output keeps the last 150 s unmixed', () async {
+    setLengths(const Duration(minutes: 4));
+    setAutoMixEnabled(true);
+    // Settings changes set it from the exclusive output setting.
+    playbackExclusiveOutput.value = true;
+    addTearDown(() => playbackExclusiveOutput.value = false);
+    await handler.setQueueAndPlay(_tracks);
+    native.positions['music-player'] = 200000;
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(analyzer.calls, isEmpty);
+    expect(native.live, {'music-player'});
+    playbackExclusiveOutput.value = false;
+    await _until(() => native.calls.any((c) => c.$2 == 'setPlaybackRate'));
+    expect(analyzer.calls, ['/one.flac', '/two.flac']);
+  });
+
+  fakeTimeTest(
+    'a next song that arrives before the last 150 s is mixed in',
+    () async {
+      setLengths(const Duration(minutes: 4));
+      final arrived = Completer<void>();
+      musicPlayerRuntime.streamWhileArriving(
+        '/two.flac',
+        url: 'http://127.0.0.1:1/two.flac',
+        done: arrived.future,
+      );
+      setAutoMixEnabled(true);
+      await handler.setQueueAndPlay(_tracks);
+      native.positions['music-player'] = 10000;
+      await Future<void>.delayed(const Duration(seconds: 1));
+      arrived.complete();
+      native.positions['music-player'] = 200000;
+      await _until(() => native.calls.any((c) => c.$2 == 'setPlaybackRate'));
+      expect(native.sources[native.prepared], '/two.flac');
+    },
+  );
 }

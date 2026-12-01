@@ -16,7 +16,7 @@ ABI_LAYOUT = {
     "armeabi-v7a": (1, 40),
 }
 CORE_LIBRARIES = ("libapp.so", "libflutter.so")
-DISCORD_LIBRARIES = ("libmornye_discord.so", "libdiscord_partner_sdk.so")
+DISCORD_LIBRARIES = ("libmosix_discord.so", "libdiscord_partner_sdk.so")
 
 
 class AuditError(Exception):

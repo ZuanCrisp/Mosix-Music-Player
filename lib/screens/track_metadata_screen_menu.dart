@@ -11,18 +11,102 @@ extension _TrackMetadataMenu on _TrackMetadataScreenState {
     AppLocalizations l10n,
   ) {
     final canEditFile = _fileExists && !_isNetworkItem;
+    final showPlayer = ref.read(playerUiEnabledProvider);
+    final localItem = _localLibraryItem;
+    final downloadItem = _downloadItem;
+    final linkTransfers = linkTransfersAvailable(ref);
+    final desktopSongs = localItem == null || !linkTransfers
+        ? const <LinkOfflineSong>[]
+        : linkDesktopSongsOf(ref, [localItem]);
+    final linkClient = ref.read(linkPhoneClientProvider);
+    final remoteItem = localItem == null
+        ? null
+        : UnifiedLibraryItem.fromLocalLibrary(localItem);
+    final remoteFile =
+        _fileExists &&
+        remoteItem != null &&
+        linkClient != null &&
+        linkClient.server.supports(LinkHostFeatures.libraryJobs) &&
+        linkDesktopSongId(remoteItem.filePath, linkClient.server) != null;
+    final container = ProviderScope.containerOf(screenContext, listen: false);
+    // The computer's copy offers the file actions of a song on this phone,
+    // in the same places and words; the dialogs name the computer.
+    _MetadataOption remote(LinkLibraryAction action) => _MetadataOption(
+      icon: linkLibraryActionIcon(action),
+      label: linkLibraryActionLabel(screenContext, action),
+      destructive: action == LinkLibraryAction.delete,
+      onTap: () =>
+          runLinkLibraryAction(screenContext, container, [remoteItem!], action),
+    );
+    final phoneSongs = !linkTransfers || !_fileExists
+        ? const <UnifiedLibraryItem>[]
+        : linkPhoneSongItemsOf([
+            if (localItem != null)
+              UnifiedLibraryItem.fromLocalLibrary(localItem)
+            else if (downloadItem != null)
+              UnifiedLibraryItem.fromDownloadHistory(downloadItem),
+          ]);
+    final redownloadSource = _redownloadSource;
+    // The new file goes to the download folder, so a missing file qualifies.
+    final canRedownload =
+        _canSaveSidecarFiles &&
+        !remoteFile &&
+        !LocalTrackRedownloadService.isQueued(
+          redownloadSource,
+          ref.read(downloadQueueProvider).items,
+          sourceTrackId: _spotifyId,
+        );
+    final uploadItems = [
+      if (_fileExists && !_isNetworkItem)
+        if (localItem != null)
+          UnifiedLibraryItem.fromLocalLibrary(localItem)
+        else if (downloadItem != null)
+          UnifiedLibraryItem.fromDownloadHistory(downloadItem),
+    ];
     return <_MetadataOption>[
-      if (_fileExists)
+      if (canSaveNetworkOfflineSource(cleanFilePath) && desktopSongs.isEmpty)
+        _MetadataOption(
+          icon: Icons.download_for_offline_outlined,
+          label: l10n.offlineSave,
+          onTap: () => saveNetworkOffline(screenContext, ref, [
+            if (localItem != null)
+              UnifiedLibraryItem.fromLocalLibrary(localItem)
+            else if (downloadItem != null)
+              UnifiedLibraryItem.fromDownloadHistory(downloadItem),
+          ]),
+        ),
+      if (_fileExists && showPlayer)
         _MetadataOption(
           icon: Icons.playlist_play,
           label: l10n.trackPlayNext,
           onTap: () => _enqueueThis(ref, playNext: true),
         ),
-      if (_fileExists)
+      if (_fileExists && showPlayer)
         _MetadataOption(
           icon: Icons.queue_music,
           label: l10n.trackAddToQueue,
           onTap: () => _enqueueThis(ref, playNext: false),
+        ),
+      if (desktopSongs.isNotEmpty)
+        _MetadataOption(
+          icon: Icons.phone_android,
+          label: l10n.linkSaveToPhone,
+          onTap: () => linkSaveSongsToPhone(screenContext, ref, desktopSongs),
+        ),
+      if (phoneSongs.isNotEmpty && linkClient != null)
+        _MetadataOption(
+          icon: linkSendToHostIcon(linkClient),
+          label: l10n.linkSendToDesktop(linkDesktopName(linkClient)),
+          onTap: () => linkSendSongsToDesktop(screenContext, ref, phoneSongs),
+        ),
+      if (networkUploadOffered(
+        ref.read(networkUploadConnectionsProvider).value,
+        uploadItems,
+      ))
+        _MetadataOption(
+          icon: Icons.cloud_upload_outlined,
+          label: l10n.networkUpload,
+          onTap: () => uploadToNetworkStorage(screenContext, ref, uploadItems),
         ),
       if (albumName.trim().isNotEmpty)
         _MetadataOption(
@@ -47,19 +131,32 @@ extension _TrackMetadataMenu on _TrackMetadataScreenState {
         dividerAbove: _fileExists,
         onTap: () => _copyToClipboard(screenContext, cleanFilePath),
       ),
-      if (canEditFile)
+      _MetadataOption(
+        icon: Icons.copy_all_rounded,
+        label: l10n.trackOptionCopyTrackAndArtist,
+        onTap: () =>
+            _copyToClipboard(screenContext, '$trackName - $artistName'),
+      ),
+      if (_canEditMetadataFile)
         _MetadataOption(
           icon: Icons.edit_outlined,
           label: l10n.trackEditMetadata,
           onTap: () => _showEditMetadataSheet(screenContext, ref, colorScheme),
-        ),
-      if (!_isLocalItem && (_coverUrl != null || _fileExists))
+        )
+      else if (remoteFile)
+        remote(LinkLibraryAction.editMetadata),
+      if (remoteFile)
+        remote(LinkLibraryAction.saveCover)
+      else if (_canSaveSidecarFiles &&
+          (_coverUrl != null || _fileExists || _hasPath(_localCoverPath)))
         _MetadataOption(
           icon: Icons.image_outlined,
           label: l10n.trackSaveCoverArt,
           onTap: _saveCoverArt,
         ),
-      if (!_isLocalItem)
+      if (remoteFile)
+        remote(LinkLibraryAction.saveLyrics)
+      else if (_canSaveSidecarFiles)
         _MetadataOption(
           icon: Icons.lyrics_outlined,
           label: l10n.trackSaveLyrics,
@@ -70,25 +167,52 @@ extension _TrackMetadataMenu on _TrackMetadataScreenState {
           icon: Icons.travel_explore,
           label: l10n.trackReEnrich,
           onTap: _reEnrichMetadata,
+        )
+      else if (remoteFile)
+        remote(LinkLibraryAction.reEnrich),
+      // Restored through the metadata editor, so network songs that it can
+      // write qualify too.
+      if (_reEnrichUndoAvailable && _canEditMetadataFile)
+        _MetadataOption(
+          icon: Icons.undo,
+          label: l10n.trackReEnrichUndo,
+          onTap: _undoReEnrich,
+        ),
+      if (canRedownload)
+        _MetadataOption(
+          icon: Icons.download_outlined,
+          label: l10n.trackRedownload,
+          onTap: () => redownloadTrack(
+            screenContext,
+            ref,
+            redownloadSource,
+            sourceTrackId: _spotifyId,
+          ),
         ),
       if (canEditFile && _isConvertibleFormat)
         _MetadataOption(
           icon: Icons.swap_horiz,
           label: l10n.trackConvertFormat,
           onTap: () => _showConvertSheet(screenContext),
-        ),
+        )
+      else if (remoteFile)
+        remote(LinkLibraryAction.convert),
       if (canEditFile && !_isCueFile)
         _MetadataOption(
           icon: Icons.graphic_eq,
           label: l10n.trackReplayGain,
           onTap: () => _updateReplayGain(),
-        ),
+        )
+      else if (remoteFile)
+        remote(LinkLibraryAction.replayGain),
       if (canEditFile && !_isCueFile)
         _MetadataOption(
           icon: Icons.remove_circle_outline,
           label: l10n.trackRemoveReplayGain,
           onTap: () => _removeReplayGain(),
-        ),
+        )
+      else if (remoteFile)
+        remote(LinkLibraryAction.removeReplayGain),
       if (canEditFile && _isCueFile)
         _MetadataOption(
           icon: Icons.call_split,
@@ -113,10 +237,23 @@ extension _TrackMetadataMenu on _TrackMetadataScreenState {
           dividerAbove: _spotifyId == null && !(isrc?.isNotEmpty ?? false),
           onTap: () => _shareFile(screenContext),
         ),
-      if (_canDeleteFile)
+      if (downloadItem?.originFilePath != null)
+        _MetadataOption(
+          icon: Icons.cloud_off_outlined,
+          label: l10n.offlineDeleteServer,
+          destructive: true,
+          onTap: () => deleteOfflineServerCopies(screenContext, ref, [
+            UnifiedLibraryItem.fromDownloadHistory(downloadItem!),
+          ]),
+        ),
+      if (remoteFile)
+        remote(LinkLibraryAction.delete)
+      else if (_canDeleteFile)
         _MetadataOption(
           icon: Icons.delete_outline,
-          label: _isNetworkItem
+          label: downloadItem?.originFilePath != null
+              ? l10n.offlineRemove
+              : _isNetworkItem
               ? l10n.trackMetadataDelete
               : l10n.trackRemoveFromDevice,
           destructive: true,
@@ -135,7 +272,10 @@ extension _TrackMetadataMenu on _TrackMetadataScreenState {
       _showDesktopOptionsMenu(screenContext, ref, colorScheme, anchor: anchor);
       return;
     }
-    Widget buildMenu(BuildContext sheetContext) {
+    Widget buildMenu(
+      BuildContext sheetContext, [
+      ScrollController? controller,
+    ]) {
       final l10n = sheetContext.l10n;
       final options = _menuOptions(screenContext, ref, colorScheme, l10n);
 
@@ -184,89 +324,79 @@ extension _TrackMetadataMenu on _TrackMetadataScreenState {
         );
       }
 
-      Widget buildContent({ScrollController? controller}) => SafeArea(
+      // The song stays in place above the rows, which are one connected
+      // group like the other menus.
+      return SafeArea(
         top: false,
-        child: SingleChildScrollView(
-          controller: controller,
-          primary: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const AppSheetHandle(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const AppSheetHandle(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                connectedRunTitleInset,
+                12,
+                connectedRunTitleInset,
+                8,
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: _buildOptionsHeaderCover(colorScheme),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          trackName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(sheetContext).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          artistName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(sheetContext).textTheme.bodyMedium
+                              ?.copyWith(color: colorScheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                controller: controller,
+                padding: EdgeInsets.only(bottom: sheetContext.tokens.gapLg),
+                child: SettingsGroup(
+                  connected: true,
                   children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: _buildOptionsHeaderCover(colorScheme),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            trackName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(sheetContext).textTheme.titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w600),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            artistName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(sheetContext).textTheme.bodyMedium
-                                ?.copyWith(color: colorScheme.onSurfaceVariant),
-                          ),
-                        ],
+                    for (final option in options)
+                      SettingsItem(
+                        icon: option.icon,
+                        iconColor: option.destructive
+                            ? colorScheme.error
+                            : null,
+                        title: option.label,
+                        titleColor: option.destructive
+                            ? colorScheme.error
+                            : null,
+                        onTap: () =>
+                            _closeOptionsMenuAndRun(sheetContext, option.onTap),
                       ),
-                    ),
                   ],
                 ),
               ),
-              Divider(
-                height: 1,
-                color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-              ),
-              const SizedBox(height: 8),
-              Builder(
-                builder: (context) {
-                  final items = <Widget>[
-                    for (int i = 0; i < options.length; i++) ...[
-                      if (options[i].dividerAbove && i != 0)
-                        Divider(
-                          height: 1,
-                          thickness: 1,
-                          color: colorScheme.outlineVariant.withValues(
-                            alpha: 0.3,
-                          ),
-                        ),
-                      _MetadataOptionTile(
-                        option: options[i],
-                        colorScheme: colorScheme,
-                        onTap: () => _closeOptionsMenuAndRun(
-                          sheetContext,
-                          options[i].onTap,
-                        ),
-                      ),
-                    ],
-                  ];
-                  return SettingsGroup(children: items);
-                },
-              ),
-              const SizedBox(height: 16),
-            ],
-          ),
+            ),
+          ],
         ),
-      );
-      return ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85,
-        ),
-        child: buildContent(),
       );
     }
 
@@ -282,7 +412,8 @@ extension _TrackMetadataMenu on _TrackMetadataScreenState {
       context: screenContext,
       useRootNavigator: true,
       isScrollControlled: true,
-      builder: buildMenu,
+      // The sheet owns the scrolling, so a pull down at the top closes it.
+      builder: (_) => AppScrollableSheet(builder: buildMenu),
     );
   }
 
@@ -323,6 +454,23 @@ extension _TrackMetadataMenu on _TrackMetadataScreenState {
       groups: groups,
     );
   }
+
+  /// The song as Re-download searches for it, with the tags the page read.
+  LocalLibraryItem get _redownloadSource => LocalLibraryItem(
+    id: _itemId,
+    trackName: trackName,
+    artistName: artistName,
+    albumName: albumName,
+    albumArtist: albumArtist,
+    filePath: cleanFilePath,
+    scannedAt: _addedAt,
+    isrc: isrc,
+    trackNumber: trackNumber,
+    discNumber: discNumber,
+    duration: duration,
+    releaseDate: releaseDate,
+    format: _storedAudioFormat,
+  );
 
   Widget _buildOptionsHeaderCover(ColorScheme colorScheme) {
     const size = 56.0;

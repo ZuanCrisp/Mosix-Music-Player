@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:flutter/gestures.dart' show DragStartBehavior;
-import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/semantics.dart' show SemanticsRole;
+import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_3_expressive/components/progress_indicators/components/m3e_linear_progress_painter.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/widgets/app_icon.dart';
@@ -16,17 +20,27 @@ import 'package:mosix/providers/player_artwork_video_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/player_artwork_theme.dart';
 import 'package:mosix/screens/now_playing_screen.dart';
+import 'package:mosix/services/link/features/link_phone_client.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
+import 'package:mosix/widgets/expressive_playback_transport.dart';
+import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/decorative_phase.dart';
+import 'package:mosix/widgets/link/link_devices_sheet.dart';
 import 'package:mosix/widgets/overflow_marquee.dart';
 import 'package:mosix/widgets/player_artwork.dart';
+import 'package:mosix/widgets/player_track_crossfade.dart';
+import 'package:mosix/widgets/player_track_swipe.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/swipe_commit_haptic.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/mosix_glass_press.dart';
 
 class MiniPlayer extends ConsumerStatefulWidget {
   const MiniPlayer({super.key, this.compact = false, this.bottomPadding = 8});
@@ -39,8 +53,82 @@ class MiniPlayer extends ConsumerStatefulWidget {
 }
 
 class _MiniPlayerState extends ConsumerState<MiniPlayer> {
+  Uri? _warmedArtUri;
+  (Uri, int)? _warmedTransition;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual(
+      currentMediaItemProvider.select((item) => item.value?.artUri),
+      (_, artUri) {
+        _warmCoverColour(artUri);
+        _warmFullScreenArtwork(artUri);
+        _warmMiniCover(artUri);
+      },
+    );
+    ref.listenManual(
+      settingsProvider.select((settings) => settings.playerCoverStyle),
+      (_, _) => _warmFullScreenArtwork(
+        ref.read(currentMediaItemProvider).value?.artUri,
+      ),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _warmCoverColour(ref.read(currentMediaItemProvider).value?.artUri);
+    _warmFullScreenArtwork(ref.read(currentMediaItemProvider).value?.artUri);
+  }
+
+  // This listener runs under the full player too, so a song changed there
+  // has its cover ready when the player closes onto this bar.
+  void _warmMiniCover(Uri? artUri) {
+    final provider = coverImageProvider(
+      artUri?.toString(),
+      cacheWidth: PlayerArtwork.miniCacheWidth,
+    );
+    if (provider == null) return;
+    unawaited(precacheImage(provider, context, onError: (_, _) {}));
+  }
+
+  void _warmFullScreenArtwork(Uri? artUri) {
+    // Both Mosix cover styles open at this width, Material only its
+    // full-screen one.
+    if (isDesktopPlatform ||
+        artUri == null ||
+        (!context.isMosix &&
+            ref.read(settingsProvider).playerCoverStyleFor(mosix: false) !=
+                'fullscreen') ||
+        MediaQuery.orientationOf(context) != Orientation.portrait) {
+      _warmedTransition = null;
+      return;
+    }
+    final width = PlayerArtwork.transitionCacheWidth(context);
+    final inputs = (artUri, width);
+    if (inputs == _warmedTransition) return;
+    final provider = coverImageProvider(artUri.toString(), cacheWidth: width);
+    if (provider == null) return;
+    _warmedTransition = inputs;
+    // Failed warm-up uses the artwork widget's existing placeholder.
+    unawaited(precacheImage(provider, context, onError: (_, _) {}));
+  }
+
+  // The Mosix full player shades itself from the cover's source colour;
+  // resolving it with the track lets the player open on its final colour.
+  void _warmCoverColour(Uri? artUri) {
+    if (!context.isMosix || artUri == _warmedArtUri) return;
+    _warmedArtUri = artUri;
+    final source = artUri?.toString();
+    if (source != null && source.isNotEmpty) {
+      unawaited(CoverPalette.resolveSourceColor(source));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (!ref.watch(playerUiEnabledProvider)) return const SizedBox.shrink();
     final body = _MiniPlayerBody(
       compact: widget.compact,
       bottomPadding: widget.bottomPadding,
@@ -48,9 +136,14 @@ class _MiniPlayerState extends ConsumerState<MiniPlayer> {
     if (context.isMosix) return body;
     // Material takes the track's artwork scheme, like the full player.
     final artUri = ref.watch(
-      currentMediaItemProvider.select((item) => item.value?.artUri),
+      currentMediaItemProvider.select((item) => item.value?.artUri?.toString()),
     );
-    return PlayerArtworkTheme(artUri: artUri?.toString(), child: body);
+    // The phone shell already gives the whole bar this cover's scheme; a
+    // second scope would only move the same scheme again.
+    final enclosing = context
+        .findAncestorWidgetOfExactType<PlayerArtworkTheme>();
+    if (enclosing != null && enclosing.artUri == artUri) return body;
+    return PlayerArtworkTheme(artUri: artUri, child: body);
   }
 }
 
@@ -83,22 +176,34 @@ class _MiniPlayerBodyState extends ConsumerState<_MiniPlayerBody> {
 
   /// Upward travel of the current vertical drag, in logical pixels.
   double _dragUp = 0;
-  double _dragAcross = 0;
   bool _dragCancelled = false;
+  final _openHaptic = SwipeCommitHaptic();
+
+  void _onVerticalDragUpdate(DragUpdateDetails details) {
+    _dragUp -= details.primaryDelta ?? 0;
+    _openHaptic.update(_dragUp > 48);
+  }
 
   void _openNowPlaying() {
+    final mosix = context.isMosix;
     Navigator.of(context, rootNavigator: true).push(
       NowPlayingRoute(
         child: const NowPlayingScreen(),
-        miniPlayerGeometry: context.isMosix
-            ? () {
-                if (!mounted) return null;
-                final surface = _bounds(_surfaceKey);
-                final artwork = _bounds(_artworkKey);
-                if (surface == null || artwork == null) return null;
-                return (surface: surface, artwork: artwork);
-              }
-            : null,
+        miniPlayerGeometry: () {
+          if (!mounted) return null;
+          final surface = _bounds(_surfaceKey);
+          final artwork = _bounds(_artworkKey);
+          if (surface == null || artwork == null) return null;
+          return (surface: surface, artwork: artwork);
+        },
+        // The Material player is the mini player expanded: it grows out of
+        // this bar and shrinks back into it. Reduced motion opens at once.
+        morph: mosix || isDesktopPlatform
+            ? null
+            : AppMotion.spatial(
+                context,
+                const AppMotionSpec(Duration.zero, Curves.linear),
+              ),
       ),
     );
   }
@@ -114,18 +219,85 @@ class _MiniPlayerBodyState extends ConsumerState<_MiniPlayerBody> {
     }
   }
 
-  void _onHorizontalDragEnd(DragEndDetails details) {
-    final travel = _dragAcross;
-    _dragAcross = 0;
+  void _onHorizontalRelease(DragEndDetails details, double travel) {
     final velocity = details.primaryVelocity ?? 0;
-    if (_dragCancelled || (travel.abs() < 48 && velocity.abs() < 550)) return;
+    if (_dragCancelled ||
+        (travel.abs() < PlayerTrackSwipe.followCommitDistance &&
+            velocity.abs() < 550)) {
+      return;
+    }
     final direction = velocity.abs() >= 550 ? velocity : travel;
     final controller = ref.read(musicPlayerControllerProvider);
+    if (!ref.read(playbackPlayingProvider) &&
+        ref.read(activeRemotePlaybackProvider) == null) {
+      if (!ref.read(playbackLoadingProvider)) unawaited(controller.dismiss());
+      return;
+    }
     if (direction < 0) {
       controller.next();
     } else {
       controller.previous();
     }
+  }
+
+  Widget _titles(
+    BuildContext context,
+    MediaItem mediaItem, {
+    required bool remote,
+    required int? marqueeCycles,
+    required bool playing,
+  }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final mosix = context.isMosix;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        OverflowMarquee(
+          resetKey: (mediaItem.id, mediaItem.title),
+          maxCycles: marqueeCycles,
+          playing: playing,
+          child: ExplicitTrackTitle(
+            title: mediaItem.title,
+            explicit: parseExplicitFlag(mediaItem.extras?['explicit']) == true,
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        // Where the music plays while the paired desktop plays in this
+        // phone's place.
+        if (remote)
+          LinkPlayingOnText(
+            key: const ValueKey('mini-player-playing-on'),
+            color: colorScheme.primary,
+            style: Theme.of(context).textTheme.bodySmall,
+            glyphSize: 14,
+          )
+        else
+          OverflowMarquee(
+            resetKey: (mediaItem.id, mediaItem.artist),
+            maxCycles: marqueeCycles,
+            playing: playing,
+            child: Text(
+              mediaItem.artist ?? '',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: mosix
+                    ? Color.lerp(
+                        colorScheme.onSurfaceVariant,
+                        colorScheme.onSurface,
+                        colorScheme.brightness == Brightness.dark ? 0.7 : 0.6,
+                      )
+                    : colorScheme.onSurfaceVariant,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+    );
   }
 
   @override
@@ -135,51 +307,22 @@ class _MiniPlayerBodyState extends ConsumerState<_MiniPlayerBody> {
 
     final isPlaying = ref.watch(playbackPlayingProvider);
     final isLoading = ref.watch(playbackLoadingProvider);
+    final remote = ref.watch(
+      activeRemotePlaybackProvider.select((remote) => remote != null),
+    );
 
     final controller = ref.read(musicPlayerControllerProvider);
     final colorScheme = Theme.of(context).colorScheme;
     final mosix = context.isMosix;
     final expressive = materialExpressiveEnabled(context);
     final compact = mosix && widget.compact;
-    // Frosted and flat glass levels run on constrained Android hardware. They
-    // skip keeping a paused video decoder for the full player's motion cover,
-    // and stop the title marquee after a few passes: every marquee frame
-    // re-filters the blurred chrome around it.
-    final fullEffects = !mosix || ref.watch(mosixLiquidGlassProvider);
-    final marqueeCycles = fullEffects ? null : 2;
-    if (mosix &&
-        fullEffects &&
-        ref.watch(settingsProvider.select((s) => s.motionArtworkEnabled)) &&
-        !MediaQuery.disableAnimationsOf(context)) {
-      final artwork = ref
-          .watch(
-            playerMotionArtworkProvider((
-              album: mediaItem.album ?? '',
-              artist: mediaItem.artist ?? '',
-            )),
-          )
-          .value;
-      if (artwork != null) {
-        ref.watch(playerArtworkVideoProvider(artwork.source));
-      }
-    }
-
-    final surface = DecoratedBox(
+    // Every marquee frame re-filters the glass chrome around it, so Mosix
+    // stops the title after a few passes on every glass level.
+    final marqueeCycles = mosix ? 2 : null;
+    final surface = KeyedSubtree(
       key: _surfaceKey,
-      position: DecorationPosition.foreground,
-      decoration: BoxDecoration(
-        border: mosix
-            ? null
-            : Border(
-                top: BorderSide(
-                  color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-                ),
-              ),
-      ),
       child: Material(
-        color: mosix
-            ? Colors.transparent
-            : settingsGroupColor(context).withValues(alpha: 0.72),
+        color: Colors.transparent,
         child: InkWell(
           onTap: _openNowPlaying,
           child: Column(
@@ -200,129 +343,120 @@ class _MiniPlayerBodyState extends ConsumerState<_MiniPlayerBody> {
                   children: [
                     Hero(
                       tag: kNowPlayingArtworkHeroTag,
+                      // Back from the Material player the cover keeps step
+                      // with the shrinking surface, on a back gesture too.
+                      createRectTween: mosix || isDesktopPlatform
+                          ? null
+                          : NowPlayingRoute.landingFlight,
+                      flightShuttleBuilder: mosix || isDesktopPlatform
+                          ? null
+                          : NowPlayingRoute.coverShuttle,
+                      transitionOnUserGestures: !mosix && !isDesktopPlatform,
                       child: ClipRRect(
                         key: _artworkKey,
                         borderRadius: BorderRadius.circular(mosix ? 6 : 12),
                         child: SizedBox(
                           width: context.tokens.coverMini,
                           height: context.tokens.coverMini,
-                          child: PlayerArtwork(
-                            artUri: mediaItem.artUri?.toString(),
-                            colorScheme: colorScheme,
-                            cacheWidth: 132,
-                            iconSize: 22,
+                          // A closing Mosix player lands its own cover here;
+                          // two covers would show until it does.
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: NowPlayingRoute.coverLanding,
+                            builder: (context, landing, cover) =>
+                                Opacity(opacity: landing ? 0 : 1, child: cover),
+                            child: PlayerArtwork(
+                              artUri: mediaItem.artUri?.toString(),
+                              colorScheme: colorScheme,
+                              cacheWidth: PlayerArtwork.miniCacheWidth,
+                              iconSize: 22,
+                              crossfade: playerTrackChangeMotion(context),
+                            ),
                           ),
                         ),
                       ),
                     ),
                     SizedBox(width: compact ? 8 : 12),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          OverflowMarquee(
-                            resetKey: (mediaItem.id, mediaItem.title),
-                            maxCycles: marqueeCycles,
-                            child: ExplicitTrackTitle(
-                              title: mediaItem.title,
-                              explicit:
-                                  parseExplicitFlag(
-                                    mediaItem.extras?['explicit'],
-                                  ) ==
-                                  true,
-                              style: Theme.of(context).textTheme.titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.w600),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                      // The lines follow a sideways swipe; the cover stays.
+                      child: PlayerTrackCrossfade(
+                        trackKey: mediaItem.id,
+                        child: PlayerTrackSwipeTitles(
+                          current: mediaItem,
+                          builder: (mediaItem) => _titles(
+                            context,
+                            mediaItem,
+                            remote: remote,
+                            marqueeCycles: marqueeCycles,
+                            playing: isPlaying,
                           ),
-                          OverflowMarquee(
-                            resetKey: (mediaItem.id, mediaItem.artist),
-                            maxCycles: marqueeCycles,
-                            child: Text(
-                              mediaItem.artist ?? '',
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(
-                                    color: mosix
-                                        ? Color.lerp(
-                                            colorScheme.onSurfaceVariant,
-                                            colorScheme.onSurface,
-                                            colorScheme.brightness ==
-                                                    Brightness.dark
-                                                ? 0.7
-                                                : 0.6,
-                                          )
-                                        : colorScheme.onSurfaceVariant,
-                                  ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
-                    if (expressive)
-                      AppIconButton.filled(
-                        tooltip: isPlaying
-                            ? context.l10n.actionPause
-                            : context.l10n.tooltipPlay,
-                        isSelected: isPlaying,
-                        style: IconButton.styleFrom(
-                          backgroundColor: colorScheme.primary,
-                          foregroundColor: colorScheme.onPrimary,
-                        ),
-                        icon: isLoading
-                            ? AppLoadingIndicator(
-                                size: 20,
-                                color: colorScheme.onPrimary,
-                              )
-                            : const AppIcon(Icons.play_arrow),
-                        selectedIcon: isLoading
-                            ? AppLoadingIndicator(
-                                size: 20,
-                                color: colorScheme.onPrimary,
-                              )
-                            : const AppIcon(Icons.pause),
-                        onPressed: isLoading
-                            ? null
-                            : () => controller.togglePlayPause(isPlaying),
-                      )
-                    else
-                      AppIconButton(
+                    if (!compact && ref.watch(linkPhoneClientProvider) != null)
+                      LinkDevicesButton(
                         color: mosix ? colorScheme.onSurface : null,
-                        tooltip: isPlaying
+                      ),
+                    if (expressive) ...[
+                      const SizedBox(width: 8),
+                      // The full player's transport, collapsed to play-pause
+                      // and next.
+                      ExpressivePlaybackTransport(
+                        colorScheme: colorScheme,
+                        playing: isPlaying,
+                        loading: isLoading,
+                        mini: true,
+                        playTooltip: isPlaying
                             ? context.l10n.actionPause
                             : context.l10n.tooltipPlay,
-                        icon: isLoading
-                            ? const AppLoadingIndicator(
-                                size: 20,
-                                strokeWidth: 2.5,
-                              )
-                            : AppIcon(
+                        previousTooltip: context.l10n.nowPlayingPreviousTrack,
+                        nextTooltip: context.l10n.nowPlayingNextTrack,
+                        onPlayPause: () =>
+                            controller.togglePlayPause(isPlaying),
+                        onPrevious: controller.previous,
+                        onNext: controller.next,
+                      ),
+                    ] else ...[
+                      Row(
+                        textDirection: TextDirection.ltr,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AppIconButton(
+                            color: mosix ? colorScheme.onSurface : null,
+                            tooltip: isPlaying
+                                ? context.l10n.actionPause
+                                : context.l10n.tooltipPlay,
+                            icon: isLoading
+                                ? const AppLoadingIndicator(
+                                    size: 20,
+                                    strokeWidth: 2.5,
+                                  )
+                                : AppIcon(
+                                    mosix
+                                        ? (isPlaying
+                                              ? CupertinoIcons.pause_fill
+                                              : CupertinoIcons.play_fill)
+                                        : (isPlaying
+                                              ? Icons.pause
+                                              : Icons.play_arrow),
+                                  ),
+                            onPressed: isLoading
+                                ? null
+                                : () => controller.togglePlayPause(isPlaying),
+                          ),
+                          if (!compact)
+                            AppIconButton(
+                              color: mosix ? colorScheme.onSurface : null,
+                              tooltip: context.l10n.nowPlayingNextTrack,
+                              icon: AppIcon(
                                 mosix
-                                    ? (isPlaying
-                                          ? CupertinoIcons.pause_fill
-                                          : CupertinoIcons.play_fill)
-                                    : (isPlaying
-                                          ? Icons.pause
-                                          : Icons.play_arrow),
+                                    ? CupertinoIcons.forward_fill
+                                    : Icons.skip_next,
                               ),
-                        onPressed: isLoading
-                            ? null
-                            : () => controller.togglePlayPause(isPlaying),
+                              onPressed: controller.next,
+                            ),
+                        ],
                       ),
-                    if (!compact)
-                      AppIconButton(
-                        color: mosix ? colorScheme.onSurface : null,
-                        tooltip: context.l10n.nowPlayingNextTrack,
-                        icon: AppIcon(
-                          mosix
-                              ? CupertinoIcons.forward_fill
-                              : Icons.skip_next,
-                        ),
-                        onPressed: controller.next,
-                      ),
+                    ],
                   ],
                 ),
               ),
@@ -331,45 +465,94 @@ class _MiniPlayerBodyState extends ConsumerState<_MiniPlayerBody> {
         ),
       ),
     );
-    // Swiping up opens the full player; sideways swipes change tracks.
+    // Swiping up opens the full player. Sideways swipes dismiss a paused
+    // local player; otherwise they change tracks. The title lines
+    // follow the finger and return to rest on release.
     // Desktop has no touch gestures: a click opens the player instead.
     final swipeable = isDesktopPlatform
         ? surface
-        : GestureDetector(
-            // Measure from touch-down so the slop counts toward the swipe.
-            dragStartBehavior: DragStartBehavior.down,
-            onVerticalDragStart: (_) => _dragUp = 0,
-            onVerticalDragUpdate: (details) =>
-                _dragUp -= details.primaryDelta ?? 0,
-            onVerticalDragEnd: _onVerticalDragEnd,
-            onVerticalDragCancel: () => _dragUp = 0,
-            onHorizontalDragStart: (_) => _dragAcross = 0,
-            onHorizontalDragUpdate: (details) =>
-                _dragAcross += details.primaryDelta ?? 0,
-            onHorizontalDragEnd: _onHorizontalDragEnd,
-            onHorizontalDragCancel: () => _dragAcross = 0,
-            child: Listener(
-              // Flutter ends an accepted drag even after a pointer cancel.
-              onPointerDown: (_) => _dragCancelled = false,
-              onPointerCancel: (_) => _dragCancelled = true,
-              child: surface,
+        : PlayerTrackSwipe.follow(
+            onRelease: _onHorizontalRelease,
+            child: GestureDetector(
+              // Measure from touch-down so the slop counts toward the swipe.
+              dragStartBehavior: DragStartBehavior.down,
+              onVerticalDragStart: (_) {
+                _dragUp = 0;
+                _openHaptic.update(false);
+              },
+              onVerticalDragUpdate: _onVerticalDragUpdate,
+              onVerticalDragEnd: _onVerticalDragEnd,
+              onVerticalDragCancel: () => _dragUp = 0,
+              child: PlayerTrackSwipeRegion(
+                child: Listener(
+                  // Flutter ends an accepted drag even after a pointer cancel.
+                  onPointerDown: (_) => _dragCancelled = false,
+                  onPointerCancel: (_) => _dragCancelled = true,
+                  child: surface,
+                ),
+              ),
             ),
           );
     return mosix
         ? Padding(
             padding: EdgeInsets.only(bottom: widget.bottomPadding),
-            child: MosixGlass.navigation(
-              strongTint: true,
-              tintOpacity: MosixTheme.chromeOpacity(context),
-              blurEnabled: ref.watch(mosixBlurEnabledProvider),
-              child: swipeable,
+            child: Stack(
+              fit: StackFit.passthrough,
+              children: [
+                _MiniPlayerMotionArtworkPrewarmer(mediaItem: mediaItem),
+                MosixGlassPress(
+                  radius: 32,
+                  child: MosixGlass.navigation(
+                    tintOpacity: MosixTheme.chromeOpacity(context),
+                    blurEnabled: ref.watch(mosixBlurEnabledProvider),
+                    child: swipeable,
+                  ),
+                ),
+              ],
             ),
           )
-        : swipeable;
+        // A shell scope that moves only the surface fades this fill while
+        // the rest of the scheme swaps at once.
+        : PlayerArtworkSurface(
+            surface: colorScheme.surface,
+            overlay: settingsGroupOverlay(context),
+            opacity: 0.72,
+            child: swipeable,
+          );
   }
 }
 
-class _MiniPlayerProgress extends ConsumerWidget {
+/// Pre-warms motion artwork video in its own leaf Consumer so resolving the
+/// motion clip does not rebuild the mini player body.
+class _MiniPlayerMotionArtworkPrewarmer extends ConsumerWidget {
+  const _MiniPlayerMotionArtworkPrewarmer({required this.mediaItem});
+
+  final MediaItem mediaItem;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(mosixLiquidGlassProvider) ||
+        !ref.watch(settingsProvider.select((s) => s.motionArtworkEnabled)) ||
+        MediaQuery.disableAnimationsOf(context)) {
+      return const SizedBox.shrink();
+    }
+    final artwork = ref
+        .watch(
+          songMotionArtworkProvider((
+            album: mediaItem.album ?? '',
+            artist: mediaItem.artist ?? '',
+            source: mediaItem.extras?['source']?.toString() ?? '',
+          )),
+        )
+        .value;
+    if (artwork != null) {
+      ref.watch(playerArtworkVideoProvider(artwork.source));
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+class _MiniPlayerProgress extends StatelessWidget {
   final Duration duration;
   final Color backgroundColor;
   final bool playing;
@@ -380,49 +563,193 @@ class _MiniPlayerProgress extends ConsumerWidget {
     required this.playing,
   });
 
+  static double _progressFor(Duration position, Duration duration) {
+    final durationMs = duration.inMilliseconds;
+    return durationMs > 0
+        ? (position.inMilliseconds / durationMs).clamp(0.0, 1.0)
+        : 0.0;
+  }
+
   // Playback progress fills left to right in right-to-left layouts too.
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Directionality(
-    textDirection: TextDirection.ltr,
-    child: _buildProgress(context, ref),
-  );
+  Widget build(BuildContext context) {
+    final visible = TickerMode.valuesOf(context).enabled;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: _buildProgress(context, visible),
+    );
+  }
 
-  Widget _buildProgress(BuildContext context, WidgetRef ref) {
-    final durationMs = duration.inMilliseconds;
-    final positionMs = ref.watch(playbackPositionProvider).inMilliseconds;
-    final progress = durationMs > 0
-        ? (positionMs / durationMs).clamp(0.0, 1.0)
-        : 0.0;
+  Widget _buildProgress(BuildContext context, bool visible) {
     if (!materialExpressiveEnabled(context)) {
-      return LinearProgressIndicator(
-        value: progress,
-        minHeight: 2,
-        backgroundColor: backgroundColor,
+      return Consumer(
+        builder: (context, ref, _) {
+          final position = visible
+              ? ref.watch(playbackPositionProvider)
+              : ref.read(playbackPositionProvider);
+          return LinearProgressIndicator(
+            value: _progressFor(position, duration),
+            minHeight: 2,
+            backgroundColor: backgroundColor,
+          );
+        },
       );
     }
     final motion = AppMotion.effects(
       context,
       const AppMotionSpec(Duration(milliseconds: 300), Curves.easeOut),
     );
-    // The wave settles flat while paused; its ticker stops once flat so an
-    // idle mini player does not repaint every frame.
+    // The wave settles flat while paused and stops moving once flat.
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(end: playing ? 1 : 0),
-        duration: motion.duration,
-        curve: motion.curve,
-        builder: (context, amplitude, _) => TickerMode(
-          enabled: amplitude > 0,
-          child: MaterialExpressiveScope(
-            child: M3EProgressIndicator.linearWavy(
-              value: progress,
-              linearSize: M3EProgressIndicatorSize.s,
-              trackColor: backgroundColor,
-              // Taper toward both ends instead of the theme's hard cutoff.
-              amplitudeForProgress: (value) =>
-                  amplitude *
-                  (math.min(value, 1 - value) / 0.05).clamp(0.0, 1.0),
+      child: MaterialExpressiveScope(
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: playing ? 1 : 0),
+          duration: motion.duration,
+          curve: motion.curve,
+          builder: (context, amplitude, _) => Consumer(
+            builder: (context, ref, _) {
+              final position = visible
+                  ? ref.watch(playbackPositionProvider)
+                  : ref.read(playbackPositionProvider);
+              return _MiniPlayerWave(
+                progress: _progressFor(position, duration),
+                trackColor: backgroundColor,
+                amplitude: amplitude,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// `M3EProgressIndicator.linearWavy` at the small size, with the wave moved
+/// by a [DecorativePhase] instead of a ticker on every display refresh.
+class _MiniPlayerWave extends StatefulWidget {
+  const _MiniPlayerWave({
+    required this.progress,
+    required this.trackColor,
+    required this.amplitude,
+  });
+
+  final double progress;
+  final Color trackColor;
+  final double amplitude;
+
+  @override
+  State<_MiniPlayerWave> createState() => _MiniPlayerWaveState();
+}
+
+/// Paints [painterAt] for each value of [phase] as a repaint only, so the
+/// wave's ticks rebuild no widget.
+class MiniPlayerPhasePainter extends CustomPainter {
+  MiniPlayerPhasePainter(this.phase, this.painterAt) : super(repaint: phase);
+
+  final DecorativePhase phase;
+  final CustomPainter Function(double phase) painterAt;
+
+  @override
+  void paint(Canvas canvas, Size size) =>
+      painterAt(phase.value).paint(canvas, size);
+
+  @override
+  bool shouldRepaint(MiniPlayerPhasePainter oldDelegate) => true;
+}
+
+class _MiniPlayerWaveState extends State<_MiniPlayerWave>
+    with WidgetsBindingObserver {
+  // The package's wave travels one wavelength per second.
+  final _phase = DecorativePhase(const Duration(seconds: 1));
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = TickerMode.valuesOf(context).enabled;
+    _sync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_MiniPlayerWave oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sync();
+  }
+
+  void _sync() {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final active =
+        lifecycle == null ||
+        lifecycle == AppLifecycleState.resumed ||
+        lifecycle == AppLifecycleState.inactive;
+    if (_visible && active && widget.amplitude > 0) {
+      _phase.start();
+    } else {
+      _phase.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _phase.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = M3ETheme.of(context);
+    final linear = theme.progressIndicatorTheme.linear;
+    final layout = linear.resolveFlat(M3EProgressIndicatorSize.s);
+    final progress = widget.progress;
+    // Taper toward both ends instead of the theme's hard cutoff.
+    final amplitude =
+        (widget.amplitude *
+                (math.min(progress, 1 - progress) / 0.05).clamp(0.0, 1.0))
+            .clamp(0.0, 1.0);
+    return Semantics(
+      role: SemanticsRole.progressBar,
+      minValue: '0',
+      maxValue: '100',
+      value: '${(progress * 100).round()}%',
+      child: RepaintBoundary(
+        child: SizedBox(
+          height: math.max(
+            layout.trackHeight + 2 * linear.waveAmplitude * amplitude,
+            linear.wavyContainerHeight,
+          ),
+          width: double.infinity,
+          child: CustomPaint(
+            painter: MiniPlayerPhasePainter(
+              _phase,
+              (phase) => M3ELinearProgressPainter(
+                value: progress,
+                active: linear.activeColor(theme.colorScheme),
+                track: widget.trackColor,
+                strokeWidth: layout.trackHeight,
+                trackStrokeWidth: layout.trackHeight,
+                gap: layout.gap,
+                stopSize: layout.dotDiameter,
+                isWavy: true,
+                waveAmplitude: linear.waveAmplitude,
+                wavelength: linear.determinateWavelength,
+                phase: phase * 2 * math.pi,
+                amplitudeFactor: amplitude,
+                trailingMargin: layout.trailingMargin,
+                textDirection: Directionality.of(context),
+              ),
             ),
           ),
         ),

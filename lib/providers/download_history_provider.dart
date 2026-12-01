@@ -3,12 +3,15 @@ import 'dart:math';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/models/download_history.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/services/history_database.dart';
+import 'package:mosix/services/download_file_recovery.dart';
 import 'package:mosix/services/history_maintenance.dart';
+import 'package:mosix/services/source_metadata_events.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/string_utils.dart';
@@ -61,6 +64,28 @@ StartupOrphanDecision reconcileStartupOrphanSuspects({
   );
 }
 
+/// Android hides other apps' audio from an app without media access, so a
+/// file missing from shared storage then proves nothing. The app's own
+/// folder under `Android/data` stays readable either way.
+bool _inAndroidSharedStorage(String path) =>
+    (path.startsWith('/storage/') || path.startsWith('/sdcard/')) &&
+    !path.contains('/Android/data/');
+
+Future<bool> _canReadAndroidSharedStorage() async {
+  for (final permission in [
+    Permission.audio,
+    Permission.storage,
+    Permission.manageExternalStorage,
+  ]) {
+    try {
+      if (await permission.isGranted) return true;
+    } catch (_) {
+      // An unanswered check is no grant.
+    }
+  }
+  return false;
+}
+
 bool historyItemsReferToSameStoredFile(
   DownloadHistoryItem first,
   DownloadHistoryItem second,
@@ -71,6 +96,59 @@ bool historyItemsReferToSameStoredFile(
   return buildPathMatchKeys(
     second.filePath,
   ).any((key) => firstKeys.contains(key));
+}
+
+/// Compares every field [DownloadHistoryItem.toJson] persists.
+bool _sameHistoryItem(DownloadHistoryItem a, DownloadHistoryItem b) =>
+    identical(a, b) ||
+    (a.id == b.id &&
+        a.trackName == b.trackName &&
+        a.artistName == b.artistName &&
+        a.albumName == b.albumName &&
+        a.albumArtist == b.albumArtist &&
+        a.coverUrl == b.coverUrl &&
+        a.filePath == b.filePath &&
+        a.originFilePath == b.originFilePath &&
+        a.originAvailable == b.originAvailable &&
+        a.storageMode == b.storageMode &&
+        a.downloadTreeUri == b.downloadTreeUri &&
+        a.safRelativeDir == b.safRelativeDir &&
+        a.safFileName == b.safFileName &&
+        a.safRepaired == b.safRepaired &&
+        a.service == b.service &&
+        a.downloadedAt.isAtSameMomentAs(b.downloadedAt) &&
+        a.isrc == b.isrc &&
+        a.spotifyId == b.spotifyId &&
+        a.trackNumber == b.trackNumber &&
+        a.totalTracks == b.totalTracks &&
+        a.discNumber == b.discNumber &&
+        a.totalDiscs == b.totalDiscs &&
+        a.duration == b.duration &&
+        a.releaseDate == b.releaseDate &&
+        a.quality == b.quality &&
+        a.bitDepth == b.bitDepth &&
+        a.sampleRate == b.sampleRate &&
+        a.bitrate == b.bitrate &&
+        a.format == b.format &&
+        a.genre == b.genre &&
+        a.composer == b.composer &&
+        a.label == b.label &&
+        a.copyright == b.copyright &&
+        a.explicit == b.explicit &&
+        a.hasLyrics == b.hasLyrics &&
+        a.lyricsMetadataScanVersion == b.lyricsMetadataScanVersion &&
+        a.hasReplayGain == b.hasReplayGain &&
+        a.replayGainMetadataScanVersion == b.replayGainMetadataScanVersion);
+
+bool _sameHistoryItems(
+  List<DownloadHistoryItem> current,
+  List<DownloadHistoryItem> loaded,
+) {
+  if (current.length != loaded.length) return false;
+  for (var i = 0; i < current.length; i++) {
+    if (!_sameHistoryItem(current[i], loaded[i])) return false;
+  }
+  return true;
 }
 
 String? resolvePersistedHistoryQuality({
@@ -88,6 +166,8 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
     : _db = database ?? HistoryDatabase.instance;
 
   static const int _initialHistoryLoadLimit = 100;
+  static const int _inMemoryHistoryTrimTrigger = 300;
+  static const int _inMemoryHistoryTrimTarget = 200;
   static const int _safRepairMaxPerLaunch = 60;
   static const int _orphanCleanupMaxPerLaunch = 80;
   static const int _audioMetadataBackfillMaxPerLaunch = 24;
@@ -104,6 +184,9 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
   static const _audioProbeFailedPathsKey =
       'history_audio_probe_failed_paths_v1';
   static const _audioProbeFailedPathsMax = 300;
+  static const _audioMetadataProbedPathsKey =
+      'history_audio_metadata_probed_paths_v1';
+  static const _audioMetadataProbedPathsMax = 500;
   final HistoryDatabase _db;
   bool _isLoaded = false;
   bool _isSafRepairInProgress = false;
@@ -111,6 +194,7 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
   bool _startupMaintenanceScheduled = false;
   Future<void> _historyWriteChain = Future<void>.value();
   Future<void>? _reloadFuture;
+  Future<void>? _refreshFuture;
   Timer? _indexBumpTimer;
   DateTime? _lastIndexBumpAt;
   static const _indexBumpWindow = Duration(seconds: 1);
@@ -118,6 +202,11 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
   @override
   DownloadHistoryState build() {
     ref.onDispose(() => _indexBumpTimer?.cancel());
+    ref.onDispose(
+      DownloadFileRecovery.subscribe(() {
+        unawaited(refreshFromStorage());
+      }),
+    );
     _scheduleLoadFromDatabase();
     return DownloadHistoryState();
   }
@@ -126,19 +215,24 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
     if (_isLoaded) return;
     _isLoaded = true;
     Future.microtask(() async {
+      if (!ref.mounted) return;
       await reloadFromStorage();
     });
   }
 
-  Future<void> _loadFromDatabase() async {
+  Future<void> _loadFromDatabase({bool publishUnchanged = true}) async {
+    if (!ref.mounted) return;
     try {
       final migrated = await _db.migrateFromSharedPreferences();
+      if (!ref.mounted) return;
       if (migrated) {
         _historyLog.i('Migrated history from SharedPreferences to SQLite');
       }
 
+      var pathsMigrated = false;
       if (Platform.isIOS) {
-        final pathsMigrated = await _db.migrateIosContainerPaths();
+        pathsMigrated = await _db.migrateIosContainerPaths();
+        if (!ref.mounted) return;
         if (pathsMigrated) {
           _historyLog.i('Migrated iOS container paths after app update');
         }
@@ -150,13 +244,19 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
           .map((e) => DownloadHistoryItem.fromJson(e))
           .toList();
       final totalCount = await countFuture;
+      if (!ref.mounted) return;
 
-      state = state.copyWith(
-        items: items,
-        totalCount: totalCount,
-        loadedIndexVersion: state.loadedIndexVersion + 1,
-        lookupItems: items,
-      );
+      if (publishUnchanged ||
+          migrated ||
+          pathsMigrated ||
+          !_holdsLoadedSnapshot(items, totalCount)) {
+        state = state.copyWith(
+          items: items,
+          totalCount: totalCount,
+          loadedIndexVersion: state.loadedIndexVersion + 1,
+          lookupItems: items,
+        );
+      }
       _historyLog.i(
         'Loaded ${items.length}/$totalCount recent history items from SQLite database',
       );
@@ -171,6 +271,24 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
         _reloadFuture = null;
       });
 
+  /// Reloads history another writer may have changed, such as a native
+  /// download that finished while the app was suspended. Unlike
+  /// [reloadFromStorage], an unchanged snapshot publishes nothing, so Library
+  /// views and the Link catalog keep their revision.
+  Future<void> refreshFromStorage() =>
+      _reloadFuture ??
+      (_refreshFuture ??=
+          _enqueueHistoryWrite(
+            () => _loadFromDatabase(publishUnchanged: false),
+          ).whenComplete(() {
+            _refreshFuture = null;
+          }));
+
+  bool _holdsLoadedSnapshot(List<DownloadHistoryItem> items, int totalCount) =>
+      state.totalCount == totalCount &&
+      _sameHistoryItems(state.items, items) &&
+      _sameHistoryItems(state.lookupItems, items);
+
   void _bumpHistoryRevision() {
     state = state.copyWith(loadedIndexVersion: state.loadedIndexVersion + 1);
   }
@@ -178,13 +296,8 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
   Future<({DownloadHistoryItem item, String? existingId})> _resolveHistoryItem(
     DownloadHistoryItem item,
   ) async {
-    DownloadHistoryItem? existing;
-    for (final candidate in state.lookupItems) {
-      if (historyItemsReferToSameStoredFile(candidate, item)) {
-        existing = candidate;
-        break;
-      }
-    }
+    DownloadHistoryItem? existing =
+        state.getById(item.id) ?? state.getByFilePath(item.filePath);
 
     if (existing == null) {
       final json = await _db.getById(item.id);
@@ -255,28 +368,45 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
     return (item: mergedItem, existingId: existing?.id);
   }
 
+  List<DownloadHistoryItem> _boundedHistoryItems(
+    List<DownloadHistoryItem> items,
+  ) => items.length >= _inMemoryHistoryTrimTrigger
+      ? items.sublist(0, _inMemoryHistoryTrimTarget)
+      : items;
+
   void _putResolvedHistoryInMemory(
     DownloadHistoryItem item,
     String? existingId,
   ) {
     if (existingId != null) {
-      final updatedItems = state.items
-          .where((candidate) => candidate.id != existingId)
-          .toList();
-      updatedItems.insert(0, item);
-      final updatedLookupItems = state.lookupItems
-          .where((candidate) => candidate.id != existingId)
-          .toList(growable: false);
+      final updatedItems = _boundedHistoryItems([
+        item,
+        ...state.items.where((candidate) => candidate.id != existingId),
+      ]);
+      final updatedLookupItems = _boundedHistoryItems([
+        item,
+        ...state.lookupItems.where((candidate) => candidate.id != existingId),
+      ]);
       state = state.copyWith(
         items: updatedItems,
-        lookupItems: [item, ...updatedLookupItems],
+        lookupItems: updatedLookupItems,
       );
       _historyLog.d('Updated existing history entry: ${item.trackName}');
-    } else {
+    } else if (state.items.length + 1 >= _inMemoryHistoryTrimTrigger ||
+        state.lookupItems.length + 1 >= _inMemoryHistoryTrimTrigger) {
+      final boundedItems = _boundedHistoryItems([item, ...state.items]);
+      final boundedLookup = _boundedHistoryItems([item, ...state.lookupItems]);
       state = state.copyWith(
+        items: boundedItems,
+        lookupItems: boundedLookup,
+        totalCount: state.totalCount + 1,
+      );
+      _historyLog.d('Added new history entry: ${item.trackName}');
+    } else {
+      state = state.copyWithPrependedLookup(
+        item,
         items: [item, ...state.items],
         totalCount: state.totalCount + 1,
-        lookupItems: [item, ...state.lookupItems],
       );
       _historyLog.d('Added new history entry: ${item.trackName}');
     }
@@ -309,6 +439,32 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
     ),
   );
 
+  /// Serialized with Link, NAS transfers and ordinary History mutations.
+  /// A concurrent transfer must not publish a second row for one origin.
+  Future<void> saveOfflineCopy(DownloadHistoryItem item) =>
+      _enqueueHistoryWrite(() async {
+        final origin = item.originFilePath;
+        if (origin == null || !origin.startsWith('network://')) {
+          throw const FormatException('An offline copy needs a network origin');
+        }
+        final existing = await _db.findOfflineCopy(origin);
+        var incoming = item;
+        if (existing != null) {
+          final path = existing['filePath'] as String;
+          if (path != item.filePath && await fileExists(path)) {
+            throw const OfflineCopyAlreadySaved();
+          }
+          incoming = DownloadHistoryItem.fromJson(
+            item.toJson()..['id'] = existing['id'],
+          );
+        }
+        await _persistHistoryItem(
+          incoming,
+          'save offline copy',
+          preserveTrackVariant: true,
+        );
+      });
+
   Future<void> adoptNativeHistoryItem(
     DownloadHistoryItem item, {
     bool preserveTrackVariant = false,
@@ -338,9 +494,11 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
     for (final update in updates) {
       final json = await _db.getById(update.original.id);
       if (json == null) continue;
-      final item = update.mergeInto(DownloadHistoryItem.fromJson(json));
-      if (item != null) merged.add(item);
+      final current = DownloadHistoryItem.fromJson(json);
+      final item = update.mergeInto(current);
+      if (item != null && !identical(item, current)) merged.add(item);
     }
+    if (merged.isEmpty) return;
     final persistedIds = await _db.updateExistingBatch(
       merged.map((item) => item.toJson()).toList(growable: false),
     );
@@ -407,19 +565,29 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
 
   DownloadHistoryItem _putInMemoryTrackVariant(DownloadHistoryItem item) {
     final isReplacement = state.items.any((existing) => existing.id == item.id);
-    final items = [
+    final items = _boundedHistoryItems([
       item,
       ...state.items.where((existing) => existing.id != item.id),
-    ];
-    final lookupItems = [
-      item,
-      ...state.lookupItems.where((existing) => existing.id != item.id),
-    ];
-    state = state.copyWith(
-      items: items,
-      totalCount: isReplacement ? state.totalCount : state.totalCount + 1,
-      lookupItems: lookupItems,
-    );
+    ]);
+    final totalCount = isReplacement ? state.totalCount : state.totalCount + 1;
+    final exceedsLookupCap =
+        state.lookupItems.length + 1 >= _inMemoryHistoryTrimTrigger;
+    state =
+        state.lookupItems.any((existing) => existing.id == item.id) ||
+            exceedsLookupCap
+        ? state.copyWith(
+            items: items,
+            totalCount: totalCount,
+            lookupItems: _boundedHistoryItems([
+              item,
+              ...state.lookupItems.where((existing) => existing.id != item.id),
+            ]),
+          )
+        : state.copyWithPrependedLookup(
+            item,
+            items: items,
+            totalCount: totalCount,
+          );
     _historyLog.d('Added independent history variant: ${item.trackName}');
     return item;
   }
@@ -465,14 +633,6 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
     );
   }
 
-  DownloadHistoryItem? getBySpotifyId(String spotifyId) {
-    return state.getBySpotifyId(spotifyId);
-  }
-
-  DownloadHistoryItem? getByIsrc(String isrc) {
-    return state.getByIsrc(isrc);
-  }
-
   Future<DownloadHistoryItem?> getBySpotifyIdAsync(String spotifyId) async {
     final inMemory = state.getBySpotifyId(spotifyId);
     if (inMemory != null) return inMemory;
@@ -492,14 +652,8 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
   }
 
   Future<DownloadHistoryItem?> getByFilePathAsync(String filePath) async {
-    final targetKeys = buildPathMatchKeys(filePath);
-    if (targetKeys.isEmpty) return null;
-
-    for (final item in state.lookupItems) {
-      if (buildPathMatchKeys(item.filePath).any(targetKeys.contains)) {
-        return item;
-      }
-    }
+    final inMemory = state.getByFilePath(filePath);
+    if (inMemory != null) return inMemory;
 
     final json = await _db.findByFilePath(filePath);
     if (json == null) return null;
@@ -539,6 +693,42 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
     final json = await _db.findExistingTrack(request);
     if (json == null) return null;
     return DownloadHistoryItem.fromJson(json);
+  }
+
+  /// Checks existence for many tracks in one batched SQLite CTE lookup after
+  /// hitting the in-memory indexes first.
+  Future<List<bool>> hasExistingBatchAsync(
+    List<HistoryLookupRequest> requests,
+  ) async {
+    if (requests.isEmpty) return const [];
+    final hits = List<bool>.filled(requests.length, false);
+    final missIndices = <int>[];
+    final missRequests = <HistoryLookupRequest>[];
+    for (var i = 0; i < requests.length; i++) {
+      final request = requests[i];
+      if (state.getBySpotifyId(request.spotifyId) != null) {
+        hits[i] = true;
+        continue;
+      }
+      final isrc = request.isrc?.trim();
+      if (isrc != null && isrc.isNotEmpty && state.getByIsrc(isrc) != null) {
+        hits[i] = true;
+        continue;
+      }
+      if (state.findByTrackAndArtist(request.trackName, request.artistName) !=
+          null) {
+        hits[i] = true;
+        continue;
+      }
+      missIndices.add(i);
+      missRequests.add(request);
+    }
+    if (missRequests.isEmpty) return hits;
+    final dbMatches = await _db.findExistingTracks(missRequests);
+    for (var i = 0; i < missIndices.length; i++) {
+      if (dbMatches[i] != null) hits[missIndices[i]] = true;
+    }
+    return hits;
   }
 
   Future<({DownloadHistoryItem item, int index})?> _historyItemForUpdate(
@@ -641,6 +831,7 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
     required String trackName,
     required String artistName,
     required String albumName,
+    String? coverUrl,
     String? albumArtist,
     String? isrc,
     int? trackNumber,
@@ -667,6 +858,7 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
       trackName: trackName,
       artistName: artistName,
       albumName: albumName,
+      coverUrl: coverUrl,
       albumArtist: albumArtist,
       isrc: isrc,
       trackNumber: trackNumber,
@@ -692,6 +884,11 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
       lookupItems: _lookupItemsWithUpdates([updated]),
     );
     _bumpHistoryRevision();
+    if (hasLyrics != null) {
+      // Listeners can enqueue a metadata probe themselves. Publish after the
+      // history write without waiting inside its serialized write queue.
+      unawaited(SourceMetadataEvents.instance.publish(updated.filePath));
+    }
   });
 
   static const _audioExtensions = [
@@ -737,10 +934,17 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
       Map<String, String> replacementFileNames,
       Map<String, String> replacementRelativeDirs,
       Map<String, String> pathById,
+      Set<String> recoveredIds,
     })
   >
-  _inspectOrphanedEntries(List<Map<String, dynamic>> entries) async {
+  _inspectOrphanedEntries(
+    List<Map<String, dynamic>> entries, {
+    bool recoverMovedFiles = false,
+  }) async {
     final orphanedIds = <String>[];
+    // Downloads found in the current download folder after a move; recovery
+    // has already stored their new paths.
+    final recoveredIds = <String>{};
     final replacementPaths = <String, String>{};
     final replacementFileNames = <String, String>{};
     final replacementRelativeDirs = <String, String>{};
@@ -761,6 +965,10 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
     }
 
     const checkChunkSize = 16;
+    final sharedStorageReadable =
+        !Platform.isAndroid ||
+        regularEntries.isEmpty ||
+        await _canReadAndroidSharedStorage();
 
     for (var i = 0; i < regularEntries.length; i += checkChunkSize) {
       final end = (i + checkChunkSize < regularEntries.length)
@@ -773,8 +981,23 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
           final id = entry['id'] as String;
           final filePath = entry['file_path'] as String;
           try {
-            if (await fileExists(filePath)) return MapEntry(id, true);
+            // Only a confirmed absence removes a row: an unplugged drive, an
+            // unmounted share or a lost permission keeps the download.
+            var stored = await storedFileState(filePath);
+            if (stored == true) return MapEntry(id, true);
+            if (!sharedStorageReadable && _inAndroidSharedStorage(filePath)) {
+              stored = null;
+            }
 
+            final moved = Platform.isAndroid || recoverMovedFiles
+                ? await DownloadFileRecovery(
+                    history: _db,
+                  ).recover(filePath, historyId: id, knownMissing: true)
+                : null;
+            if (moved != null) {
+              recoveredIds.add(id);
+              return MapEntry(id, true);
+            }
             final sibling = await _findConvertedSibling(filePath);
             if (sibling != null) {
               _historyLog.i(
@@ -785,7 +1008,7 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
               return MapEntry(id, true);
             }
 
-            return MapEntry(id, false);
+            return MapEntry(id, stored);
           } catch (e) {
             _historyLog.w('Error checking file existence for $id: $e');
             return MapEntry(id, null);
@@ -794,6 +1017,12 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
       );
 
       for (final check in checks) {
+        if (check != null && check.value == null) {
+          _historyLog.d(
+            'Keeping download whose storage cannot be checked: ${check.key} '
+            '(${pathById[check.key] ?? ''})',
+          );
+        }
         if (check == null || check.value != false) continue;
         orphanedIds.add(check.key);
         _historyLog.d(
@@ -835,6 +1064,22 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
           final result = resultsById[id];
           final status = result?['status'] as String? ?? 'unknown';
           if (status == 'missing') {
+            try {
+              final moved = await DownloadFileRecovery(history: _db).recover(
+                entry['file_path'] as String,
+                historyId: id,
+                knownMissing: true,
+              );
+              if (moved != null) {
+                recoveredIds.add(id);
+                continue;
+              }
+            } catch (error) {
+              _historyLog.w(
+                'Retaining download while its new folder is unavailable: $error',
+              );
+              continue;
+            }
             orphanedIds.add(id);
             _historyLog.d(
               'Found orphaned SAF entry: $id (${pathById[id] ?? ''})',
@@ -875,6 +1120,7 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
       replacementFileNames: replacementFileNames,
       replacementRelativeDirs: replacementRelativeDirs,
       pathById: pathById,
+      recoveredIds: recoveredIds,
     );
   }
 
@@ -1017,20 +1263,32 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
       missingIds: result.orphanedIds.toSet(),
       previousSuspectIds: previousSuspectIds,
     );
+    final prefWrites = <Future<bool>>[];
     for (final id in checkedIds) {
       final key = '$_startupOrphanSuspectPrefix$id';
-      await prefs.remove('$_legacyStartupOrphanSuspectPrefix$id');
+      final legacyKey = '$_legacyStartupOrphanSuspectPrefix$id';
+      if (prefs.containsKey(legacyKey)) {
+        prefWrites.add(prefs.remove(legacyKey));
+      }
       if (decision.pendingIds.contains(id)) {
-        await prefs.setBool(key, true);
+        if (prefs.getBool(key) != true) {
+          prefWrites.add(prefs.setBool(key, true));
+        }
         _historyLog.d(
           'Deferring orphan removal until next pass: $id (${result.pathById[id] ?? ''})',
         );
-      } else {
-        await prefs.remove(key);
+      } else if (prefs.containsKey(key)) {
+        prefWrites.add(prefs.remove(key));
       }
     }
     for (final replacement in result.replacementPaths.entries) {
-      await prefs.remove('$_startupOrphanSuspectPrefix${replacement.key}');
+      final key = '$_startupOrphanSuspectPrefix${replacement.key}';
+      if (prefs.containsKey(key)) {
+        prefWrites.add(prefs.remove(key));
+      }
+    }
+    if (prefWrites.isNotEmpty) {
+      await Future.wait(prefWrites);
     }
 
     final confirmedOrphanIds = decision.confirmedIds.toList(growable: false);
@@ -1113,6 +1371,60 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
     return committed.deleted;
   }
 
+  /// Relinks downloads whose files were moved: into the current download
+  /// folder with the same subfolders and name, or to a converted copy next to
+  /// the old file. Unlike [cleanupOrphanedDownloads], nothing is removed;
+  /// downloads whose files cannot be found are only counted as [missing].
+  Future<({int relinked, int missing})> findMovedDownloads() async {
+    _historyLog.i('Looking for moved downloads...');
+    final missingIds = <String>{};
+    final recoveredIds = <String>{};
+    final replacementPaths = <String, String>{};
+    final replacementFileNames = <String, String>{};
+    final replacementRelativeDirs = <String, String>{};
+    final inspectedEntries = <Map<String, dynamic>>[];
+    const pageSize = 256;
+    var offset = 0;
+
+    while (true) {
+      final entries = await _db.getEntriesWithPathsPage(
+        limit: pageSize,
+        offset: offset,
+      );
+      if (entries.isEmpty) break;
+      inspectedEntries.addAll(entries);
+      final result = await _inspectOrphanedEntries(
+        entries,
+        recoverMovedFiles: true,
+      );
+      missingIds.addAll(result.orphanedIds);
+      recoveredIds.addAll(result.recoveredIds);
+      replacementPaths.addAll(result.replacementPaths);
+      replacementFileNames.addAll(result.replacementFileNames);
+      replacementRelativeDirs.addAll(result.replacementRelativeDirs);
+      if (entries.length < pageSize) break;
+      // Recovery changes paths, not rows, so the pages stay in place.
+      offset += entries.length;
+    }
+
+    var repaired = 0;
+    if (replacementPaths.isNotEmpty) {
+      final committed = await _commitInspectedHistoryChanges(
+        entries: inspectedEntries,
+        orphanedIds: const [],
+        replacementPaths: replacementPaths,
+        replacementFileNames: replacementFileNames,
+        replacementRelativeDirs: replacementRelativeDirs,
+      );
+      repaired = committed.repaired;
+    }
+    final relinked = recoveredIds.length + repaired;
+    _historyLog.i(
+      'Relinked $relinked moved downloads; ${missingIds.length} still missing',
+    );
+    return (relinked: relinked, missing: missingIds.length);
+  }
+
   Future<void> clearHistory() async {
     try {
       await _enqueueHistoryWrite(() async {
@@ -1126,12 +1438,6 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
     }
   }
 
-  /// Replaces all download history with [items] (each in the
-  /// [DownloadHistoryItem.toJson] shape) from a restored backup, then reloads
-  /// the in-memory state from storage.
-  Future<void> restoreFromBackup(List<Map<String, dynamic>> items) =>
-      restoreFromBackupStream(Stream.fromIterable(items));
-
   /// Serializes backup replacement with existing history writes. Repair iOS
   /// paths before publishing the restored history to Library and maintenance.
   Future<void> restoreFromBackupOperation(Future<void> Function() restore) =>
@@ -1140,11 +1446,6 @@ class DownloadHistoryNotifier extends Notifier<DownloadHistoryState> {
         await _db.migrateIosContainerPaths(force: true);
         await _loadFromDatabase();
       });
-
-  /// Restores a large v2 backup without retaining the complete history in
-  /// Dart memory. SQLite writes are grouped to keep JNI/channel overhead low.
-  Future<void> restoreFromBackupStream(Stream<Map<String, dynamic>> items) =>
-      restoreFromBackupOperation(() => _db.replaceAll(items));
 }
 
 final downloadHistoryProvider =
@@ -1177,43 +1478,135 @@ final downloadHistoryBatchExistsProvider = FutureProvider.autoDispose
       };
     });
 
+/// The in-memory index keys of one lookup, derived once per request.
+typedef _MemoryLookupKeys = ({
+  List<String> spotifyIds,
+  String isrc,
+  String trackArtist,
+});
+
+_MemoryLookupKeys _memoryLookupKeys(HistoryLookupRequest request) => (
+  spotifyIds: HistoryDatabase.spotifyLookupCandidates(request.spotifyId),
+  isrc: request.isrc?.trim() ?? '',
+  trackArtist: DownloadHistoryState.trackArtistKey(
+    request.trackName,
+    request.artistName,
+  ),
+);
+
 bool _historyLookupExistsInMemory(
   DownloadHistoryState state,
-  HistoryLookupRequest request,
+  _MemoryLookupKeys keys,
 ) {
-  for (final candidate in HistoryDatabase.spotifyLookupCandidates(
-    request.spotifyId,
-  )) {
+  for (final candidate in keys.spotifyIds) {
     if (state.getBySpotifyId(candidate) != null) return true;
   }
 
-  final isrc = request.isrc?.trim();
-  if (isrc != null && isrc.isNotEmpty && state.getByIsrc(isrc) != null) {
+  if (keys.isrc.isNotEmpty && state.getByIsrc(keys.isrc) != null) {
     return true;
   }
 
-  return state.findByTrackAndArtist(request.trackName, request.artistName) !=
-      null;
+  return state.findByTrackArtistKey(keys.trackArtist) != null;
+}
+
+Set<String> _mergeVisibleHistoryKeys(
+  DownloadHistoryState state,
+  List<_MemoryLookupKeys> memoryKeys,
+  List<String> lookupKeys,
+  Set<String> persistedKeys,
+) {
+  final keys = <String>{...persistedKeys};
+  for (var i = 0; i < memoryKeys.length; i++) {
+    if (_historyLookupExistsInMemory(state, memoryKeys[i])) {
+      keys.add(lookupKeys[i]);
+    }
+  }
+  return keys;
 }
 
 Set<String> mergeVisibleHistoryLookupKeys({
   required DownloadHistoryState state,
   required HistoryBatchLookupRequest request,
   required Set<String> persistedKeys,
-}) {
-  final keys = <String>{...persistedKeys};
-  for (final track in request.tracks) {
-    if (_historyLookupExistsInMemory(state, track)) {
-      keys.add(track.lookupKey);
-    }
-  }
-  return keys;
-}
+}) => _mergeVisibleHistoryKeys(
+  state,
+  request.tracks.map(_memoryLookupKeys).toList(growable: false),
+  request.lookupKeys,
+  persistedKeys,
+);
 
 class _VisibleHistoryBatchExistsNotifier extends Notifier<Set<String>> {
   _VisibleHistoryBatchExistsNotifier(this.request);
 
   final HistoryBatchLookupRequest request;
+  late final List<String> _lookupKeys = request.lookupKeys;
+  late final List<_MemoryLookupKeys> _memoryKeys = request.tracks
+      .map(_memoryLookupKeys)
+      .toList(growable: false);
+  late final ({
+    Map<String, List<String>> bySpotifyId,
+    Map<String, List<String>> byIsrc,
+    Map<String, List<String>> byTrackArtist,
+  })
+  _reverseIndex = _buildReverseIndex();
+  List<DownloadHistoryItem>? _mergedLookupItems;
+  Set<String>? _mergedPersistedKeys;
+  Set<String> _merged = const <String>{};
+
+  ({
+    Map<String, List<String>> bySpotifyId,
+    Map<String, List<String>> byIsrc,
+    Map<String, List<String>> byTrackArtist,
+  })
+  _buildReverseIndex() {
+    final bySpotifyId = <String, List<String>>{};
+    final byIsrc = <String, List<String>>{};
+    final byTrackArtist = <String, List<String>>{};
+    for (var i = 0; i < _memoryKeys.length; i++) {
+      final memory = _memoryKeys[i];
+      final lookupKey = _lookupKeys[i];
+      for (final candidate in memory.spotifyIds) {
+        (bySpotifyId[candidate] ??= <String>[]).add(lookupKey);
+      }
+      if (memory.isrc.isNotEmpty) {
+        (byIsrc[memory.isrc] ??= <String>[]).add(lookupKey);
+      }
+      if (memory.trackArtist.isNotEmpty) {
+        (byTrackArtist[memory.trackArtist] ??= <String>[]).add(lookupKey);
+      }
+    }
+    return (
+      bySpotifyId: bySpotifyId,
+      byIsrc: byIsrc,
+      byTrackArtist: byTrackArtist,
+    );
+  }
+
+  List<String>? _matchingLookupKeys(DownloadHistoryItem item) {
+    List<String>? matched;
+    void addAll(List<String>? keys) {
+      if (keys == null) return;
+      (matched ??= <String>[]).addAll(keys);
+    }
+
+    // Untrimmed, as the history indexes the full merge reads store them.
+    final spotifyId = item.spotifyId;
+    if (spotifyId != null && spotifyId.isNotEmpty) {
+      addAll(_reverseIndex.bySpotifyId[spotifyId]);
+    }
+    final isrc = item.isrc;
+    if (isrc != null && isrc.isNotEmpty) {
+      addAll(_reverseIndex.byIsrc[isrc]);
+    }
+    final trackArtist = DownloadHistoryState.trackArtistKey(
+      item.trackName,
+      item.artistName,
+    );
+    if (trackArtist.isNotEmpty) {
+      addAll(_reverseIndex.byTrackArtist[trackArtist]);
+    }
+    return matched;
+  }
 
   @override
   Set<String> build() {
@@ -1226,11 +1619,39 @@ class _VisibleHistoryBatchExistsNotifier extends Notifier<Set<String>> {
           data: (keys) => keys,
           orElse: () => const <String>{},
         );
-    return mergeVisibleHistoryLookupKeys(
-      state: history,
-      request: request,
-      persistedKeys: persistedKeys,
+    final lookupItems = history.lookupItems;
+    final previousLookupItems = _mergedLookupItems;
+    // The lookup indexes live and change with lookupItems, so revision bumps
+    // and count refreshes cannot change which tracks are held in memory.
+    if (identical(lookupItems, previousLookupItems) &&
+        identical(persistedKeys, _mergedPersistedKeys)) {
+      return _merged;
+    }
+    // One finished download prepends one row: match just that row against the
+    // request's reverse index instead of every requested track.
+    if (previousLookupItems != null &&
+        previousLookupItems.isNotEmpty &&
+        identical(persistedKeys, _mergedPersistedKeys) &&
+        lookupItems.length == previousLookupItems.length + 1 &&
+        identical(lookupItems[1], previousLookupItems.first) &&
+        identical(lookupItems.last, previousLookupItems.last)) {
+      final matched = _matchingLookupKeys(lookupItems.first);
+      _mergedLookupItems = lookupItems;
+      if (matched == null || matched.every(_merged.contains)) {
+        return _merged;
+      }
+      _merged = <String>{..._merged, ...matched};
+      return _merged;
+    }
+    _merged = _mergeVisibleHistoryKeys(
+      history,
+      _memoryKeys,
+      _lookupKeys,
+      persistedKeys,
     );
+    _mergedLookupItems = lookupItems;
+    _mergedPersistedKeys = persistedKeys;
+    return _merged;
   }
 
   @override

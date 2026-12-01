@@ -59,7 +59,33 @@ impl<R: Read + Seek> Input<'_, R> {
 }
 
 pub(super) fn read(reader: &mut (impl Read + Seek)) -> Result<AudioMetadata, String> {
-    let mut metadata = v2(reader).unwrap_or_default();
+    read_inner(reader, None)
+}
+
+pub(super) fn read_with_cover(
+    reader: &mut (impl Read + Seek),
+    cover: &mut Option<CoverArt>,
+) -> Result<AudioMetadata, String> {
+    read_inner(reader, Some(cover))
+}
+
+fn read_inner(
+    reader: &mut (impl Read + Seek),
+    cover: Option<&mut Option<CoverArt>>,
+) -> Result<AudioMetadata, String> {
+    let mut metadata = match cover {
+        Some(slot) => match v2_with_cover(reader, true) {
+            Ok((metadata, artwork)) => {
+                *slot = artwork;
+                metadata
+            }
+            Err(_) => {
+                *slot = None;
+                AudioMetadata::default()
+            }
+        },
+        None => v2(reader).unwrap_or_default(),
+    };
     if (metadata.title.is_empty() || metadata.artist.is_empty())
         && let Ok(old) = v1(reader)
     {
@@ -211,6 +237,7 @@ fn frames<R: Read + Seek>(
     mut cover: Option<&mut Option<CoverArt>>,
 ) -> Result<(), String> {
     let (header_size, id_size) = if version == 2 { (6, 3) } else { (10, 4) };
+    let mut user_text_lyrics = false;
     while remaining >= header_size as u64 {
         let header = bytes(input, header_size)?;
         remaining -= header_size as u64;
@@ -274,7 +301,13 @@ fn frames<R: Read + Seek>(
                 *cover = picture_frame(&data[offset..], version);
             }
         } else {
-            apply(metadata, version, id, &data[offset..]);
+            apply(
+                metadata,
+                version,
+                id,
+                &data[offset..],
+                &mut user_text_lyrics,
+            );
         }
     }
     Ok(())
@@ -314,7 +347,13 @@ pub(in crate::tags) fn picture_frame(data: &[u8], version: u8) -> Option<CoverAr
     })
 }
 
-fn apply(metadata: &mut AudioMetadata, version: u8, id: &[u8], data: &[u8]) {
+fn apply(
+    metadata: &mut AudioMetadata,
+    version: u8,
+    id: &[u8],
+    data: &[u8],
+    user_text_lyrics: &mut bool,
+) {
     let text = data
         .split_first()
         .map(|(encoding, body)| decode(*encoding, body))
@@ -369,8 +408,11 @@ fn apply(metadata: &mut AudioMetadata, version: u8, id: &[u8], data: &[u8]) {
             if !value.is_empty() {
                 if id == b"COMM" {
                     metadata.comment = value;
-                } else if metadata.lyrics.is_empty() {
+                } else if metadata.lyrics.is_empty() || *user_text_lyrics {
+                    // A real USLT wins over lyrics a TXXX frame supplied,
+                    // wherever in the tag each frame sits.
                     metadata.lyrics = value;
+                    *user_text_lyrics = false;
                 }
             }
         }
@@ -391,6 +433,7 @@ fn apply(metadata: &mut AudioMetadata, version: u8, id: &[u8], data: &[u8]) {
                 && !value.is_empty()
             {
                 metadata.lyrics = value.clone();
+                *user_text_lyrics = true;
             }
             match uppercase(&description).as_str() {
                 "ITUNESADVISORY" => metadata.explicit = truthy(&value),

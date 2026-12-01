@@ -1,6 +1,6 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
@@ -14,12 +14,14 @@ class MosixPlayerFavoriteButton extends ConsumerStatefulWidget {
     this.compact = false,
     this.color,
     this.iconSize,
+    this.padding = const EdgeInsets.all(8),
   });
 
   final MediaItem mediaItem;
   final bool compact;
   final Color? color;
   final double? iconSize;
+  final EdgeInsetsGeometry padding;
 
   @override
   ConsumerState<MosixPlayerFavoriteButton> createState() =>
@@ -72,6 +74,7 @@ class _MosixPlayerFavoriteButtonState
             : context.l10n.trackOptionAddToLoved,
         color: widget.color ?? Theme.of(context).colorScheme.onSurface,
         iconSize: widget.iconSize ?? (widget.compact ? 28 : 24),
+        padding: widget.padding,
         onPressed: _saving ? null : _toggle,
       ),
     );

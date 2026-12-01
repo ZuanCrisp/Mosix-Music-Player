@@ -1,6 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/repo_provider.dart';
@@ -10,10 +10,14 @@ import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/widgets/extension_repo_card.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
+import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/expressive_button.dart';
+import 'package:mosix/widgets/extension_icon_image.dart';
 
 class ExtensionDetailsScreen extends ConsumerStatefulWidget {
   final RepoExtension extension;
@@ -27,62 +31,98 @@ class ExtensionDetailsScreen extends ConsumerStatefulWidget {
 
 class _ExtensionDetailsScreenState
     extends ConsumerState<ExtensionDetailsScreen> {
+  /// The repository picked to install from, while not installed.
+  String? _installSource;
+
   @override
   Widget build(BuildContext context) {
     final storeState = ref.watch(repoProvider);
 
-    final liveExtension =
+    final id = widget.extension.id.toLowerCase();
+    final merged =
         storeState.extensions
-            .where((e) => e.id == widget.extension.id)
+            .where((e) => e.id.toLowerCase() == id)
             .firstOrNull ??
         widget.extension;
+    final chosen = !merged.isInstalled && _installSource != null
+        ? merged.sourceEntry(_installSource!)
+        : null;
+    final liveExtension = chosen?.copyWith(sources: merged.sources) ?? merged;
+    final canChangeSource =
+        merged.sources.length > 1 ||
+        (merged.sourceMissing && merged.sources.isNotEmpty);
+    final showRepository =
+        storeState.hasMultipleRepositories || merged.sourceMissing;
 
     final isDownloading = storeState.downloadingId == liveExtension.id;
     final colorScheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      body: CustomScrollView(
-        slivers: [
-          _buildAppBar(context, liveExtension, colorScheme),
-          _buildInfoCard(context, liveExtension, colorScheme, isDownloading),
-          _buildSectionHeader(
-            context,
-            context.l10n.aboutTitle,
-            Icons.info_outline,
-            colorScheme,
-          ),
-          _buildDescription(context, liveExtension, colorScheme),
-
-          if (liveExtension.tags.isNotEmpty) ...[
+    return MosixSettingsTheme(
+      child: Scaffold(
+        body: CustomScrollView(
+          slivers: [
+            _buildAppBar(context, liveExtension, colorScheme),
+            _buildInfoCard(context, liveExtension, colorScheme, isDownloading),
+            if (merged.sourceMissing)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding:
+                      const EdgeInsets.fromLTRB(16, 0, 16, 16) +
+                      EdgeInsets.symmetric(horizontal: wideListInset(context)),
+                  child: ErrorCard(
+                    key: const ValueKey('store-source-missing'),
+                    error: canChangeSource
+                        ? context.l10n.storeSourceMissing
+                        : context.l10n.storeSourceMissingNoOther,
+                    colorScheme: colorScheme,
+                  ),
+                ),
+              ),
             _buildSectionHeader(
               context,
-              context.l10n.extensionDetailsTags,
-              Icons.tag,
+              context.l10n.aboutTitle,
+              Icons.info_outline,
               colorScheme,
             ),
-            _buildTags(context, liveExtension, colorScheme),
+            _buildDescription(context, liveExtension, colorScheme),
+
+            if (liveExtension.tags.isNotEmpty) ...[
+              _buildSectionHeader(
+                context,
+                context.l10n.extensionDetailsTags,
+                Icons.tag,
+                colorScheme,
+              ),
+              _buildTags(context, liveExtension, colorScheme),
+            ],
+
+            _buildSectionHeader(
+              context,
+              context.l10n.extensionDetailsInformation,
+              Icons.table_chart_outlined,
+              colorScheme,
+            ),
+            _buildMetadataTable(
+              context,
+              liveExtension,
+              colorScheme,
+              showRepository: showRepository,
+              onChangeRepository: canChangeSource
+                  ? () => _changeRepository(liveExtension)
+                  : null,
+            ),
+
+            _buildSectionHeader(
+              context,
+              context.l10n.extensionCapabilities,
+              Icons.extension_outlined,
+              colorScheme,
+            ),
+            _buildCapabilities(context, liveExtension, colorScheme),
+
+            const NavBarSliverSpacer(),
           ],
-
-          _buildSectionHeader(
-            context,
-            context.l10n.extensionDetailsInformation,
-            Icons.table_chart_outlined,
-            colorScheme,
-          ),
-          _buildMetadataTable(context, liveExtension, colorScheme),
-
-          _buildSectionHeader(
-            context,
-            context.l10n.extensionCapabilities,
-            Icons.extension_outlined,
-            colorScheme,
-          ),
-          _buildCapabilities(context, liveExtension, colorScheme),
-
-          SliverToBoxAdapter(
-            child: SizedBox(height: 32 + context.navBarBottomInset),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -120,8 +160,12 @@ class _ExtensionDetailsScreenState
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(24),
                 child: ext.iconUrl != null && ext.iconUrl!.isNotEmpty
-                    ? Image.network(
-                        ext.iconUrl!,
+                    ? Image(
+                        image: ExtensionIconImage(
+                          NetworkImage(ext.iconUrl!),
+                          extent: (100 * MediaQuery.devicePixelRatioOf(context))
+                              .ceil(),
+                        ),
                         fit: BoxFit.cover,
                         errorBuilder: (context, error, stackTrace) =>
                             _buildFallbackIcon(ext, colorScheme, 50),
@@ -241,9 +285,6 @@ class _ExtensionDetailsScreenState
                       ),
                       style: FilledButton.styleFrom(
                         minimumSize: const Size.fromHeight(52),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
                       ),
                       child: Text(
                         '${context.l10n.storeUpdate} v${ext.version}',
@@ -263,9 +304,6 @@ class _ExtensionDetailsScreenState
                             ),
                             style: OutlinedButton.styleFrom(
                               minimumSize: const Size(0, 52),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
-                              ),
                             ),
                             child: Text(context.l10n.storeInstalled),
                           ),
@@ -282,9 +320,6 @@ class _ExtensionDetailsScreenState
                             backgroundColor: colorScheme.errorContainer,
                             foregroundColor: colorScheme.onErrorContainer,
                             minimumSize: const Size(52, 52),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
                           ),
                           tooltip: context.l10n.extensionsUninstall,
                         ),
@@ -300,9 +335,6 @@ class _ExtensionDetailsScreenState
                       ),
                       style: FilledButton.styleFrom(
                         minimumSize: const Size.fromHeight(52),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
                       ),
                       child: Text(context.l10n.storeInstall),
                     ),
@@ -417,8 +449,10 @@ class _ExtensionDetailsScreenState
   Widget _buildMetadataTable(
     BuildContext context,
     RepoExtension ext,
-    ColorScheme colorScheme,
-  ) {
+    ColorScheme colorScheme, {
+    required bool showRepository,
+    VoidCallback? onChangeRepository,
+  }) {
     return SliverPadding(
       padding:
           const EdgeInsets.symmetric(horizontal: 16, vertical: 8) +
@@ -440,7 +474,20 @@ class _ExtensionDetailsScreenState
                 label: context.l10n.extensionId,
                 value: ext.id,
                 colorScheme: colorScheme,
+                isLast: !showRepository,
               ),
+              if (showRepository)
+                _MetadataRow(
+                  key: const ValueKey('store-extension-repository'),
+                  label: context.l10n.storeExtensionRepository,
+                  value: ext.registryName.isEmpty
+                      ? ext.registryUrl
+                      : ext.registryName,
+                  colorScheme: colorScheme,
+                  isLast: true,
+                  onTap: onChangeRepository,
+                  tapLabel: context.l10n.storeChangeRepoTooltip,
+                ),
             ],
           ),
         ),
@@ -559,10 +606,55 @@ class _ExtensionDetailsScreenState
     }
   }
 
+  /// Picks another repository that lists the extension: an installed one
+  /// moves its pin (nothing is reinstalled), one not installed installs
+  /// from the picked repository.
+  Future<void> _changeRepository(RepoExtension ext) async {
+    await showAppChoiceSheet<String>(
+      context: context,
+      title: context.l10n.storeChangeRepoTooltip,
+      subtitle: ext.displayName,
+      selected: ext.registryUrl,
+      choices: [
+        for (final source in ext.sources)
+          AppChoice(
+            source.registryUrl,
+            Icons.link,
+            source.registryName.isEmpty
+                ? source.registryUrl
+                : source.registryName,
+            subtitle: 'v${source.version}',
+          ),
+      ],
+      onSelected: (url) async {
+        if (url == ext.registryUrl) return;
+        if (!ext.isInstalled) {
+          setState(() => _installSource = url);
+          return;
+        }
+        final l10n = context.l10n;
+        await ref
+            .read(repoProvider.notifier)
+            .changeExtensionSource(ext.id, url);
+        final name = ext.sourceEntry(url)?.registryName ?? url;
+        if (mounted) {
+          showAppSnackBar(
+            context,
+            content: Text(l10n.storeRepositoryChanged(ext.displayName, name)),
+            behavior: SnackBarBehavior.floating,
+          );
+        }
+      },
+    );
+  }
+
   Future<void> _installExtension(RepoExtension ext) async {
     final success = await ref
         .read(repoProvider.notifier)
-        .installExtensionToDefaultPaths(ext.id);
+        .installExtensionToDefaultPaths(
+          ext.id,
+          registryUrl: ext.registryUrl.isEmpty ? null : ext.registryUrl,
+        );
 
     if (mounted) {
       showAppSnackBar(
@@ -596,32 +688,18 @@ class _ExtensionDetailsScreenState
   }
 
   Future<void> _uninstallExtension(RepoExtension ext) async {
-    final confirm = await showAppDialog<bool>(
-      context: context,
-      builder: (context) => AppAlertDialog(
-        title: Text(context.l10n.dialogUninstallExtension),
-        content: Text(
-          context.l10n.dialogUninstallExtensionMessage(ext.displayName),
-        ),
-        actions: [
-          AppDialogAction(
-            isDefault: true,
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(context.l10n.dialogCancel),
-          ),
-          AppDialogAction(
-            isDestructive: true,
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
-            ),
-            child: Text(context.l10n.dialogUninstall),
-          ),
-        ],
-      ),
+    final confirm = await showAppConfirmDialog(
+      context,
+      title: context.l10n.dialogUninstallExtension,
+      message: context.l10n.dialogUninstallExtensionMessage(ext.displayName),
+      confirmLabel: context.l10n.dialogUninstall,
+      destructive: true,
+      filled: false,
+      cancelIsDefault: true,
+      errorConfirm: true,
     );
 
-    if (confirm == true) {
+    if (confirm) {
       await ref.read(extensionProvider.notifier).removeExtension(ext.id);
       await ref.read(repoProvider.notifier).refresh();
       if (mounted) {
@@ -679,44 +757,72 @@ class _MetadataRow extends StatelessWidget {
   final ColorScheme colorScheme;
   final bool isLast;
 
+  /// Makes the row a button (with a chevron) announced as [tapLabel].
+  final VoidCallback? onTap;
+  final String? tapLabel;
+
   const _MetadataRow({
+    super.key,
     required this.label,
     required this.value,
     required this.colorScheme,
     this.isLast = false,
+    this.onTap,
+    this.tapLabel,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  color: colorScheme.onSurfaceVariant,
-                  fontSize: 14,
-                ),
+    Widget row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 14),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                color: colorScheme.onSurface,
+                fontWeight: FontWeight.w500,
+                fontSize: 14,
               ),
-              Expanded(
-                child: Text(
-                  value,
-                  textAlign: TextAlign.end,
-                  style: TextStyle(
-                    color: colorScheme.onSurface,
-                    fontWeight: FontWeight.w500,
-                    fontSize: 14,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (onTap != null) ...[
+            const SizedBox(width: 4),
+            Icon(
+              context.isMosix ? CupertinoIcons.forward : Icons.chevron_right,
+              size: 20,
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ],
+        ],
+      ),
+    );
+    if (onTap != null) {
+      row = Semantics(
+        button: true,
+        hint: tapLabel,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: context.tokens.minTouchTarget,
+            ),
+            child: row,
           ),
         ),
+      );
+    }
+    return Column(
+      children: [
+        row,
         // Material groups rows by the card alone; dividers are Mosix's.
         if (!isLast && context.isMosix)
           Divider(

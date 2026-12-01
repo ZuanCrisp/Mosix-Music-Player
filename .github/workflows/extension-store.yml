@@ -1,0 +1,37 @@
+name: Extension store checks
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'extension-store/**'
+      - '.github/workflows/extension-store.yml'
+  pull_request:
+    paths:
+      - 'extension-store/**'
+      - '.github/workflows/extension-store.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-store-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-and-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: extension-store
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Provider regressions
+        run: node --test tests/*.test.cjs
+      - name: Validate source-backed package bytes and registry hashes
+        run: python3 scripts/build_packages.py --check

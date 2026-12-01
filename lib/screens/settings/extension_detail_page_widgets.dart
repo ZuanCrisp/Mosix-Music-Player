@@ -8,7 +8,11 @@ class _ExtensionOverviewSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final content = Padding(padding: const EdgeInsets.all(20), child: child);
-    if (context.isMosix) return MosixGlassPanel(child: content);
+    if (context.isMosix) {
+      // The card scrolls over the plain page background, so a backdrop pass
+      // would only filter a flat color.
+      return MosixGlassPanel(samplesBackdrop: false, child: content);
+    }
     return DecoratedBox(
       decoration: BoxDecoration(
         color: Theme.of(
@@ -145,9 +149,7 @@ class _CapabilityItem extends StatelessWidget {
             children: [
               AppIcon(
                 context.adaptiveIcon(icon),
-                color: context.isMosix || enabled
-                    ? colorScheme.primary
-                    : colorScheme.outline,
+                color: enabled ? colorScheme.primary : colorScheme.outline,
               ),
               const SizedBox(width: 16),
               Expanded(
@@ -173,9 +175,7 @@ class _CapabilityItem extends StatelessWidget {
                           ? CupertinoIcons.check_mark_circled_solid
                           : CupertinoIcons.xmark_circle)
                     : (enabled ? Icons.check_circle : Icons.cancel_outlined),
-                color: context.isMosix || enabled
-                    ? colorScheme.primary
-                    : colorScheme.outline,
+                color: enabled ? colorScheme.primary : colorScheme.outline,
               ),
             ],
           ),
@@ -365,7 +365,13 @@ class _PermissionItem extends StatelessWidget {
     IconData icon = Icons.security;
     String description = permission;
 
-    if (permission.startsWith('network:')) {
+    if (permission == 'network:*') {
+      icon = Icons.language;
+      description = 'Network access to: all domains';
+    } else if (permission == 'network:http') {
+      icon = Icons.warning_amber_outlined;
+      description = 'Unencrypted HTTP connections allowed';
+    } else if (permission.startsWith('network:')) {
       icon = Icons.language;
       description = 'Network access to: ${permission.substring(8)}';
     } else if (permission.startsWith('storage:')) {
@@ -510,16 +516,21 @@ class _SettingItemState extends State<_SettingItem> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final option in widget.setting.options ?? <String>[])
-              AppSheetOption.choice(
-                title: Text(
-                  widget.countryOptions
-                      ? extensionCountryName(sheetContext, option)
-                      : option,
-                ),
-                selected: option == widget.value,
-                onTap: () => Navigator.pop(sheetContext, option),
-              ),
+            AppSheetOptions(
+              children: [
+                for (final option in widget.setting.options ?? <String>[])
+                  AppSheetOption.choice(
+                    title: Text(
+                      widget.countryOptions
+                          ? extensionCountryName(sheetContext, option)
+                          : option,
+                    ),
+                    selected: option == widget.value,
+                    onTap: () => Navigator.pop(sheetContext, option),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
           ],
         ),
       ),
@@ -687,6 +698,68 @@ class _PostProcessingHookItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    return _ExtensionFeatureRow(
+      cupertinoIcon: CupertinoIcons.wand_stars,
+      materialIcon: Icons.auto_fix_high,
+      title: hook.name,
+      description: hook.description,
+      extra: hook.supportedFormats.isEmpty
+          ? null
+          : Wrap(
+              spacing: 4,
+              children: hook.supportedFormats.map((format) {
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    format.toUpperCase(),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+      pill: hook.defaultEnabled ? context.l10n.extensionsHomeFeedAuto : null,
+      pillColor: colorScheme.primaryContainer,
+      pillTextColor: colorScheme.onPrimaryContainer,
+      showDivider: showDivider,
+    );
+  }
+}
+
+class _ExtensionFeatureRow extends StatelessWidget {
+  const _ExtensionFeatureRow({
+    required this.cupertinoIcon,
+    required this.materialIcon,
+    required this.title,
+    this.description,
+    this.extra,
+    this.pill,
+    required this.pillColor,
+    required this.pillTextColor,
+    required this.showDivider,
+  });
+
+  final IconData cupertinoIcon;
+  final IconData materialIcon;
+  final String title;
+  final String? description;
+  final Widget? extra;
+  final String? pill;
+  final Color pillColor;
+  final Color pillTextColor;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -705,9 +778,7 @@ class _PostProcessingHookItem extends StatelessWidget {
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: AppIcon(
-                  context.isMosix
-                      ? CupertinoIcons.wand_stars
-                      : Icons.auto_fix_high,
+                  context.isMosix ? cupertinoIcon : materialIcon,
                   color: context.isMosix
                       ? colorScheme.primary
                       : colorScheme.onSecondaryContainer,
@@ -720,63 +791,39 @@ class _PostProcessingHookItem extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      hook.name,
+                      title,
                       style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-                    if (hook.description != null) ...[
+                    if (description != null) ...[
                       const SizedBox(height: 2),
                       Text(
-                        hook.description!,
+                        description!,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ],
-                    if (hook.supportedFormats.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 4,
-                        children: hook.supportedFormats.map((format) {
-                          return Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colorScheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              format.toUpperCase(),
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: colorScheme.onSurfaceVariant,
-                                  ),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ],
+                    if (extra != null) ...[const SizedBox(height: 4), extra!],
                   ],
                 ),
               ),
-              if (hook.defaultEnabled)
+              if (pill != null)
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: colorScheme.primaryContainer,
+                    color: pillColor,
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    context.l10n.extensionsHomeFeedAuto,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colorScheme.onPrimaryContainer,
-                    ),
+                    pill!,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelSmall?.copyWith(color: pillTextColor),
                   ),
                 ),
             ],
@@ -879,31 +926,24 @@ class _URLHandlerInfo extends StatelessWidget {
               );
             }).toList(),
           ),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: [
-                AppIcon(
-                  Icons.info_outline,
-                  size: 20,
-                  color: colorScheme.primary,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    context.l10n.extensionCustomUrlHandlingShareHint,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              AppIcon.adaptive(
+                Icons.info_outline,
+                size: 20,
+                color: colorScheme.primary,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  context.l10n.extensionCustomUrlHandlingShareHint,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ),
@@ -920,91 +960,27 @@ class _QualityOptionItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: context.isMosix
-                      ? Colors.transparent
-                      : colorScheme.secondaryContainer,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: AppIcon(
-                  context.isMosix
-                      ? CupertinoIcons.waveform
-                      : Icons.high_quality,
-                  color: context.isMosix
-                      ? colorScheme.primary
-                      : colorScheme.onSecondaryContainer,
-                  size: 20,
-                ),
+    final description = quality.description;
+    return _ExtensionFeatureRow(
+      cupertinoIcon: CupertinoIcons.waveform,
+      materialIcon: Icons.high_quality,
+      title: quality.label,
+      description: description?.isNotEmpty == true ? description : null,
+      extra: context.isMosix
+          ? null
+          : Text(
+              quality.id,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: colorScheme.primary,
+                fontFamily: 'monospace',
               ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      quality.label,
-                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    if (quality.description != null &&
-                        quality.description!.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        quality.description!,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                    if (!context.isMosix) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        quality.id,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: colorScheme.primary,
-                          fontFamily: 'monospace',
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (quality.settings.isNotEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: colorScheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    context.l10n.extensionSettingsCount(
-                      quality.settings.length,
-                    ),
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        if (showDivider) const _ExtensionDivider(indent: 72),
-      ],
+            ),
+      pill: quality.settingsCount > 0
+          ? context.l10n.extensionSettingsCount(quality.settingsCount)
+          : null,
+      pillColor: colorScheme.surfaceContainerHighest,
+      pillTextColor: colorScheme.onSurfaceVariant,
+      showDivider: showDivider,
     );
   }
 }

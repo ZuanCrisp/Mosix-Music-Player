@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -153,6 +153,46 @@ void main() {
     });
   }
 
+  testWidgets('a cover on screen comes back after the cache is cleared', (
+    tester,
+  ) async {
+    final preview = await playerPreview(tester);
+    expect(preview, isNotNull);
+    final shown = <String?>[];
+    // File work started under the fake clock never ends, so the page is
+    // built and the cache cleared where real I/O completes.
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        app(
+          LocalLibraryArtworkBuilder(
+            coverPath: null,
+            filePath: audio.path,
+            builder: (_, path) {
+              shown.add(path);
+              return Text(path ?? 'placeholder');
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(shown.last, preview);
+
+      // What Storage & Cache does while this page stays open under it.
+      await DownloadedEmbeddedCoverResolver.clearPersistentCache();
+      expect(await File(preview!).exists(), isFalse);
+      DownloadedEmbeddedCoverResolver.announcePreviewsCleared();
+      await tester.pump();
+    });
+    // The deleted file is let go, and the cover is read from the song again.
+    expect(shown.last, isNull);
+    final again = await playerPreview(tester);
+    await tester.pump();
+    expect(shown.last, again);
+    expect(await tester.runAsync(() async => File(again!).readAsBytes()), png);
+    expect(extractions, 2);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('valid scanned file URI avoids extraction', (tester) async {
     await tester.runAsync(() async {
       await scannedCover.writeAsBytes(png);
@@ -170,6 +210,30 @@ void main() {
     expect(find.text(scannedCover.path), findsOneWidget);
     expect(extractions, 0);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a valid scanned cover builds once', (tester) async {
+    var builds = 0;
+    await tester.runAsync(() => scannedCover.writeAsBytes(png));
+    await tester.pumpWidget(
+      app(
+        LocalLibraryArtworkBuilder(
+          coverPath: scannedCover.path,
+          filePath: audio.path,
+          builder: (_, path) {
+            builds++;
+            return Text(path ?? 'placeholder');
+          },
+        ),
+      ),
+    );
+    for (var turn = 0; turn < 20; turn++) {
+      await tester.runAsync(() => scannedCover.stat());
+      await tester.pump();
+    }
+    expect(find.text(scannedCover.path), findsOneWidget);
+    expect(builds, 1);
+    expect(extractions, 0);
   });
 
   testWidgets(

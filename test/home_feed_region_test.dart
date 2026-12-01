@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,10 +11,13 @@ import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/explore_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/services/explore_cache_store.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/home_feed_region_setting.dart';
 import 'package:mosix/widgets/settings_group.dart';
+
+import 'support/preference_blob_fixture.dart';
 
 const _extension = Extension(
   id: 'example.feed',
@@ -93,8 +96,10 @@ void main() {
   late List<Map<String, dynamic>> writes;
   late bool failSave;
   Completer<String>? pendingFeed;
+  late PreferenceBlobFixture blobs;
 
-  setUp(() {
+  setUp(() async {
+    blobs = await PreferenceBlobFixture.create();
     SharedPreferences.setMockInitialValues({});
     settings = {'market': 'us', 'otherSetting': 'preserved'};
     writes = [];
@@ -120,7 +125,10 @@ void main() {
       return null;
     });
   });
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() async {
+    messenger.setMockMethodCallHandler(channel, null);
+    await blobs.close();
+  });
 
   ProviderContainer container({bool coldStart = false}) {
     final result = ProviderContainer(
@@ -185,11 +193,14 @@ void main() {
       );
       expect(writes.single, {'market': 'jp', 'otherSetting': 'preserved'});
       final prefs = await SharedPreferences.getInstance();
-      await _until(
-        () =>
-            prefs.getString('explore_home_feed_cache')?.contains('"JP"') ==
-            true,
-      );
+      String? cached;
+      for (var i = 0; i < 100; i++) {
+        cached = (await ExploreCacheStore(prefs).read()).payload;
+        if (cached?.contains('"JP"') == true) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(cached, contains('"JP"'));
+      expect(prefs.containsKey('explore_home_feed_cache'), isFalse);
     },
   );
 
@@ -303,7 +314,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('United States · Example Music'), findsOneWidget);
-      await tester.tap(find.text('Home feed country'));
+      await tester.tap(find.text('Search feed country'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Japan'));
       await tester.pumpAndSettle();

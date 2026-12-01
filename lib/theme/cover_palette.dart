@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_color_utilities/hct/hct.dart';
 import 'package:material_color_utilities/quantize/quantizer_celebi.dart';
@@ -36,6 +36,23 @@ int paletteSeedFromColorCounts(List<List<int>> colors) {
   return Score.score(populations, desired: 1).first;
 }
 
+/// The palette seed and [coverSourceColor] of one cover sample, in a single
+/// background job. Without native [colors] the same quantizer runs here.
+Future<(int, Color?)> _seedAndSourceColor(
+  (List<List<int>>?, Uint8List?, Uint8List?) sample,
+) async {
+  final (colors, premultiplied, straight) = sample;
+  return (
+    paletteSeedFromColorCounts(
+      colors ?? await _quantizePaletteInIsolate(premultiplied!),
+    ),
+    _sourceColorOf(straight),
+  );
+}
+
+Color? _sourceColorOf(Uint8List? straight) =>
+    straight == null ? null : coverSourceColor(ByteData.sublistView(straight));
+
 /// Whether a cover whose [coverSourceColor] is [source] reads as black and
 /// white: its HCT chroma is at most 12. Score would still pick a seed hue for
 /// it (or Material's blue fallback), which tints the whole scheme.
@@ -60,32 +77,39 @@ class CoverPalette {
   static final List<String> _cacheOrder = <String>[];
   static const int _maxEntries = 32;
 
+  /// [sourceColor] by versioned source, from either resolver. A null value
+  /// marks a decoded cover without opaque pixels or a failed pixel readback.
+  static final Map<String, Color?> _coverColors = {};
+  static final Map<String, String> _coverVersions = {};
+  static final Map<String, Future<Color?>> _pendingCoverColors = {};
+
   /// The neutral scheme of a near-grayscale cover, keyed by its cached tonal
   /// scheme so both leave the cache together.
   static final Expando<ColorScheme> _neutralSchemes = Expando();
 
-  static bool _isNetworkSource(String source) =>
-      source.startsWith('http://') || source.startsWith('https://');
+  /// Every form of one cover, such as a path and its `file://` URI, shares
+  /// the entries of its [coverImageSource].
+  static String _source(String source) => coverImageSource(source) ?? source;
 
   /// Includes the local file version so replacing artwork at the same path
   /// cannot reuse a palette derived from the previous image.
   static Future<String> cacheKeyFor(
     String source,
     Brightness brightness,
-  ) async {
-    var versionedSource = source;
-    if (!_isNetworkSource(source)) {
+  ) async => '${await _versionedSource(_source(source))}|${brightness.name}';
+
+  static Future<String> _versionedSource(String source) async {
+    if (!isHttpCoverUrl(source)) {
       try {
         final stat = await File(source).stat();
         if (stat.type != FileSystemEntityType.notFound) {
-          versionedSource =
-              '$source|${stat.modified.microsecondsSinceEpoch}|${stat.size}';
+          return '$source|${stat.modified.microsecondsSinceEpoch}|${stat.size}';
         }
       } catch (_) {
         // Resolution below will return null for inaccessible local files.
       }
     }
-    return '$versionedSource|${brightness.name}';
+    return source;
   }
 
   /// Cached scheme for [source], or null when it has not been resolved yet.
@@ -98,7 +122,7 @@ class CoverPalette {
     Brightness brightness, {
     bool neutralGrayscale = false,
   }) {
-    final scheme = _cache[_sourceKeys['$source|${brightness.name}']];
+    final scheme = _cache[_sourceKeys['${_source(source)}|${brightness.name}']];
     return neutralGrayscale ? _neutralFor(scheme) : scheme;
   }
 
@@ -108,59 +132,121 @@ class CoverPalette {
   /// Average cover colour before Material's accent selection or tonal mapping.
   /// Near-monochrome covers stay neutral instead of acquiring a seed hue.
   static Color? sourceColor(String source, Brightness brightness) =>
-      _sourceColors[_sourceKeys['$source|${brightness.name}']];
+      _sourceColors[_sourceKeys['${_source(source)}|${brightness.name}']];
 
-  /// Resolves the scheme for [source] (a network URL or a local file path).
-  /// Returns null when the image cannot be decoded. [neutralGrayscale] works
-  /// as in [peek] and shares the same palette job.
+  /// [sourceColor] of the last resolved version of [source], from either
+  /// [resolve] or [resolveSourceColor], whatever the brightness.
+  static Color? peekSourceColor(String source) =>
+      _coverColors[_coverVersions[_source(source)]];
+
+  /// Resolves the scheme for [source], a cover string in any form
+  /// [coverImageSource] reads. Returns null when the image cannot be
+  /// decoded. [neutralGrayscale] works as in [peek] and shares the same
+  /// palette job.
   static Future<ColorScheme?> resolve(
     String source,
     Brightness brightness, {
-    String? cacheKey,
     bool neutralGrayscale = false,
   }) {
-    final scheme = _resolveTonal(source, brightness, cacheKey: cacheKey);
+    final scheme = _resolveTonal(_source(source), brightness);
     return neutralGrayscale ? scheme.then(_neutralFor) : scheme;
   }
 
   static Future<ColorScheme?> _resolveTonal(
     String source,
-    Brightness brightness, {
-    String? cacheKey,
-  }) {
+    Brightness brightness,
+  ) {
     final sourceKey = '$source|${brightness.name}';
     return _pending.putIfAbsent(
       sourceKey,
       () =>
           (() async {
-            final key = cacheKey ?? await cacheKeyFor(source, brightness);
+            final version = await _versionedSource(source);
+            final key = '$version|${brightness.name}';
             final previous = _sourceKeys.remove(sourceKey);
-            // FileImage keys contain the path, not its modification time. A new
-            // palette key also needs a fresh decode after an in-place cover edit.
-            if ((!_cache.containsKey(key) ||
-                    (previous != null && previous != key)) &&
-                !_isNetworkSource(source)) {
-              if (previous != null && previous != key) {
-                await _evictDecodedImage(FileImage(File(source)));
-              }
-              await _evictDecodedImage(
-                ResizeImage(
-                  FileImage(File(source)),
-                  width: 112,
-                  height: 112,
-                  policy: ResizeImagePolicy.fit,
-                ),
-              );
+            final replaced = previous != null && previous != key;
+            if (!_cache.containsKey(key) || replaced) {
+              await _evictSample(source, replaced: replaced);
             }
             _sourceKeys[sourceKey] = key;
             while (_sourceKeys.length > _maxEntries) {
               _sourceKeys.remove(_sourceKeys.keys.first);
             }
-            return _cache[key] ?? await _resolve(source, brightness, key);
+            _trackVersion(source, version);
+            return _cache[key] ?? await _resolve(source, brightness, version);
           })().whenComplete(() {
             _pending.remove(sourceKey);
           }),
     );
+  }
+
+  /// Resolves only [sourceColor], without generating a colour scheme, for
+  /// surfaces that shade themselves from the cover. Shares the decoded sample
+  /// and the colour cache with [resolve].
+  static Future<Color?> resolveSourceColor(String source) =>
+      _resolveSourceColor(_source(source));
+
+  static Future<Color?> _resolveSourceColor(String source) =>
+      _pendingCoverColors.putIfAbsent(
+        source,
+        () =>
+            (() async {
+              final version = await _versionedSource(source);
+              final previous = _trackVersion(source, version);
+              if (_coverColors.containsKey(version)) {
+                return _coverColors[version];
+              }
+              await _evictSample(
+                source,
+                replaced: previous != null && previous != version,
+              );
+              final sample = await _coverSample(source);
+              if (sample == null) return null;
+              try {
+                final (_, straight) = await _readSample(
+                  sample,
+                  premultiplied: false,
+                );
+                return _storeSourceColor(
+                  version,
+                  await compute(_sourceColorOf, straight),
+                );
+              } catch (_) {
+                return null;
+              }
+            })().whenComplete(() {
+              _pendingCoverColors.remove(source);
+            }),
+      );
+
+  /// Records [version] as the current one of [source] and returns the
+  /// previous one.
+  static String? _trackVersion(String source, String version) {
+    final previous = _coverVersions.remove(source);
+    _coverVersions[source] = version;
+    if (_coverVersions.length > _maxEntries) {
+      _coverVersions.remove(_coverVersions.keys.first);
+    }
+    return previous;
+  }
+
+  static Color? _storeSourceColor(String version, Color? color) {
+    _coverColors[version] = color;
+    if (_coverColors.length > _maxEntries) {
+      _coverColors.remove(_coverColors.keys.first);
+    }
+    return color;
+  }
+
+  /// FileImage keys contain the path, not its modification time. A new palette
+  /// key also needs a fresh decode after an in-place cover edit.
+  static Future<void> _evictSample(
+    String source, {
+    required bool replaced,
+  }) async {
+    if (isHttpCoverUrl(source)) return;
+    if (replaced) await _evictDecodedImage(FileImage(File(source)));
+    await _evictDecodedImage(_sample(FileImage(File(source))));
   }
 
   static Future<void> _evictDecodedImage(ImageProvider provider) async {
@@ -175,27 +261,40 @@ class CoverPalette {
   static Future<ColorScheme?> _resolve(
     String source,
     Brightness brightness,
-    String key,
+    String version,
   ) async {
-    final ImageProvider provider;
-    if (_isNetworkSource(source)) {
-      provider = cachedCoverImageProvider(source);
-    } else {
-      final file = File(source);
-      if (!await file.exists()) return null;
-      provider = FileImage(file);
-    }
+    final sample = await _coverSample(source);
+    if (sample == null) return null;
 
     try {
-      // Both samplers share this bounded decode through Flutter's image cache.
-      final sample = ResizeImage(
-        provider,
-        width: 112,
-        height: 112,
-        policy: ResizeImagePolicy.fit,
+      final (premultiplied, straight) = await _readSample(
+        sample,
+        premultiplied: true,
       );
-      final scheme = await _schemeFromSample(sample, brightness);
-      final sourceColor = await _sampleSourceColor(sample);
+      List<List<int>>? colors;
+      try {
+        final response = await PlatformBridge.runNativeDataJob({
+          'operation': 'palette',
+        }, bytes: premultiplied);
+        colors = [
+          for (final pair in response['colors'] as List)
+            [for (final value in pair as List) (value as num).toInt()],
+        ];
+      } on MissingPluginException {
+        // Desktop tests and unsupported hosts retain exact Material output,
+        // with the same expensive quantizer moved off the UI isolate.
+      }
+      final (seed, sourceColor) = await compute(_seedAndSourceColor, (
+        colors,
+        colors == null ? premultiplied : null,
+        straight,
+      ));
+      final scheme = ColorScheme.fromSeed(
+        seedColor: Color(seed),
+        brightness: brightness,
+      );
+      final key = '$version|${brightness.name}';
+      _storeSourceColor(version, sourceColor);
       if (sourceColor != null) {
         _sourceColors[key] = sourceColor;
         if (isNearGrayscaleCover(sourceColor)) {
@@ -221,12 +320,31 @@ class CoverPalette {
     }
   }
 
-  static Future<ColorScheme> _schemeFromSample(
-    ImageProvider provider,
-    Brightness brightness,
-  ) async {
-    final result = Completer<Uint8List>();
-    final stream = provider.resolve(
+  /// Both resolvers share this bounded decode through Flutter's image cache.
+  static ImageProvider _sample(ImageProvider provider) => ResizeImage(
+    provider,
+    width: 112,
+    height: 112,
+    policy: ResizeImagePolicy.fit,
+  );
+
+  static Future<ImageProvider?> _coverSample(String source) async {
+    if (isHttpCoverUrl(source)) {
+      return _sample(cachedCoverImageProvider(source));
+    }
+    final file = File(source);
+    return await file.exists() ? _sample(FileImage(file)) : null;
+  }
+
+  /// Decodes [sample] and reads back its straight RGBA pixels, or null when
+  /// that readback fails, and with [premultiplied] also Flutter's
+  /// image-to-palette canvas for the quantizer.
+  static Future<(Uint8List?, Uint8List?)> _readSample(
+    ImageProvider sample, {
+    required bool premultiplied,
+  }) {
+    final result = Completer<(Uint8List?, Uint8List?)>();
+    final stream = sample.resolve(
       const ImageConfiguration(size: Size(112, 112)),
     );
     late ImageStreamListener listener;
@@ -235,36 +353,66 @@ class CoverPalette {
       (info, _) async {
         loadFailureTimeout.cancel();
         stream.removeListener(listener);
-        ui.Picture? picture;
-        ui.Image? image;
         try {
           final source = info.image;
-          // Mirror Flutter's image-to-palette canvas/readback. Decoding,
-          // filtering and premultiplied alpha remain with Flutter's renderer.
-          final recorder = ui.PictureRecorder();
-          paintImage(
-            canvas: Canvas(recorder),
-            rect: Rect.fromLTWH(
-              0,
-              0,
-              source.width.toDouble(),
-              source.height.toDouble(),
-            ),
-            image: source,
-            filterQuality: FilterQuality.none,
-          );
-          picture = recorder.endRecording();
-          image = await picture.toImage(source.width, source.height);
-          final data = await image.toByteData();
+          Uint8List? straight;
+          try {
+            final data = await source.toByteData(
+              format: ui.ImageByteFormat.rawStraightRgba,
+            );
+            straight = data?.buffer.asUint8List(
+              data.offsetInBytes,
+              data.lengthInBytes,
+            );
+          } catch (_) {
+            // The scheme does not depend on the source colour.
+          }
+          if (!premultiplied) {
+            result.complete((null, straight));
+            return;
+          }
+          if (straight != null) {
+            // Premultiplied from the one straight readback, avoiding a second
+            // GPU sync; an opaque cover's buffer is the same either way.
+            var hasTransparency = false;
+            for (var i = 3; i < straight.length; i += 4) {
+              if (straight[i] != 255) {
+                hasTransparency = true;
+                break;
+              }
+            }
+            if (!hasTransparency) {
+              result.complete((straight, straight));
+              return;
+            }
+            final premul = Uint8List(straight.length);
+            for (var i = 0; i + 3 < straight.length; i += 4) {
+              final a = straight[i + 3];
+              if (a == 255) {
+                premul[i] = straight[i];
+                premul[i + 1] = straight[i + 1];
+                premul[i + 2] = straight[i + 2];
+                premul[i + 3] = 255;
+              } else if (a > 0) {
+                premul[i] = (straight[i] * a + 127) ~/ 255;
+                premul[i + 1] = (straight[i + 1] * a + 127) ~/ 255;
+                premul[i + 2] = (straight[i + 2] * a + 127) ~/ 255;
+                premul[i + 3] = a;
+              }
+            }
+            result.complete((premul, straight));
+            return;
+          }
+          // Fallback only if straight readback failed on the host renderer.
+          final data = await source.toByteData();
           if (data == null) throw StateError('Palette readback failed');
-          result.complete(
+          result.complete((
             data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-          );
+            straight,
+          ));
         } catch (error, stack) {
           result.completeError(error, stack);
         } finally {
-          image?.dispose();
-          picture?.dispose();
           info.dispose();
         }
       },
@@ -278,49 +426,6 @@ class CoverPalette {
       stream.removeListener(listener);
       result.completeError(TimeoutException('Palette image loading timed out'));
     });
-    stream.addListener(listener);
-    final bytes = await result.future;
-    late final List<List<int>> colors;
-    try {
-      final response = await PlatformBridge.runNativeDataJob({
-        'operation': 'palette',
-      }, bytes: bytes);
-      colors = [
-        for (final pair in response['colors'] as List)
-          [for (final value in pair as List) (value as num).toInt()],
-      ];
-    } on MissingPluginException {
-      // Desktop tests and unsupported hosts retain exact Material output,
-      // with the same expensive quantizer moved off the UI isolate.
-      colors = await compute(_quantizePaletteInIsolate, bytes);
-    }
-    final seed = await compute(paletteSeedFromColorCounts, colors);
-    return ColorScheme.fromSeed(seedColor: Color(seed), brightness: brightness);
-  }
-
-  static Future<Color?> _sampleSourceColor(ImageProvider provider) {
-    final result = Completer<Color?>();
-    final stream = provider.resolve(ImageConfiguration.empty);
-    late final ImageStreamListener listener;
-    listener = ImageStreamListener(
-      (info, _) async {
-        stream.removeListener(listener);
-        try {
-          final data = await info.image.toByteData(
-            format: ui.ImageByteFormat.rawStraightRgba,
-          );
-          result.complete(data == null ? null : coverSourceColor(data));
-        } catch (_) {
-          result.complete(null);
-        } finally {
-          info.dispose();
-        }
-      },
-      onError: (Object error, StackTrace? stack) {
-        stream.removeListener(listener);
-        result.complete(null);
-      },
-    );
     stream.addListener(listener);
     return result.future;
   }
@@ -356,12 +461,21 @@ Color? coverSourceColor(ByteData data, {double minimumCoverage = 0.12}) {
     blue += b * alpha;
     weight += alpha;
     final high = math.max(r, math.max(g, b));
-    final chroma = high - math.min(r, math.min(g, b));
+    final low = math.min(r, math.min(g, b));
+    final chroma = high - low;
     // Dark pixels have unstable hues, as in the navy-black case below.
     if (chroma < 20 || high < 48) continue;
     chromatic += alpha;
-    final hue = HSVColor.fromColor(Color.fromARGB(255, r, g, b)).hue;
-    final bin = (hue / (360 / bins)).floor() % bins;
+    final double hue;
+    if (high == r) {
+      hue = 60.0 * (((g - b) / chroma) % 6);
+    } else if (high == g) {
+      hue = 60.0 * ((b - r) / chroma + 2);
+    } else {
+      hue = 60.0 * ((r - g) / chroma + 4);
+    }
+    final normalizedHue = hue < 0 ? hue + 360.0 : hue;
+    final bin = (normalizedHue / (360 / bins)).floor() % bins;
     final w = alpha * chroma;
     binWeight[bin] += w;
     binRed[bin] += r * w;
@@ -438,7 +552,8 @@ class CoverPaletteBuilder extends StatefulWidget {
     required this.builder,
   });
 
-  /// Cover URL or local path. Null disables palette extraction.
+  /// A cover string in any form [coverImageSource] reads. Null disables
+  /// palette extraction.
   final String? imageSource;
 
   final Widget Function(BuildContext context, ColorScheme scheme) builder;
@@ -463,8 +578,14 @@ class _CoverPaletteBuilderState extends State<CoverPaletteBuilder> {
   @override
   void didUpdateWidget(CoverPaletteBuilder oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Re-check local file identity even when its path did not change. Metadata
-    // editing can replace cover bytes in place.
+    final source = widget.imageSource;
+    // An unchanged remote URL keeps its palette (a failed one retries on the
+    // next remount); local files re-check, since edits replace cover bytes.
+    if (oldWidget.imageSource == source &&
+        source != null &&
+        isHttpCoverUrl(source)) {
+      return;
+    }
     _maybeResolve();
   }
 
@@ -486,14 +607,18 @@ class _CoverPaletteBuilderState extends State<CoverPaletteBuilder> {
     if (_resolvedSource != source ||
         _resolvedBrightness != brightness ||
         _resolvedNeutral != neutral) {
+      // Another cover in the same look keeps the scheme on screen until its
+      // own arrives, so the header does not blink through the app's colours.
+      final held =
+          _resolvedBrightness == brightness && _resolvedNeutral == neutral
+          ? _scheme
+          : null;
       _resolvedSource = source;
       _resolvedBrightness = brightness;
       _resolvedNeutral = neutral;
-      _scheme = CoverPalette.peek(
-        source,
-        brightness,
-        neutralGrayscale: neutral,
-      );
+      _scheme =
+          CoverPalette.peek(source, brightness, neutralGrayscale: neutral) ??
+          held;
     }
 
     final resolved = CoverPalette.resolve(
@@ -517,5 +642,68 @@ class _CoverPaletteBuilderState extends State<CoverPaletteBuilder> {
       scheme: scheme,
       child: widget.builder(context, scheme),
     );
+  }
+}
+
+/// Resolves only the [CoverPalette.resolveSourceColor] of [imageSource] and
+/// rebuilds when it arrives, for surfaces that never use a colour scheme.
+class CoverSourceColorBuilder extends StatefulWidget {
+  const CoverSourceColorBuilder({
+    super.key,
+    required this.imageSource,
+    required this.builder,
+  });
+
+  /// A cover string in any form [coverImageSource] reads. Null disables
+  /// extraction.
+  final String? imageSource;
+
+  /// Receives null until the colour is known, or when there is none.
+  final Widget Function(BuildContext context, Color? sourceColor) builder;
+
+  @override
+  State<CoverSourceColorBuilder> createState() =>
+      _CoverSourceColorBuilderState();
+}
+
+class _CoverSourceColorBuilderState extends State<CoverSourceColorBuilder> {
+  Color? _built;
+  int _resolveGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(CoverSourceColorBuilder oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final source = widget.imageSource;
+    if (oldWidget.imageSource == source &&
+        source != null &&
+        isHttpCoverUrl(source)) {
+      return;
+    }
+    _resolve();
+  }
+
+  void _resolve() {
+    final source = widget.imageSource;
+    final requestGeneration = ++_resolveGeneration;
+    if (source == null || source.isEmpty) return;
+    CoverPalette.resolveSourceColor(source).then((color) {
+      if (!mounted || _resolveGeneration != requestGeneration) return;
+      if (_built != color) setState(() {});
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final source = widget.imageSource;
+    _built = source == null || source.isEmpty
+        ? null
+        : CoverPalette.peekSourceColor(source);
+    return widget.builder(context, _built);
   }
 }

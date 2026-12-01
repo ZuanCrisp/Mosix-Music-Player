@@ -2,12 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/services/desktop_updater.dart';
 import 'package:mosix/services/update_checker.dart';
+
+import 'support/preference_blob_fixture.dart';
 
 const _version = 'v5.3.0';
 
@@ -195,7 +198,12 @@ void main() {
   });
 
   group('checkForUpdate on desktop', () {
-    setUp(() => SharedPreferences.setMockInitialValues({}));
+    late PreferenceBlobFixture blobs;
+    setUp(() async {
+      blobs = await PreferenceBlobFixture.create();
+      SharedPreferences.setMockInitialValues({});
+    });
+    tearDown(() => blobs.close());
 
     Map<String, Object?> release() => {
       'tag_name': _version,
@@ -305,11 +313,14 @@ void main() {
     final payload = utf8.encode('verified package bytes');
     final payloadSha = sha256.convert(payload).toString();
     const assetName = 'Mosix-$_version-linux-x86_64.AppImage';
+    const channel = MethodChannel('com.zuancrisp.mosix/backend');
 
     setUp(() async {
       temp = await Directory.systemTemp.createTemp('mosix-updater-test');
     });
     tearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
       if (await temp.exists()) await temp.delete(recursive: true);
     });
 
@@ -317,7 +328,6 @@ void main() {
       version: '5.3.0',
       changelog: '',
       downloadUrl: 'https://example.test/releases/$_version',
-      publishedAt: DateTime(2026, 10, 20),
       installKind: UpdateInstallKind.linuxAppImage,
       assetName: assetName,
       assetUrl: 'https://example.test/$assetName',
@@ -344,6 +354,36 @@ void main() {
       expect(await file.readAsBytes(), payload);
       expect(File('${file.path}.part').existsSync(), isFalse);
     });
+
+    test(
+      'uses the native digest and rejects its mismatch before publishing',
+      () async {
+        var hashes = 0;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              expect(call.method, 'runNativeDataJob');
+              final arguments = call.arguments as Map;
+              final request =
+                  jsonDecode(arguments['request_json'] as String) as Map;
+              expect(request['operation'], 'hash_file');
+              final file = File(request['path'] as String);
+              expect(file.path, endsWith('.part'));
+              expect(await file.readAsBytes(), payload);
+              hashes++;
+              return {'sha256': '0' * 64};
+            });
+        final updater = DesktopUpdater(
+          client: client('$payloadSha  $assetName\n'),
+          downloadDirectory: temp,
+        );
+        await expectLater(
+          updater.download(info()),
+          throwsA(isA<DesktopUpdateException>()),
+        );
+        expect(hashes, 1);
+        expect(temp.listSync(), isEmpty);
+      },
+    );
 
     test('rejects a package whose digest does not match', () async {
       final updater = DesktopUpdater(

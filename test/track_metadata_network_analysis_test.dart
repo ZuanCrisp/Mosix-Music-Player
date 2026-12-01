@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +9,8 @@ import 'package:mosix/services/network_storage_service.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/audio_analysis_widget.dart';
 import 'package:mosix/widgets/hires_check_card.dart';
+
+import 'support/tooltip_finder.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -63,14 +65,23 @@ void main() {
         );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
-        await tester.tap(find.byTooltip('Show menu'));
+        await tester.tap(findByTooltip('Show menu'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         if (protocol == NetworkProtocol.http ||
             protocol == NetworkProtocol.subsonic) {
           expect(find.text('Delete'), findsNothing);
+          expect(find.text('Edit Metadata'), findsNothing);
+          expect(find.text('Save Cover Art'), findsNothing);
+          expect(find.text('Save Lyrics (.lrc)'), findsNothing);
+          expect(find.text('Re-download'), findsNothing);
         } else {
+          expect(find.text('Re-download'), findsWidgets);
           expect(find.text('Delete'), findsWidgets);
+          expect(find.text('Edit Metadata'), findsWidgets);
+          // The sidecar saves write beside the song on the NAS.
+          expect(find.text('Save Cover Art'), findsWidgets);
+          expect(find.text('Save Lyrics (.lrc)'), findsWidgets);
           await tester.ensureVisible(find.text('Delete').last);
           await tester.tap(find.text('Delete').last);
           await tester.pump();

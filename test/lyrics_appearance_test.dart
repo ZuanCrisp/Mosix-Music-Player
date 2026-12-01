@@ -1,16 +1,21 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/theme_settings.dart';
+import 'package:mosix/providers/runtime_profile_provider.dart';
+import 'package:mosix/providers/song_lyrics_offset_provider.dart';
 import 'package:mosix/providers/theme_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
 import 'package:mosix/widgets/app_slider.dart';
+import 'package:mosix/widgets/lyric_blur.dart';
 import 'package:mosix/widgets/lyrics_size_setting.dart';
 import 'package:mosix/widgets/lyrics_text_scale.dart';
 import 'package:mosix/widgets/player_lyrics.dart';
+
+import 'support/tooltip_finder.dart';
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -50,10 +55,260 @@ void main() {
     slider.onChangeEnd!(1.3);
     await tester.pumpAndSettle();
     expect(loadBootstrapThemeSettings(prefs).lyricsTextScale, 1.3);
-    await tester.tap(find.byTooltip('Reset'));
+    await tester.tap(findByTooltip('Reset'));
     await tester.pumpAndSettle();
     expect(loadBootstrapThemeSettings(prefs).lyricsTextScale, 1);
   });
+
+  test('lyric blur strength validates stored bounds', () {
+    expect(normalizeLyricsBlur(null), 1);
+    expect(normalizeLyricsBlur(double.nan), 1);
+    expect(normalizeLyricsBlur(-1), 0);
+    expect(normalizeLyricsBlur(9), 1.5);
+    final settings = const ThemeSettings().copyWith(lyricsBlur: 0.5);
+    expect(ThemeSettings.fromJson(settings.toJson()), settings);
+  });
+
+  testWidgets('blur slider previews, persists on release and resets', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: MosixTheme.build(Brightness.dark),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: LyricsBlurSetting()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final slider = tester.widget<AppSlider>(find.byType(AppSlider));
+    slider.onChanged!(0);
+    await tester.pump();
+    expect(find.text('Off'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getDouble(kLyricsBlurKey), isNull);
+    slider.onChangeEnd!(1.25);
+    await tester.pumpAndSettle();
+    expect(find.text('125%'), findsOneWidget);
+    expect(loadBootstrapThemeSettings(prefs).lyricsBlur, 1.25);
+    await tester.tap(findByTooltip('Reset'));
+    await tester.pumpAndSettle();
+    expect(loadBootstrapThemeSettings(prefs).lyricsBlur, 1);
+  });
+
+  test('lyrics timing validates stored bounds', () {
+    expect(normalizeLyricsOffsetMs(null), 0);
+    expect(normalizeLyricsOffsetMs(double.nan), 0);
+    expect(normalizeLyricsOffsetMs(250.4), 250);
+    expect(normalizeLyricsOffsetMs(9000), kMaxLyricsOffsetMs);
+    expect(normalizeLyricsOffsetMs(-9000), -kMaxLyricsOffsetMs);
+    final settings = const ThemeSettings().copyWith(lyricsOffsetMs: -300);
+    expect(ThemeSettings.fromJson(settings.toJson()), settings);
+  });
+
+  testWidgets('timing slider previews, persists on release and resets', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: LyricsOffsetSetting()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('In sync'), findsOneWidget);
+    final slider = tester.widget<AppSlider>(find.byType(AppSlider));
+    slider.onChanged!(300);
+    await tester.pump();
+    expect(find.text('0.3 s later'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt(kLyricsOffsetKey), isNull);
+    slider.onChangeEnd!(-500);
+    await tester.pumpAndSettle();
+    expect(find.text('0.5 s earlier'), findsOneWidget);
+    expect(loadBootstrapThemeSettings(prefs).lyricsOffsetMs, -500);
+    await tester.tap(findByTooltip('Reset'));
+    await tester.pumpAndSettle();
+    expect(loadBootstrapThemeSettings(prefs).lyricsOffsetMs, 0);
+  });
+
+  testWidgets('lyrics timing decides which line is current', (tester) async {
+    final preview = ValueNotifier<Duration?>(const Duration(seconds: 3));
+    addTearDown(preview.dispose);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final theme = MosixTheme.build(Brightness.dark);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: SyncedLyricsView(
+              lyrics: const ParsedLyrics(
+                synced: true,
+                wordSynced: false,
+                plainText: '',
+                lines: [
+                  LyricLine(time: Duration.zero, text: 'First line'),
+                  LyricLine(time: Duration(seconds: 2), text: 'Second line'),
+                ],
+              ),
+              seekPreview: preview,
+              colorScheme: theme.colorScheme,
+              isActive: true,
+              showPronunciation: false,
+              showTranslation: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    double scaleOf(String text) => tester
+        .widget<AnimatedScale>(
+          find
+              .ancestor(
+                of: find.text(text),
+                matching: find.byType(AnimatedScale),
+              )
+              .first,
+        )
+        .scale;
+    expect(scaleOf('Second line'), 1.0);
+
+    // Two seconds later: at 3 s the second line, now at 4 s, has not begun.
+    await container.read(themeProvider.notifier).setLyricsOffsetMs(2000);
+    await tester.pumpAndSettle();
+    expect(scaleOf('First line'), 1.0);
+    expect(scaleOf('Second line'), 0.96);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a song\'s own timing adds to the app-wide one at once', (
+    tester,
+  ) async {
+    final preview = ValueNotifier<Duration?>(const Duration(seconds: 3));
+    addTearDown(preview.dispose);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final theme = MosixTheme.build(Brightness.dark);
+    final song = songLyricsOffsetKey('Example Song', 'Example Artist');
+    final other = songLyricsOffsetKey('Other Song', 'Example Artist');
+    Widget view(String songKey) => UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: theme,
+        home: Scaffold(
+          body: SyncedLyricsView(
+            lyrics: const ParsedLyrics(
+              synced: true,
+              wordSynced: false,
+              plainText: '',
+              lines: [
+                LyricLine(time: Duration.zero, text: 'First line'),
+                LyricLine(time: Duration(seconds: 2), text: 'Second line'),
+              ],
+            ),
+            seekPreview: preview,
+            colorScheme: theme.colorScheme,
+            isActive: true,
+            showPronunciation: false,
+            showTranslation: false,
+            songKey: songKey,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(view(song));
+    await tester.pumpAndSettle();
+    double scaleOf(String text) => tester
+        .widget<AnimatedScale>(
+          find
+              .ancestor(
+                of: find.text(text),
+                matching: find.byType(AnimatedScale),
+              )
+              .first,
+        )
+        .scale;
+    expect(scaleOf('Second line'), 1.0);
+
+    // 1 s app-wide and 1 s for the song: at 3 s the second line, now at
+    // 4 s, has not begun.
+    await container.read(themeProvider.notifier).setLyricsOffsetMs(1000);
+    await container
+        .read(songLyricsOffsetsProvider.notifier)
+        .setOffsetMs(song, 1000, persist: false);
+    await tester.pumpAndSettle();
+    expect(scaleOf('First line'), 1.0);
+    expect(scaleOf('Second line'), 0.96);
+
+    // Another song without its own offset keeps only the app-wide one.
+    await tester.pumpWidget(view(other));
+    await tester.pumpAndSettle();
+    expect(scaleOf('Second line'), 1.0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final strength in [0.0, 0.5, 1.5]) {
+    testWidgets('Mosix lyrics blur nearby lines at strength $strength', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({kLyricsBlurKey: strength});
+      final preview = ValueNotifier<Duration?>(const Duration(seconds: 1));
+      addTearDown(preview.dispose);
+      final theme = MosixTheme.build(Brightness.dark);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [mosixLiquidGlassProvider.overrideWithValue(true)],
+          child: MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: SyncedLyricsView(
+                lyrics: const ParsedLyrics(
+                  synced: true,
+                  wordSynced: false,
+                  plainText: '',
+                  lines: [
+                    LyricLine(time: Duration.zero, text: 'First line'),
+                    LyricLine(time: Duration(seconds: 10), text: 'Second line'),
+                  ],
+                ),
+                seekPreview: preview,
+                colorScheme: theme.colorScheme,
+                isActive: true,
+                showPronunciation: false,
+                showTranslation: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final sigmas = tester
+          .widgetList<LyricBlur>(find.byType(LyricBlur))
+          .map((blur) => blur.sigma)
+          .toList();
+      // The current line stays sharp, the next one blurs by the strength.
+      expect(sigmas, [0, closeTo(2.4 * strength, 1e-9)]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   for (final reduced in [false, true]) {
     testWidgets(

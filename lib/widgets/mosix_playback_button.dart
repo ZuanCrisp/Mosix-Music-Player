@@ -1,5 +1,14 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:flutter/physics.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/widgets/app_loading_indicator.dart';
+
+/// How far the pointer press disc grows: from 32 to 38 on the capsule.
+const _pressDiscGrowth = 6 / 32;
+
+/// A press highlight is settled once it is within a hundredth of its end.
+const _pressTolerance = Tolerance(distance: 0.01, velocity: 0.5);
 
 /// The press response and advancing skip glyphs used by Mosix's transport.
 class MosixPlaybackButton extends StatefulWidget {
@@ -12,6 +21,7 @@ class MosixPlaybackButton extends StatefulWidget {
     this.iconSize = 40,
     this.padding = const EdgeInsets.all(8),
     this.loading = false,
+    this.pointerPress = false,
   });
 
   final IconData icon;
@@ -22,6 +32,10 @@ class MosixPlaybackButton extends StatefulWidget {
   final EdgeInsetsGeometry padding;
   final bool loading;
 
+  /// The desktop capsule's press: the glyph shrinks to 90% over
+  /// a disc that grows past the button, both on the fast spring.
+  final bool pointerPress;
+
   @override
   State<MosixPlaybackButton> createState() => _MosixPlaybackButtonState();
 }
@@ -29,15 +43,22 @@ class MosixPlaybackButton extends StatefulWidget {
 class _MosixPlaybackButtonState extends State<MosixPlaybackButton>
     with TickerProviderStateMixin {
   final _states = WidgetStatesController();
-  late final _press = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 100),
-    reverseDuration: const Duration(milliseconds: 320),
-  );
+
+  /// The press highlight, moved by springs: the touch highlight comes in on
+  /// the fast effects spring and leaves on the slower one, as a touch
+  /// highlight lingers; the capsule's disc grows and shrinks on the fast
+  /// spring. Each spring starts from the highlight on screen.
+  late final _press = AnimationController(vsync: this);
+
+  /// One advance of the skip glyph, on the fast spring.
   late final _skip = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 300),
+    duration: MosixMotion.fast.duration,
   );
+
+  /// A skip pressed during an advance runs one more once it ends, so the
+  /// glyph never jumps back to its start.
+  bool _skipAgain = false;
 
   bool get _isSkip =>
       widget.icon == CupertinoIcons.forward_fill ||
@@ -50,16 +71,65 @@ class _MosixPlaybackButtonState extends State<MosixPlaybackButton>
     _press.addStatusListener((status) {
       if (status == AnimationStatus.completed &&
           !_states.value.contains(WidgetState.pressed)) {
-        _press.reverse();
+        _pressOut();
+      }
+    });
+    _skip.addStatusListener((status) {
+      if (status == AnimationStatus.completed && _skipAgain) {
+        _skipAgain = false;
+        // The glyph ends where it starts, so the next advance is seamless.
+        _skip.forward(from: 0);
       }
     });
   }
 
+  void _pressIn() {
+    if (_press.isCompleted ||
+        (_press.isAnimating && _press.status == AnimationStatus.forward)) {
+      return;
+    }
+    _press.animateWith(
+      SpringSimulation(
+        widget.pointerPress
+            ? MosixMotion.fastSpring
+            : MosixMotion.effectsFastSpring,
+        _press.value,
+        1,
+        0,
+        tolerance: _pressTolerance,
+        snapToEnd: true,
+      ),
+    );
+  }
+
+  void _pressOut() {
+    _press.animateBackWith(
+      SpringSimulation(
+        widget.pointerPress
+            ? MosixMotion.fastSpring
+            : MosixMotion.effectsSpring,
+        _press.value,
+        0,
+        0,
+        tolerance: _pressTolerance,
+        snapToEnd: true,
+      ),
+    );
+  }
+
+  void _advanceSkip() {
+    if (_skip.isAnimating) {
+      _skipAgain = true;
+    } else {
+      _skip.forward(from: 0);
+    }
+  }
+
   void _updatePress() {
     if (_states.value.contains(WidgetState.pressed)) {
-      _press.forward();
+      _pressIn();
     } else if (_press.isCompleted) {
-      _press.reverse();
+      _pressOut();
     }
     // A quick tap still finishes its fade-in before fading back out.
   }
@@ -77,7 +147,7 @@ class _MosixPlaybackButtonState extends State<MosixPlaybackButton>
     animation: _skip,
     builder: (context, _) {
       if (!_skip.isAnimating || reduceMotion) return Icon(widget.icon);
-      final progress = Curves.easeInOut.transform(_skip.value);
+      final progress = MosixMotion.fast.curve.transform(_skip.value);
       final size = widget.iconSize;
       Widget triangle(double position, double scale) => Positioned(
         left: size * (position - 0.26),
@@ -109,7 +179,15 @@ class _MosixPlaybackButtonState extends State<MosixPlaybackButton>
   @override
   Widget build(BuildContext context) {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final motion = Duration(milliseconds: reduceMotion ? 120 : 180);
+    final pointerPress = widget.pointerPress;
+    // The glyph's press scale is a small control moving, on the fast
+    // spring; its dim and the loading crossfade are fades, which Reduce
+    // Motion keeps.
+    final scale = reduceMotion
+        ? const AppMotionSpec(Duration.zero, Curves.linear)
+        : MosixMotion.fast;
+    final dim = MosixMotion.effectsFast;
+    final crossfade = MosixMotion.effects;
     final enabled = widget.onPressed != null && !widget.loading;
     final button = IconButton(
       statesController: _states,
@@ -129,8 +207,8 @@ class _MosixPlaybackButtonState extends State<MosixPlaybackButton>
       ),
       onPressed: enabled
           ? () {
-              _press.forward();
-              if (_isSkip && !reduceMotion) _skip.forward(from: 0);
+              _pressIn();
+              if (_isSkip && !reduceMotion) _advanceSkip();
               widget.onPressed!();
             }
           : null,
@@ -139,22 +217,26 @@ class _MosixPlaybackButtonState extends State<MosixPlaybackButton>
         builder: (context, states, _) {
           final pressed = states.contains(WidgetState.pressed);
           return AnimatedScale(
-            scale: pressed && !reduceMotion ? 0.95 : 1,
-            duration: motion,
-            curve: Curves.easeOutCubic,
+            scale: !pressed || reduceMotion
+                ? 1
+                : pointerPress
+                ? 0.9
+                : 0.95,
+            duration: scale.duration,
+            curve: scale.curve,
             child: AnimatedOpacity(
-              opacity: pressed ? 0.72 : 1,
-              duration: motion,
+              opacity: pressed && !pointerPress ? 0.72 : 1,
+              duration: dim.duration,
+              curve: dim.curve,
               child: SizedBox.square(
                 dimension: widget.iconSize,
                 child: AnimatedSwitcher(
-                  duration: Duration(milliseconds: reduceMotion ? 120 : 200),
+                  duration: crossfade.duration,
+                  switchInCurve: crossfade.curve,
+                  switchOutCurve: crossfade.leaving,
                   child: widget.loading
                       ? const Center(
-                          child: SizedBox.square(
-                            dimension: 32,
-                            child: CircularProgressIndicator(strokeWidth: 3),
-                          ),
+                          child: AppLoadingIndicator(size: 32, strokeWidth: 3),
                         )
                       : KeyedSubtree(
                           key: ValueKey(widget.icon),
@@ -172,15 +254,36 @@ class _MosixPlaybackButtonState extends State<MosixPlaybackButton>
     return AnimatedBuilder(
       animation: _press,
       child: button,
-      builder: (context, child) => DecoratedBox(
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: widget.color.withValues(
-            alpha: 0.14 * Curves.easeOutCubic.transform(_press.value),
-          ),
-        ),
-        child: child,
-      ),
+      builder: (context, child) {
+        if (!pointerPress) {
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: widget.color.withValues(alpha: 0.14 * _press.value),
+            ),
+            child: child,
+          );
+        }
+        final progress = _press.value;
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              child: Transform.scale(
+                key: const ValueKey('mosix-playback-press-disc'),
+                scale: reduceMotion ? 1 : 1 + _pressDiscGrowth * progress,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: widget.color.withValues(alpha: 0.2 * progress),
+                  ),
+                ),
+              ),
+            ),
+            child!,
+          ],
+        );
+      },
     );
   }
 }

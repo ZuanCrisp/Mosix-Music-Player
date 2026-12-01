@@ -1,4 +1,5 @@
 import 'package:sqflite/sqflite.dart';
+import 'package:mosix/services/library_shadow_sql.dart';
 
 enum LibrarySearchKind { songs, albums, artists, playlists }
 
@@ -35,6 +36,7 @@ class LibrarySearchQuery {
     String? rowId,
     String? ftsTable,
     String? ftsContentTable,
+    bool ftsPreFilterOnly = false,
   }) {
     if (terms.isEmpty) return '0';
     final indexed = ftsTable == null
@@ -50,7 +52,7 @@ class LibrarySearchQuery {
       args.add(indexed.map((term) => '"$term"').join(' AND '));
     }
     for (final term in terms) {
-      if (indexed.contains(term)) continue;
+      if (!ftsPreFilterOnly && indexed.contains(term)) continue;
       predicates.add("$column LIKE ? ESCAPE '\\'");
       args.add('%$term%');
     }
@@ -112,11 +114,15 @@ class LibrarySearchStore {
     this.db, {
     required this.historyFts,
     required this.localFts,
+    this.shadowSnapshot = false,
   });
 
   final DatabaseExecutor db;
   final bool historyFts;
   final bool localFts;
+
+  /// Whether the connection holds a current [libraryShadowTable].
+  final bool shadowSnapshot;
 
   Future<List<LibrarySearchHit>> search({
     required String query,
@@ -137,12 +143,7 @@ class LibrarySearchStore {
       final album = local ? 'album_name_norm' : 'sort_album';
       final title = local ? 'track_name_norm' : 'sort_track';
       final where = <String>[
-        if (local)
-          '''NOT EXISTS (
-            SELECT 1 FROM library_path_keys lpk
-            JOIN history_db.history_path_keys hpk ON hpk.path_key = lpk.path_key
-            WHERE lpk.item_id = l.id
-          )''',
+        if (local) libraryNotShadowedSql('l', snapshot: shadowSnapshot),
       ];
       final column = switch (kind) {
         LibrarySearchKind.songs => '$alias.search_text',
@@ -157,11 +158,12 @@ class LibrarySearchStore {
           // Views do not expose their underlying table's implicit rowid.
           rowId: local ? '$alias.id' : '$alias.rowid',
           ftsContentTable: local ? 'library' : null,
-          ftsTable: kind != LibrarySearchKind.songs
-              ? null
-              : local
+          // search_text includes album and artist tokens, so FTS5 narrows
+          // candidates before verifying the target column on albums/artists.
+          ftsTable: local
               ? (localFts ? 'library_search_fts' : null)
               : (historyFts ? 'history_db.history_search_fts' : null),
+          ftsPreFilterOnly: kind != LibrarySearchKind.songs,
         ),
       );
       parts.add('''

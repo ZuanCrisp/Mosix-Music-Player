@@ -3,6 +3,9 @@ part of 'library_settings_page.dart';
 class _LibrarySourceSettingsItem extends StatelessWidget {
   final LocalLibrarySource source;
 
+  /// Whether [source] is a paired computer or phone over Mosix Link.
+  final bool link;
+
   /// Files the last finished scan of [source] could not read.
   final LibraryScanFailures? failures;
   final bool isScanning;
@@ -19,6 +22,7 @@ class _LibrarySourceSettingsItem extends StatelessWidget {
 
   const _LibrarySourceSettingsItem({
     required this.source,
+    this.link = false,
     required this.failures,
     required this.isScanning,
     required this.isFinalizing,
@@ -64,37 +68,43 @@ class _LibrarySourceSettingsItem extends StatelessWidget {
       builder: (context) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          AppSheetOption(
-            enabled: canScan,
-            leading: const AppIcon(Icons.refresh_rounded),
-            title: Text(context.l10n.libraryScan),
-            subtitle: Text(context.l10n.libraryScanSubtitle),
-            onTap: canScan ? () => Navigator.pop(context, 'scan') : null,
-          ),
-          AppSheetOption(
-            enabled: canScan,
-            leading: const AppIcon(Icons.sync_rounded),
-            title: Text(context.l10n.libraryForceFullScan),
-            subtitle: Text(context.l10n.libraryForceFullScanSubtitle),
-            onTap: canScan ? () => Navigator.pop(context, 'full_scan') : null,
-          ),
-          if (hasFailures)
-            AppSheetOption(
-              leading: const AppIcon(Icons.report_outlined),
-              title: Text(context.l10n.libraryUnreadableFilesTitle),
-              subtitle: Text(context.l10n.libraryUnreadableFilesAction),
-              onTap: () => Navigator.pop(context, 'failures'),
-            ),
-          AppSheetOption(
-            leading: AppIcon(
-              Icons.delete_outline,
-              color: Theme.of(context).colorScheme.error,
-            ),
-            title: Text(
-              context.l10n.libraryRemoveFolder,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-            onTap: () => Navigator.pop(context, 'remove'),
+          AppSheetOptions(
+            children: [
+              AppSheetOption(
+                enabled: canScan,
+                leading: const AppIcon(Icons.refresh_rounded),
+                title: Text(context.l10n.libraryScan),
+                subtitle: Text(context.l10n.libraryScanSubtitle),
+                onTap: canScan ? () => Navigator.pop(context, 'scan') : null,
+              ),
+              AppSheetOption(
+                enabled: canScan,
+                leading: const AppIcon(Icons.sync_rounded),
+                title: Text(context.l10n.libraryForceFullScan),
+                subtitle: Text(context.l10n.libraryForceFullScanSubtitle),
+                onTap: canScan
+                    ? () => Navigator.pop(context, 'full_scan')
+                    : null,
+              ),
+              if (hasFailures)
+                AppSheetOption(
+                  leading: const AppIcon(Icons.report_outlined),
+                  title: Text(context.l10n.libraryUnreadableFilesTitle),
+                  subtitle: Text(context.l10n.libraryUnreadableFilesAction),
+                  onTap: () => Navigator.pop(context, 'failures'),
+                ),
+              AppSheetOption(
+                leading: AppIcon(
+                  Icons.delete_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                title: Text(
+                  context.l10n.libraryRemoveFolder,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+                onTap: () => Navigator.pop(context, 'remove'),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
         ],
@@ -166,7 +176,10 @@ class _LibrarySourceSettingsItem extends StatelessWidget {
     final status = !source.enabled
         ? context.l10n.librarySourceDisabled
         : !source.available
-        ? context.l10n.librarySourceOffline
+        // A Link device's songs return by themselves once it connects.
+        ? link
+              ? context.l10n.linkConnectionDisconnected
+              : context.l10n.librarySourceOffline
         : isScanning
         ? isFinalizing
               ? context.l10n.libraryScanFinalizing
@@ -192,7 +205,9 @@ class _LibrarySourceSettingsItem extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1 : 0.5,
       child: SettingsItem(
-        icon: source.path.startsWith('network://')
+        icon: link
+            ? Icons.computer
+            : source.path.startsWith('network://')
             ? Icons.dns_outlined
             : source.isRemovable
             ? Icons.usb_rounded
@@ -265,18 +280,29 @@ class _AnimatedScanCount extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          TweenAnimationBuilder<double>(
-            tween: Tween<double>(begin: 0, end: count.toDouble()),
-            duration: const Duration(milliseconds: 250),
-            curve: Curves.easeOut,
-            builder: (context, value, _) => Text(
-              value.round().toString(),
-              maxLines: 1,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
+          Builder(
+            builder: (context) {
+              final motion = AppMotion.effectsFast(
+                context,
+                const AppMotionSpec(
+                  Duration(milliseconds: 250),
+                  Curves.easeOut,
+                ),
+              );
+              return TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0, end: count.toDouble()),
+                duration: motion.duration,
+                curve: motion.curve,
+                builder: (context, value, _) => Text(
+                  value.round().toString(),
+                  maxLines: 1,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              );
+            },
           ),
         ],
       ),
@@ -357,8 +383,8 @@ class _LibraryHeroCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: Stack(
         children: [
-          Positioned(
-            right: -20,
+          PositionedDirectional(
+            end: -20,
             top: -20,
             child: AppIcon(
               Icons.library_music,
@@ -366,8 +392,8 @@ class _LibraryHeroCard extends StatelessWidget {
               color: colorScheme.primary.withValues(alpha: 0.05),
             ),
           ),
-          Positioned(
-            left: -40,
+          PositionedDirectional(
+            start: -40,
             bottom: -40,
             child: Container(
               width: 150,
@@ -689,26 +715,73 @@ class _ScanProgressTile extends StatelessWidget {
   }
 }
 
-class _AutoScanOption extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final bool selected;
-  final VoidCallback onTap;
+/// Find Missing Artwork while it runs, laid out like [_ScanProgressTile].
+class _ArtworkProgressTile extends StatelessWidget {
+  final int done;
+  final int total;
+  final bool stopping;
+  final VoidCallback onStop;
 
-  const _AutoScanOption({
-    required this.icon,
-    required this.title,
-    required this.selected,
-    required this.onTap,
+  const _ArtworkProgressTile({
+    required this.done,
+    required this.total,
+    required this.stopping,
+    required this.onStop,
   });
 
   @override
   Widget build(BuildContext context) {
-    return AppSheetOption.choice(
-      leading: AppIcon(icon),
-      title: Text(title),
-      selected: selected,
-      onTap: onTap,
+    final colorScheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              AppIcon(Icons.image_search_outlined, color: colorScheme.primary),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.l10n.libraryFindArtworkRunning,
+                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    if (stopping || total > 0)
+                      Text(
+                        stopping
+                            ? context.l10n.libraryFindArtworkStopping
+                            : context.l10n.libraryFindArtworkProgress(
+                                done,
+                                total,
+                              ),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              ExpressiveButton(
+                text: true,
+                onPressed: stopping ? null : onStop,
+                child: Text(context.l10n.actionStop),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          AppProgressIndicator.linear(
+            value: total > 0 ? done / total : null,
+            trackColor: colorScheme.surfaceContainerHighest,
+            color: colorScheme.primary,
+            borderRadius: BorderRadius.circular(4),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,11 +1,9 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/models/download_item.dart';
@@ -14,12 +12,12 @@ import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/system_volume_provider.dart';
 import 'package:mosix/screens/settings/settings_tab.dart';
-import 'package:mosix/services/app_remote_config_service.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart';
 import 'package:mosix/widgets/desktop/desktop_downloads_button.dart';
 import 'package:mosix/widgets/desktop/desktop_inspector.dart';
@@ -31,6 +29,8 @@ import 'package:mosix/widgets/desktop/desktop_shortcuts.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart'
     show desktopWindowFullScreen;
 
+import 'support/tooltip_finder.dart';
+
 class _Queue extends DownloadQueueNotifier {
   _Queue(this._items);
 
@@ -38,10 +38,17 @@ class _Queue extends DownloadQueueNotifier {
   final cancelled = <String>[];
 
   @override
-  DownloadQueueState build() => DownloadQueueState(items: _items);
+  DownloadQueueState build() =>
+      const DownloadQueueState().copyWith(items: _items);
 
   @override
   void cancelItem(String id) => cancelled.add(id);
+
+  void replace(List<DownloadItem> items) =>
+      state = state.copyWith(items: items);
+
+  void update(int index, DownloadItem item) =>
+      state = state.withItemReplacements({index: item});
 }
 
 DownloadItem _download(
@@ -113,6 +120,38 @@ void main() {
     ),
   );
 
+  test('downloads summary matches the previous count and progress', () {
+    const progress = [-0.2, 0.0, 1 / 3, 0.5, 1.4, 0.71, 0.1];
+    final items = [
+      for (var i = 0; i < 90; i++)
+        _download(
+          '$i',
+          'Song $i',
+          DownloadStatus.values[i * 5 % DownloadStatus.values.length],
+          progress: progress[i % progress.length],
+        ),
+    ];
+    for (var length = 0; length <= items.length; length++) {
+      // The ring must count exactly the rows the popover lists.
+      final lookup = DownloadQueueLookup.fromItems(items.sublist(0, length));
+      final active = [
+        for (final id in lookup.activeItemIds) lookup.byItemId[id]!,
+      ];
+      var total = 0.0;
+      for (final item in active) {
+        total += item.status == DownloadStatus.finalizing
+            ? 1
+            : item.status == DownloadStatus.downloading
+            ? item.progress.clamp(0.0, 1.0)
+            : 0;
+      }
+      expect(desktopDownloadsSummary(items.sublist(0, length)), (
+        count: active.length,
+        progress: active.isEmpty ? 0.0 : total / active.length,
+      ));
+    }
+  });
+
   for (final mosix in [false, true]) {
     final style = mosix ? 'Mosix' : 'Material';
 
@@ -123,13 +162,7 @@ void main() {
         await tester.pumpWidget(
           app(
             mosix: mosix,
-            home: Scaffold(
-              body: SettingsTab(
-                remoteConfigService: AppRemoteConfigService(
-                  client: MockClient((_) async => http.Response('{}', 200)),
-                ),
-              ),
-            ),
+            home: Scaffold(body: SettingsTab()),
           ),
         );
         await tester.pumpAndSettle();
@@ -162,18 +195,53 @@ void main() {
         expect(tester.takeException(), isNull);
       });
 
+      testWidgets('a new category ${mosix ? 'cuts in' : 'fades in'}', (
+        tester,
+      ) async {
+        await setWindow(tester, 1400);
+        await tester.pumpWidget(
+          app(
+            mosix: mosix,
+            home: Scaffold(body: SettingsTab()),
+          ),
+        );
+        await tester.pump();
+        final fade = find.byKey(const ValueKey('settings-detail-fade'));
+        // Opening Settings shows the first page without a fade.
+        expect(tester.widget<Opacity>(fade).opacity, 1);
+        await tester.pumpAndSettle();
+
+        final other = find.byWidgetPredicate((widget) {
+          final key = widget.key;
+          return key is ValueKey<String> &&
+              key.value.startsWith('settings-category:') &&
+              // The profile page spins until its overview has loaded.
+              key.value != 'settings-category:profile' &&
+              key.value != 'settings-category:Appearance';
+        }).first;
+        await tester.tap(other);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 40));
+        final opacity = tester.widget<Opacity>(fade).opacity;
+        if (mosix) {
+          expect(opacity, 1);
+        } else {
+          expect(opacity, greaterThan(0));
+          expect(opacity, lessThan(1));
+        }
+        // The previous category's navigator is gone at once.
+        expect(find.byType(Navigator), findsNWidgets(2));
+        await tester.pumpAndSettle();
+        expect(tester.widget<Opacity>(fade).opacity, 1);
+        expect(tester.takeException(), isNull);
+      });
+
       testWidgets('keeps the single list in narrow panes', (tester) async {
         await setWindow(tester, 600);
         await tester.pumpWidget(
           app(
             mosix: mosix,
-            home: Scaffold(
-              body: SettingsTab(
-                remoteConfigService: AppRemoteConfigService(
-                  client: MockClient((_) async => http.Response('{}', 200)),
-                ),
-              ),
-            ),
+            home: Scaffold(body: SettingsTab()),
           ),
         );
         await tester.pumpAndSettle();
@@ -248,7 +316,9 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      testWidgets('sits beside the content at 1400', (tester) async {
+      testWidgets('sits beside the content at 1400, or floats in Mosix', (
+        tester,
+      ) async {
         await pumpShell(tester, 1400);
         final lyrics = find.byKey(const ValueKey('desktop-inspector-lyrics'));
         expect(lyrics, findsNothing);
@@ -256,29 +326,58 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('desktop-player-lyrics')));
         await tester.pumpAndSettle();
         expect(lyrics, findsOneWidget);
-        expect(tester.getSize(lyrics).width, desktopInspectorWidth);
-        final content = tester.getRect(find.text('content'));
-        expect(content.right, lessThan(tester.getRect(lyrics).left));
+        expect(
+          tester.getSize(lyrics).width,
+          mosix ? mosixGlassInspectorWidth : desktopInspectorWidth,
+        );
+        final content = tester.getRect(
+          find.ancestor(
+            of: find.text('content'),
+            matching: find.byType(Center),
+          ),
+        );
+        if (mosix) {
+          // The glass runs the window's height over a pane that stays put.
+          expect(content.right, 1400);
+          expect(tester.getRect(lyrics).height, 800);
+        } else {
+          expect(content.right, tester.getRect(lyrics).left);
+        }
 
         await pressShortcut(tester, LogicalKeyboardKey.keyU);
         expect(lyrics, findsNothing);
-        expect(
-          find.byKey(const ValueKey('desktop-inspector-upNext')),
-          findsOneWidget,
-        );
-        // Escape leaves an inspector that sits beside the content open.
+        final upNext = find.byKey(const ValueKey('desktop-inspector-upNext'));
+        expect(upNext, findsOneWidget);
+        // Escape closes a floating inspector and leaves one beside the
+        // content open.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey('desktop-inspector-upNext')),
-          findsOneWidget,
-        );
+        expect(upNext, mosix ? findsNothing : findsOneWidget);
 
-        await tester.tap(find.byKey(const ValueKey('desktop-player-up-next')));
-        await tester.pumpAndSettle();
+        if (!mosix) {
+          await tester.tap(
+            find.byKey(const ValueKey('desktop-player-up-next')),
+          );
+          await tester.pumpAndSettle();
+        }
         expect(desktopInspectorPanel.value, isNull);
         expect(tester.takeException(), isNull);
       });
+
+      if (mosix) {
+        testWidgets('a full screen window puts the panel beside the content', (
+          tester,
+        ) async {
+          desktopWindowFullScreen.value = true;
+          addTearDown(() => desktopWindowFullScreen.value = false);
+          await pumpShell(tester, 1400);
+          await pressShortcut(tester, LogicalKeyboardKey.keyU);
+          final upNext = find.byKey(const ValueKey('desktop-inspector-upNext'));
+          expect(tester.getSize(upNext).width, desktopInspectorWidth);
+          expect(tester.getRect(upNext).height, 800);
+          expect(tester.takeException(), isNull);
+        });
+      }
 
       testWidgets('floats over the content at 1000', (tester) async {
         await pumpShell(tester, 1000);
@@ -450,7 +549,7 @@ void main() {
       expect(find.text('Done song'), findsNothing);
       expect(find.textContaining('40%'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Cancel download').first);
+      await tester.tap(findByTooltip('Cancel download').first);
       expect(queue.cancelled, ['a']);
 
       await tester.tap(
@@ -462,6 +561,129 @@ void main() {
       expect(requested, mosix ? isEmpty : [ShellTab.library]);
       expect(links, mosix ? ['downloads'] : isEmpty);
       expect(popover, findsNothing);
+    });
+
+    testWidgets('$style downloads popover builds only visible rows', (
+      tester,
+    ) async {
+      await setWindow(tester, 1200);
+      final queue = _Queue([
+        for (var i = 0; i < 200; i++)
+          _download('$i', 'Waiting song $i', DownloadStatus.queued),
+      ]);
+      await tester.pumpWidget(
+        app(
+          mosix: mosix,
+          overrides: [downloadQueueProvider.overrideWith(() => queue)],
+          home: const Scaffold(body: Center(child: DesktopDownloadsButton())),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('desktop-downloads-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Waiting song 0'), findsOneWidget);
+      expect(find.byType(PlayerArtwork).evaluate().length, lessThan(20));
+      expect(find.text('Waiting song 49'), findsNothing);
+      final list = find.byKey(const ValueKey('desktop-downloads-list'));
+      await tester.drag(list, const Offset(0, -4000));
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting song 49'), findsOneWidget);
+      expect(find.text('Waiting song 50'), findsNothing);
+      expect(find.byType(PlayerArtwork).evaluate().length, lessThan(20));
+      expect(
+        find.byKey(const ValueKey('desktop-downloads-show-all')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('$style progress updates keep unrelated download rows', (
+      tester,
+    ) async {
+      await setWindow(tester, 1200);
+      final running = _download(
+        'a',
+        'Running song',
+        DownloadStatus.downloading,
+        progress: 0.4,
+      );
+      final queue = _Queue([
+        running,
+        _download('b', 'Waiting song', DownloadStatus.queued),
+      ]);
+      await tester.pumpWidget(
+        app(
+          mosix: mosix,
+          overrides: [downloadQueueProvider.overrideWith(() => queue)],
+          home: const Scaffold(body: Center(child: DesktopDownloadsButton())),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('desktop-downloads-button')));
+      await tester.pumpAndSettle();
+      final waitingTitle = tester.widget<Text>(find.text('Waiting song'));
+      final list = tester.widget<ListView>(
+        find.byKey(const ValueKey('desktop-downloads-list')),
+      );
+
+      queue.update(0, running.copyWith(progress: 0.7));
+      await tester.pump();
+      expect(find.textContaining('70%'), findsOneWidget);
+      expect(tester.widget(find.text('Waiting song')), same(waitingTitle));
+      expect(
+        tester.widget(find.byKey(const ValueKey('desktop-downloads-list'))),
+        same(list),
+      );
+
+      queue.update(0, running.copyWith(status: DownloadStatus.completed));
+      await tester.pumpAndSettle();
+      expect(find.text('Running song'), findsNothing);
+      expect(find.text('Waiting song'), findsOneWidget);
+      queue.replace([]);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('desktop-downloads-list')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('desktop-downloads-show-all')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('$style downloads button rebuilds only for its ring', (
+      tester,
+    ) async {
+      final done = _download('c', 'Done song', DownloadStatus.completed);
+      final queue = _Queue([
+        _download('a', 'Running song', DownloadStatus.downloading),
+        done,
+      ]);
+      await tester.pumpWidget(
+        app(
+          mosix: mosix,
+          overrides: [downloadQueueProvider.overrideWith(() => queue)],
+          home: const Scaffold(body: Center(child: DesktopDownloadsButton())),
+        ),
+      );
+      final ring = find.byKey(const ValueKey('desktop-downloads-progress'));
+      final idle = tester.widget<AppProgressIndicator>(ring);
+
+      // A failed item changes the queue but not the count or the ring.
+      queue.replace([
+        _download('a', 'Running song', DownloadStatus.downloading),
+        done,
+        _download('d', 'Failed song', DownloadStatus.failed),
+      ]);
+      await tester.pump();
+      expect(identical(tester.widget(ring), idle), isTrue);
+
+      queue.replace([
+        _download('a', 'Running song', DownloadStatus.downloading, progress: 1),
+        done,
+      ]);
+      await tester.pump();
+      expect(tester.widget<AppProgressIndicator>(ring).value, 1);
     });
 
     for (final desktop in [true, false]) {

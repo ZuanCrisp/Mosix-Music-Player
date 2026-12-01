@@ -1,13 +1,53 @@
 part of 'music_player_service.dart';
 
-/// Creates the clocks that time AutoMix fades and audio-progress checks.
-/// Only tests replace it, to run transitions on a fake clock.
+/// Creates the clocks that time AutoMix fades, its start, audio-progress
+/// checks and the position ticks that feed them. Only tests replace it, to
+/// run transitions on a fake clock.
 Stopwatch Function() autoMixStopwatch = Stopwatch.new;
+
+// Plans, positions and leads are song time, which passes [playbackSpeed]
+// times faster than the clock that times fades and waits. AutoMix and
+// gapless playback run only on decks that apply the speed.
+
+/// Song time that passes in [clock].
+Duration _songTime(Duration clock) => clock * playbackSpeed.value;
+
+/// Clock time [song] takes to play.
+Duration _clockTime(Duration song) => song * (1 / playbackSpeed.value);
+
+/// A lead before a song's end, in song time, that still leaves at least
+/// [lead] of clock time to prepare above normal speed.
+Duration _songLead(Duration lead) => lead * max(1.0, playbackSpeed.value);
+
+/// A stopwatch in song time. It adds up each interval at the speed of the
+/// moment, so a speed change during a fade carries on from where it was.
+class _SongClock {
+  final Stopwatch _clock = autoMixStopwatch()..start();
+  Duration _read = Duration.zero;
+  Duration _song = Duration.zero;
+
+  Duration get elapsed {
+    final now = _clock.elapsed;
+    _song += _songTime(now - _read);
+    _read = now;
+    return _song;
+  }
+}
 
 /// Owns only the extra deck and transition work. The ordinary player remains
 /// the sole transport when AutoMix is disabled or a transition cannot be made.
 class _MusicAutoMix {
   _MusicAutoMix(this.handler, this.analyzer, this.renderer);
+
+  /// How long before the end of a song its mix is prepared. A plan starts
+  /// within the last minute (the longest fade), which leaves preparation
+  /// at least 90 s, and a song skipped earlier prepares nothing. Song time
+  /// at normal speed; it grows with a faster speed ([_songLead]).
+  static const lead = Duration(seconds: 150);
+
+  /// How far a start computed from a new position may move before the
+  /// start timer is set again.
+  static const _startTolerance = Duration(milliseconds: 20);
 
   final MusicPlayerHandler handler;
   final AutoMixAnalyzer analyzer;
@@ -32,8 +72,13 @@ class _MusicAutoMix {
   bool _preparing = false;
   bool _starting = false;
   double _incomingVolume = 1;
+
+  /// The incoming deck's rate, relative to [playbackSpeed]: 1 plays at the
+  /// listener's speed (every deck multiplies its rate by it).
   double rate = 1;
+  final Stopwatch _clock = autoMixStopwatch()..start();
   Timer? _startTimer;
+  Duration _startDue = Duration.zero;
   Timer? _fadeTimer;
   Future<void> _fadeWrite = Future<void>.value();
   bool _writing = false;
@@ -41,6 +86,13 @@ class _MusicAutoMix {
   void _setStatus(AutoMixStatus status) {
     if (identical(musicPlayerRuntime.handler, handler)) {
       autoMixStatus.value = status;
+    }
+  }
+
+  void _setPreparing(bool preparing) {
+    _preparing = preparing;
+    if (identical(musicPlayerRuntime.handler, handler)) {
+      autoMixPreparing.value = preparing;
     }
   }
 
@@ -54,8 +106,11 @@ class _MusicAutoMix {
   };
 
   bool get _canMix =>
+      !handler._cast.active &&
       handler._settings.autoMix &&
       !handler._settings.usbBitPerfect &&
+      // A second deck cannot open a device held in exclusive mode.
+      !playbackExclusiveOutput.value &&
       !handler._player.isDirect &&
       !handler._disposed &&
       handler._sourceReady &&
@@ -63,13 +118,41 @@ class _MusicAutoMix {
       !handler._interruptionActive &&
       handler._player.state == PlaybackDeckState.playing &&
       handler._repeatMode != AudioServiceRepeatMode.one &&
+      // The song plays to its end; a mix would cut it short.
+      !handler._sleepAtEndOfSong &&
       handler._media.length > 1;
+
+  /// A crossfade is audible: the incoming song already counts as current.
+  bool get crossfading => _fadeTimer != null;
+
+  static bool _isUrl(String path) =>
+      const {'http', 'https'}.contains(Uri.tryParse(path)?.scheme);
 
   bool _current(int generation) =>
       generation == _generation &&
       _canMix &&
       _playGeneration == handler._playRequestGeneration &&
       _queueRevision == handler._sessionQueueRevision;
+
+  /// Whether [onPosition] would act on a position near [estimate]: a planned
+  /// mix times its start from every position, and a song not yet planned
+  /// starts its analysis once [lead] remains. A second of slack keeps the
+  /// tick that crosses [lead] read. Keep in step with the early returns of
+  /// [onPosition].
+  bool wantsPosition(Duration estimate) {
+    if (!_canMix || _cancelling > 0 || _starting || _fadeTimer != null) {
+      return false;
+    }
+    if (_plan != null) return true;
+    if (_preparing) return false;
+    final duration = handler.mediaItem.value?.duration;
+    return duration != null &&
+        duration >= const Duration(seconds: 20) &&
+        duration - estimate <=
+            _songLead(lead) + _songTime(const Duration(seconds: 1)) &&
+        _attempt !=
+            '${handler._playRequestGeneration}:${handler._sessionQueueRevision}';
+  }
 
   void onPosition(Duration position) {
     if (!_canMix || _cancelling > 0 || _starting || _fadeTimer != null) return;
@@ -79,17 +162,29 @@ class _MusicAutoMix {
         unawaited(cancel());
         return;
       }
-      final delay = plan.start - position;
+      final delay = _clockTime(plan.start - position);
+      final wait = delay.isNegative ? Duration.zero : delay;
+      final due = _clock.elapsed + wait;
+      // Positions follow the clock, so most ticks confirm the timer set.
+      if ((_startTimer?.isActive ?? false) &&
+          (due - _startDue).abs() <= _startTolerance) {
+        return;
+      }
       _startTimer?.cancel();
+      _startDue = due;
       final generation = _generation;
-      _startTimer = Timer(delay.isNegative ? Duration.zero : delay, () {
+      _startTimer = Timer(wait, () {
         if (_current(generation)) unawaited(_start(generation));
       });
       return;
     }
     if (_preparing) return;
     final duration = handler.mediaItem.value?.duration;
-    if (duration == null || duration < const Duration(seconds: 20)) return;
+    if (duration == null ||
+        duration < const Duration(seconds: 20) ||
+        duration - position > _songLead(lead)) {
+      return;
+    }
     final key =
         '${handler._playRequestGeneration}:${handler._sessionQueueRevision}';
     if (_attempt == key) return;
@@ -98,7 +193,7 @@ class _MusicAutoMix {
   }
 
   Future<void> _prepare(Duration duration) async {
-    _preparing = true;
+    _setPreparing(true);
     final generation = ++_generation;
     _playGeneration = handler._playRequestGeneration;
     _queueRevision = handler._sessionQueueRevision;
@@ -106,7 +201,7 @@ class _MusicAutoMix {
     final nextIndex = index + 1 < handler._media.length
         ? index + 1
         : handler._repeatMode == AudioServiceRepeatMode.all
-        ? 0
+        ? handler._repeatPassStart()
         : -1;
     final pins = <String>{};
     _preparationPins[generation] = pins;
@@ -119,11 +214,15 @@ class _MusicAutoMix {
       final current = handler._media[index];
       final next = handler._media[nextIndex];
       if (current.isNetwork || next.isNetwork) return;
-      final currentPath = await handler._resolveSource(current);
+      final currentPath = await handler._formats.resolve(current);
       if (currentPath == null || !_current(generation)) return;
       pins.add(currentPath);
-      final nextPath = await handler._resolveSource(next);
+      final nextPath = await handler._formats.resolve(next);
       if (nextPath == null || !_current(generation)) return;
+      // A song a paired phone is still sending (or sending again, its
+      // received copy gone) streams from a URL, which neither the mix deck
+      // nor the analysis opens.
+      if (_isUrl(currentPath) || _isUrl(nextPath)) return;
       pins.add(nextPath);
       deck = handler._dependencies.createDeck(
         'music-mix-$generation-${DateTime.now().microsecondsSinceEpoch}',
@@ -143,9 +242,13 @@ class _MusicAutoMix {
       final outro = await analyzer.analyzeTransition(
         currentPath,
         offset: offset,
+        matching: options.matching,
       );
       if (!_current(generation)) return;
-      final intro = await analyzer.analyzeTransition(nextPath);
+      final intro = await analyzer.analyzeTransition(
+        nextPath,
+        matching: options.matching,
+      );
       if (!_current(generation)) return;
       final plan = AutoMixPlan.create(
         outgoingDuration: duration,
@@ -220,7 +323,7 @@ class _MusicAutoMix {
       if (effectDeck != null) await handler._disposeDeck(effectDeck);
       if (effectTail != null) await effectTail.dispose();
       _preparationPins.remove(generation);
-      if (generation == _generation) _preparing = false;
+      if (generation == _generation) _setPreparing(false);
       await handler._cleanupPendingResolvedPaths();
     }
   }
@@ -251,7 +354,9 @@ class _MusicAutoMix {
       }
       final outgoingEnd =
           handler.mediaItem.value?.duration ?? plan.start + plan.duration;
-      if (outgoingEnd - position <= const Duration(milliseconds: 500)) {
+      // Too late to start once the song ends within half a second.
+      if (outgoingEnd - position <=
+          _songTime(const Duration(milliseconds: 500))) {
         await _abandonStart(generation);
         return;
       }
@@ -350,14 +455,23 @@ class _MusicAutoMix {
       _setStatus(
         plan.beatMatched ? AutoMixStatus.mixing : AutoMixStatus.crossfading,
       );
-      handler._index = _nextIndex;
+      // An index at or before the current one wraps to a new repeat-all pass.
+      final nextIndex = _nextIndex > handler._index
+          ? _nextIndex
+          : handler._beginRepeatPass(_nextIndex);
+      handler._index = nextIndex;
       handler._playRequestGeneration++;
-      handler._recordPlayHistory(_nextIndex);
+      handler._recordPlayHistory(nextIndex);
       handler._normalizationVolume = _incomingVolume;
-      handler._activeResolvedPath = next.isContentUri ? _nextPath : null;
+      handler._activeResolvedPath =
+          next.isContentUri || handler._formats.owns(_nextPath)
+          ? _nextPath
+          : null;
       handler._pendingRestorePosition = null;
+      handler._failures.started(next, _nextPath);
       rate = plan.rate;
       handler._runtime.personalization.begin(_learningTrack(next));
+      handler._playbackInstance++;
       handler.mediaItem.add(
         handler
             ._toMediaItem(
@@ -366,10 +480,22 @@ class _MusicAutoMix {
             )
             .copyWith(duration: _nextDuration),
       );
+      handler._covers
+        ..fetchFor(next)
+        ..fetchAhead();
+      // A song without a listed cover shows its embedded one, as when it
+      // starts without a mix.
+      unawaited(
+        handler._recoverEmbeddedArtwork(next, handler._playRequestGeneration),
+      );
       handler._broadcastPosition(audiblePosition, force: true);
       handler._broadcastState(playerState: PlaybackDeckState.playing);
       unawaited(handler._persistSession(position: audiblePosition));
+      // The plan, fadeDuration and the phase lock's beat are song time; the
+      // effect handover below is a short clock-time crossfade between two
+      // aligned decks.
       final clock = autoMixStopwatch()..start();
+      final songClock = _SongClock();
       final transition = plan;
       final phaseLock = plan.beatMatched
           ? AutoMixPhaseLock(
@@ -388,8 +514,9 @@ class _MusicAutoMix {
         _writing = true;
         _fadeWrite = () async {
           try {
+            final elapsed = songClock.elapsed;
             final levels = autoMixEnvelope(
-              clock.elapsed,
+              elapsed,
               transition,
               fadeDuration: fadeDuration,
             );
@@ -415,10 +542,10 @@ class _MusicAutoMix {
             if (generation != _generation) return;
             var targetRate = levels.rate;
             if (phaseLock != null &&
-                clock.elapsed < fadeDuration &&
+                elapsed < fadeDuration &&
                 _outgoing != null) {
-              targetRate = phaseLock.rateAt(clock.elapsed);
-              if (phaseLock.shouldMeasure(clock.elapsed)) {
+              targetRate = phaseLock.rateAt(elapsed);
+              if (phaseLock.shouldMeasure(elapsed)) {
                 final error = await _phaseError(
                   incoming,
                   outgoing,
@@ -428,8 +555,8 @@ class _MusicAutoMix {
                       : transition.start,
                 );
                 if (generation != _generation) return;
-                phaseLock.observe(clock.elapsed, error);
-                targetRate = phaseLock.rateAt(clock.elapsed);
+                phaseLock.observe(elapsed, error);
+                targetRate = phaseLock.rateAt(elapsed);
                 if (!phaseLock.trusted) {
                   _setStatus(AutoMixStatus.crossfading);
                   _log.w(
@@ -448,7 +575,7 @@ class _MusicAutoMix {
               await handler._disposeDeck(dry);
               if (generation != _generation) return;
             }
-            if (clock.elapsed >= fadeDuration && _outgoing != null) {
+            if (elapsed >= fadeDuration && _outgoing != null) {
               _outgoing = null;
               await handler._disposeDeck(outgoing);
               final tail = _effectTail;
@@ -538,7 +665,8 @@ class _MusicAutoMix {
       if (before == null || incomingPosition == null || after == null) {
         return (position: current, aligned: false);
       }
-      if (after < before || after - before > const Duration(milliseconds: 80)) {
+      if (after < before ||
+          after - before > _songTime(const Duration(milliseconds: 80))) {
         return (position: incomingPosition, aligned: false);
       }
       // The incoming reading falls between the two outgoing readings.
@@ -586,7 +714,7 @@ class _MusicAutoMix {
           next == null ||
           after == null ||
           after < before ||
-          after - before > const Duration(milliseconds: 80)) {
+          after - before > _songTime(const Duration(milliseconds: 80))) {
         return null;
       }
       final expected =
@@ -641,7 +769,7 @@ class _MusicAutoMix {
     _next = null;
     _nextPath = null;
     _nextDuration = null;
-    _preparing = false;
+    _setPreparing(false);
     _starting = false;
     _attempt = null;
     try {

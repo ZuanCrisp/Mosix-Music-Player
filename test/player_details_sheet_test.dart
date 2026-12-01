@@ -1,5 +1,5 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,8 +9,11 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/mosix_metadata_row.dart';
 import 'package:mosix/widgets/mosix_player_details_sheet.dart';
 import 'package:mosix/widgets/player_details_sheet.dart';
+
+import 'support/tooltip_finder.dart';
 
 const _item = MediaItem(
   id: 'song',
@@ -24,7 +27,11 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   tearDown(() => debugDesktopPlatformOverride = null);
 
-  Future<void> open(WidgetTester tester, {required bool mosix}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    required bool mosix,
+    MediaItem item = _item,
+  }) async {
     final metadata = PlayerMetadataController(
       readMetadata: (_) async => const {},
     );
@@ -32,9 +39,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
-          theme: mosix
-              ? MosixTheme.build(Brightness.light)
-              : AppTheme.light(),
+          theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Builder(
@@ -44,7 +49,7 @@ void main() {
                   context,
                   Theme.of(context).colorScheme,
                   metadata: metadata,
-                  mediaItem: _item,
+                  mediaItem: item,
                 ),
                 child: const Text('open'),
               ),
@@ -84,7 +89,7 @@ void main() {
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byTooltip('Close'));
+    await tester.tap(findByTooltip('Close'));
     await tester.pumpAndSettle();
     expect(find.text('Details'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
@@ -106,4 +111,55 @@ void main() {
       },
     );
   }
+
+  testWidgets('the Material sheet ends at its last row', (tester) async {
+    await open(tester, mosix: false);
+    final list = find.byType(ListView);
+    final viewport = tester.state<ScrollableState>(
+      find.descendant(of: list, matching: find.byType(Scrollable)),
+    );
+    final screen =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    // Three rows fill their list, and the sheet is no taller than them.
+    expect(viewport.position.maxScrollExtent, 0);
+    expect(tester.getSize(list).height, lessThan(screen * 0.4));
+    expect(
+      tester.getBottomLeft(list).dy -
+          tester.getBottomLeft(find.text('An album')).dy,
+      lessThan(48),
+    );
+  });
+
+  for (final desktop in [false, true]) {
+    testWidgets('the Mosix ${desktop ? 'dialog' : 'sheet'} ends at its '
+        'last row', (tester) async {
+      debugDesktopPlatformOverride = desktop;
+      await open(tester, mosix: true);
+      final list = find.byType(CustomScrollView);
+      final rows = find.byType(MosixMetadataRow);
+      // Only the list's own padding follows the last row.
+      expect(
+        tester.getBottomLeft(list).dy - tester.getBottomLeft(rows.last).dy,
+        moreOrLessEquals(24),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('Mosix decodes the cover at its thumbnail size', (tester) async {
+    await open(
+      tester,
+      mosix: true,
+      item: _item.copyWith(artUri: Uri.file('/covers/song.jpg')),
+    );
+    final image = tester.widget<Image>(
+      find.descendant(
+        of: find.byType(MosixPlayerDetailsSheet),
+        matching: find.byType(Image),
+      ),
+    );
+    final provider = image.image as ResizeImage;
+    expect(provider.width, (70 * tester.view.devicePixelRatio).ceil());
+    expect(provider.height, isNull);
+  });
 }

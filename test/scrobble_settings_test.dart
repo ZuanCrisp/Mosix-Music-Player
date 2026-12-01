@@ -1,0 +1,200 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/services/lastfm/lastfm_service.dart';
+import 'package:mosix/services/listenbrainz/listenbrainz_api.dart';
+import 'package:mosix/services/listenbrainz/listenbrainz_service.dart';
+import 'package:mosix/services/scrobbling/scrobbler.dart';
+import 'package:mosix/theme/app_theme.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/app_alert_dialog.dart';
+import 'package:mosix/widgets/lastfm_settings.dart';
+import 'package:mosix/widgets/scrobble_settings.dart';
+import 'package:mosix/widgets/settings_group.dart';
+
+import 'support/lastfm_fakes.dart';
+import 'support/scrobble_fakes.dart';
+
+Future<void> _pump(WidgetTester tester, Widget child, {required bool mosix}) =>
+    tester.pumpWidget(
+      // Mosix sheets read the appearance settings.
+      ProviderScope(
+        child: MaterialApp(
+          theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: MosixSettingsTheme(child: child),
+            ),
+          ),
+        ),
+      ),
+    );
+
+Future<void> _close(WidgetTester tester, Scrobbler service) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  final closing = service.close();
+  await tester.pump();
+  await closing;
+}
+
+void main() {
+  for (final mosix in [false, true]) {
+    testWidgets('ListenBrainz signs in with a pasted token ($mosix)', (
+      tester,
+    ) async {
+      final server = FakeListenBrainzServer();
+      final store = MemoryScrobbleStore<ListenBrainzAccount>(enabled: false);
+      final service = ListenBrainzService(api: server.api(), store: store);
+      final opened = <Uri>[];
+      try {
+        await _pump(
+          tester,
+          ListenBrainzSettings(
+            service: service,
+            openBrowser: (url) async {
+              opened.add(url);
+              return true;
+            },
+          ),
+          mosix: mosix,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'Track your listening and show what is playing on ListenBrainz.',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Connect ListenBrainz'));
+        await tester.pumpAndSettle();
+        final connect = find.widgetWithText(
+          AppDialogAction,
+          'Connect ListenBrainz',
+        );
+        final fields = find.byType(EditableText);
+        expect(fields, findsNWidgets(2));
+        expect(
+          tester.widget<EditableText>(fields.first).obscureText,
+          isTrue,
+          reason: 'the token is a secret',
+        );
+        await tester.tap(find.text('Open ListenBrainz settings'));
+        expect(opened.single.host, 'listenbrainz.org');
+
+        await tester.enterText(fields.first, 'test-token');
+        await tester.enterText(fields.last, 'music.example.test');
+        await tester.pump();
+        await tester.tap(connect);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Enter an address that starts with http:// or https://.'),
+          findsOneWidget,
+        );
+        expect(server.urls, isEmpty);
+
+        await tester.enterText(fields.last, 'http://music.example.test');
+        await tester.tap(connect);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'Use an https:// address. Plain http:// works only for a server '
+            'on this device or your local network.',
+          ),
+          findsOneWidget,
+        );
+        expect(server.urls, isEmpty);
+
+        await tester.enterText(fields.last, 'https://music.example.test');
+        await tester.tap(connect);
+        await tester.pumpAndSettle();
+        expect(find.byType(EditableText), findsNothing);
+        expect(find.text('listener'), findsOneWidget);
+        expect(find.text('Server: https://music.example.test'), findsOneWidget);
+        expect(store.session?.token, 'test-token');
+        final switches = tester
+            .widgetList<SettingsSwitchItem>(find.byType(SettingsSwitchItem))
+            .map((widget) => widget.title);
+        expect(switches, ['Scrobbling', 'Show Now Playing']);
+        await tester.tap(find.text('Disconnect ListenBrainz'));
+        await tester.pumpAndSettle();
+        expect(find.text('Connect ListenBrainz'), findsOneWidget);
+        expect(store.session, isNull);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await _close(tester, service);
+      }
+    });
+
+    testWidgets('a refused token is reported ($mosix)', (tester) async {
+      final server = FakeListenBrainzServer()..tokenValid = false;
+      final service = ListenBrainzService(
+        api: server.api(),
+        store: MemoryScrobbleStore<ListenBrainzAccount>(),
+      );
+      try {
+        await _pump(
+          tester,
+          ListenBrainzSettings(service: service),
+          mosix: mosix,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Connect ListenBrainz'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(EditableText).first, 'test-token');
+        await tester.pump();
+        await tester.tap(
+          find.widgetWithText(AppDialogAction, 'Connect ListenBrainz'),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('This token was not accepted. Check it and try again.'),
+          findsOneWidget,
+        );
+        expect(service.connected, isFalse);
+      } finally {
+        await _close(tester, service);
+      }
+    });
+
+    testWidgets('Libre.fm uses the browser approval with its own name '
+        '($mosix)', (tester) async {
+      final opened = <Uri>[];
+      final service = LastfmService(
+        api: FakeLastfmApi(),
+        store: MemoryLastfmStore()..session = null,
+        openBrowser: (url) async {
+          opened.add(url);
+          return true;
+        },
+      );
+      try {
+        await _pump(
+          tester,
+          LastfmSettings(service: service, serviceName: 'Libre.fm'),
+          mosix: mosix,
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Last.fm'), findsNothing);
+        await tester.tap(find.text('Connect Libre.fm'));
+        await tester.pumpAndSettle();
+        expect(opened, hasLength(1));
+        await tester.tap(find.text('Finish connecting'));
+        await tester.pumpAndSettle();
+        expect(find.text('listener'), findsOneWidget);
+        expect(find.text('Disconnect Libre.fm'), findsOneWidget);
+        expect(
+          find.text(
+            'Send songs you listen to in the built-in player to '
+            'Libre.fm.',
+          ),
+          findsOneWidget,
+        );
+      } finally {
+        await _close(tester, service);
+      }
+    });
+  }
+}

@@ -1,6 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:mosix/utils/ordered_range_selection.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
+import 'package:mosix/widgets/drag_select.dart';
+import 'package:mosix/widgets/selection_bottom_bar.dart';
 
 /// Shared multi-select state for list screens: enter/exit selection mode,
 /// toggle individual items, select all, and prune ids that fell out of the
@@ -19,7 +22,6 @@ mixin SelectionModeMixin<T extends StatefulWidget> on State<T> {
   /// stays hidden until the menu and its chosen action have run.
   bool contextMenuSelection = false;
 
-  /// Whether the screen shows its selection bar.
   bool get showsSelectionBar => isSelectionMode && !contextMenuSelection;
 
   /// Where a desktop Shift-click range starts: the item clicked last without
@@ -41,6 +43,55 @@ mixin SelectionModeMixin<T extends StatefulWidget> on State<T> {
       selectedIds.clear();
       selectionAnchorId = null;
     });
+  }
+
+  /// Marks [child] as the row of [itemId] for a finger sliding over the list.
+  Widget slideSelectRow(String itemId, Widget child) =>
+      DragSelectItem(controller: slideSelect, id: itemId, child: child);
+
+  /// Follows a finger that slides on after a long press. Rows are wrapped
+  /// with [slideSelectRow] and call [holdToSelect].
+  late final slideSelect = DragSelectController(
+    onUpdate: (anchor, current) {
+      final base = _slideSelectBase ??= {...selectedIds};
+      setState(
+        () => applySlideSelection(
+          selected: selectedIds,
+          base: base,
+          visibleItems: slideSelectIds,
+          anchor: anchor as String,
+          target: current as String,
+        ),
+      );
+    },
+    onEnd: () => _slideSelectBase = null,
+  );
+
+  /// The selectable rows in display order; set from build().
+  List<String> slideSelectIds = const [];
+
+  /// The selection a slide began with; null while no finger slides.
+  Set<String>? _slideSelectBase;
+
+  @override
+  void dispose() {
+    slideSelect.dispose();
+    super.dispose();
+  }
+
+  /// A long press on row [itemId]: selects it, entering selection mode when
+  /// needed, and lets the finger slide over more rows to select them too.
+  void holdToSelect(String itemId) {
+    if (isSelectionMode) {
+      HapticFeedback.selectionClick();
+      setState(() {
+        selectedIds.add(itemId);
+        selectionAnchorId = itemId;
+      });
+    } else {
+      enterSelectionMode(itemId);
+    }
+    slideSelect.begin(itemId);
   }
 
   /// Applies a desktop click of [kind] on [itemId]. [orderedIds] lists the
@@ -103,6 +154,32 @@ mixin SelectionModeMixin<T extends StatefulWidget> on State<T> {
       selectedIds.addAll(ids);
       if (selectedIds.isNotEmpty) isSelectionMode = true;
     });
+  }
+
+  /// The selection bar over [ids], every selectable item in display order.
+  /// Toggling with everything selected calls [onDeselectAll], which exits
+  /// selection mode by default.
+  Widget buildSelectionBar({
+    required List<String> ids,
+    required double bottomPadding,
+    required List<Widget> children,
+    VoidCallback? onDeselectAll,
+    String? allSelectedLabel,
+    String? tapToSelectLabel,
+  }) {
+    final allSelected = ids.isNotEmpty && selectedIds.length == ids.length;
+    return SelectionBottomBar(
+      selectedCount: selectedIds.length,
+      allSelected: allSelected,
+      onClose: exitSelectionMode,
+      onToggleSelectAll: allSelected
+          ? onDeselectAll ?? exitSelectionMode
+          : () => selectAll(ids),
+      bottomPadding: bottomPadding,
+      allSelectedLabel: allSelectedLabel,
+      tapToSelectLabel: tapToSelectLabel,
+      children: children,
+    );
   }
 
   /// Drops ids no longer present in [validIds]; call from build() with the

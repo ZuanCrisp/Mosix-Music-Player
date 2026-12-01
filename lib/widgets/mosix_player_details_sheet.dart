@@ -1,6 +1,6 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
@@ -23,10 +23,14 @@ class MosixPlayerDetailsSheet extends ConsumerWidget {
   final ScrollController scrollController;
   final MediaItem? mediaItem;
 
+  static const _artworkSize = 70.0;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final item = mediaItem;
+    final artworkCacheWidth =
+        (_artworkSize * MediaQuery.devicePixelRatioOf(context)).ceil();
     return MosixGlass.navigation(
       blurEnabled: ref.watch(mosixBlurEnabledProvider),
       child: SafeArea(
@@ -74,10 +78,11 @@ class MosixPlayerDetailsSheet extends ConsumerWidget {
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(10),
                                 child: SizedBox.square(
-                                  dimension: 70,
+                                  dimension: _artworkSize,
                                   child: PlayerArtwork(
                                     artUri: item.artUri?.toString(),
                                     colorScheme: theme.colorScheme,
+                                    cacheWidth: artworkCacheWidth,
                                   ),
                                 ),
                               ),

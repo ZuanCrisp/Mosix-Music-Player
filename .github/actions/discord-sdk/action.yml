@@ -1,13 +1,29 @@
 name: Prepare Discord Social SDK
-description: Decrypt, verify and stage the pinned Android and iOS SDK.
+description: Decrypt, verify and stage the pinned Android and iOS SDK, or fall back to the Lite build.
 inputs:
   passphrase:
-    description: Decryption key supplied from an Actions repository secret.
-    required: true
+    description: Decryption key supplied from an Actions repository secret. Without it the SDK is skipped and MOSIX_DISCORD_SDK=0 is exported, so Lite builds keep working.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
+    - name: Fall back to the Lite build without a passphrase
+      id: passphrase
+      shell: bash
+      env:
+        DISCORD_MOBILE_SDK_PASSPHRASE: ${{ inputs.passphrase }}
+      run: |
+        if [[ -z "$DISCORD_MOBILE_SDK_PASSPHRASE" ]]; then
+          echo "::notice::DISCORD_MOBILE_SDK_PASSPHRASE is not set; building without the Discord Social SDK (Lite)."
+          printf 'MOSIX_DISCORD_SDK=0\n' >> "$GITHUB_ENV"
+          echo "present=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "present=true" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Ensure GnuPG is available
+      if: steps.passphrase.outputs.present == 'true'
       shell: bash
       run: |
         if ! command -v gpg >/dev/null 2>&1; then
@@ -20,6 +36,7 @@ runs:
         fi
 
     - name: Decrypt, verify and stage SDK
+      if: steps.passphrase.outputs.present == 'true'
       shell: bash
       env:
         DISCORD_MOBILE_SDK_PASSPHRASE: ${{ inputs.passphrase }}

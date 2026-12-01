@@ -1,25 +1,34 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_3_expressive/material_3_expressive.dart' show M3ETheme;
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/services/link/link_source_names.dart';
+import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/audio_info_sheet.dart';
 import 'package:mosix/widgets/automix_status_badge.dart';
+import 'package:mosix/widgets/expressive_button_group.dart';
 import 'package:mosix/widgets/expressive_icon_button.dart';
 import 'package:mosix/widgets/expressive_playback_transport.dart';
 import 'package:mosix/widgets/mosix_playback_button.dart';
 import 'package:mosix/widgets/mosix_playback_time.dart';
 import 'package:mosix/widgets/mosix_player_slider.dart';
 import 'package:mosix/widgets/playback_seek_slider.dart';
+import 'package:mosix/widgets/playback_tempo_sheet.dart';
+import 'package:mosix/widgets/playback_time_builder.dart';
 
 const _mosixTimelinePadding = 28.0;
 
@@ -33,9 +42,12 @@ class PlayerPlaybackControls extends ConsumerWidget {
   final double transportTopPadding;
 
   /// The timeline, its times and the transport span the full width with no
-  /// side insets, lining up with the artwork above, as in Music's desktop
-  /// player.
+  /// side insets, lining up with the artwork above.
   final bool edgeAligned;
+
+  /// Material puts shuffle and repeat beside the transport unless the layout
+  /// shows them elsewhere, as the phone player's [PlayerPlaybackModeToolbar].
+  final bool showPlaybackModes;
 
   const PlayerPlaybackControls({
     super.key,
@@ -47,6 +59,7 @@ class PlayerPlaybackControls extends ConsumerWidget {
     this.compact = false,
     this.transportTopPadding = 16,
     this.edgeAligned = false,
+    this.showPlaybackModes = true,
   });
 
   @override
@@ -55,7 +68,14 @@ class PlayerPlaybackControls extends ConsumerWidget {
     final mosix = context.isMosix;
     final isPlaying = ref.watch(playbackPlayingProvider);
     final isLoading = ref.watch(playbackLoadingProvider);
-    final playPauseSize = compact
+    // Mosix's desktop player keeps a compact transport, with shuffle
+    // and repeat at the timeline's ends; its phone player has them in the queue.
+    final desktopMosix = mosix && edgeAligned;
+    final showModes = showPlaybackModes && (!mosix || edgeAligned);
+    final skipSize = desktopMosix ? 30.0 : 40.0;
+    final playPauseSize = desktopMosix
+        ? (isPlaying ? 34.0 : 32.0)
+        : compact
         ? (isPlaying ? 44.0 : 40.0)
         : (isPlaying ? 60.0 : 54.0);
     final timeStyle = Theme.of(
@@ -68,112 +88,137 @@ class PlayerPlaybackControls extends ConsumerWidget {
       textDirection: TextDirection.ltr,
       child: Column(
         children: [
-          ValueListenableBuilder<Duration?>(
-            valueListenable: seekPreview,
-            builder: (context, preview, _) => Consumer(
-              builder: (context, ref, quality) {
-                final position = ref.watch(playbackPositionProvider);
-                final elapsedSeconds = (preview ?? position).inSeconds;
-                return Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: edgeAligned
-                        ? 0
-                        : mosix
-                        ? _mosixTimelinePadding
-                        : 16,
-                  ),
-                  child: Column(
-                    children: [
-                      SliderTheme(
-                        data: SliderThemeData(
-                          trackHeight: 4,
-                          activeTrackColor: mosix
-                              ? colorScheme.onSurface
-                              : colorScheme.primary,
-                          // Material matches the volume slider's M3 inactive
-                          // track below it.
-                          inactiveTrackColor: mosix
-                              ? colorScheme.onSurface.withValues(alpha: 0.18)
-                              : colorScheme.secondaryContainer,
-                          thumbColor: mosix
-                              ? colorScheme.onSurface
-                              : colorScheme.primary,
-                          // A 7dp thumb was hard to grab; 10dp with a 24dp overlay
-                          // gives the drag gesture a full-size target.
-                          thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 10,
+          // Position ticks repaint only the timeline.
+          RepaintBoundary(
+            child: ValueListenableBuilder<Duration?>(
+              valueListenable: seekPreview,
+              builder: (context, preview, _) => Consumer(
+                builder: (context, ref, quality) {
+                  final visible = TickerMode.valuesOf(context).enabled;
+                  final position = visible
+                      ? ref.watch(playbackPositionProvider)
+                      : ref.read(playbackPositionProvider);
+                  final playback = visible
+                      ? ref.watch(playbackStateProvider).value
+                      : ref.read(playbackStateProvider).value;
+                  return Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: edgeAligned
+                          ? 0
+                          : mosix
+                          ? _mosixTimelinePadding
+                          : 16,
+                    ),
+                    child: Column(
+                      children: [
+                        SliderTheme(
+                          data: SliderThemeData(
+                            trackHeight: 4,
+                            activeTrackColor: mosix
+                                ? colorScheme.onSurface
+                                : colorScheme.primary,
+                            // Material matches the volume slider's M3 inactive
+                            // track below it.
+                            inactiveTrackColor: mosix
+                                ? colorScheme.onSurface.withValues(alpha: 0.18)
+                                : colorScheme.secondaryContainer,
+                            thumbColor: mosix
+                                ? colorScheme.onSurface
+                                : colorScheme.primary,
+                            // A 7dp thumb was hard to grab; 10dp with a 24dp overlay
+                            // gives the drag gesture a full-size target.
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 10,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 24,
+                            ),
                           ),
-                          overlayShape: const RoundSliderOverlayShape(
-                            overlayRadius: 24,
+                          child: PlaybackSeekSlider(
+                            key: ValueKey(mediaId),
+                            position: position,
+                            duration: duration,
+                            onSeek: controller.seek,
+                            preview: seekPreview,
+                            playing: isPlaying && !isLoading,
+                            edgeAligned: edgeAligned,
                           ),
                         ),
-                        child: PlaybackSeekSlider(
-                          key: ValueKey(mediaId),
-                          position: position,
-                          duration: duration,
-                          onSeek: controller.seek,
-                          preview: seekPreview,
-                          playing: isPlaying && !isLoading,
-                          edgeAligned: edgeAligned,
+                        if (!mosix) const SizedBox(height: 8),
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: edgeAligned
+                                ? 0
+                                : mosix
+                                ? MosixPlayerSlider.horizontalInset
+                                : 12,
+                          ),
+                          child: PlaybackTimeBuilder(
+                            key: ValueKey(mediaId),
+                            position: position,
+                            duration: duration,
+                            playback: playback,
+                            preview: preview,
+                            builder: (context, elapsedSeconds) => Row(
+                              children: [
+                                if (mosix)
+                                  MosixPlaybackTime(
+                                    key: ValueKey('elapsed:$mediaId'),
+                                    seconds: elapsedSeconds,
+                                    style: timeStyle,
+                                  )
+                                else
+                                  Text(
+                                    formatClock(elapsedSeconds),
+                                    style: timeStyle,
+                                  ),
+                                Expanded(child: Center(child: quality)),
+                                if (mosix)
+                                  MosixPlaybackTime(
+                                    key: ValueKey('remaining:$mediaId'),
+                                    // Subtract whole seconds so both labels roll together,
+                                    // even when the track duration includes milliseconds.
+                                    seconds:
+                                        (duration.inSeconds - elapsedSeconds)
+                                            .clamp(0, duration.inSeconds),
+                                    remaining: true,
+                                    style: timeStyle,
+                                  )
+                                else
+                                  Text(
+                                    formatClock(duration.inSeconds),
+                                    style: timeStyle,
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
-                      if (!mosix) const SizedBox(height: 8),
-                      Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: edgeAligned
-                              ? 0
-                              : mosix
-                              ? MosixPlayerSlider.horizontalInset
-                              : 12,
+                      ],
+                    ),
+                  );
+                },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: _QualityBadge(
+                            metadata: metadata,
+                            colorScheme: colorScheme,
+                          ),
                         ),
-                        child: Row(
-                          children: [
-                            if (mosix)
-                              MosixPlaybackTime(
-                                key: ValueKey('elapsed:$mediaId'),
-                                seconds: elapsedSeconds,
-                                style: timeStyle,
-                              )
-                            else
-                              Text(
-                                formatClock(elapsedSeconds),
-                                style: timeStyle,
-                              ),
-                            Expanded(child: Center(child: quality)),
-                            if (mosix)
-                              MosixPlaybackTime(
-                                key: ValueKey('remaining:$mediaId'),
-                                // Subtract whole seconds so both labels roll together,
-                                // even when the track duration includes milliseconds.
-                                seconds: (duration.inSeconds - elapsedSeconds)
-                                    .clamp(0, duration.inSeconds),
-                                remaining: true,
-                                style: timeStyle,
-                              )
-                            else
-                              Text(
-                                formatClock(duration.inSeconds),
-                                style: timeStyle,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _QualityBadge(metadata: metadata, colorScheme: colorScheme),
-                  const AutoMixStatusBadge(),
-                ],
+                        PlaybackTempoBadge(colorScheme: colorScheme),
+                      ],
+                    ),
+                    const AutoMixStatusBadge(),
+                  ],
+                ),
               ),
             ),
           ),
-          SizedBox(
-            height: compact ? 8 : transportTopPadding + (mosix ? 0 : 8),
-          ),
+          SizedBox(height: compact ? 8 : transportTopPadding + (mosix ? 0 : 8)),
           if (!mosix && materialExpressiveEnabled(context))
             Padding(
               padding: EdgeInsets.symmetric(horizontal: edgeAligned ? 0 : 16),
@@ -182,8 +227,9 @@ class PlayerPlaybackControls extends ConsumerWidget {
                 playing: isPlaying,
                 loading: isLoading,
                 compact: compact,
-                // Shuffle and repeat line up with the timeline's ends.
-                fill: edgeAligned,
+                // Shuffle and repeat line up with the timeline's ends. Without
+                // them, the full-size transport spans the timeline alone.
+                fill: edgeAligned || (!showPlaybackModes && !compact),
                 playTooltip: isPlaying
                     ? context.l10n.actionPause
                     : context.l10n.tooltipPlay,
@@ -192,14 +238,18 @@ class PlayerPlaybackControls extends ConsumerWidget {
                 onPlayPause: () => controller.togglePlayPause(isPlaying),
                 onPrevious: controller.previous,
                 onNext: controller.next,
-                leading: PlayerPlaybackModeButton(
-                  mode: PlayerPlaybackMode.shuffle,
-                  colorScheme: colorScheme,
-                ),
-                trailing: PlayerPlaybackModeButton(
-                  mode: PlayerPlaybackMode.repeat,
-                  colorScheme: colorScheme,
-                ),
+                leading: showPlaybackModes
+                    ? PlayerPlaybackModeButton(
+                        mode: PlayerPlaybackMode.shuffle,
+                        colorScheme: colorScheme,
+                      )
+                    : null,
+                trailing: showPlaybackModes
+                    ? PlayerPlaybackModeButton(
+                        mode: PlayerPlaybackMode.repeat,
+                        colorScheme: colorScheme,
+                      )
+                    : null,
               ),
             )
           else
@@ -210,11 +260,11 @@ class PlayerPlaybackControls extends ConsumerWidget {
               child: Row(
                 // Edge to edge, the shuffle and repeat buttons line up with
                 // the timeline's ends.
-                mainAxisAlignment: edgeAligned && !mosix
+                mainAxisAlignment: edgeAligned
                     ? MainAxisAlignment.spaceBetween
                     : MainAxisAlignment.spaceEvenly,
                 children: [
-                  if (!mosix)
+                  if (showModes)
                     PlayerPlaybackModeButton(
                       mode: PlayerPlaybackMode.shuffle,
                       colorScheme: colorScheme,
@@ -223,6 +273,7 @@ class PlayerPlaybackControls extends ConsumerWidget {
                     MosixPlaybackButton(
                       icon: CupertinoIcons.backward_fill,
                       color: colorScheme.onSurface,
+                      iconSize: skipSize,
                       tooltip: context.l10n.nowPlayingPreviousTrack,
                       onPressed: controller.previous,
                     )
@@ -273,6 +324,7 @@ class PlayerPlaybackControls extends ConsumerWidget {
                     MosixPlaybackButton(
                       icon: CupertinoIcons.forward_fill,
                       color: colorScheme.onSurface,
+                      iconSize: skipSize,
                       tooltip: context.l10n.nowPlayingNextTrack,
                       onPressed: controller.next,
                     )
@@ -284,7 +336,7 @@ class PlayerPlaybackControls extends ConsumerWidget {
                       icon: const Icon(Icons.skip_next),
                       onPressed: controller.next,
                     ),
-                  if (!mosix)
+                  if (showModes)
                     PlayerPlaybackModeButton(
                       mode: PlayerPlaybackMode.repeat,
                       colorScheme: colorScheme,
@@ -300,6 +352,67 @@ class PlayerPlaybackControls extends ConsumerWidget {
 
 enum PlayerPlaybackMode { autoplay, repeat, shuffle }
 
+/// The state and action of [mode], watched by the button that shows it.
+({bool selected, IconData icon, String tooltip, VoidCallback onPressed})
+_watchPlaybackMode(
+  BuildContext context,
+  WidgetRef ref,
+  PlayerPlaybackMode mode,
+) {
+  final controller = ref.read(musicPlayerControllerProvider);
+  late final bool selected;
+  late final IconData icon;
+  late final String tooltip;
+  late final VoidCallback onPressed;
+  switch (mode) {
+    case PlayerPlaybackMode.autoplay:
+      selected = ref.watch(
+        settingsProvider.select((settings) => settings.autoplay),
+      );
+      icon = Icons.all_inclusive;
+      tooltip = selected ? context.l10n.autoplayOn : context.l10n.autoplayOff;
+      onPressed = () =>
+          ref.read(settingsProvider.notifier).setAutoplay(!selected);
+    case PlayerPlaybackMode.shuffle:
+      selected = ref.watch(
+        playbackStateProvider.select(
+          (state) => state.value?.shuffleMode == AudioServiceShuffleMode.all,
+        ),
+      );
+      icon = Icons.shuffle;
+      tooltip = selected
+          ? context.l10n.nowPlayingShuffleOn
+          : context.l10n.nowPlayingPlayInOrder;
+      onPressed = () => controller.setShuffle(!selected);
+    case PlayerPlaybackMode.repeat:
+      final repeatMode = ref.watch(
+        playbackStateProvider.select(
+          (state) => state.value?.repeatMode ?? AudioServiceRepeatMode.none,
+        ),
+      );
+      selected = repeatMode != AudioServiceRepeatMode.none;
+      icon = repeatMode == AudioServiceRepeatMode.one
+          ? Icons.repeat_one
+          : Icons.repeat;
+      tooltip = switch (repeatMode) {
+        AudioServiceRepeatMode.one => context.l10n.nowPlayingRepeatOne,
+        AudioServiceRepeatMode.none => context.l10n.nowPlayingRepeatOff,
+        _ => context.l10n.nowPlayingRepeatAll,
+      };
+      onPressed = () => controller.setRepeatMode(switch (repeatMode) {
+        AudioServiceRepeatMode.none => AudioServiceRepeatMode.all,
+        AudioServiceRepeatMode.all => AudioServiceRepeatMode.one,
+        _ => AudioServiceRepeatMode.none,
+      });
+  }
+  return (
+    selected: selected,
+    icon: icon,
+    tooltip: tooltip,
+    onPressed: onPressed,
+  );
+}
+
 /// Queue and transport buttons share behavior while keeping independent watches.
 class PlayerPlaybackModeButton extends ConsumerWidget {
   const PlayerPlaybackModeButton({
@@ -307,67 +420,62 @@ class PlayerPlaybackModeButton extends ConsumerWidget {
     required this.mode,
     required this.colorScheme,
     this.secondary = false,
+    this.size = 48,
+    this.iconSize = 24,
+    this.enabled = true,
   });
 
   final PlayerPlaybackMode mode;
   final ColorScheme colorScheme;
   final bool secondary;
 
+  /// Material only: the button's height and width.
+  final double size;
+  final double iconSize;
+  final bool enabled;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final controller = ref.read(musicPlayerControllerProvider);
-    late final bool selected;
-    late final IconData icon;
-    late final String tooltip;
-    late final VoidCallback onPressed;
-    switch (mode) {
-      case PlayerPlaybackMode.autoplay:
-        selected = ref.watch(
-          settingsProvider.select((settings) => settings.autoplay),
-        );
-        icon = Icons.all_inclusive;
-        tooltip = selected ? context.l10n.autoplayOn : context.l10n.autoplayOff;
-        onPressed = () =>
-            ref.read(settingsProvider.notifier).setAutoplay(!selected);
-      case PlayerPlaybackMode.shuffle:
-        selected = ref.watch(
-          playbackStateProvider.select(
-            (state) => state.value?.shuffleMode == AudioServiceShuffleMode.all,
-          ),
-        );
-        icon = Icons.shuffle;
-        tooltip = selected
-            ? context.l10n.nowPlayingShuffleOn
-            : context.l10n.nowPlayingPlayInOrder;
-        onPressed = () => controller.setShuffle(!selected);
-      case PlayerPlaybackMode.repeat:
-        final repeatMode = ref.watch(
-          playbackStateProvider.select(
-            (state) => state.value?.repeatMode ?? AudioServiceRepeatMode.none,
-          ),
-        );
-        selected = repeatMode != AudioServiceRepeatMode.none;
-        icon = repeatMode == AudioServiceRepeatMode.one
-            ? Icons.repeat_one
-            : Icons.repeat;
-        tooltip = switch (repeatMode) {
-          AudioServiceRepeatMode.one => context.l10n.nowPlayingRepeatOne,
-          AudioServiceRepeatMode.none => context.l10n.nowPlayingRepeatOff,
-          _ => context.l10n.nowPlayingRepeatAll,
-        };
-        onPressed = () => controller.setRepeatMode(switch (repeatMode) {
-          AudioServiceRepeatMode.none => AudioServiceRepeatMode.all,
-          AudioServiceRepeatMode.all => AudioServiceRepeatMode.one,
-          _ => AudioServiceRepeatMode.none,
-        });
+    final (:selected, :icon, :tooltip, onPressed: toggle) = _watchPlaybackMode(
+      context,
+      ref,
+      mode,
+    );
+    final onPressed = enabled ? toggle : null;
+    if (context.isMosix) {
+      // Plain over the player's backdrop; a fill marks the active mode, as
+      // on the capsule.
+      return Semantics(
+        toggled: selected,
+        child: AppIconButton(
+          tooltip: tooltip,
+          iconSize: 20,
+          isSelected: selected,
+          color: colorScheme.onSurface,
+          style: selected
+              ? IconButton.styleFrom(
+                  backgroundColor: colorScheme.onSurface.withValues(
+                    alpha: 0.18,
+                  ),
+                )
+              : null,
+          icon: AppIcon(icon),
+          onPressed: onPressed,
+        ),
+      );
     }
     return ExpressiveIconButton(
-      iconSize: 24,
+      size: size,
+      iconSize: iconSize,
       selected: selected,
       tooltip: tooltip,
       icon: Icon(icon),
+      // Each fill takes its own content role: primary on primaryContainer
+      // turns white on light gray with a neutral cover scheme.
       foregroundColor: selected
-          ? (secondary ? colorScheme.onSecondaryContainer : colorScheme.primary)
+          ? (secondary
+                ? colorScheme.onSecondaryContainer
+                : colorScheme.onPrimaryContainer)
           : colorScheme.onSurfaceVariant,
       backgroundColor: selected
           ? (secondary
@@ -379,20 +487,170 @@ class PlayerPlaybackModeButton extends ConsumerWidget {
   }
 }
 
-class _QualityBadge extends StatelessWidget {
+/// Shuffle and repeat as one connected button group in the Material phone
+/// player's footer: round outer ends, small inner corners and a hairline
+/// gap, like the Library toolbar. A selected segment fills its own shape
+/// instead of morphing, and a pressed one widens while the other yields.
+class PlayerPlaybackModeToolbar extends StatefulWidget {
+  const PlayerPlaybackModeToolbar({super.key, required this.colorScheme});
+
+  /// Width of each segment at rest; the footer's lone buttons match it.
+  static const segmentWidth = 56.0;
+
+  final ColorScheme colorScheme;
+
+  @override
+  State<PlayerPlaybackModeToolbar> createState() =>
+      _PlayerPlaybackModeToolbarState();
+}
+
+class _PlayerPlaybackModeToolbarState extends State<PlayerPlaybackModeToolbar>
+    with ExpressivePressSquish {
+  static const _segmentWidth = PlayerPlaybackModeToolbar.segmentWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final height = tokens.minTouchTarget;
+    final outer = Radius.circular(height / 2);
+    final inner = Radius.circular(tokens.radiusThumb);
+    final expressive = materialExpressiveEnabled(context);
+    Widget slot(int index, PlayerPlaybackMode mode, BorderRadiusGeometry ends) {
+      final pressed = pressedIndex;
+      final width = !expressive || pressed == null
+          ? _segmentWidth
+          : _segmentWidth *
+                (pressed == index ? 1 + squishRatio : 1 - squishRatio);
+      final motion = pressMotion;
+      return pressSlot(
+        index,
+        TweenAnimationBuilder<double>(
+          tween: Tween(end: width),
+          duration: motion.duration,
+          curve: motion.curve,
+          builder: (context, width, segment) =>
+              SizedBox(width: width, height: height, child: segment),
+          child: _PlaybackModeSegment(
+            mode: mode,
+            colorScheme: widget.colorScheme,
+            borderRadius: ends,
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        slot(
+          0,
+          PlayerPlaybackMode.shuffle,
+          BorderRadiusDirectional.horizontal(start: outer, end: inner),
+        ),
+        SizedBox(width: M3ETheme.of(context).buttonGroupTheme.connectedGap),
+        slot(
+          1,
+          PlayerPlaybackMode.repeat,
+          BorderRadiusDirectional.horizontal(start: inner, end: outer),
+        ),
+      ],
+    );
+  }
+}
+
+class _PlaybackModeSegment extends ConsumerWidget {
+  const _PlaybackModeSegment({
+    required this.mode,
+    required this.colorScheme,
+    required this.borderRadius,
+  });
+
+  final PlayerPlaybackMode mode;
+  final ColorScheme colorScheme;
+  final BorderRadiusGeometry borderRadius;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (:selected, :icon, :tooltip, :onPressed) = _watchPlaybackMode(
+      context,
+      ref,
+      mode,
+    );
+    final shape = RoundedRectangleBorder(borderRadius: borderRadius);
+    final motion = AppMotion.effectsFast(
+      context,
+      AppMotionSpec(
+        MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 150),
+        Curves.easeOut,
+      ),
+    );
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: tooltip,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: tooltip,
+        excludeFromSemantics: true,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: selected ? 1 : 0),
+          duration: motion.duration,
+          curve: motion.curve,
+          builder: (context, fill, _) => Material(
+            color: Color.lerp(
+              colorScheme.surfaceContainerHigh,
+              colorScheme.primaryContainer,
+              fill,
+            ),
+            shape: shape,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              customBorder: shape,
+              onTap: onPressed,
+              child: Center(
+                child: AppIcon(
+                  icon,
+                  size: 24,
+                  color: Color.lerp(
+                    colorScheme.onSurfaceVariant,
+                    colorScheme.onPrimaryContainer,
+                    fill,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QualityBadge extends ConsumerWidget {
   final PlayerMetadataController metadata;
   final ColorScheme colorScheme;
 
   const _QualityBadge({required this.metadata, required this.colorScheme});
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: metadata,
-    builder: (context, _) => _buildBadge(context),
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    // The Library's Simple label mode shortens this line as well.
+    final simple = ref.watch(
+      settingsProvider.select(
+        (s) =>
+            s.libraryQualityLabelMode == AppSettings.libraryQualityLabelSimple,
+      ),
+    );
+    return ListenableBuilder(
+      listenable: metadata,
+      builder: (context, _) => _buildBadge(context, simple: simple),
+    );
+  }
 
-  Widget _buildBadge(BuildContext context) {
-    final text = metadata.qualityLabel;
+  Widget _buildBadge(BuildContext context, {required bool simple}) {
+    final text = simple ? metadata.simpleQualityLabel : metadata.qualityLabel;
     if (text == null || text.isEmpty) return const SizedBox.shrink();
     final mosix = context.isMosix;
     final radius = BorderRadius.circular(20);
@@ -404,15 +662,15 @@ class _QualityBadge extends StatelessWidget {
       decoration: mosix
           ? null
           : BoxDecoration(
-              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
+              color: colorScheme.surfaceContainerHigh,
               borderRadius: radius,
             ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          AppIcon(
+          AppIcon.adaptive(
             Icons.graphic_eq,
-            size: mosix ? 11 : 14,
+            size: mosix ? 12 : 14,
             color: colorScheme.onSurfaceVariant,
           ),
           SizedBox(width: mosix ? 5 : 6),
@@ -422,7 +680,7 @@ class _QualityBadge extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontSize: mosix ? 10.5 : 12,
+                fontSize: mosix ? 11 : 12,
                 color: colorScheme.onSurfaceVariant,
                 letterSpacing: 0.2,
               ),
@@ -442,8 +700,21 @@ class _QualityBadge extends StatelessWidget {
           type: MaterialType.transparency,
           child: InkWell(
             borderRadius: radius,
-            onTap: () => showAudioInfoSheet(context, metadata: metadata),
-            child: badge,
+            onTap: () => showAudioInfoSheet(
+              context,
+              metadata: metadata,
+              linkSources: ProviderScope.containerOf(
+                context,
+                listen: false,
+              ).read(linkSourceNamesProvider),
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: mosix ? 44 : 48,
+                minWidth: mosix ? 44 : 48,
+              ),
+              child: Center(widthFactor: 1, child: badge),
+            ),
           ),
         ),
       ),

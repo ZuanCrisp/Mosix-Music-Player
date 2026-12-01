@@ -1,8 +1,8 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart' show MediaItem;
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,8 +15,11 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/album_track_tile.dart';
+import 'package:mosix/widgets/song_row_tap.dart';
+import 'package:mosix/widgets/track_card.dart';
 
 import 'support/app_icon_finder.dart';
+import 'support/tooltip_finder.dart';
 
 class _Playing extends Notifier<bool> {
   @override
@@ -69,181 +72,202 @@ Future<void> _settle(WidgetTester tester) async {
 
 void main() {
   for (final mosix in [false, true]) {
-    testWidgets(
-      'local album controls pause and resume without restarting ($mosix)',
-      (tester) async {
-        SharedPreferences.setMockInitialValues({});
-        tester.view.physicalSize = const Size(430, 1200);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final media = StreamController<MediaItem?>();
-        addTearDown(media.close);
-        late final ProviderContainer container;
-        void emitPlaying(bool playing) =>
-            container.read(_playingProvider.notifier).emit(playing);
-        final player = _Player(emitPlaying);
-        final playback = _Playback((track) {
-          media.add(
-            MediaItem(
-              id: track.id,
-              title: track.trackName,
-              extras: {'source': track.filePath},
-            ),
-          );
-          emitPlaying(true);
-        });
-        final tracks = [
-          for (final number in [1, 2])
-            LocalLibraryItem(
-              id: '$number',
-              trackName: 'Song $number',
-              artistName: 'Artist',
-              albumName: 'Album',
-              filePath: 'content://library/song-$number.flac',
-              trackNumber: number,
-              scannedAt: DateTime(2026),
-            ),
-        ];
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              currentMediaItemProvider.overrideWithBuild(
-                (ref, notifier) => media.stream,
-              ),
-              playbackPlayingProvider.overrideWith(
-                (ref) => ref.watch(_playingProvider),
-              ),
-              musicPlayerControllerProvider.overrideWithValue(player),
-              playbackProvider.overrideWith(() => playback),
-            ],
-            child: MaterialApp(
-              theme: mosix
-                  ? MosixTheme.build(Brightness.light)
-                  : AppTheme.light(),
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              home: LocalAlbumScreen(
-                albumName: 'Album',
-                artistName: 'Artist',
-                tracks: tracks,
-              ),
-            ),
-          ),
-        );
-        container = ProviderScope.containerOf(
-          tester.element(find.byType(LocalAlbumScreen)),
-        );
-        await _settle(tester);
-        final header = find.byType(AlbumPlayActions);
-        Finder row(int number) => find.byWidgetPredicate(
-          (widget) =>
-              widget is AlbumTrackTile && widget.trackName == 'Song $number',
-        );
-        Finder rowButton(int number) =>
-            find.descendant(of: row(number), matching: find.byType(IconButton));
-        final pauseIcon = mosix ? CupertinoIcons.pause_fill : Icons.pause;
-        final playIcon = mosix ? CupertinoIcons.play_fill : Icons.play_arrow;
+    for (final tapPlays in [false, true]) {
+      testWidgets(
+        'local album controls pause and resume without restarting '
+        '($mosix, tapPlays: $tapPlays)',
+        (tester) => _pauseAndResume(tester, mosix: mosix, tapPlays: tapPlays),
+      );
+    }
+  }
+}
 
-        await tester.tap(
-          find.descendant(of: header, matching: find.text('Play')),
-        );
-        await _settle(tester);
-        expect(playback._started, ['1']);
-        expect(
-          find.descendant(of: header, matching: find.text('Pause')),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: header, matching: findAppIcon(pauseIcon)),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: row(1), matching: findAppIcon(pauseIcon)),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: row(2), matching: findAppIcon(playIcon)),
-          findsOneWidget,
-        );
-
-        await tester.tap(
-          find.descendant(of: header, matching: find.text('Pause')),
-        );
-        await _settle(tester);
-        expect(player._toggles, [true]);
-        expect(
-          find.descendant(of: header, matching: find.text('Play')),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: row(1), matching: find.byTooltip('Play')),
-          findsOneWidget,
-        );
-
-        await tester.ensureVisible(rowButton(1));
-        await tester.tap(rowButton(1));
-        await _settle(tester);
-        expect(player._toggles, [true, false]);
-        expect(playback._started, ['1']);
-        expect(
-          find.descendant(of: row(1), matching: find.byTooltip('Pause')),
-          findsOneWidget,
-        );
-
-        await tester.ensureVisible(rowButton(2));
-        await tester.tap(rowButton(2));
-        await _settle(tester);
-        expect(playback._started, ['1', '2']);
-        expect(
-          find.descendant(of: row(1), matching: findAppIcon(playIcon)),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(of: row(2), matching: findAppIcon(pauseIcon)),
-          findsOneWidget,
-        );
-        await tester.tap(rowButton(2));
-        await _settle(tester);
-        expect(player._toggles, [true, false, true]);
-        expect(playback._started, ['1', '2']);
-
-        // A queue started from a playlist uses its file path as the media ID.
-        media.add(MediaItem(id: tracks.first.filePath, title: 'Song 1'));
-        emitPlaying(true);
-        await _settle(tester);
-        expect(
-          find.descendant(of: row(1), matching: findAppIcon(pauseIcon)),
-          findsOneWidget,
-        );
-        await tester.tap(rowButton(1));
-        await _settle(tester);
-        expect(player._toggles.last, isTrue);
-        expect(playback._started, ['1', '2']);
-
-        // A matching row ID must not pause a different file in another album.
-        media.add(
-          const MediaItem(
-            id: '1',
-            title: 'Other',
-            extras: {'source': '/other.flac'},
-          ),
-        );
-        emitPlaying(true);
-        await _settle(tester);
-        expect(
-          find.descendant(of: header, matching: find.text('Play')),
-          findsOneWidget,
-        );
-        expect(findAppIcon(pauseIcon), findsNothing);
-        await tester.ensureVisible(header);
-        await tester.tap(
-          find.descendant(of: header, matching: find.text('Play')),
-        );
-        await _settle(tester);
-        expect(playback._started, ['1', '2', '1']);
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
-      },
+/// With [tapPlays] the row tap does what the row's Play button does
+/// otherwise, and the row shows a details button instead of a play glyph.
+Future<void> _pauseAndResume(
+  WidgetTester tester, {
+  required bool mosix,
+  required bool tapPlays,
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  tester.view.physicalSize = const Size(430, 1200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final media = StreamController<MediaItem?>();
+  addTearDown(media.close);
+  late final ProviderContainer container;
+  void emitPlaying(bool playing) =>
+      container.read(_playingProvider.notifier).emit(playing);
+  final player = _Player(emitPlaying);
+  final playback = _Playback((track) {
+    media.add(
+      MediaItem(
+        id: track.id,
+        title: track.trackName,
+        extras: {'source': track.filePath},
+      ),
+    );
+    emitPlaying(true);
+  });
+  final tracks = [
+    for (final number in [1, 2])
+      LocalLibraryItem(
+        id: '$number',
+        trackName: 'Song $number',
+        artistName: 'Artist',
+        albumName: 'Album',
+        filePath: 'content://library/song-$number.flac',
+        trackNumber: number,
+        scannedAt: DateTime(2026),
+      ),
+  ];
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        currentMediaItemProvider.overrideWithBuild(
+          (ref, notifier) => media.stream,
+        ),
+        playbackPlayingProvider.overrideWith(
+          (ref) => ref.watch(_playingProvider),
+        ),
+        musicPlayerControllerProvider.overrideWithValue(player),
+        playbackProvider.overrideWith(() => playback),
+        librarySongTapPlaysProvider.overrideWithValue(tapPlays),
+      ],
+      child: MaterialApp(
+        theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: LocalAlbumScreen(
+          albumName: 'Album',
+          artistName: 'Artist',
+          tracks: tracks,
+        ),
+      ),
+    ),
+  );
+  container = ProviderScope.containerOf(
+    tester.element(find.byType(LocalAlbumScreen)),
+  );
+  await _settle(tester);
+  final header = find.byType(AlbumPlayActions);
+  Finder row(int number) => find.byWidgetPredicate(
+    (widget) => widget is AlbumTrackTile && widget.trackName == 'Song $number',
+  );
+  Finder rowButton(int number) => tapPlays
+      ? find.text('Song $number')
+      : find.descendant(of: row(number), matching: find.byType(IconButton));
+  final rowGlyph = tapPlays ? findsNothing : findsOneWidget;
+  // Material joins the album's rows as the Library does; Mosix rows stay
+  // flat.
+  TrackCard card(int number) => tester.widget(
+    find.descendant(of: row(number), matching: find.byType(TrackCard)),
+  );
+  TrackCardSegment segment(int number) => tester.widget(
+    find.ancestor(of: row(number), matching: find.byType(TrackCardSegment)),
+  );
+  for (final number in [1, 2]) {
+    expect(
+      card(number).style,
+      mosix ? TrackCardStyle.flat : TrackCardStyle.filled,
     );
   }
+  expect((segment(1).first, segment(1).last), (true, false));
+  expect((segment(2).first, segment(2).last), (false, true));
+  expect(
+    findByTooltip('Show details'),
+    tapPlays ? findsNWidgets(2) : findsNothing,
+  );
+  final pauseIcon = mosix ? CupertinoIcons.pause_fill : Icons.pause;
+  final playIcon = mosix ? CupertinoIcons.play_fill : Icons.play_arrow;
+
+  await tester.tap(find.descendant(of: header, matching: find.text('Play')));
+  await _settle(tester);
+  expect(playback._started, ['1']);
+  expect(
+    find.descendant(of: header, matching: find.text('Pause')),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: header, matching: findAppIcon(pauseIcon)),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: row(1), matching: findAppIcon(pauseIcon)),
+    rowGlyph,
+  );
+  expect(
+    find.descendant(of: row(2), matching: findAppIcon(playIcon)),
+    rowGlyph,
+  );
+
+  await tester.tap(find.descendant(of: header, matching: find.text('Pause')));
+  await _settle(tester);
+  expect(player._toggles, [true]);
+  expect(
+    find.descendant(of: header, matching: find.text('Play')),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: row(1), matching: findByTooltip('Play')),
+    rowGlyph,
+  );
+
+  await tester.ensureVisible(rowButton(1));
+  await tester.tap(rowButton(1));
+  await _settle(tester);
+  expect(player._toggles, [true, false]);
+  expect(playback._started, ['1']);
+  expect(
+    find.descendant(of: row(1), matching: findByTooltip('Pause')),
+    rowGlyph,
+  );
+
+  await tester.ensureVisible(rowButton(2));
+  await tester.tap(rowButton(2));
+  await _settle(tester);
+  expect(playback._started, ['1', '2']);
+  expect(
+    find.descendant(of: row(1), matching: findAppIcon(playIcon)),
+    rowGlyph,
+  );
+  expect(
+    find.descendant(of: row(2), matching: findAppIcon(pauseIcon)),
+    rowGlyph,
+  );
+  await tester.tap(rowButton(2));
+  await _settle(tester);
+  expect(player._toggles, [true, false, true]);
+  expect(playback._started, ['1', '2']);
+
+  // A queue started from a playlist uses its file path as the media ID.
+  media.add(MediaItem(id: tracks.first.filePath, title: 'Song 1'));
+  emitPlaying(true);
+  await _settle(tester);
+  expect(
+    find.descendant(of: row(1), matching: findAppIcon(pauseIcon)),
+    rowGlyph,
+  );
+  await tester.tap(rowButton(1));
+  await _settle(tester);
+  expect(player._toggles.last, isTrue);
+  expect(playback._started, ['1', '2']);
+
+  // A matching row ID must not pause a different file in another album.
+  media.add(
+    const MediaItem(id: '1', title: 'Other', extras: {'source': '/other.flac'}),
+  );
+  emitPlaying(true);
+  await _settle(tester);
+  expect(
+    find.descendant(of: header, matching: find.text('Play')),
+    findsOneWidget,
+  );
+  expect(findAppIcon(pauseIcon), findsNothing);
+  await tester.ensureVisible(header);
+  await tester.tap(find.descendant(of: header, matching: find.text('Play')));
+  await _settle(tester);
+  expect(playback._started, ['1', '2', '1']);
+  expect(tester.takeException(), isNull);
+  await tester.pumpWidget(const SizedBox.shrink());
 }

@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mosix/providers/explore_provider.dart';
+import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/desktop/desktop_scroll_arrows.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
@@ -20,6 +21,9 @@ class ExploreFeaturedSection extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final scaler = MediaQuery.textScalerOf(context);
+    // The title and first card start where Home's other shelves do; the
+    // cards still scroll edge to edge.
+    final inset = 16 + homeContentInset(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = (constraints.maxWidth - 48).clamp(160.0, 560.0);
@@ -32,7 +36,7 @@ class ExploreFeaturedSection extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+              padding: EdgeInsets.fromLTRB(inset, 20, inset, 12),
               child: Text(
                 section.title,
                 style: theme.textTheme.headlineSmall?.copyWith(
@@ -49,12 +53,17 @@ class ExploreFeaturedSection extends StatelessWidget {
                   descriptionHeight +
                   24,
               child: DesktopScrollArrows(
-                builder: (context, controller) => ListView.separated(
+                builder: (context, controller) => ListView.builder(
                   controller: controller,
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemExtent: width + 12,
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    inset,
+                    0,
+                    inset > 12 ? inset - 12 : 0,
+                    0,
+                  ),
                   itemCount: section.items.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 12),
                   itemBuilder: (context, index) {
                     final item = section.items[index];
                     final image = item.featuredCoverUrl?.isNotEmpty == true
@@ -70,94 +79,98 @@ class ExploreFeaturedSection extends StatelessWidget {
                         ),
                       ),
                     );
-                    return Builder(
-                      builder: (itemContext) => Semantics(
-                        button: true,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => onItemTap(item, itemContext),
-                          child: SizedBox(
-                            width: width,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                SizedBox(
-                                  height: headingHeight,
-                                  child: Text(
-                                    item.heading ?? '',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      height: 1.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: colors.primary,
+                    return Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 12),
+                      child: Builder(
+                        builder: (itemContext) => Semantics(
+                          button: true,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => onItemTap(item, itemContext),
+                            child: SizedBox(
+                              width: width,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                    height: headingHeight,
+                                    child: Text(
+                                      item.heading ?? '',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        height: 1.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: colors.primary,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                SizedBox(
-                                  height: titleHeight,
-                                  child: ExplicitTrackTitle(
-                                    title: item.name,
-                                    explicit: item.explicit == true,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 22,
-                                      height: 1.4,
+                                  SizedBox(
+                                    height: titleHeight,
+                                    child: ExplicitTrackTitle(
+                                      title: item.name,
+                                      explicit: item.explicit == true,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 22,
+                                        height: 1.4,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                SizedBox(
-                                  height: artistHeight,
-                                  child: Text(
-                                    item.artists,
-                                    maxLines: 1,
+                                  SizedBox(
+                                    height: artistHeight,
+                                    child: Text(
+                                      item.artists,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        height: 1.5,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: SizedBox(
+                                      width: width,
+                                      height: imageHeight,
+                                      child: image == null || image.isEmpty
+                                          ? fallback
+                                          : CachedCoverImage(
+                                              imageUrl: image,
+                                              // Decode one axis so wide editorial art
+                                              // keeps its ratio on high-density screens.
+                                              memCacheWidth:
+                                                  (width *
+                                                          MediaQuery.devicePixelRatioOf(
+                                                            context,
+                                                          ))
+                                                      .ceil()
+                                                      .clamp(320, 960),
+                                              fit: BoxFit.cover,
+                                              placeholder: (_, _) => fallback,
+                                              errorWidget: (_, _, _) =>
+                                                  fallback,
+                                            ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    item.description ?? '',
+                                    maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      fontSize: 16,
+                                      fontSize: 14,
                                       height: 1.5,
                                       color: colors.onSurfaceVariant,
                                     ),
                                   ),
-                                ),
-                                const SizedBox(height: 8),
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: SizedBox(
-                                    width: width,
-                                    height: imageHeight,
-                                    child: image == null || image.isEmpty
-                                        ? fallback
-                                        : CachedCoverImage(
-                                            imageUrl: image,
-                                            // Decode one axis so wide editorial art
-                                            // keeps its ratio on high-density screens.
-                                            memCacheWidth:
-                                                (width *
-                                                        MediaQuery.devicePixelRatioOf(
-                                                          context,
-                                                        ))
-                                                    .ceil()
-                                                    .clamp(320, 960),
-                                            fit: BoxFit.cover,
-                                            placeholder: (_, _) => fallback,
-                                            errorWidget: (_, _, _) => fallback,
-                                          ),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  item.description ?? '',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    height: 1.5,
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),

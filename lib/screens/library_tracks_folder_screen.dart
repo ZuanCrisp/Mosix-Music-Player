@@ -2,32 +2,43 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/collection_scaffold.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
+import 'package:mosix/widgets/desktop/desktop_link_transfer_actions.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
 import 'package:mosix/widgets/desktop/track_list_table.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/expressive_button_group.dart';
+import 'package:mosix/widgets/home_pin_action.dart';
 import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/page_transitions.dart';
+import 'package:mosix/widgets/song_row_tap.dart';
 import 'package:mosix/widgets/track_card.dart';
-import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/queue_swipe.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
-import 'package:mosix/theme/mosix_theme.dart';
-import 'package:mosix/theme/mosix_icons.dart';
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus, XFile;
 import 'package:mosix/widgets/album_detail_header.dart';
+import 'package:mosix/widgets/header_toolbar_actions.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/home_pin.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/services/m3u_playlist_service.dart';
 import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
+import 'package:mosix/services/history_database.dart';
+import 'package:mosix/services/library_database.dart';
+import 'package:mosix/services/track_file_resolver.dart';
 import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
+import 'package:mosix/providers/collection_track_files_provider.dart';
+import 'package:mosix/providers/collection_track_sort_provider.dart';
+import 'package:mosix/providers/deleted_library_files.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
@@ -36,26 +47,33 @@ import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/cover_art_utils.dart';
-import 'package:mosix/screens/collapsing_header_scroll_mixin.dart';
-import 'package:mosix/screens/selection_mode_mixin.dart';
+import 'package:mosix/utils/image_cache_utils.dart';
+import 'package:mosix/controllers/collapsing_header_scroll_mixin.dart';
+import 'package:mosix/controllers/confirm_and_delete_tracks.dart';
 import 'package:mosix/controllers/library_tracks_folder_data.dart';
+import 'package:mosix/controllers/local_track_batch_actions.dart';
+import 'package:mosix/controllers/selection_mode_mixin.dart';
+import 'package:mosix/widgets/collection_reorder_sliver.dart';
+import 'package:mosix/widgets/collection_track_sort_button.dart';
+import 'package:mosix/widgets/discard_changes_dialog.dart';
 import 'package:mosix/screens/track_metadata_screen.dart';
 import 'package:mosix/widgets/selection_action_button.dart';
-import 'package:mosix/widgets/selection_bottom_bar.dart';
+import 'package:mosix/widgets/destructive_selection_button.dart';
 import 'package:mosix/widgets/in_library_badge.dart';
+import 'package:mosix/widgets/link/link_actions.dart';
+import 'package:mosix/widgets/link/link_keep_actions.dart';
+import 'package:mosix/widgets/network_offline_actions.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
+import 'package:mosix/widgets/collection_suggestions_section.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/track_detail_actions.dart';
+import 'package:mosix/services/playable_media.dart';
 
-String? _resolveRawCoverUrl(Track track) {
-  final rawCover = track.coverUrl?.trim();
-  if (rawCover != null &&
-      rawCover.isNotEmpty &&
-      !rawCover.startsWith('content://')) {
-    return rawCover;
-  }
-  return null;
-}
+export 'package:mosix/models/library_collections.dart'
+    show LibraryTracksFolderMode;
+
+String? _resolveRawCoverUrl(Track track) =>
+    LocalLibraryCoverRequest.of(track).cover;
 
 class LibraryTracksFolderScreen extends ConsumerStatefulWidget {
   final LibraryTracksFolderMode mode;
@@ -79,75 +97,143 @@ class _LibraryTracksFolderScreenState
         CollapsingHeaderScrollMixin<LibraryTracksFolderScreen> {
   UserPlaylistCollection? playlist;
   final _folderData = LibraryTracksFolderData();
-  String _playlistFilterQuery = '';
-  String _playlistSortMode = 'playlist';
 
+  /// The looked-up cover of each desktop row by entry key. The last answer
+  /// stays while a changed list is looked up again.
+  Map<String, String?> _desktopCovers = const {};
+  List<CollectionTrackEntry>? _orderDraft;
+  List<String> _orderBefore = const [];
+  bool _savingOrder = false;
+  bool _draggingOrder = false;
+  bool _confirmingDiscard = false;
+  bool _trackActionInProgress = false;
+
+  /// The songs in their saved order, which Edit order and the M3U export
+  /// use whatever sort the page shows.
+  List<CollectionTrackEntry> _savedEntries = const [];
+  List<CollectionTrackEntry>? _sortedFrom;
+  CollectionTrackSort? _sortedBy;
+  List<CollectionTrackEntry> _sorted = const [];
+
+  String get _sortKey => switch (widget.mode) {
+    LibraryTracksFolderMode.wishlist => 'wishlist',
+    LibraryTracksFolderMode.loved => 'loved',
+    LibraryTracksFolderMode.playlist => playlistTrackSortKey(
+      widget.playlistId ?? '',
+    ),
+  };
+
+  /// [entries] in the page's sort, the same list until either changes.
+  List<CollectionTrackEntry> _sortedEntries(
+    List<CollectionTrackEntry> entries,
+    CollectionTrackSort sort,
+  ) {
+    if (!identical(entries, _sortedFrom) || sort != _sortedBy) {
+      _sortedFrom = entries;
+      _sortedBy = sort;
+      _sorted = sortCollectionEntries(entries, sort);
+    }
+    return _sorted;
+  }
+
+  bool get _editingOrder => _orderDraft != null;
+  bool get _orderChanged =>
+      _orderDraft?.indexed.any(
+        (item) => item.$2.key != _orderBefore[item.$1],
+      ) ??
+      false;
+
+  void _editOrder(List<CollectionTrackEntry> entries) {
+    exitSelectionMode();
+    setState(() {
+      _orderDraft = [...entries];
+      _orderBefore = [for (final entry in entries) entry.key];
+      _draggingOrder = false;
+    });
+  }
+
+  Future<void> _cancelOrder() async {
+    if (_savingOrder || _confirmingDiscard) return;
+    _confirmingDiscard = true;
+    try {
+      if (_orderChanged && !await showDiscardChangesDialog(context)) return;
+      if (mounted) {
+        setState(() {
+          _orderDraft = null;
+          _draggingOrder = false;
+        });
+      }
+    } finally {
+      _confirmingDiscard = false;
+    }
+  }
+
+  Future<void> _saveOrder() async {
+    final draft = _orderDraft;
+    if (draft == null || _savingOrder || _draggingOrder) return;
+    setState(() => _savingOrder = true);
+    try {
+      final keys = [for (final entry in draft) entry.key];
+      final notifier = ref.read(libraryCollectionsProvider.notifier);
+      final saved = widget.mode == LibraryTracksFolderMode.playlist
+          ? await notifier.reorderPlaylistTracks(widget.playlistId!, keys)
+          : await notifier.reorderSavedTracks(widget.mode, keys);
+      if (!mounted) return;
+      // The page shows the order that was just saved.
+      ref
+          .read(collectionTrackSortsProvider.notifier)
+          .setSort(_sortKey, CollectionTrackSort.custom);
+      setState(() => _orderDraft = null);
+      showAppSnackBar(
+        context,
+        content: Text(
+          saved
+              ? context.l10n.collectionOrderSaved
+              : context.l10n.collectionOrderChanged,
+        ),
+      );
+    } on Object {
+      if (mounted) {
+        showAppSnackBar(
+          context,
+          content: Text(context.l10n.collectionOrderSaveFailed),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingOrder = false);
+    }
+  }
+
+  String _playlistFilterQuery = '';
+
+  /// Playlist songs whose title, artist, or album contain the filter text.
+  /// The order is whatever the playlist's sort button picked. Reordering
+  /// always works on the whole playlist.
   List<CollectionTrackEntry> _visibleEntries(
     List<CollectionTrackEntry> entries,
   ) {
-    if (widget.mode != LibraryTracksFolderMode.playlist) return entries;
-    final query = _playlistFilterQuery.trim().toLowerCase();
-    final filtered = entries.where((entry) {
-      if (query.isEmpty) return true;
-      final track = entry.track;
-      return track.name.toLowerCase().contains(query) ||
-          track.artistName.toLowerCase().contains(query) ||
-          track.albumName.toLowerCase().contains(query);
-    }).toList();
-    int compareText(String first, String second) =>
-        first.trim().toLowerCase().compareTo(second.trim().toLowerCase());
-    if (_playlistSortMode != 'playlist') {
-      final order = Map<CollectionTrackEntry, int>.identity();
-      for (var index = 0; index < entries.length; index++) {
-        order[entries[index]] = index;
-      }
-      filtered.sort((first, second) {
-        final compared = switch (_playlistSortMode) {
-          'title-asc' => compareText(first.track.name, second.track.name),
-          'title-desc' => compareText(second.track.name, first.track.name),
-          'artist-asc' => compareText(
-            first.track.artistName,
-            second.track.artistName,
-          ),
-          'artist-desc' => compareText(
-            second.track.artistName,
-            first.track.artistName,
-          ),
-          'album-asc' => compareText(
-            first.track.albumName,
-            second.track.albumName,
-          ),
-          'album-desc' => compareText(
-            second.track.albumName,
-            first.track.albumName,
-          ),
-          _ => 0,
-        };
-        return compared == 0
-            ? order[first]!.compareTo(order[second]!)
-            : compared;
-      });
+    if (widget.mode != LibraryTracksFolderMode.playlist || _editingOrder) {
+      return entries;
     }
-    return filtered;
+    final query = _playlistFilterQuery.trim().toLowerCase();
+    if (query.isEmpty) return entries;
+    return entries
+        .where((entry) {
+          final track = entry.track;
+          return track.name.toLowerCase().contains(query) ||
+              track.artistName.toLowerCase().contains(query) ||
+              track.albumName.toLowerCase().contains(query);
+        })
+        .toList(growable: false);
   }
 
   Future<void> _showPlaylistFilterSheet(BuildContext context) async {
     final controller = TextEditingController(text: _playlistFilterQuery);
     var filterQuery = _playlistFilterQuery;
-    var sortMode = _playlistSortMode;
-    final sortOptions = <(String, String)>[
-      ('playlist', context.l10n.playlistTrackOrder),
-      ('title-asc', context.l10n.searchSortTitleAZ),
-      ('title-desc', context.l10n.searchSortTitleZA),
-      ('artist-asc', context.l10n.searchSortArtistAZ),
-      ('artist-desc', context.l10n.searchSortArtistZA),
-      ('album-asc', context.l10n.libraryFilterSortAlbumAsc),
-      ('album-desc', context.l10n.libraryFilterSortAlbumDesc),
-    ];
     try {
       await showAppBottomSheet<void>(
         context: context,
-        title: context.l10n.playlistSortAndFilter,
+        title: context.l10n.playlistFilterTracks,
         maxHeightFactor: 0.9,
         builder: (sheetContext) => StatefulBuilder(
           builder: (context, setSheetState) => SingleChildScrollView(
@@ -159,6 +245,7 @@ class _LibraryTracksFolderScreenState
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   child: TextField(
                     controller: controller,
+                    autofocus: true,
                     decoration: InputDecoration(
                       labelText: context.l10n.playlistFilterTracks,
                       prefixIcon: const Icon(Icons.search),
@@ -177,13 +264,6 @@ class _LibraryTracksFolderScreenState
                         setSheetState(() => filterQuery = value),
                   ),
                 ),
-                for (final (mode, label) in sortOptions)
-                  ListTile(
-                    dense: true,
-                    title: Text(label),
-                    trailing: sortMode == mode ? const Icon(Icons.check) : null,
-                    onTap: () => setSheetState(() => sortMode = mode),
-                  ),
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: FilledButton(
@@ -191,10 +271,7 @@ class _LibraryTracksFolderScreenState
                       Navigator.of(sheetContext).pop();
                       if (!mounted) return;
                       exitSelectionMode();
-                      setState(() {
-                        _playlistFilterQuery = filterQuery;
-                        _playlistSortMode = sortMode;
-                      });
+                      setState(() => _playlistFilterQuery = filterQuery);
                     },
                     child: Text(context.l10n.libraryFilterApply),
                   ),
@@ -328,17 +405,9 @@ class _LibraryTracksFolderScreenState
   LocalLibraryCoverBatchRequest _coverBatchRequest(
     List<CollectionTrackEntry> entries,
   ) {
-    return LocalLibraryCoverBatchRequest(
-      entries
-          .map(
-            (entry) => LocalLibraryCoverRequest(
-              isrc: entry.track.isrc?.trim(),
-              trackName: entry.track.name,
-              artistName: entry.track.artistName,
-            ),
-          )
-          .toList(growable: false),
-    );
+    return LocalLibraryCoverBatchRequest([
+      for (final entry in entries) LocalLibraryCoverRequest.of(entry.track),
+    ]);
   }
 
   void _downloadSelected(List<CollectionTrackEntry> entries) {
@@ -384,7 +453,7 @@ class _LibraryTracksFolderScreenState
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     ref.watch(localLibraryProvider.select((s) => s.loadedIndexVersion));
-    final List<CollectionTrackEntry> entries;
+    List<CollectionTrackEntry> entries;
 
     switch (widget.mode) {
       case LibraryTracksFolderMode.wishlist:
@@ -412,8 +481,16 @@ class _LibraryTracksFolderScreenState
         break;
     }
 
-    final visibleEntries = _visibleEntries(entries);
-    _folderData.update(visibleEntries);
+    _savedEntries = entries;
+    final sort = ref.watch(
+      collectionTrackSortsProvider.select(
+        (sorts) => sorts[_sortKey] ?? CollectionTrackSort.custom,
+      ),
+    );
+    entries = _orderDraft ?? _sortedEntries(entries, sort);
+    final allEntries = entries;
+    entries = _visibleEntries(entries);
+    _folderData.update(entries);
     pruneSelection(_folderData.keys);
 
     final title = switch (widget.mode) {
@@ -440,19 +517,38 @@ class _LibraryTracksFolderScreenState
         context.l10n.collectionPlaylistEmptySubtitle,
     };
     final folderTracks = _folderData.tracks;
-    final historyLookups = _folderData.historyRequest.tracks;
-    final existingHistoryKeys = ref.watch(
-      downloadHistoryVisibleBatchExistsProvider(_folderData.historyRequest),
-    );
+    final existingHistoryKeys = _editingOrder
+        ? const <String>{}
+        : ref.watch(
+            downloadHistoryVisibleBatchExistsProvider(
+              _folderData.historyRequest,
+            ),
+          );
 
     final bottomPadding = isSelectionMode
         ? MediaQuery.paddingOf(context).bottom
         : 0.0;
 
-    final inHistory = [
-      for (final lookup in historyLookups)
-        existingHistoryKeys.contains(lookup.lookupKey),
-    ];
+    final inHistory = _folderData.inHistory(existingHistoryKeys);
+    final ids = [for (final entry in entries) entry.key];
+    slideSelectIds = ids;
+    // The desktop table builds every row at once, so one lookup answers the
+    // covers the rows cannot load from their own stored path.
+    if (isDesktopPlatform &&
+        !_editingOrder &&
+        entries.any(
+          (entry) =>
+              !collectionCoverIsPortable(_resolveRawCoverUrl(entry.track)),
+        )) {
+      final covers = ref
+          .watch(localLibraryCoversProvider(_coverBatchRequest(entries)))
+          .maybeWhen(data: (covers) => covers, orElse: () => null);
+      if (covers != null && covers.length == entries.length) {
+        _desktopCovers = {
+          for (var i = 0; i < entries.length; i++) entries[i].key: covers[i],
+        };
+      }
+    }
     final scaffold = CollectionScaffold(
       scrollController: scrollController,
       isSelectionMode: showsSelectionBar,
@@ -460,12 +556,25 @@ class _LibraryTracksFolderScreenState
       selectionBar: _buildSelectionBottomBar(
         context,
         colorScheme,
-        visibleEntries,
+        entries,
+        ids,
         bottomPadding,
       ),
-      appBar: _buildAppBar(context, colorScheme, title, entries, playlist),
+      appBar: _buildAppBar(context, colorScheme, title, allEntries, playlist),
       slivers: [
-        if (entries.isEmpty)
+        if (_editingOrder)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                connectedRunTitleInset + wideListInset(context),
+                16,
+                connectedRunTitleInset + wideListInset(context),
+                12,
+              ),
+              child: Text(context.l10n.playlistEditOrderDescription),
+            ),
+          ),
+        if (allEntries.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
             child: _EmptyFolderState(
@@ -473,25 +582,41 @@ class _LibraryTracksFolderScreenState
               subtitle: emptySubtitle,
             ),
           )
-        else if (visibleEntries.isEmpty)
+        else if (entries.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
             child: Center(child: Text(context.l10n.errorNoTracksFound)),
           )
+        else if (_editingOrder)
+          CollectionReorderSliver(
+            entries: entries,
+            enabled: !_savingOrder,
+            onDraggingChanged: (dragging) {
+              if (mounted) setState(() => _draggingOrder = dragging);
+            },
+            onReorder: (oldIndex, newIndex) {
+              if (_orderDraft == null || _savingOrder) return;
+              setState(() {
+                final next = [..._orderDraft!];
+                next.insert(newIndex, next.removeAt(oldIndex));
+                _orderDraft = next;
+              });
+            },
+          )
         else if (isDesktopPlatform)
           TrackListTable(
             tracks: folderTracks,
-            ids: [for (final entry in visibleEntries) entry.key],
+            ids: ids,
             isInHistory: inHistory,
             selectedIds: selectedIds,
             onSelect: applyDesktopClick,
             onActivate: (index) =>
-                _activateEntry(visibleEntries, folderTracks, inHistory, index),
+                _activateEntry(entries, folderTracks, inHistory, index),
             onContextMenu: (index, position) => showSelectionMenu(
-              visibleEntries[index].key,
+              entries[index].key,
               () => _showEntryMenu(
                 context,
-                visibleEntries,
+                entries,
                 folderTracks,
                 inHistory,
                 index,
@@ -500,59 +625,88 @@ class _LibraryTracksFolderScreenState
             ),
             showArtwork: true,
             showAlbum: true,
+            covers: [
+              for (final entry in entries)
+                _desktopCovers.containsKey(entry.key)
+                    ? _desktopCovers[entry.key]
+                    : entry.track.coverUrl,
+            ],
           )
         else
           SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
+            padding: EdgeInsets.symmetric(
+              horizontal: wideListInset(context),
+            ).copyWith(top: collectionRunTopGap(context)),
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate((context, index) {
-                final entry = visibleEntries[index];
+                final entry = entries[index];
                 final isSelected = selectedIds.contains(entry.key);
-                final isInHistory = existingHistoryKeys.contains(
-                  historyLookups[index].lookupKey,
-                );
-                return KeyedSubtree(
+                final isInHistory = inHistory[index];
+                return TrackCardSegment.at(
                   key: ValueKey(entry.key),
-                  child: StaggeredListItem(
-                    index: index,
-                    child: _CollectionTrackTile(
-                      entry: entry,
-                      mode: widget.mode,
-                      playlistId: widget.playlistId,
-                      folderTracks: folderTracks,
-                      trackIndex: index,
-                      isInHistory: isInHistory,
-                      isSelectionMode: isSelectionMode,
-                      isSelected: isSelected,
-                      onTap: isSelectionMode
-                          ? () => toggleSelection(entry.key)
-                          : null,
-                      onLongPress: isSelectionMode
-                          ? null
-                          : () => enterSelectionMode(entry.key),
+                  index: index,
+                  count: entries.length,
+                  child: slideSelectRow(
+                    entry.key,
+                    StaggeredListItem(
+                      index: index,
+                      child: _CollectionTrackTile(
+                        entry: entry,
+                        mode: widget.mode,
+                        folderTracks: folderTracks,
+                        trackIndex: index,
+                        isInHistory: isInHistory,
+                        isSelectionMode: isSelectionMode,
+                        isSelected: isSelected,
+                        onTap: isSelectionMode
+                            ? () => toggleSelection(entry.key)
+                            : null,
+                        onLongPress: () => holdToSelect(entry.key),
+                      ),
                     ),
                   ),
                 );
-              }, childCount: visibleEntries.length),
+              }, childCount: entries.length),
             ),
+          ),
+        if (playlist case final playlist?
+            when playlist.tracks.isNotEmpty &&
+                !showsSelectionBar &&
+                !_editingOrder)
+          CollectionSuggestionsSliver(
+            collectionKey: 'playlist:${playlist.id}',
+            // The newest additions say most about where the playlist goes.
+            tracks: _folderData.newestFirstTracks,
+            playlistId: playlist.id,
           ),
       ],
     );
-    return DesktopListScope(
-      onSelectAll: visibleEntries.isEmpty
-          ? null
-          : () => selectAll(visibleEntries.map((entry) => entry.key)),
-      onClearSelection: isSelectionMode ? exitSelectionMode : null,
-      onDelete: isSelectionMode ? () => _removeSelected(visibleEntries) : null,
-      onActivate: () {
-        final index = visibleEntries.indexWhere(
-          (entry) => entry.key == selectionAnchorId,
-        );
-        if (index >= 0) {
-          _activateEntry(visibleEntries, folderTracks, inHistory, index);
-        }
+    return PopScope(
+      canPop: !_editingOrder,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _editingOrder) _cancelOrder();
       },
-      child: scaffold,
+      child: DesktopListScope(
+        onSelectAll: entries.isEmpty || _editingOrder
+            ? null
+            : () => selectAll(ids),
+        onClearSelection: _editingOrder
+            ? _cancelOrder
+            : isSelectionMode
+            ? exitSelectionMode
+            : null,
+        onDelete: isSelectionMode ? () => _removeSelected(entries) : null,
+        onActivate: () {
+          if (_editingOrder) return;
+          final index = entries.indexWhere(
+            (entry) => entry.key == selectionAnchorId,
+          );
+          if (index >= 0) {
+            _activateEntry(entries, folderTracks, inHistory, index);
+          }
+        },
+        child: scaffold,
+      ),
     );
   }
 
@@ -584,6 +738,77 @@ class _LibraryTracksFolderScreenState
     }
   }
 
+  CollectionTrackFilesRequest _selectedTrackFiles(
+    List<CollectionTrackEntry> entries,
+  ) => CollectionTrackFilesRequest([
+    for (final entry in entries)
+      if (selectedIds.contains(entry.key)) entry.track,
+  ]);
+
+  Future<void> _queueSelectedAsFlac(List<LocalLibraryItem> items) =>
+      queueLocalTracksAsFlac(
+        context,
+        ref,
+        items,
+        isActive: () => mounted,
+        onComplete: exitSelectionMode,
+      );
+
+  Future<void> _playSelectedFiles(
+    List<PlayableMedia> media, {
+    bool? playNext,
+  }) async {
+    if (media.isEmpty || _trackActionInProgress) return;
+    setState(() => _trackActionInProgress = true);
+    try {
+      if (playNext == null) {
+        await ref
+            .read(playbackProvider.notifier)
+            .playMediaQueue(
+              media,
+              startIndex: 0,
+              externalPath: media.first.source,
+            );
+      } else {
+        await ref
+            .read(musicPlayerControllerProvider)
+            .enqueueMedia(media, playNext: playNext);
+      }
+      if (mounted) exitSelectionMode();
+    } catch (error) {
+      if (mounted) showCannotOpenFileSnackBar(context, error);
+    } finally {
+      if (mounted) setState(() => _trackActionInProgress = false);
+    }
+  }
+
+  Future<void> _deleteSelectedFiles(List<PlayableMedia> media) async {
+    final paths = {
+      for (final item in media)
+        if (!item.isNetwork && !isCueVirtualPath(item.source)) item.source,
+    }.toList();
+    if (paths.isEmpty || _trackActionInProgress) return;
+    final container = ProviderScope.containerOf(context, listen: false);
+    setState(() => _trackActionInProgress = true);
+    try {
+      await confirmAndDeleteTracks(
+        context: context,
+        ids: paths,
+        message: context.l10n.collectionDeleteFilesMessage(paths.length),
+        deleteItem: deleteFile,
+        persistDeletedItems: (deleted) =>
+            removeDeletedLibraryFileEntries(container, deleted),
+        onExitSelectionMode: () {
+          if (mounted) exitSelectionMode();
+        },
+      );
+    } catch (error) {
+      if (mounted) showCannotOpenFileSnackBar(context, error);
+    } finally {
+      if (mounted) setState(() => _trackActionInProgress = false);
+    }
+  }
+
   /// The right-click menu of a desktop row: the selection bar's actions for
   /// the selection the row joins, after the row's own Play and details, which
   /// end the selection.
@@ -594,10 +819,29 @@ class _LibraryTracksFolderScreenState
     List<bool> inHistory,
     int index,
     Offset position,
-  ) {
+  ) async {
     final l10n = context.l10n;
     final count = selectedIds.length;
     final isPlaylist = widget.mode == LibraryTracksFolderMode.playlist;
+    final request = _selectedTrackFiles(entries);
+    final flacCandidates = ref
+        .read(collectionTrackFlacCandidatesProvider(request).future)
+        .catchError((Object _) => <LocalLibraryItem>[]);
+    final media = await ref
+        .read(collectionTrackFilesProvider(request).future)
+        .catchError((Object _) => <PlayableMedia>[]);
+    final flacEligible = await flacCandidates;
+    if (!mounted ||
+        !context.mounted ||
+        request != _selectedTrackFiles(entries)) {
+      return false;
+    }
+    final showPlayer = ref.read(playerUiEnabledProvider);
+    final localCount = media
+        .where((item) => !item.isNetwork)
+        .map((item) => item.source)
+        .toSet()
+        .length;
     return showContextMenu(
       context,
       position: position,
@@ -623,6 +867,19 @@ class _LibraryTracksFolderScreenState
             ),
         ],
         [
+          if (flacEligible.isNotEmpty)
+            ContextMenuAction(
+              icon: Icons.download_for_offline_outlined,
+              label: '${l10n.queueFlacAction} (${flacEligible.length})',
+              onSelected: () => _queueSelectedAsFlac(flacEligible),
+            ),
+          if (showPlayer && media.isNotEmpty)
+            for (final next in [true, false])
+              ContextMenuAction(
+                icon: next ? Icons.playlist_play : Icons.queue_music,
+                label: next ? l10n.trackPlayNext : l10n.trackAddToQueue,
+                onSelected: () => _playSelectedFiles(media, playNext: next),
+              ),
           if (widget.mode == LibraryTracksFolderMode.wishlist)
             ContextMenuAction(
               icon: Icons.download,
@@ -635,6 +892,11 @@ class _LibraryTracksFolderScreenState
             onSelected: () => _addSelectedToPlaylist(entries),
           ),
         ],
+        if (widget.mode != LibraryTracksFolderMode.wishlist)
+          desktopLinkTransferTrackActions(context, ref, [
+            for (final entry in entries)
+              if (selectedIds.contains(entry.key)) entry.track,
+          ], onDone: exitSelectionMode),
         [
           ContextMenuAction(
             icon: Icons.remove_circle_outline,
@@ -643,6 +905,13 @@ class _LibraryTracksFolderScreenState
             destructive: true,
             onSelected: () => _removeSelected(entries),
           ),
+          if (localCount > 0)
+            ContextMenuAction(
+              icon: Icons.delete_outline,
+              label: l10n.selectionDeleteTracksCount(localCount),
+              destructive: true,
+              onSelected: () => _deleteSelectedFiles(media),
+            ),
         ],
       ],
     );
@@ -652,83 +921,116 @@ class _LibraryTracksFolderScreenState
     BuildContext context,
     ColorScheme colorScheme,
     List<CollectionTrackEntry> entries,
+    List<String> ids,
     double bottomPadding,
   ) {
     final selectedCount = selectedIds.length;
-    final allSelected = selectedCount == entries.length && entries.isNotEmpty;
     final isWishlist = widget.mode == LibraryTracksFolderMode.wishlist;
+    final request = _selectedTrackFiles(entries);
+    final files = selectedCount == 0
+        ? const <PlayableMedia>[]
+        : ref.watch(collectionTrackFilesProvider(request)).value ??
+              const <PlayableMedia>[];
+    final flacEligible = selectedCount == 0
+        ? const <LocalLibraryItem>[]
+        : ref.watch(collectionTrackFlacCandidatesProvider(request)).value ??
+              const <LocalLibraryItem>[];
+    final showPlayer = ref.watch(playerUiEnabledProvider);
+    final localCount = files
+        .where((item) => !item.isNetwork)
+        .map((item) => item.source)
+        .toSet()
+        .length;
+    final canPlay = files.isNotEmpty && !_trackActionInProgress;
+    final deleteLabel = context.l10n.selectionDeleteTracksCount(localCount);
 
-    return SelectionBottomBar(
-      selectedCount: selectedCount,
-      allSelected: allSelected,
-      onClose: exitSelectionMode,
-      onToggleSelectAll: () {
-        if (allSelected) {
-          exitSelectionMode();
-        } else {
-          selectAll(entries.map((e) => e.key));
-        }
-      },
+    return buildSelectionBar(
+      ids: ids,
       bottomPadding: bottomPadding,
       children: [
-        Row(
+        SelectionActionGrid(
           children: [
-            if (isWishlist)
-              Expanded(
-                child: SelectionActionButton(
-                  icon: Icons.download,
-                  label: '${context.l10n.settingsDownload} ($selectedCount)',
-                  onPressed: selectedCount > 0
-                      ? () => _downloadSelected(entries)
+            if (flacEligible.isNotEmpty)
+              SelectionActionButton(
+                icon: Icons.download_for_offline_outlined,
+                label:
+                    '${context.l10n.queueFlacAction} (${flacEligible.length})',
+                onPressed: _trackActionInProgress
+                    ? null
+                    : () => _queueSelectedAsFlac(flacEligible),
+                colorScheme: colorScheme,
+              ),
+            SelectionActionButton(
+              icon: Icons.play_arrow,
+              label: context.l10n.tooltipPlay,
+              onPressed: canPlay ? () => _playSelectedFiles(files) : null,
+              colorScheme: colorScheme,
+            ),
+            if (showPlayer)
+              for (final next in [true, false])
+                SelectionActionButton(
+                  icon: next ? Icons.playlist_play : Icons.queue_music,
+                  label: next
+                      ? context.l10n.trackPlayNext
+                      : context.l10n.trackAddToQueue,
+                  onPressed: canPlay
+                      ? () => _playSelectedFiles(files, playNext: next)
                       : null,
                   colorScheme: colorScheme,
                 ),
-              ),
-            if (isWishlist) const SizedBox(width: 8),
-            Expanded(
-              child: SelectionActionButton(
-                icon: Icons.playlist_add,
-                label:
-                    '${context.l10n.collectionAddToPlaylist} ($selectedCount)',
+            if (isWishlist)
+              SelectionActionButton(
+                icon: Icons.download,
+                label: '${context.l10n.settingsDownload} ($selectedCount)',
                 onPressed: selectedCount > 0
-                    ? () => _addSelectedToPlaylist(entries)
+                    ? () => _downloadSelected(entries)
                     : null,
                 colorScheme: colorScheme,
               ),
+            SelectionActionButton(
+              icon: Icons.playlist_add,
+              label: '${context.l10n.collectionAddToPlaylist} ($selectedCount)',
+              onPressed: selectedCount > 0
+                  ? () => _addSelectedToPlaylist(entries)
+                  : null,
+              colorScheme: colorScheme,
             ),
-          ],
-        ),
-
-        const SizedBox(height: 8),
-
-        SizedBox(
-          width: double.infinity,
-          child: ExpressiveButton(
-            onPressed: selectedCount > 0
-                ? () => _removeSelected(entries)
-                : null,
-            icon: const Icon(Icons.remove_circle_outline),
-            style: FilledButton.styleFrom(
-              backgroundColor: selectedCount > 0
-                  ? colorScheme.error
-                  : colorScheme.surfaceContainerHighest,
-              foregroundColor: selectedCount > 0
-                  ? colorScheme.onError
-                  : colorScheme.onSurfaceVariant,
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-            ),
-            child: Text(
-              selectedCount > 0
+            // Removing entries keeps the files, so it stays a plain action.
+            // Desktop keeps file deletion a toolbar button beside it, as in
+            // the Library selection bar.
+            SelectionActionButton(
+              onPressed: selectedCount > 0
+                  ? () => _removeSelected(entries)
+                  : null,
+              icon: Icons.remove_circle_outline,
+              colorScheme: colorScheme,
+              label: selectedCount > 0
                   ? '${widget.mode == LibraryTracksFolderMode.playlist ? context.l10n.collectionRemoveFromPlaylist : context.l10n.collectionRemoveFromFolder} ($selectedCount)'
                   : widget.mode == LibraryTracksFolderMode.playlist
                   ? context.l10n.collectionRemoveFromPlaylist
                   : context.l10n.collectionRemoveFromFolder,
             ),
-          ),
+            if (isDesktopPlatform && localCount > 0)
+              SelectionActionButton(
+                icon: Icons.delete_outline,
+                label: deleteLabel,
+                colorScheme: colorScheme,
+                destructive: true,
+                onPressed: _trackActionInProgress
+                    ? null
+                    : () => _deleteSelectedFiles(files),
+              ),
+          ],
         ),
+        if (!isDesktopPlatform && localCount > 0) ...[
+          const SizedBox(height: 8),
+          DestructiveSelectionButton(
+            count: _trackActionInProgress ? 0 : localCount,
+            colorScheme: colorScheme,
+            label: deleteLabel,
+            onPressed: () => _deleteSelectedFiles(files),
+          ),
+        ],
       ],
     );
   }
@@ -796,24 +1098,38 @@ class _LibraryTracksFolderScreenState
     final isLovedMode = widget.mode == LibraryTracksFolderMode.loved;
     final isPlaylistMode = widget.mode == LibraryTracksFolderMode.playlist;
     final rawCoverUrl = isLovedMode ? null : _firstRawCoverUrl(entries);
-    final localCoverUrl =
-        rawCoverUrl == null && !isLovedMode && entries.isNotEmpty
-        ? ref
+    // A stored file path can name a file this device does not have, so the
+    // Library answers every cover that is not a web address.
+    final coverUrl =
+        isLovedMode || entries.isEmpty || collectionCoverIsPortable(rawCoverUrl)
+        ? rawCoverUrl
+        : ref
               .watch(
                 localLibraryFirstCoverProvider(_coverBatchRequest(entries)),
               )
-              .maybeWhen(data: (cover) => cover, orElse: () => null)
-        : null;
-    final coverUrl = rawCoverUrl ?? localCoverUrl;
+              .maybeWhen(data: (cover) => cover, orElse: () => rawCoverUrl);
     final hasCustomCover =
         customCoverPath != null && customCoverPath.isNotEmpty;
     final hasCoverUrl = coverUrl != null;
+    // Desktop: Mosix Link transfers of the whole collection while a phone
+    // is connected.
+    final linkTransfers =
+        widget.mode != LibraryTracksFolderMode.wishlist &&
+        entries.isNotEmpty &&
+        watchDesktopLinkPhones(ref);
+    final moreMenu =
+        !isSelectionMode &&
+            !_editingOrder &&
+            (entries.isNotEmpty || isPlaylistMode)
+        ? () => _moreMenuGroups(
+            title,
+            entries,
+            playlist,
+            linkTransfers: linkTransfers,
+          )
+        : null;
 
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    final cacheWidth = (MediaQuery.sizeOf(context).width * dpr).round().clamp(
-      320,
-      2048,
-    );
+    final cacheWidth = detailHeaderCoverCacheWidth(context);
     final coverFallback = Container(
       color: colorScheme.surfaceContainerHighest,
       child: Icon(_modeIcon(), size: 80, color: colorScheme.onSurfaceVariant),
@@ -824,19 +1140,11 @@ class _LibraryTracksFolderScreenState
     );
 
     final Widget background = hasCustomCover
-        ? Image.file(
-            File(customCoverPath),
-            fit: BoxFit.cover,
-            cacheWidth: cacheWidth,
-            filterQuality: FilterQuality.low,
-            gaplessPlayback: true,
-            frameBuilder: (_, child, frame, wasSynchronouslyLoaded) {
-              if (wasSynchronouslyLoaded || frame != null) {
-                return child;
-              }
-              return coverFallback;
-            },
-            errorBuilder: (_, _, _) => coverFallback,
+        ? LocalOrNetworkCoverImage(
+            url: customCoverPath,
+            localCacheWidth: cacheWidth,
+            fadeInDuration: Duration.zero,
+            placeholder: (_) => coverFallback,
           )
         : hasCoverUrl
         ? LocalOrNetworkCoverImage(
@@ -849,14 +1157,33 @@ class _LibraryTracksFolderScreenState
             placeholder: (_) => Container(color: colorScheme.surface),
           )
         : coverFallback;
+    final toolbarActions = <Widget>[
+      if (_editingOrder)
+        ExpressiveButton(
+          key: const ValueKey('collection-order-save'),
+          text: true,
+          onPressed: !_orderChanged || _savingOrder || _draggingOrder
+              ? null
+              : _saveOrder,
+          child: Text(context.l10n.dialogSave),
+        ),
+      if (!_editingOrder && !isSelectionMode && entries.length > 1)
+        CollectionTrackSortButton(sortKey: _sortKey),
+      // The desktop header adds its own from [moreMenu].
+      if (moreMenu != null && !isDesktopPlatform)
+        HeaderMoreButton(groups: moreMenu),
+    ];
 
     return AlbumDetailHeader(
       title: title,
-      appBarTitle: isSelectionMode
+      appBarTitle: _editingOrder
+          ? context.l10n.playlistEditOrder
+          : isSelectionMode
           ? context.l10n.selectionSelected(selectedIds.length)
           : title,
       expandedHeight: expandedHeight,
-      showTitleInAppBar: showTitleInAppBar,
+      showTitleInAppBar: false,
+      showTitleListenable: showTitleNotifier,
       background: background,
       paletteSource: coverUrl,
       blurAndScrimBackground: hasCustomCover || hasCoverUrl,
@@ -887,7 +1214,8 @@ class _LibraryTracksFolderScreenState
         return squarePlaceholder();
       },
       meta: entries.isNotEmpty
-          ? HeaderMetaRow(
+          ? LinkKeptMetaRow(
+              collection: _keptCollection(playlist),
               items: [
                 HeaderMetaItem(
                   context.l10n.tracksCount(entries.length),
@@ -897,7 +1225,7 @@ class _LibraryTracksFolderScreenState
             )
           : null,
       // Play is the one wide action, between Download All and Shuffle.
-      actions: entries.isNotEmpty
+      actions: entries.isNotEmpty && !_editingOrder
           ? ExpressiveButtonGroup(
               flexible: const {1},
               spacing: 8,
@@ -916,8 +1244,10 @@ class _LibraryTracksFolderScreenState
                 if (isPlaylistMode)
                   HeaderCircleButton(
                     key: const ValueKey('playlist-filter-button'),
-                    icon: Icons.filter_list,
-                    tooltip: context.l10n.playlistSortAndFilter,
+                    icon: _playlistFilterQuery.trim().isEmpty
+                        ? Icons.filter_list
+                        : Icons.filter_alt,
+                    tooltip: context.l10n.playlistFilterTracks,
                     tonal: true,
                     onPressed: () => _showPlaylistFilterSheet(context),
                   ),
@@ -925,45 +1255,22 @@ class _LibraryTracksFolderScreenState
             )
           : null,
       appBarActions: [
-        if (!isSelectionMode && entries.isNotEmpty)
-          HeaderCircleButton(
-            icon: Icons.ios_share,
-            iconSize: 20,
-            tooltip: context.l10n.collectionExportM3u,
-            onPressed: () => _exportAsM3u8(context, title, entries),
-          ),
-        if (isPlaylistMode && !isSelectionMode) ...[
-          const SizedBox(width: 8),
-          HeaderCircleButton(
-            icon: Icons.edit_outlined,
-            iconSize: 20,
-            tooltip: context.l10n.collectionRenamePlaylist,
-            onPressed: () {
-              final id = widget.playlistId ?? playlist?.id;
-              if (id == null || id.isEmpty) return;
-              _showRenamePlaylistDialog(context, id, playlist?.name ?? title);
-            },
-          ),
-          const SizedBox(width: 8),
-          Builder(
-            builder: (buttonContext) => HeaderCircleButton(
-              icon: Icons.camera_alt_outlined,
-              iconSize: 20,
-              tooltip: context.l10n.collectionPlaylistChangeCover,
-              onPressed: () =>
-                  _showCoverOptionsSheet(buttonContext, hasCustomCover),
-            ),
-          ),
-        ],
+        if (toolbarActions.isNotEmpty)
+          HeaderToolbarGroup(children: toolbarActions),
       ],
+      moreMenu: moreMenu,
       // Centered so the tight leading slot cannot stretch it.
       leading: Center(
         child: HeaderCircleButton(
-          icon: isSelectionMode ? Icons.close : Icons.arrow_back,
-          tooltip: isSelectionMode
+          icon: isSelectionMode || _editingOrder
+              ? Icons.close
+              : Icons.arrow_back,
+          tooltip: isSelectionMode || _editingOrder
               ? MaterialLocalizations.of(context).closeButtonTooltip
               : MaterialLocalizations.of(context).backButtonTooltip,
-          onPressed: isSelectionMode
+          onPressed: _editingOrder
+              ? _cancelOrder
+              : isSelectionMode
               ? exitSelectionMode
               : () => Navigator.pop(context),
         ),
@@ -1048,108 +1355,94 @@ class _LibraryTracksFolderScreenState
     );
   }
 
-  void _showCoverOptionsSheet(BuildContext context, bool hasCustomCover) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final menuPosition = isDesktopPlatform
-        ? contextMenuPositionBelow(context)
-        : null;
-    if (menuPosition != null) {
-      showContextMenu(
-        context,
-        position: menuPosition,
-        groups: [
-          [
-            ContextMenuAction(
-              icon: Icons.image_outlined,
-              label: context.l10n.collectionPlaylistChangeCover,
-              onSelected: _pickCoverImage,
-            ),
-          ],
-          if (hasCustomCover)
-            [
-              ContextMenuAction(
-                icon: Icons.delete_outline,
-                label: context.l10n.collectionPlaylistRemoveCover,
-                destructive: true,
-                onSelected: _removeCoverImage,
-              ),
-            ],
-        ],
-      );
-      return;
+  /// The Mosix Link kept collection id of this page: Loved or the playlist.
+  String? _keptCollection(UserPlaylistCollection? playlist) {
+    switch (widget.mode) {
+      case LibraryTracksFolderMode.loved:
+        return linkKeptLoved;
+      case LibraryTracksFolderMode.playlist:
+        final id = widget.playlistId ?? playlist?.id;
+        return id == null || id.isEmpty ? null : linkKeptPlaylist(id);
+      case LibraryTracksFolderMode.wishlist:
+        return null;
     }
+  }
 
-    showAppModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AppSheetHandle(),
-            const SizedBox(height: 16),
-            AppSheetOption(
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 24,
-                vertical: 4,
-              ),
-              leading: context.isMosix
-                  ? Icon(
-                      mosixIconFor(Icons.image_outlined),
-                      color: colorScheme.primary,
-                    )
-                  : Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: colorScheme.secondaryContainer,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        Icons.image_outlined,
-                        color: colorScheme.onSecondaryContainer,
-                      ),
-                    ),
-              title: Text(context.l10n.collectionPlaylistChangeCover),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                _pickCoverImage();
-              },
-            ),
-            if (hasCustomCover)
-              AppSheetOption(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 4,
-                ),
-                leading: context.isMosix
-                    ? Icon(
-                        mosixIconFor(Icons.delete_outline),
-                        color: colorScheme.primary,
-                      )
-                    : Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: colorScheme.errorContainer,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(
-                          Icons.delete_outline,
-                          color: colorScheme.onErrorContainer,
-                        ),
-                      ),
-                title: Text(context.l10n.collectionPlaylistRemoveCover),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  _removeCoverImage();
-                },
-              ),
-            const SizedBox(height: 16),
-          ],
-        ),
-      ),
-    );
+  /// The actions behind the header's More button, built when it opens.
+  List<List<ContextMenuAction>> _moreMenuGroups(
+    String title,
+    List<CollectionTrackEntry> entries,
+    UserPlaylistCollection? playlist, {
+    required bool linkTransfers,
+  }) {
+    final isPlaylistMode = widget.mode == LibraryTracksFolderMode.playlist;
+    final hasCustomCover = playlist?.coverImagePath?.isNotEmpty ?? false;
+    final tracks = [for (final entry in entries) entry.track];
+    return [
+      [
+        if (entries.isNotEmpty) ...[
+          networkOfflineTracksAction(context, ref, tracks),
+          ContextMenuAction(
+            icon: Icons.ios_share,
+            label: context.l10n.collectionExportM3u,
+            onSelected: () => _exportAsM3u8(context, title, _savedEntries),
+          ),
+        ],
+        if (isPlaylistMode) ?linkTrackTransferAction(context, ref, tracks),
+        if (_keptCollection(playlist) case final collection?)
+          ?linkKeepAction(context, ref, collection),
+      ],
+      if (linkTransfers) desktopLinkTransferTrackActions(context, ref, tracks),
+      [
+        if (entries.length > 1)
+          ContextMenuAction(
+            icon: Icons.swap_vert,
+            label: context.l10n.playlistEditOrder,
+            onSelected: () => _editOrder(_savedEntries),
+          ),
+        if (isPlaylistMode) ...[
+          ContextMenuAction(
+            icon: Icons.edit_outlined,
+            label: context.l10n.collectionRenamePlaylist,
+            onSelected: () {
+              final id = widget.playlistId ?? playlist?.id;
+              if (id == null || id.isEmpty) return;
+              _showRenamePlaylistDialog(context, id, playlist?.name ?? title);
+            },
+          ),
+          ContextMenuAction(
+            icon: Icons.image_outlined,
+            label: context.l10n.collectionPlaylistChangeCover,
+            onSelected: _pickCoverImage,
+          ),
+        ],
+        if (_homePin(title, playlist) case final pin?)
+          homePinMenuAction(context, ref, pin),
+      ],
+      if (isPlaylistMode && hasCustomCover)
+        [
+          ContextMenuAction(
+            icon: Icons.delete_outline,
+            label: context.l10n.collectionPlaylistRemoveCover,
+            destructive: true,
+            onSelected: _removeCoverImage,
+          ),
+        ],
+    ];
+  }
+
+  /// The Home pin of this playlist or of Loved; the Wishlist has none.
+  HomePin? _homePin(String title, UserPlaylistCollection? playlist) {
+    switch (widget.mode) {
+      case LibraryTracksFolderMode.loved:
+        return HomePin.loved;
+      case LibraryTracksFolderMode.playlist:
+        final id = widget.playlistId ?? playlist?.id;
+        if (id == null || id.isEmpty) return null;
+        return HomePin.playlist(id: id, name: playlist?.name ?? title);
+      case LibraryTracksFolderMode.wishlist:
+        return null;
+    }
   }
 
   Future<void> _showRenamePlaylistDialog(
@@ -1182,7 +1475,6 @@ class _LibraryTracksFolderScreenState
 class _CollectionTrackTile extends ConsumerWidget {
   final CollectionTrackEntry entry;
   final LibraryTracksFolderMode mode;
-  final String? playlistId;
   final List<Track> folderTracks;
   final int trackIndex;
   final bool isInHistory;
@@ -1194,7 +1486,6 @@ class _CollectionTrackTile extends ConsumerWidget {
   const _CollectionTrackTile({
     required this.entry,
     required this.mode,
-    required this.playlistId,
     required this.folderTracks,
     required this.trackIndex,
     required this.isInHistory,
@@ -1207,22 +1498,14 @@ class _CollectionTrackTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final track = entry.track;
-    final colorScheme = Theme.of(context).colorScheme;
     final rawCoverUrl = _resolveRawCoverUrl(track);
-    final localCoverUrl = rawCoverUrl == null
-        ? ref
+    final effectiveCoverUrl = collectionCoverIsPortable(rawCoverUrl)
+        ? rawCoverUrl
+        : ref
               .watch(
-                localLibraryCoverProvider(
-                  LocalLibraryCoverRequest(
-                    isrc: track.isrc?.trim(),
-                    trackName: track.name,
-                    artistName: track.artistName,
-                  ),
-                ),
+                localLibraryCoverProvider(LocalLibraryCoverRequest.of(track)),
               )
-              .maybeWhen(data: (cover) => cover, orElse: () => null)
-        : null;
-    final effectiveCoverUrl = rawCoverUrl ?? localCoverUrl;
+              .maybeWhen(data: (cover) => cover, orElse: () => rawCoverUrl);
 
     // Fine-grained provider watches – only this tile rebuilds when its own
     // history / local-library entry changes.
@@ -1259,16 +1542,31 @@ class _CollectionTrackTile extends ConsumerWidget {
     final heroTag = inMemoryHistoryItem != null
         ? 'cover_${inMemoryHistoryItem.id}'
         : null;
-    // Material rows mark the current track; Mosix rows show no
-    // current-track state.
-    final playback = context.isMosix
-        ? null
-        : ref.watch(catalogTrackPlaybackUiProvider(catalogTrackKey(track)));
-    final isCurrent = playback?.isCurrent ?? false;
-    final isPlaying = playback?.isPlaying ?? false;
+    final playback = ref.watch(
+      catalogTrackPlaybackUiProvider(catalogTrackKey(track)),
+    );
+    final isCurrent = playback.isCurrent;
+    final isPlaying = playback.isPlaying;
+    final hasFile = isInHistory || isInLocalLibrary;
+    // Songs with a file queue as the selection bar queues them.
+    final queueSwipe = hasFile
+        ? mediaQueueSwipe(
+            ref,
+            () => resolveCollectionTrackFiles(
+              ref.read(playbackProvider.notifier),
+              [track],
+            ),
+          )
+        : null;
+    final VoidCallback play = isCurrent
+        ? () =>
+              ref.read(musicPlayerControllerProvider).togglePlayPause(isPlaying)
+        : () => _playFromHere(context, ref);
+    void openDetails() => _navigateToMetadata(context, ref);
 
     return TrackCard(
-      style: TrackCardStyle.flat,
+      style: collectionTrackCardStyle(context),
+      queueSwipe: queueSwipe,
       isSelectionMode: isSelectionMode,
       isSelected: isSelected,
       isCurrent: isCurrent,
@@ -1282,10 +1580,22 @@ class _CollectionTrackTile extends ConsumerWidget {
             final cover = ClipRRect(
               borderRadius: context.tokens.borderRadiusThumb,
               child: effectiveCoverUrl != null && effectiveCoverUrl.isNotEmpty
-                  ? _buildTrackCover(context, effectiveCoverUrl, size)
+                  ? _buildTrackCover(
+                      context,
+                      effectiveCoverUrl,
+                      size,
+                      songFile: inMemoryHistoryItem?.filePath,
+                      hasFile: hasFile,
+                    )
                   : TrackCoverPlaceholder(size: size),
             );
-            return heroTag != null ? Hero(tag: heroTag, child: cover) : cover;
+            return heroTag != null
+                ? Hero(
+                    tag: heroTag,
+                    transitionOnUserGestures: heroFollowsBackSwipe(context),
+                    child: cover,
+                  )
+                : cover;
           },
         ),
       ),
@@ -1297,7 +1607,6 @@ class _CollectionTrackTile extends ConsumerWidget {
               track.artistName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: colorScheme.onSurfaceVariant),
             ),
           ),
           if (isInLocalLibrary || isInHistory) ...[
@@ -1306,39 +1615,46 @@ class _CollectionTrackTile extends ConsumerWidget {
           ],
         ],
       ),
-      trailing: isInHistory || isInLocalLibrary
-          ? AppIconButton(
-              tooltip: isPlaying
-                  ? context.l10n.actionPause
-                  : context.l10n.tooltipPlay,
-              onPressed: isCurrent
-                  ? () => ref
-                        .read(musicPlayerControllerProvider)
-                        .togglePlayPause(isPlaying)
-                  : () => _playFromHere(context, ref),
-              icon: Icon(
-                isPlaying ? Icons.pause : Icons.play_arrow,
-                color: colorScheme.primary,
-              ),
-              style: IconButton.styleFrom(
-                minimumSize: Size.square(context.tokens.minTouchTarget),
-                backgroundColor: colorScheme.primaryContainer.withValues(
-                  alpha: 0.3,
-                ),
-              ),
+      // The button reads its colours inside the row, which follow the fill
+      // of the current track.
+      trailing: hasFile
+          ? Builder(
+              builder: (context) {
+                final colorScheme = Theme.of(context).colorScheme;
+                final playButton = AppIconButton(
+                  tooltip: isPlaying
+                      ? context.l10n.actionPause
+                      : context.l10n.tooltipPlay,
+                  onPressed: play,
+                  icon: Icon(
+                    isPlaying ? Icons.pause : Icons.play_arrow,
+                    color: colorScheme.primary,
+                  ),
+                  style: IconButton.styleFrom(
+                    minimumSize: Size.square(context.tokens.minTouchTarget),
+                    backgroundColor: colorScheme.primaryContainer.withValues(
+                      alpha: 0.3,
+                    ),
+                  ),
+                );
+                // A wishlist tap downloads, so its button stays Play.
+                return mode == LibraryTracksFolderMode.wishlist
+                    ? playButton
+                    : SongRowButton(
+                        playButton: playButton,
+                        onOpenDetails: openDetails,
+                      );
+              },
             )
           : null,
       onTap: isSelectionMode
           ? onTap
-          : () {
-              if (mode == LibraryTracksFolderMode.wishlist) {
-                _downloadTrack(context, ref);
-                return;
-              }
-
-              _navigateToMetadata(context, ref);
-            },
-      onLongPress: isSelectionMode ? onTap : onLongPress,
+          : mode == LibraryTracksFolderMode.wishlist
+          ? () => _downloadTrack(context, ref)
+          : hasFile
+          ? songRowTap(ref, openDetails: openDetails, play: play)
+          : openDetails,
+      onLongPress: onLongPress,
     );
   }
 
@@ -1353,7 +1669,13 @@ class _CollectionTrackTile extends ConsumerWidget {
     }
   }
 
-  Widget _buildTrackCover(BuildContext context, String coverUrl, double size) {
+  Widget _buildTrackCover(
+    BuildContext context,
+    String coverUrl,
+    double size, {
+    String? songFile,
+    required bool hasFile,
+  }) {
     final colorScheme = Theme.of(context).colorScheme;
     Widget placeholder() => Container(
       width: size,
@@ -1370,6 +1692,16 @@ class _CollectionTrackTile extends ConsumerWidget {
       fadeInDuration: const Duration(milliseconds: 180),
       fadeOutDuration: const Duration(milliseconds: 90),
       placeholder: (_) => placeholder(),
+      songFile: songFile,
+      // A file outside the recent History in memory is read only once the
+      // cover fails.
+      findSongFile: songFile == null && hasFile
+          ? () => firstTrackSongFile(
+              [entry.track],
+              library: LibraryDatabase.instance,
+              history: HistoryDatabase.instance,
+            )
+          : null,
     );
   }
 
@@ -1421,17 +1753,23 @@ Future<void> _openCollectionTrack(
     return;
   }
 
-  final localItem = await ref
-      .read(localLibraryProvider.notifier)
-      .findExistingAsync(
-        isrc: track.isrc,
-        trackName: track.name,
-        artistName: track.artistName,
-      );
+  final localItem = ref.read(settingsProvider).localLibraryEnabled
+      ? await ref
+            .read(localLibraryProvider.notifier)
+            .findExistingAsync(
+              isrc: track.isrc,
+              trackName: track.name,
+              artistName: track.artistName,
+            )
+      : null;
   if (!context.mounted) return;
 
   if (localItem != null) {
-    await precacheMetadataBackdrop(context, localItem.coverPath);
+    await prepareTrackDetailsCover(
+      context,
+      localItem.filePath,
+      fallback: localItem.coverPath,
+    );
     if (!context.mounted) return;
     await Navigator.of(context).push(
       slidePageRoute<void>(page: TrackMetadataScreen(localItem: localItem)),
@@ -1482,5 +1820,3 @@ class _EmptyFolderState extends StatelessWidget {
     );
   }
 }
-
-enum LibraryTracksFolderMode { wishlist, loved, playlist }

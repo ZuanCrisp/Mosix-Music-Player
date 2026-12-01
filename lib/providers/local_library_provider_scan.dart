@@ -38,7 +38,9 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
         NotificationService.libraryScanWorkKind,
       );
       await _cancelScanPausedNotification();
-      await _showScanFailedNotification(message);
+      if (prefs.getBool(localLibraryActiveScanNotifyKey) ?? true) {
+        await _showScanFailedNotification(message);
+      }
       // Keep the checkpoint marker so enabled auto-scan can resume it. This
       // recovery also runs when auto-scan is off and never deletes tracks.
       await _db.updateSourceState(sourceId, lastScanError: message);
@@ -56,6 +58,7 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
     required void Function(int processed, int errors, String name) onProgress,
   }) async {
     final scanner = NetworkLibraryScanner(
+      storage: _networkStorage,
       readCachedRows: (paths) => _db.readNetworkScanRows(sourceId, paths),
     );
     _networkScanner = scanner;
@@ -78,6 +81,8 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
     required bool forceFullScan,
   }) async {
     if (_scanCancelRequested) return null;
+    final progressClock = Stopwatch()..start();
+    var lastProgressMs = -250;
     final scanFile = folderPath.startsWith('network://')
         ? await _scanNetworkFolder(
             folderPath,
@@ -95,6 +100,9 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
             },
             onProgress: (processed, errors, name) {
               if (!ref.mounted) return;
+              final elapsedMs = progressClock.elapsedMilliseconds;
+              if (elapsedMs - lastProgressMs < 250) return;
+              lastProgressMs = elapsedMs;
               state = state.copyWith(
                 scannedFiles: processed,
                 scanErrorCount: errors,
@@ -181,6 +189,7 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
         }
       }
 
+      _activeScanSourceId = activeSourceId;
       final available = await _isPathAvailable(
         folderPath,
         bookmark: iosBookmark,
@@ -208,6 +217,10 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
           DateTime.now().millisecondsSinceEpoch,
         );
         await prefs.setString(localLibraryActiveScanSourceKey, activeSourceId);
+        await prefs.setBool(
+          localLibraryActiveScanNotifyKey,
+          _scanNotificationsEnabled,
+        );
         await prefs.remove(localLibraryRecoveredScanKey);
       } catch (e) {
         _log.w('Failed to persist active library scan marker: $e');
@@ -321,6 +334,12 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
         if (skippedDownloads > 0) {
           _log.i('Skipped $skippedDownloads files already in download history');
         }
+        if (forceFullScan) {
+          // A forced scan rewrites thumbnails under their existing paths.
+          PaintingBinding.instance.imageCache
+            ..clear()
+            ..clearLiveImages();
+        }
 
         await _finishScan(
           sourceId: activeSourceId,
@@ -333,6 +352,8 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
               '${state.scanErrorCount} errors',
         );
       } else {
+        await _markSongsForCoverReread();
+        if (!ref.mounted || _scanCancelRequested) return;
         final nativeIngestion = PlatformBridge.supportsCoreBackend;
         final existingFiles = nativeIngestion
             ? const <String, int>{}
@@ -561,6 +582,7 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
             activeSourceId) {
           await prefs.remove(localLibraryActiveScanSourceKey);
           await prefs.remove(localLibraryActiveScanStartedAtKey);
+          await prefs.remove(localLibraryActiveScanNotifyKey);
           await prefs.remove(localLibraryRecoveredScanKey);
         }
       } catch (e) {
@@ -609,6 +631,14 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
     } catch (e) {
       _log.w('Failed to save lastScannedAt: $e');
     }
+    // The scan cleared the covers of songs whose files have none, including
+    // covers found online for their albums.
+    try {
+      await ref.read(libraryAlbumArtworkStoreProvider).apply();
+    } catch (e) {
+      _log.w('Failed to apply found album covers: $e');
+    }
+    if (!ref.mounted) return;
 
     await _refreshSummaryFromStorage(
       lastScannedAt: now,
@@ -624,6 +654,8 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
       excludedDownloadedCount: skippedDownloads,
     );
     if (pruneCoverCache) await _pruneLibraryCoverCache();
+    if (!ref.mounted) return;
+    unawaited(ref.read(libraryAlbumArtworkProvider.notifier).restoreMissing());
 
     final message = summary();
     if (state.scanErrorCount > 0) {
@@ -754,6 +786,7 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
     required int totalFiles,
     required bool isComplete,
   }) {
+    if (!_scanNotificationsEnabled) return false;
     final now = DateTime.now();
     final percent = progress.round().clamp(0, 100);
     final percentChanged = percent != _lastScanNotificationPercent;
@@ -879,6 +912,7 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
   }
 
   Future<void> _queueScanNotification(Future<void> Function() notify) {
+    if (!_scanNotificationsEnabled) return Future<void>.value();
     final next = _scanNotificationTail.then((_) => notify());
     // A failed notification must not prevent the terminal notice or cleanup.
     _scanNotificationTail = next.catchError((Object _) {});
@@ -903,6 +937,29 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
     return decoded;
   }
 
+  /// Lets an incremental scan read again the songs whose cover file is gone,
+  /// and once the songs without a cover, which may have a folder image, so
+  /// neither waits for a full scan.
+  Future<void> _markSongsForCoverReread() async {
+    try {
+      final appSupportDir = await getApplicationSupportDirectory();
+      final libraryDatabase = await _db.database;
+      final missing = await markLibraryRowsWithMissingCovers(
+        Directory('${appSupportDir.path}/library_covers'),
+        libraryDatabase,
+      );
+      final coverless = await markCoverlessLibraryRowsOnce(libraryDatabase);
+      if (missing > 0 || coverless > 0) {
+        _log.i(
+          'Rereading $missing songs whose cover file is gone and '
+          '$coverless songs without a cover',
+        );
+      }
+    } catch (e) {
+      _log.w('Could not check library covers: $e');
+    }
+  }
+
   Future<void> _pruneLibraryCoverCache() async {
     try {
       final appSupportDir = await getApplicationSupportDirectory();
@@ -914,10 +971,15 @@ extension _LocalLibraryScan on LocalLibraryNotifier {
       if (!ref.mounted || _scanCancelRequested) return;
       final libraryDatabase = await _db.database;
       if (!ref.mounted || _scanCancelRequested) return;
+      // Playlists, favorites, sessions, statistics and history copy cover
+      // paths; their files stay while any of them is named.
+      final referenceColumns = await appLibraryCoverReferenceColumns();
+      if (!ref.mounted || _scanCancelRequested) return;
 
       final deletedCount = await pruneUnreferencedLibraryCovers(
         libraryCoverDir,
         const {},
+        referenceColumns: referenceColumns,
         libraryDatabase: libraryDatabase,
         requestId: _nativeLibraryRequestId,
         canPrune: () => ref.mounted && !_scanCancelRequested,

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,17 +8,18 @@ import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/settings/download_settings_page.dart';
 import 'package:mosix/services/app_remote_config_service.dart';
-import 'package:mosix/services/update_checker.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/material_symbols.dart';
 import 'package:mosix/theme/mosix_icons.dart';
+import 'package:mosix/utils/audio_format_utils.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_announcement_dialog.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_choice_chip.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
-import 'package:mosix/widgets/update_dialog.dart';
+
+import 'support/tooltip_finder.dart';
 
 Widget _app(ThemeData theme, Widget home) => ProviderScope(
   child: MaterialApp(
@@ -159,7 +160,12 @@ void main() {
               : materialSymbolFor(Icons.check)!.icon;
           for (final (picker, initial, next) in [
             ('Output format', 'MP3', 'Opus'),
-            ('Output quality', '320 kbps', '192 kbps'),
+            ('Output quality', '320 kbps', '160 kbps'),
+            ('Output format', 'Opus', 'FLAC'),
+            // ALAC keeps the lossless limits and Smart Dither below.
+            ('Output format', 'FLAC', 'M4A (ALAC)'),
+            ('Maximum bit depth', '16-bit', '24-bit'),
+            ('Maximum sample rate', '48 kHz', '96 kHz'),
             (
               'Concurrent downloads',
               '1 track at a time',
@@ -199,9 +205,16 @@ void main() {
             final settings = container.read(settingsProvider);
             switch (picker) {
               case 'Output format':
-                expect(settings.autoConvertFormat, 'opus');
+                expect(
+                  autoConvertFormatLabel(settings.autoConvertFormat),
+                  next,
+                );
               case 'Output quality':
-                expect(settings.autoConvertBitrate, '192k');
+                expect(settings.autoConvertBitrate, '160k');
+              case 'Maximum bit depth':
+                expect(settings.autoConvertMaxBitDepth, 24);
+              case 'Maximum sample rate':
+                expect(settings.autoConvertMaxSampleRate, 96000);
               case 'Concurrent downloads':
                 expect(settings.concurrentDownloads, 3);
             }
@@ -215,6 +228,49 @@ void main() {
             await tester.pumpAndSettle();
             expect(find.byType(AppBottomSheet), findsNothing);
           }
+          expect(
+            container.read(settingsProvider).autoConvertSmartDither,
+            isTrue,
+          );
+          // The M3E button group builds each label twice.
+          Future<void> tapSmartType(String label) async {
+            final finder = find.text(label).first;
+            await tester.ensureVisible(finder);
+            await tester.pumpAndSettle();
+            await tester.tap(finder, warnIfMissed: false);
+            await tester.pumpAndSettle();
+          }
+
+          expect(find.text('Smart Dither type'), findsOneWidget);
+          expect(
+            container.read(settingsProvider).autoConvertSmartDitherHighPass,
+            isFalse,
+          );
+          await tapSmartType('TPDF HP');
+          expect(
+            container.read(settingsProvider).autoConvertSmartDitherHighPass,
+            isTrue,
+          );
+          await tapSmartType('TPDF');
+          expect(
+            container.read(settingsProvider).autoConvertSmartDitherHighPass,
+            isFalse,
+          );
+          final smartDither = find.text('Smart Dither');
+          await tester.ensureVisible(smartDither);
+          await tester.pumpAndSettle();
+          await tester.tap(smartDither);
+          await tester.pumpAndSettle();
+          expect(
+            container.read(settingsProvider).autoConvertSmartDither,
+            isFalse,
+          );
+          // Without Smart Dither the type choice is disabled.
+          await tapSmartType('TPDF HP');
+          expect(
+            container.read(settingsProvider).autoConvertSmartDitherHighPass,
+            isFalse,
+          );
           expect(tester.takeException(), isNull);
         } finally {
           semantics.dispose();
@@ -514,48 +570,6 @@ void main() {
         expect(find.text('Open import'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
-
-      testWidgets('required update resists back and barrier ($variant)', (
-        tester,
-      ) async {
-        tester.view.physicalSize = const Size(393, 740);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        await tester.pumpWidget(
-          _app(
-            theme,
-            Builder(
-              builder: (context) => Scaffold(
-                body: TextButton(
-                  child: const Text('Update'),
-                  onPressed: () => showUpdateDialog(
-                    context,
-                    updateInfo: UpdateInfo(
-                      version: '9.0.0',
-                      changelog: 'Playback and library improvements.\n' * 8,
-                      downloadUrl: 'https://example.com/release',
-                      publishedAt: DateTime(2026),
-                      releasesBehind: 3,
-                    ),
-                    onDisableUpdates: () =>
-                        fail('Cannot disable required update'),
-                    forced: true,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        await tester.tap(find.text('Update'));
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        await tester.tapAt(const Offset(5, 5));
-        await tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
-        expect(find.byType(UpdateDialog), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      });
     }
 
     testWidgets('announcement keeps explicit dismissal (Mosix: $mosix)', (
@@ -592,7 +606,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Service notice'), findsOneWidget);
       expect(dismissals, 0);
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(findByTooltip('Close'));
       await tester.pumpAndSettle();
       expect(find.text('Service notice'), findsNothing);
       expect(dismissals, 1);

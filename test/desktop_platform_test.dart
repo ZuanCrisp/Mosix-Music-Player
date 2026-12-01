@@ -1,9 +1,10 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/app.dart';
 import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/providers/theme_provider.dart';
+import 'package:mosix/theme/app_scroll_physics.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -82,6 +83,37 @@ void main() {
     testWidgets('bounces on mobile', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       expect(await physicsFor(tester), isA<BouncingScrollPhysics>());
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('the Material style glides the Android way on Android only', (
+      tester,
+    ) async {
+      Future<ScrollPhysics> material(WidgetTester tester) async {
+        late ScrollPhysics physics;
+        final behavior = appScrollBehavior(
+          disableOverscrollEffects: false,
+          materialStyle: true,
+        );
+        await tester.pumpWidget(
+          Builder(
+            builder: (context) {
+              physics = behavior.getScrollPhysics(context);
+              return const SizedBox.shrink();
+            },
+          ),
+        );
+        return physics;
+      }
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      expect(await material(tester), isA<AndroidGlideScrollPhysics>());
+      // The Mosix style keeps the plain bounce there.
+      expect(await physicsFor(tester), isNot(isA<AndroidGlideScrollPhysics>()));
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final onIPhone = await material(tester);
+      expect(onIPhone, isA<BouncingScrollPhysics>());
+      expect(onIPhone, isNot(isA<AndroidGlideScrollPhysics>()));
       debugDefaultTargetPlatformOverride = null;
     });
 

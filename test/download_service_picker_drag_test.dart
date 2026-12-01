@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/app_localizations.dart';
@@ -9,6 +9,7 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/download_service_picker.dart';
 
 import 'support/fixed_settings.dart';
+import 'support/tooltip_finder.dart';
 
 class _Extensions extends ExtensionNotifier {
   _Extensions(
@@ -36,12 +37,7 @@ class _Extensions extends ExtensionNotifier {
           status: 'loaded',
           hasDownloadProvider: true,
           serviceHealth: hasHealth
-              ? const [
-                  ExtensionServiceHealthCheck(
-                    id: 'health',
-                    url: 'https://example.com/health',
-                  ),
-                ]
+              ? const [ExtensionServiceHealthCheck()]
               : const [],
           qualityOptions: List.generate(
             _qualityCount,
@@ -58,12 +54,7 @@ class _Extensions extends ExtensionNotifier {
           enabled: true,
           status: 'loaded',
           hasMetadataProvider: true,
-          serviceHealth: [
-            ExtensionServiceHealthCheck(
-              id: 'health',
-              url: 'https://example.com/health',
-            ),
-          ],
+          serviceHealth: [ExtensionServiceHealthCheck()],
         ),
     ],
   );
@@ -74,7 +65,7 @@ class _Extensions extends ExtensionNotifier {
   void publishHealth(String id, String status) => state = state.copyWith(
     healthStatuses: {
       ...state.healthStatuses,
-      id: ExtensionHealthStatus(extensionId: id, status: status),
+      id: ExtensionHealthStatus(status: status),
     },
   );
 
@@ -228,7 +219,7 @@ void main() {
         );
         extensions.publishHealth('example', 'offline');
         await tester.pumpAndSettle();
-        expect(find.byTooltip('Service offline'), findsOneWidget);
+        expect(findByTooltip('Service offline'), findsOneWidget);
         expect(
           identical(tester.widget(find.text('Quality 0')), qualityBefore),
           isTrue,

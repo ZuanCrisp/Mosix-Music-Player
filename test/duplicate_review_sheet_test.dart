@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -64,7 +64,7 @@ void main() {
     for (final mosix in [false, true]) {
       for (final brightness in Brightness.values) {
         testWidgets(
-          'duplicate rows render on $platform ($mosix, $brightness)',
+          'duplicate rows with percent paths render on $platform ($mosix, $brightness)',
           (tester) async {
             debugDesktopPlatformOverride = true;
             addTearDown(() => debugDesktopPlatformOverride = null);
@@ -147,11 +147,10 @@ List<IsrcDuplicateGroup> _groups(TargetPlatform platform, {int count = 10}) => [
             source: 'local',
             trackName: 'Track $group',
             artistName: 'Artist',
-            albumName: 'Album',
             filePath: platform == TargetPlatform.windows
-                ? r'C:\Music\Albums\Artist\Album'
+                ? r'C:\Music\Albums\Artist\100% Hits'
                       '\\$copy\\Track $group.flac'
-                : '/music/Albums/Artist/Album/$copy/Track $group.flac',
+                : '/music/Albums/Artist/100% Hits/$copy/Track $group.flac',
             bitDepth: 16,
             sampleRate: 44100,
             format: 'flac',

@@ -20,6 +20,8 @@ with open(os.environ['BUILD_TEST_LOG'], 'a') as log:
         'sdk': os.environ.get('MOSIX_DISCORD_SDK', '1')}) + '\\n')
 if args == ['scripts/prepare_flutter_sdk.dart']:
     sys.exit(int(os.environ.get('BUILD_TEST_PATCH_FAIL', '0')))
+elif args == ['scripts/gen_l10n.dart']:
+    sys.exit(0)
 elif args == ['--version', '--machine']:
     print(json.dumps({'frameworkVersion': os.environ.get('BUILD_TEST_FLUTTER_VERSION', '3.47.5')}))
 else:
@@ -48,7 +50,7 @@ class AndroidBuildScriptTest(unittest.TestCase):
         (self.project / "scripts").mkdir()
         shutil.copyfile(Path(__file__).with_name("build_android.sh"), self.project / "scripts/build_android.sh")
         (self.project / ".fvmrc").write_text('{"flutter":"3.47.5"}')
-        sdk = self.project / "third_party/mornye_discord/sdk"
+        sdk = self.project / "third_party/mosix_discord/sdk"
         sdk.mkdir(parents=True)
         (sdk / "discord_partner_sdk.aar").write_bytes(b"staged fixture")
         for name in (
@@ -98,6 +100,7 @@ class AndroidBuildScriptTest(unittest.TestCase):
         self.assertEqual(preparation["tool"], "dart")
         self.assertLess(calls.index(preparation), calls.index(build))
         self.assertIn("android-arm64,android-arm", build["args"])
+        self.assertIn("--dart-define=MOSIX_MOBILE=true", build["args"])
         self.assertIn("--verbose", build["args"])
         audits = [call["args"] for call in calls if call["tool"] == "audit"]
         self.assertEqual([Path(args[0]).name for args in audits], [
@@ -162,7 +165,7 @@ class AndroidBuildScriptTest(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_production_missing_sdk_components_stops_before_flutter(self):
-        sdk = self.project / "third_party/mornye_discord/sdk"
+        sdk = self.project / "third_party/mosix_discord/sdk"
         for name in (
             "discord_partner_sdk.aar", "notices/Discord-License-Notices.txt",
             "android/prefab/modules/discord_partner_sdk/include/discordpp.h",

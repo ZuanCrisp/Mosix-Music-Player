@@ -9,7 +9,7 @@ class _Footnote extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final inset = settingsHorizontalInset(constraints.maxWidth) + 16;
+      final inset = settingsHorizontalInset(context, constraints.maxWidth) + 16;
       final theme = Theme.of(context);
       return Padding(
         padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
@@ -48,7 +48,7 @@ class _DetailValue extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 6),
-        AppIcon(Icons.chevron_right, size: 20, color: secondary),
+        AppIcon.adaptive(Icons.chevron_right, size: 20, color: secondary),
       ],
     );
   }
@@ -116,29 +116,33 @@ class _ActionRow extends StatelessWidget {
   }
 }
 
-/// Status, master switch and the estimated response of the whole chain.
-class _EqualizerOverview extends StatelessWidget {
-  const _EqualizerOverview({
-    required this.settings,
-    required this.presetName,
-    this.onEnabledChanged,
-  });
-
-  final EqualizerSettings settings;
-  final String presetName;
+class _EqualizerOverview extends ConsumerWidget {
+  const _EqualizerOverview({this.onEnabledChanged});
 
   /// Shows the master switch beside the title; Mosix keeps it in its own
   /// row above.
   final ValueChanged<bool>? onEnabledChanged;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(
+      equalizerProvider.select((state) => state.settings),
+    );
+    final presetName =
+        ref.watch(_selectedEqualizerPresetProvider)?.name ??
+        context.l10n.equalizerCustom;
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final tokens = context.tokens;
     final enabled = settings.enabled;
     final curveColor = enabled ? colors.primary : colors.outline;
+    // Turning the equalizer on or off recolors the title and the curve on
+    // the effects spring.
+    final recolor = AppMotion.effects(
+      context,
+      AppMotionSpec(tokens.motionMedium, Curves.linear),
+    );
     return Padding(
       padding: EdgeInsetsDirectional.fromSTEB(
         tokens.rowPaddingH,
@@ -156,7 +160,8 @@ class _EqualizerOverview extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     AnimatedDefaultTextStyle(
-                      duration: tokens.motionMedium,
+                      duration: recolor.duration,
+                      curve: recolor.curve,
                       style: theme.textTheme.headlineSmall!.copyWith(
                         fontWeight: FontWeight.w600,
                         color: enabled
@@ -176,7 +181,7 @@ class _EqualizerOverview extends StatelessWidget {
                         const SizedBox(width: 8),
                         Flexible(
                           child: Text(
-                            '${settings.gains.length} ${l10n.equalizerBands.toLowerCase()} · ${l10n.equalizerPreamp} ${_signed(settings.inputGain)} dB',
+                            '${settings.parametric ? l10n.equalizerFilterCount(settings.filters.length) : '${settings.gains.length} ${l10n.equalizerBands.toLowerCase()}'} · ${l10n.equalizerPreamp} ${_signed(settings.inputGain)} dB',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodyMedium?.copyWith(
@@ -207,20 +212,37 @@ class _EqualizerOverview extends StatelessWidget {
             label: l10n.equalizerCurveDescription,
             child: SizedBox(
               height: 152,
-              child: TweenAnimationBuilder<Color?>(
-                tween: ColorTween(end: curveColor),
-                duration: tokens.motionMedium,
-                builder: (context, color, _) => CustomPaint(
-                  size: Size.infinite,
-                  painter: _EqualizerCurve(
-                    settings: settings,
-                    color: color ?? curveColor,
-                    grid: colors.outlineVariant,
-                    label: colors.onSurfaceVariant,
-                    labelStyle: theme.textTheme.labelSmall!,
-                    textScaler: MediaQuery.textScalerOf(context),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  RepaintBoundary(
+                    child: CustomPaint(
+                      size: Size.infinite,
+                      painter: _EqualizerGridPainter(
+                        grid: colors.outlineVariant,
+                        label: colors.onSurfaceVariant,
+                        labelStyle: theme.textTheme.labelSmall!,
+                        textScaler: MediaQuery.textScalerOf(context),
+                      ),
+                    ),
                   ),
-                ),
+                  TweenAnimationBuilder<Color?>(
+                    tween: ColorTween(end: curveColor),
+                    duration: recolor.duration,
+                    curve: recolor.curve,
+                    builder: (context, color, _) => RepaintBoundary(
+                      child: CustomPaint(
+                        size: Size.infinite,
+                        painter: _EqualizerCurve(
+                          settings: settings,
+                          color: color ?? curveColor,
+                          labelStyle: theme.textTheme.labelSmall!,
+                          textScaler: MediaQuery.textScalerOf(context),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -237,11 +259,8 @@ class _EqualizerOverview extends StatelessWidget {
   }
 }
 
-/// Quick-apply chips for every preset, plus save, reset and overflow actions.
-class _PresetBar extends StatelessWidget {
+class _PresetBar extends ConsumerWidget {
   const _PresetBar({
-    required this.presets,
-    required this.selected,
     required this.busy,
     required this.onApply,
     required this.onSave,
@@ -249,8 +268,6 @@ class _PresetBar extends StatelessWidget {
     required this.onAction,
   });
 
-  final List<EqualizerPreset> presets;
-  final EqualizerPreset? selected;
   final bool busy;
   final ValueChanged<EqualizerPreset> onApply;
   final VoidCallback onSave;
@@ -258,12 +275,20 @@ class _PresetBar extends StatelessWidget {
   final ValueChanged<_PresetAction> onAction;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final custom = ref.watch(
+      equalizerProvider.select((state) => state.presets),
+    );
+    final presets = [...EqualizerPreset.builtIn, ...custom];
+    final selected = ref.watch(_selectedEqualizerPresetProvider);
+    final parametric = ref.watch(
+      equalizerProvider.select((state) => state.settings.parametric),
+    );
     final l10n = context.l10n;
     final tokens = context.tokens;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final inset = settingsHorizontalInset(constraints.maxWidth);
+        final inset = settingsHorizontalInset(context, constraints.maxWidth);
         final chips = [
           for (final preset in presets)
             AppChoiceChip(
@@ -298,19 +323,26 @@ class _PresetBar extends StatelessWidget {
               padding: EdgeInsets.symmetric(horizontal: inset),
               child: Row(
                 children: [
-                  Flexible(
-                    child: ExpressiveButton(
-                      onPressed: onSave,
-                      tonal: true,
-                      icon: const AppIcon(Icons.bookmark_add_outlined),
-                      child: Text(
-                        l10n.equalizerSavePreset,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                  // The button takes the room up to the icons and keeps its
+                  // own width at the start, so the icons end the row. A
+                  // Flexible beside a Spacer left them mid-row: the two
+                  // halved the free width and the button used little of its
+                  // half.
+                  Expanded(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: ExpressiveButton(
+                        onPressed: onSave,
+                        tonal: true,
+                        icon: const AppIcon(Icons.bookmark_add_outlined),
+                        child: Text(
+                          l10n.equalizerSavePreset,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ),
-                  const Spacer(),
                   ExpressiveIconButton(
                     tooltip: l10n.libraryFilterReset,
                     icon: const AppIcon(Icons.restart_alt),
@@ -337,6 +369,12 @@ class _PresetBar extends StatelessWidget {
                         label: l10n.equalizerExport,
                         leading: const AppIcon(Icons.ios_share),
                       ),
+                      if (parametric)
+                        AppMenuItem(
+                          value: _PresetAction.exportFilters,
+                          label: l10n.equalizerExportFilters,
+                          leading: const AppIcon(Icons.description_outlined),
+                        ),
                     ],
                   ),
                 ],
@@ -349,26 +387,29 @@ class _PresetBar extends StatelessWidget {
   }
 }
 
-/// Band count picker and one vertical gain fader per band.
-class _BandEditor extends StatelessWidget {
-  const _BandEditor({required this.settings, required this.onChanged});
-
-  final EqualizerSettings settings;
-  final ValueChanged<EqualizerSettings> onChanged;
+class _BandEditor extends ConsumerWidget {
+  const _BandEditor();
 
   static const _minColumnWidth = 32.0;
   static const _faderHeight = 208.0;
 
-  void _setGain(int index, double value) {
+  void _setGain(WidgetRef ref, int index, double value) {
+    final settings = ref.read(equalizerProvider).settings;
+    if (index >= settings.gains.length) return;
     final gains = [...settings.gains];
     gains[index] = value;
-    onChanged(settings.copyWith(gains: gains));
+    ref
+        .read(equalizerProvider.notifier)
+        .update(settings.copyWith(gains: gains));
   }
 
-  Widget _countPicker(BuildContext context) {
-    final count = settings.gains.length;
+  Widget _countPicker(BuildContext context, WidgetRef ref, int count) {
     const counts = EqualizerSettings.bandCounts;
-    void select(int index) => onChanged(settings.withBandCount(counts[index]));
+    void select(int index) => ref
+        .read(equalizerProvider.notifier)
+        .update(
+          ref.read(equalizerProvider).settings.withBandCount(counts[index]),
+        );
     if (context.isMosix) {
       return Semantics(
         label: context.l10n.equalizerBands,
@@ -376,6 +417,7 @@ class _BandEditor extends StatelessWidget {
           labels: [for (final value in counts) '$value'],
           selectedIndex: counts.indexOf(count),
           onChanged: select,
+          samplesBackdrop: false,
         ),
       );
     }
@@ -413,12 +455,15 @@ class _BandEditor extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final l10n = context.l10n;
-    final count = settings.gains.length;
+    final count = ref.watch(
+      equalizerProvider.select((state) => state.settings.gains.length),
+    );
+    final frequencies = ref.read(equalizerProvider).settings.frequencies;
     return Padding(
       padding: EdgeInsets.symmetric(vertical: tokens.gapLg),
       child: Column(
@@ -428,7 +473,7 @@ class _BandEditor extends StatelessWidget {
             padding: EdgeInsets.symmetric(horizontal: tokens.gapLg),
             child: SizedBox(
               width: double.infinity,
-              child: _countPicker(context),
+              child: _countPicker(context, ref, count),
             ),
           ),
           SizedBox(height: tokens.gapLg),
@@ -442,13 +487,25 @@ class _BandEditor extends StatelessWidget {
                   for (var i = 0; i < count; i++)
                     SizedBox(
                       width: width,
-                      child: _BandFader(
-                        frequency: settings.frequencies[i],
-                        gain: settings.gains[i],
-                        width: width,
-                        height: _faderHeight,
-                        resetLabel: l10n.libraryFilterReset,
-                        onChanged: (v) => _setGain(i, v),
+                      child: Consumer(
+                        builder: (context, ref, _) {
+                          final (gain, _) = ref.watch(
+                            equalizerProvider.select((state) {
+                              final value = i < state.settings.gains.length
+                                  ? state.settings.gains[i]
+                                  : 0.0;
+                              return (value, value.isNegative);
+                            }),
+                          );
+                          return _BandFader(
+                            frequency: frequencies[i],
+                            gain: gain,
+                            width: width,
+                            height: _faderHeight,
+                            resetLabel: l10n.libraryFilterReset,
+                            onChanged: (v) => _setGain(ref, i, v),
+                          );
+                        },
                       ),
                     ),
                 ],
@@ -466,12 +523,16 @@ class _BandEditor extends StatelessWidget {
                     ),
                   ),
                   scrolls
-                      ? SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          padding: EdgeInsets.symmetric(
-                            horizontal: tokens.gapSm,
-                          ),
-                          child: faders,
+                      ? DesktopScrollArrows(
+                          builder: (context, controller) =>
+                              SingleChildScrollView(
+                                controller: controller,
+                                scrollDirection: Axis.horizontal,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: tokens.gapSm,
+                                ),
+                                child: faders,
+                              ),
                         )
                       : Padding(
                           padding: EdgeInsets.symmetric(
@@ -531,7 +592,6 @@ class _BandFader extends StatelessWidget {
     String semantics(double v) => '${v.toStringAsFixed(1)} dB';
     return Column(
       children: [
-        // Tapping the gain returns the band to 0 dB.
         Tooltip(
           message: '$resetLabel $hz Hz',
           child: SizedBox(
@@ -610,17 +670,49 @@ class _BandFader extends StatelessWidget {
 }
 
 /// A labelled slider row with its live value in a tonal badge.
-class _SliderTile extends StatelessWidget {
+enum _ToneControl {
+  preamp,
+  bass,
+  treble,
+  balance,
+  threshold,
+  ratio,
+  attack,
+  release;
+
+  double value(EqualizerSettings settings) => switch (this) {
+    preamp => settings.preamp,
+    bass => settings.bass,
+    treble => settings.treble,
+    balance => settings.balance * 100,
+    threshold => settings.threshold,
+    ratio => settings.ratio,
+    attack => settings.attack,
+    release => settings.release,
+  };
+
+  EqualizerSettings change(EqualizerSettings settings, double value) =>
+      switch (this) {
+        preamp => settings.copyWith(preamp: value),
+        bass => settings.copyWith(bass: value),
+        treble => settings.copyWith(treble: value),
+        balance => settings.copyWith(balance: value / 100),
+        threshold => settings.copyWith(threshold: value),
+        ratio => settings.copyWith(ratio: value),
+        attack => settings.copyWith(attack: value),
+        release => settings.copyWith(release: value),
+      };
+}
+
+class _SliderTile extends ConsumerWidget {
   const _SliderTile({
     required this.title,
-    required this.value,
+    required this.control,
     required this.min,
     required this.max,
     required this.step,
     required this.unit,
-    required this.onChanged,
     this.icon,
-    this.subtitle,
     this.centered = false,
     this.signed = true,
     this.indented = false,
@@ -629,8 +721,8 @@ class _SliderTile extends StatelessWidget {
 
   final IconData? icon;
   final String title;
-  final String? subtitle;
-  final double value, min, max, step;
+  final _ToneControl control;
+  final double min, max, step;
   final String unit;
   final bool centered, signed;
 
@@ -639,7 +731,6 @@ class _SliderTile extends StatelessWidget {
 
   /// Ends a Mosix group, which separates rows with hairlines.
   final bool last;
-  final ValueChanged<double> onChanged;
 
   String _format(double v) {
     final digits = step < 1 ? 1 : 0;
@@ -650,7 +741,22 @@ class _SliderTile extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (value, inputGain, _, _) = ref.watch(
+      equalizerProvider.select((state) {
+        final value = control.value(state.settings);
+        final gain = control == _ToneControl.preamp
+            ? state.settings.inputGain
+            : 0.0;
+        return (value, gain, value.isNegative, gain.isNegative);
+      }),
+    );
+    final subtitle = control == _ToneControl.preamp
+        ? '${context.l10n.equalizerEffectivePreamp}: ${_signed(inputGain)} dB'
+        : null;
+    void onChanged(double value) => ref
+        .read(equalizerProvider.notifier)
+        .update(control.change(ref.read(equalizerProvider).settings, value));
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final tokens = context.tokens;

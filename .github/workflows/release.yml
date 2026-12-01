@@ -10,9 +10,23 @@ on:
         description: "Version tag (e.g., v1.0.0)"
         required: true
         default: "v1.0.0"
+      desktop:
+        description: "Build and release desktop packages too"
+        type: boolean
+        default: true
+      mobile:
+        description: "Build and release Android and iOS packages too"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
+
+# Only the latest build of a version runs: starting it again, or pushing the tag
+# again, cancels the run that is still going for the same version.
+concurrency:
+  group: release-${{ github.event.inputs.version || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   get-version:
@@ -51,8 +65,11 @@ jobs:
   build-android:
     runs-on: ubuntu-latest
     needs: get-version
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mobile }}
     env:
-      MOSIX_DISCORD_SDK: "1"
+      # The Discord Social SDK is staged only when DISCORD_MOBILE_SDK_PASSPHRASE
+      # is set; without it the build is the Lite one and still ships.
+      MOSIX_DISCORD_SDK: "0"
 
     steps:
       - name: Free disk space
@@ -138,7 +155,9 @@ jobs:
           restore-keys: pub-${{ runner.os }}-
 
       - name: Get Flutter dependencies
-        run: flutter pub get
+        run: |
+          flutter pub get
+          dart scripts/gen_l10n.dart
 
       - name: Prepare Flutter framework patch
         run: dart scripts/prepare_flutter_sdk.dart
@@ -147,8 +166,18 @@ jobs:
         run: dart run flutter_launcher_icons
 
       - name: Build release APKs
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: |
-          bash scripts/build_android.sh --production --target lib/main.dart
+          if [[ "$MOSIX_DISCORD_SDK" == "1" ]]; then
+            build_mode=--production
+          else
+            build_mode=--lite
+          fi
+          bash scripts/build_android.sh "$build_mode" --target lib/main.dart \
+            --dart-define="LASTFM_API_KEY=$LASTFM_API_KEY" \
+            --dart-define="LASTFM_API_SECRET=$LASTFM_API_SECRET"
           ls -la build/app/outputs/flutter-apk/
 
       - name: Sign and verify release APKs (V1/V2/V3/V4)
@@ -218,10 +247,14 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts -p 'test_check_backend_apk.py'
           apk_dir=build/app/outputs/flutter-apk
+          audit_flags=()
+          if [[ "$MOSIX_DISCORD_SDK" == "1" ]]; then
+            audit_flags+=(--discord-sdk)
+          fi
           python3 scripts/check_backend_apk.py "$apk_dir/Mosix-${VERSION}-arm64.apk" \
-            --backend rust --abis arm64-v8a --discord-sdk
+            --backend rust --abis arm64-v8a "${audit_flags[@]}"
           python3 scripts/check_backend_apk.py "$apk_dir/Mosix-${VERSION}-arm32.apk" \
-            --backend rust --abis armeabi-v7a --discord-sdk
+            --backend rust --abis armeabi-v7a "${audit_flags[@]}"
           for abi in arm64 arm32; do
             "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 \
               "$apk_dir/Mosix-${VERSION}-${abi}.apk"
@@ -257,10 +290,11 @@ jobs:
             build/app/outputs/flutter-apk/SHA256SUMS.txt
 
   build-ios:
-    runs-on: macos-15
+    runs-on: xcode-27
     needs: get-version # Only depends on version, NOT android build!
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mobile }}
     env:
-      MOSIX_DISCORD_SDK: "1"
+      MOSIX_DISCORD_SDK: "0"
 
     steps:
       - name: Checkout repository
@@ -271,9 +305,9 @@ jobs:
         with:
           passphrase: ${{ secrets.DISCORD_MOBILE_SDK_PASSPHRASE }}
 
-      - name: Select Xcode 26.1.1
+      - name: Select Xcode 27.1
         run: |
-          sudo xcode-select -s /Applications/Xcode_26.1.1.app
+          sudo xcode-select -s /Applications/Xcode_27.1.app
           xcodebuild -version
 
       - name: Build Rust backend for iOS
@@ -301,19 +335,12 @@ jobs:
           restore-keys: pub-${{ runner.os }}-
 
       - name: Get Flutter dependencies
-        run: flutter pub get
+        run: |
+          flutter pub get
+          dart scripts/gen_l10n.dart
 
       - name: Prepare Flutter framework patch
         run: dart scripts/prepare_flutter_sdk.dart
-
-      - name: Normalize ffmpeg plugin shell scripts (strip CRLF)
-        run: |
-          find "$HOME/.pub-cache/hosted" -path "*ffmpeg_kit_flutter_new_audio*/scripts/*.sh" -type f -print0 |
-            while IFS= read -r -d '' f; do
-              perl -pi -e 's/\r$//' "$f"
-              chmod +x "$f"
-              echo "Normalized line endings: $f"
-            done
 
       - name: Generate app icons
         run: dart run flutter_launcher_icons
@@ -321,16 +348,25 @@ jobs:
       - name: Configure Rust application pods
         working-directory: ios
         run: |
-          test -f ../third_party/mornye_discord/ios/Frameworks/discord_partner_sdk.xcframework/Info.plist || {
-            echo "Production requires the official Discord SDK. Run scripts/setup_discord_sdk.sh in the build environment first." >&2
-            exit 1
-          }
-          test -f ../third_party/mornye_discord/ios/Frameworks/Discord-License-Notices.txt
+          if [[ "$MOSIX_DISCORD_SDK" == "1" ]]; then
+            test -f ../third_party/mosix_discord/ios/Frameworks/discord_partner_sdk.xcframework/Info.plist || {
+              echo "The Discord SDK was requested but is not staged. Run scripts/setup_discord_sdk.sh first." >&2
+              exit 1
+            }
+            test -f ../third_party/mosix_discord/ios/Frameworks/Discord-License-Notices.txt
+          fi
           pod install
 
       - name: Build iOS (unsigned)
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: |
           flutter build ios --release --no-codesign --config-only --target lib/main.dart \
+            --obfuscate --split-debug-info=build/symbols/ios \
+            --dart-define="MOSIX_MOBILE=true" \
+            --dart-define="LASTFM_API_KEY=$LASTFM_API_KEY" \
+            --dart-define="LASTFM_API_SECRET=$LASTFM_API_SECRET" \
             --dart-define="GIT_COMMIT=$(git rev-parse --short=8 HEAD)"
 
           cd ios
@@ -349,11 +385,16 @@ jobs:
       - name: Audit Rust iOS archive before packaging
         run: |
           app="ios/build/Runner.xcarchive/Products/Applications/Runner.app"
-          for required in \
-            Frameworks/discord_partner_sdk.framework/discord_partner_sdk \
-            Frameworks/mornye_discord.framework/Discord-License-Notices.txt; do
+          required_files=(Extensions/LinkNowPlaying.appex/LinkNowPlaying)
+          if [[ "$MOSIX_DISCORD_SDK" == "1" ]]; then
+            required_files+=(
+              Frameworks/discord_partner_sdk.framework/discord_partner_sdk
+              Frameworks/mosix_discord.framework/Discord-License-Notices.txt
+            )
+          fi
+          for required in "${required_files[@]}"; do
             test -s "$app/$required" || {
-              echo "Required Discord file missing or empty: $app/$required" >&2
+              echo "Required file missing or empty: $app/$required" >&2
               exit 1
             }
           done
@@ -370,9 +411,31 @@ jobs:
           mkdir -p build/ios/ipa
           cd ios/build/Runner.xcarchive/Products/Applications
           mkdir Payload
-          cp -r Runner.app Payload/
-          # Use absolute path to avoid relative path issues
-          zip -r "$GITHUB_WORKSPACE/build/ios/ipa/Mosix-${VERSION}-ios-unsigned.ipa" Payload
+          ditto Runner.app Payload/Runner.app
+          # Prune non-iOS Flutter assets from the unsigned IPA bundle.
+          assets="Payload/Runner.app/Frameworks/App.framework/flutter_assets"
+          if [ -d "$assets" ]; then
+            rm -rf \
+              "$assets/packages/media_kit/assets/web" \
+              "$assets/packages/record_web" \
+              "$assets/packages/flutter_local_notifications_web"
+            rm -f \
+              "$assets/packages/liquid_glass_easy/lib/assets/shaders/metaball_"* \
+              "$assets/packages/liquid_glass_easy/lib/assets/shaders/liquid_glass_skia.frag" \
+              "$assets/packages/liquid_glass_easy/lib/assets/shaders/liquid_glass_desktop.frag" \
+              "$assets/packages/liquid_glass_easy/lib/assets/shaders/liquid_glass_border"* \
+              "$assets/assets/licenses/usb.txt" \
+              "$assets/assets/licenses/oboe.txt" \
+              "$assets/assets/licenses/wavpack.txt" \
+              "$assets/assets/licenses/flac.txt"
+          fi
+          ipa="$GITHUB_WORKSPACE/build/ios/ipa/Mosix-${VERSION}-ios-unsigned.ipa"
+          rm -f "$ipa"
+          if command -v 7z >/dev/null 2>&1; then
+            7z a -tzip -mx=9 "$ipa" Payload >/dev/null
+          else
+            zip -r -9 -y "$ipa" Payload
+          fi
           rm -rf Payload
 
       - name: Verify IPA created
@@ -385,6 +448,14 @@ jobs:
             exit 1
           fi
 
+      - name: Upload iOS symbol artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-symbols
+          retention-days: 90
+          if-no-files-found: error
+          path: build/symbols/ios/
+
       - name: Upload IPA artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -396,9 +467,18 @@ jobs:
   # AppImage and deb per Linux architecture, and a Windows installer and
   # portable zip. Each job uploads SHA256SUMS-<target>.txt for create-release.
   build-macos:
-    name: Build macOS (universal)
+    name: Build macOS (${{ matrix.arch }})
     runs-on: macos-15
     needs: get-version
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.desktop }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            xcode_arch: arm64
+          - arch: x64
+            xcode_arch: x86_64
 
     steps:
       - name: Checkout repository
@@ -414,6 +494,8 @@ jobs:
         run: rustup show
 
       - name: Build Rust desktop library
+        env:
+          MOSIX_MACOS_ARCH: ${{ matrix.xcode_arch }}
         run: bash scripts/build_rust_backend.sh desktop
 
       # The from-source LGPL build only changes with the script, which pins
@@ -422,12 +504,12 @@ jobs:
         id: ffmpeg-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: build/ffmpeg/macos-universal
-          key: ffmpeg-macos-universal-${{ hashFiles('scripts/fetch_desktop_ffmpeg.sh') }}
+          path: build/ffmpeg/macos-${{ matrix.arch }}
+          key: ffmpeg-macos-${{ matrix.arch }}-${{ hashFiles('scripts/fetch_desktop_ffmpeg.sh') }}
 
       - name: Build LGPL FFmpeg
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
-        run: bash scripts/fetch_desktop_ffmpeg.sh macos-universal
+        run: bash scripts/fetch_desktop_ffmpeg.sh "macos-${{ matrix.arch }}"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -444,7 +526,9 @@ jobs:
           restore-keys: pub-${{ runner.os }}-
 
       - name: Get Flutter dependencies
-        run: flutter pub get
+        run: |
+          flutter pub get
+          dart scripts/gen_l10n.dart
 
       - name: Prepare Flutter framework patch
         run: dart scripts/prepare_flutter_sdk.dart
@@ -465,38 +549,52 @@ jobs:
         env:
           MOSIX_SKIP_RUST_BUILD: "1"
           MOSIX_REQUIRE_FFMPEG: "1"
+          MOSIX_MACOS_ARCH: ${{ matrix.arch }}
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: |
           flutter build macos --release --target lib/main.dart \
+            --obfuscate --split-debug-info="build/symbols/macos-${{ matrix.arch }}" \
+            --dart-define="LASTFM_API_KEY=$LASTFM_API_KEY" \
+            --dart-define="LASTFM_API_SECRET=$LASTFM_API_SECRET" \
             --dart-define="GIT_COMMIT=$(git rev-parse --short=8 HEAD)"
 
       - name: Package disk image
         env:
           VERSION: ${{ needs.get-version.outputs.version }}
+          MOSIX_MACOS_ARCH: ${{ matrix.xcode_arch }}
         run: |
           app="build/macos/Build/Products/Release/Mosix.app"
           test -s "$app/Contents/Frameworks/libmosix_desktop.dylib"
           for tool in ffmpeg ffprobe; do
             test -x "$app/Contents/Resources/ffmpeg/$tool"
-            for arch in arm64 x86_64; do
-              lipo "$app/Contents/Resources/ffmpeg/$tool" -verify_arch "$arch"
-            done
+            lipo "$app/Contents/Resources/ffmpeg/$tool" -verify_arch "${{ matrix.xcode_arch }}"
           done
-          bash scripts/package_macos_dmg.sh "$app" "build/desktop/Mosix-${VERSION}-macos-universal.dmg"
-          (cd build/desktop && shasum -a 256 Mosix-*.dmg > SHA256SUMS-macos.txt)
+          bash scripts/package_macos_dmg.sh "$app" "build/desktop/Mosix-${VERSION}-macos-${{ matrix.arch }}.dmg"
+          (cd build/desktop && shasum -a 256 Mosix-*.dmg > "SHA256SUMS-macos-${{ matrix.arch }}.txt")
+
+      - name: Upload macOS symbol artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-symbols-macos-${{ matrix.arch }}
+          retention-days: 90
+          if-no-files-found: error
+          path: build/symbols/macos-${{ matrix.arch }}/
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-release-macos
+          name: desktop-release-macos-${{ matrix.arch }}
           if-no-files-found: error
           path: |
             build/desktop/Mosix-*.dmg
-            build/desktop/SHA256SUMS-macos.txt
+            build/desktop/SHA256SUMS-macos-${{ matrix.arch }}.txt
 
   build-linux:
     name: Build Linux (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     needs: get-version
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.desktop }}
     strategy:
       fail-fast: false
       matrix:
@@ -523,9 +621,9 @@ jobs:
           # dependency; asking for it first lets apt replace the LLVM one.
           sudo apt-get install -y libunwind-dev
           sudo apt-get install -y \
-            clang cmake ninja-build pkg-config zip file \
+            clang cmake ninja-build pkg-config zip file patchelf \
             libgtk-3-dev liblzma-dev libsecret-1-dev libstdc++-12-dev \
-            libjson-glib-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libasound2-dev libclang-dev \
             desktop-file-utils appstream dpkg-dev
 
@@ -574,7 +672,9 @@ jobs:
           restore-keys: pub-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Get Flutter dependencies
-        run: flutter pub get
+        run: |
+          flutter pub get
+          dart scripts/gen_l10n.dart
 
       - name: Prepare Flutter framework patch
         run: dart scripts/prepare_flutter_sdk.dart
@@ -582,8 +682,14 @@ jobs:
       # linux/CMakeLists.txt installs the Rust library into lib/ and the
       # FFmpeg tools staged above into lib/ffmpeg/.
       - name: Build Linux bundle
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: |
           flutter build linux --release --target lib/main.dart \
+            --obfuscate --split-debug-info="build/symbols/linux-${{ matrix.flutter_arch }}" \
+            --dart-define="LASTFM_API_KEY=$LASTFM_API_KEY" \
+            --dart-define="LASTFM_API_SECRET=$LASTFM_API_SECRET" \
             --dart-define="GIT_COMMIT=$(git rev-parse --short=8 HEAD)"
 
       - name: Validate desktop entry and AppStream metadata
@@ -615,6 +721,14 @@ jobs:
           file "build/desktop/Mosix-${VERSION}-linux-${ARCH}.AppImage"
           (cd build/desktop && sha256sum Mosix-* > "SHA256SUMS-linux-${ARCH}.txt")
 
+      - name: Upload Linux symbol artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-symbols-linux-${{ matrix.arch }}
+          retention-days: 90
+          if-no-files-found: error
+          path: build/symbols/linux-${{ matrix.flutter_arch }}/
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -639,9 +753,12 @@ jobs:
             runner: windows-11-arm
             rust_target: aarch64-pc-windows-msvc
     needs: get-version
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.desktop }}
     # The release goes out without Windows assets if this job fails. Remove
     # once a release run of this job is green.
     continue-on-error: true
+    outputs:
+      signed: ${{ steps.verify-installer.outputs.signed }}
     permissions:
       contents: read
       actions: read
@@ -649,13 +766,42 @@ jobs:
       run:
         shell: pwsh
     env:
-      # Signing runs only once SignPath approves the project and the token is
-      # configured; until then the installer ships unsigned.
-      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+      SIGNPATH_ENABLED: ${{ vars.SIGNPATH_ENABLED }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate Windows signing configuration
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_APP_ARTIFACT_CONFIGURATION: ${{ vars.SIGNPATH_APP_ARTIFACT_CONFIGURATION }}
+          SIGNPATH_INSTALLER_ARTIFACT_CONFIGURATION: ${{ vars.SIGNPATH_INSTALLER_ARTIFACT_CONFIGURATION }}
+          SIGNPATH_CERTIFICATE_THUMBPRINT: ${{ vars.SIGNPATH_CERTIFICATE_THUMBPRINT }}
+        run: |
+          if ([string]$env:SIGNPATH_ENABLED -notin '', 'false', 'true') {
+            throw 'SIGNPATH_ENABLED must be true or false.'
+          }
+          if ($env:SIGNPATH_ENABLED -ne 'true') {
+            Write-Host '::warning::Windows code signing is disabled. See .github/signpath/README.md.'
+            return
+          }
+          foreach ($name in 'SIGNPATH_API_TOKEN', 'SIGNPATH_ORGANIZATION_ID', 'SIGNPATH_PROJECT_SLUG',
+              'SIGNPATH_SIGNING_POLICY_SLUG', 'SIGNPATH_APP_ARTIFACT_CONFIGURATION',
+              'SIGNPATH_INSTALLER_ARTIFACT_CONFIGURATION', 'SIGNPATH_CERTIFICATE_THUMBPRINT') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Missing Windows signing setting: $name"
+            }
+          }
+          if ($env:SIGNPATH_SIGNING_POLICY_SLUG -ne 'release-signing') {
+            throw 'Public releases require the release-signing policy.'
+          }
+          if ($env:SIGNPATH_CERTIFICATE_THUMBPRINT.Replace(' ', '') -notmatch '^[0-9a-fA-F]{40}$') {
+            throw 'SIGNPATH_CERTIFICATE_THUMBPRINT must identify the issued release certificate.'
+          }
 
       - name: Activate pinned Rust toolchain
         working-directory: rust_backend
@@ -689,7 +835,9 @@ jobs:
           restore-keys: pub-${{ runner.os }}-${{ matrix.arch }}-
 
       - name: Get Flutter dependencies
-        run: flutter pub get
+        run: |
+          flutter pub get
+          dart scripts/gen_l10n.dart
 
       - name: Prepare Flutter framework patch
         run: dart scripts/prepare_flutter_sdk.dart
@@ -697,17 +845,24 @@ jobs:
       # windows/CMakeLists.txt installs the Rust library next to mosix.exe
       # and the FFmpeg tools staged above into ffmpeg\.
       - name: Build Windows app
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
         run: |
           $commit = git rev-parse --short=8 HEAD
-          flutter build windows --release --target lib/main.dart --dart-define="GIT_COMMIT=$commit"
+          flutter build windows --release --target lib/main.dart --obfuscate --split-debug-info="build/symbols/windows-${{ matrix.arch }}" --dart-define="GIT_COMMIT=$commit" --dart-define="LASTFM_API_KEY=$env:LASTFM_API_KEY" --dart-define="LASTFM_API_SECRET=$env:LASTFM_API_SECRET"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $bundle = 'build\windows\${{ matrix.arch }}\runner\Release'
+          Get-ChildItem -LiteralPath $bundle -Recurse -File -Include '*.pdb','*.lib','*.exp','*.ilk' | Remove-Item -Force -ErrorAction SilentlyContinue
           ./scripts/check_windows_bundle.ps1 -BundleDir $bundle -Arch ${{ matrix.arch }}
           "MOSIX_WINDOWS_BUNDLE=$bundle" >> $env:GITHUB_ENV
+          $productVersion = (Get-Item "$bundle\mosix.exe").VersionInfo.ProductVersion
+          if ([string]::IsNullOrWhiteSpace($productVersion)) { throw 'App ProductVersion is missing' }
+          "MOSIX_WINDOWS_APP_VERSION=$productVersion" >> $env:GITHUB_ENV
 
       - name: Upload unsigned app for signing
         id: unsigned-app
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-unsigned-app-${{ matrix.arch }}
@@ -715,8 +870,8 @@ jobs:
           retention-days: 1
           path: build/windows/${{ matrix.arch }}/runner/Release/
 
-      - name: Sign app executables
-        if: env.SIGNPATH_API_TOKEN != ''
+      - name: Sign Mosix app
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: signpath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092 # v3.0
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -725,23 +880,34 @@ jobs:
           signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
           artifact-configuration-slug: ${{ vars.SIGNPATH_APP_ARTIFACT_CONFIGURATION }}
           github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(env.MOSIX_WINDOWS_APP_VERSION) }}
           wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
           output-artifact-directory: build/windows-signed
 
       - name: Use signed app
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
+        env:
+          CERTIFICATE_THUMBPRINT: ${{ vars.SIGNPATH_CERTIFICATE_THUMBPRINT }}
         run: |
-          if (-not (Test-Path 'build\windows-signed\mosix.exe')) { throw 'Signed app is missing' }
+          ./scripts/check_windows_signature.ps1 -Path 'build\windows-signed\mosix.exe' -CertificateThumbprint $env:CERTIFICATE_THUMBPRINT
+          ./scripts/check_windows_bundle.ps1 -BundleDir 'build\windows-signed' -Arch ${{ matrix.arch }} -InspectOnly
           "MOSIX_WINDOWS_BUNDLE=build\windows-signed" >> $env:GITHUB_ENV
 
       - name: Package installer and portable zip
         env:
           VERSION: ${{ needs.get-version.outputs.version }}
-        run: ./scripts/package_windows.ps1 -Version $env:VERSION -Arch ${{ matrix.arch }} -BundleDir $env:MOSIX_WINDOWS_BUNDLE
+        run: |
+          ./scripts/package_windows.ps1 -Version $env:VERSION -Arch ${{ matrix.arch }} -BundleDir $env:MOSIX_WINDOWS_BUNDLE
+          $installer = Get-Item "build\desktop\Mosix-$env:VERSION-windows-${{ matrix.arch }}-setup.exe"
+          $productVersion = $installer.VersionInfo.ProductVersion
+          if ([string]::IsNullOrWhiteSpace($productVersion)) { throw 'Installer ProductVersion is missing' }
+          "MOSIX_WINDOWS_INSTALLER_VERSION=$productVersion" >> $env:GITHUB_ENV
 
       - name: Upload unsigned installer for signing
         id: unsigned-installer
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-unsigned-installer-${{ matrix.arch }}
@@ -750,7 +916,7 @@ jobs:
           path: build/desktop/Mosix-*-setup.exe
 
       - name: Sign installer
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_ENABLED == 'true'
         uses: signpath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092 # v3.0
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -759,8 +925,24 @@ jobs:
           signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
           artifact-configuration-slug: ${{ vars.SIGNPATH_INSTALLER_ARTIFACT_CONFIGURATION }}
           github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          parameters: |
+            version: ${{ toJSON(env.MOSIX_WINDOWS_INSTALLER_VERSION) }}
           wait-for-completion: true
-          output-artifact-directory: build/desktop
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: build/windows-signed-installer
+
+      - name: Verify and use signed installer
+        id: verify-installer
+        if: env.SIGNPATH_ENABLED == 'true'
+        env:
+          VERSION: ${{ needs.get-version.outputs.version }}
+          CERTIFICATE_THUMBPRINT: ${{ vars.SIGNPATH_CERTIFICATE_THUMBPRINT }}
+        run: |
+          $name = "Mosix-$env:VERSION-windows-${{ matrix.arch }}-setup.exe"
+          $signed = Join-Path 'build\windows-signed-installer' $name
+          ./scripts/check_windows_signature.ps1 -Path $signed -CertificateThumbprint $env:CERTIFICATE_THUMBPRINT
+          Copy-Item -LiteralPath $signed -Destination (Join-Path 'build\desktop' $name) -Force
+          'signed=true' >> $env:GITHUB_OUTPUT
 
       - name: Record checksums
         run: |
@@ -770,6 +952,14 @@ jobs:
           if (-not $lines) { throw 'No Windows packages were created' }
           [IO.File]::WriteAllText("$PWD\build\desktop\SHA256SUMS-windows-${{ matrix.arch }}.txt", (($lines -join "`n") + "`n"))
           Get-Content build\desktop\SHA256SUMS-windows-${{ matrix.arch }}.txt
+
+      - name: Upload Windows symbol artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-symbols-windows-${{ matrix.arch }}
+          retention-days: 90
+          if-no-files-found: error
+          path: build/symbols/windows-${{ matrix.arch }}/
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -781,15 +971,28 @@ jobs:
             build/desktop/Mosix-*-portable.zip
             build/desktop/SHA256SUMS-windows-${{ matrix.arch }}.txt
 
-  # The phone release. Desktop packages are released separately in
-  # ZuanCrisp/Mosix-Music-Player-Desktop by create-desktop-release.
+  # One release in this repository carries every package: the Android APKs, the
+  # unsigned iOS IPA and the macOS, Windows and Linux desktop packages. The
+  # desktop updater reads the same release (AppInfo.desktopGithubRepo is this
+  # repository), so there is no separate desktop repository or token.
   create-release:
     runs-on: ubuntu-latest
-    needs: [get-version, build-android, build-ios]
+    needs:
+      - get-version
+      - build-android
+      - build-ios
+      - build-macos
+      - build-linux
+      - build-windows
+    # A skipped job (a manual run that turned mobile or desktop off) leaves its
+    # packages out; a job that ran must succeed, except Windows, which is
+    # optional until its job is proven (continue-on-error).
     if: >-
       ${{ !cancelled()
-      && needs.build-android.result == 'success'
-      && needs.build-ios.result == 'success' }}
+      && contains(fromJSON('["success","skipped"]'), needs.build-android.result)
+      && contains(fromJSON('["success","skipped"]'), needs.build-ios.result)
+      && contains(fromJSON('["success","skipped"]'), needs.build-macos.result)
+      && contains(fromJSON('["success","skipped"]'), needs.build-linux.result) }}
     permissions:
       contents: write
 
@@ -815,24 +1018,37 @@ jobs:
           cat /tmp/changelog.txt
 
       - name: Download Android APK
+        if: needs.build-android.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-apk
           path: ./release
 
       - name: Download iOS IPA
+        if: needs.build-ios.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ios-ipa
           path: ./release
 
-      # The Android job's checksums are verified, then one SHA256SUMS.txt
-      # covering every asset replaces them.
+      - name: Download desktop packages
+        if: needs.build-macos.result == 'success' || needs.build-linux.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-release-*
+          merge-multiple: true
+          path: ./release
+
+      # Each build job's checksums are verified, then one SHA256SUMS.txt
+      # covering every asset replaces them. The desktop updater reads it.
       - name: Verify downloaded artifacts and write SHA256SUMS.txt
         run: |
           cd release
-          sha256sum --check SHA256SUMS.txt
-          rm -f SHA256SUMS.txt
+          shopt -s nullglob
+          for sums in SHA256SUMS.txt SHA256SUMS-*.txt; do
+            sha256sum --check "$sums"
+          done
+          rm -f SHA256SUMS.txt SHA256SUMS-*.txt
           sha256sum Mosix-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -841,13 +1057,17 @@ jobs:
           VERSION: ${{ needs.get-version.outputs.version }}
           REPO_OWNER: ${{ github.repository_owner }}
           REPO_NAME: ${{ github.event.repository.name }}
+          REPOSITORY: ${{ github.repository }}
+          WINDOWS_SIGNED: ${{ needs.build-windows.outputs.signed }}
         run: |
           CURRENT_REF=$(git rev-list -n 1 "$VERSION" 2>/dev/null || git rev-parse HEAD)
           PREVIOUS_TAG=$(git describe --tags --abbrev=0 "${CURRENT_REF}^" 2>/dev/null || true)
 
-          # Start with git-cliff changelog, but replace its compare footer with a
-          # deterministic previous-tag lookup from git.
-          sed '/^## [0-9][0-9.[:alpha:]-]*$/d; /^\*\*Full Changelog\*\*/d' /tmp/changelog.txt > /tmp/release_body.txt
+          # The notes written in CHANGELOG.md lead and git-cliff's commit list
+          # is folded under them; without notes the list stands alone. Its
+          # compare footer gives way to a previous-tag lookup from git.
+          python3 scripts/release_notes.py body --version "$VERSION" \
+            --commits /tmp/changelog.txt --output /tmp/release_body.txt
 
           if [ -n "$PREVIOUS_TAG" ]; then
             printf '\n**Full Changelog**: [%s...%s](https://github.com/%s/%s/compare/%s...%s)\n' \
@@ -855,26 +1075,48 @@ jobs:
               >> /tmp/release_body.txt
           fi
 
+          printf '\n---\n\n### Downloads\n\n' >> /tmp/release_body.txt
+
+          # Rows list only the packages this run produced.
+          row() {
+            if [ -f "release/$2" ]; then
+              printf "| %s | \`%s\` | %s |\n" "$1" "$2" "$3" >> /tmp/release_body.txt
+            fi
+          }
+          printf '| Platform | Download | Notes |\n|---|---|---|\n' >> /tmp/release_body.txt
+          row "Android" "Mosix-${VERSION}-arm64.apk" "arm64-v8a, recommended for modern devices"
+          row "Android" "Mosix-${VERSION}-arm32.apk" "armeabi-v7a, older devices"
+          row "iOS" "Mosix-${VERSION}-ios-unsigned.ipa" "Unsigned, sideload required"
+          row "macOS" "Mosix-${VERSION}-macos-arm64.dmg" "Apple silicon, macOS 12 or later"
+          row "macOS" "Mosix-${VERSION}-macos-x64.dmg" "Intel, macOS 12 or later"
+          row "macOS" "Mosix-${VERSION}-macos-universal.dmg" "Apple silicon and Intel, macOS 12 or later"
+          row "Windows" "Mosix-${VERSION}-windows-x64-setup.exe" "Installer (x64), no administrator rights needed"
+          row "Windows" "Mosix-${VERSION}-windows-x64-portable.zip" "Portable (x64): extract and run mosix.exe"
+          row "Windows" "Mosix-${VERSION}-windows-arm64-setup.exe" "Installer (ARM64), no administrator rights needed"
+          row "Windows" "Mosix-${VERSION}-windows-arm64-portable.zip" "Portable (ARM64): extract and run mosix.exe"
+          row "Linux" "Mosix-${VERSION}-linux-x86_64.AppImage" "AppImage (x86_64), updates itself"
+          row "Linux" "Mosix-${VERSION}-linux-aarch64.AppImage" "AppImage (aarch64), updates itself"
+          row "Linux" "Mosix-${VERSION}-linux-amd64.deb" "Debian/Ubuntu (amd64)"
+          row "Linux" "Mosix-${VERSION}-linux-arm64.deb" "Debian/Ubuntu (arm64)"
+
           cat >> /tmp/release_body.txt << FOOTER
 
-          ---
-
-          ### Downloads
-
-          #### Android
-          - **arm64**: \`Mosix-${VERSION}-arm64.apk\` (recommended for modern devices)
-          - **arm32**: \`Mosix-${VERSION}-arm32.apk\` (older devices)
-          - \`*.apk.idsig\`: V4 signatures for \`adb install --incremental\` only; normal installs do not need them
-
-          #### iOS
-          - **iOS**: \`Mosix-${VERSION}-ios-unsigned.ipa\` (sideload required)
-
+          \`*.apk.idsig\` are V4 signatures for \`adb install --incremental\` only; normal installs do not need them.
           \`SHA256SUMS.txt\` lists the SHA-256 of every file above.
 
           ### Installation
-          **Android**: Enable "Install from unknown sources" and install the APK
-          **iOS**: Use AltStore, Sideloadly, or similar tools to sideload the IPA
+          **Android**: Enable "Install from unknown sources" and install the APK.
+          **iOS**: Use AltStore, Sideloadly, or similar tools to sideload the IPA.
+          **macOS**: Open the dmg and drag Mosix to Applications. Mosix is not notarized yet, so macOS blocks the first launch: open System Settings > Privacy & Security, scroll to Security and click "Open Anyway" next to the Mosix message, then confirm with "Open". Later updates open the new dmg for you.
+          **Windows**: Run the setup, or extract the portable ZIP and run \`mosix.exe\`.
+          **Linux**: AppImage: \`chmod +x\` the file and run it. deb: \`sudo apt install ./Mosix-${VERSION}-linux-amd64.deb\` (or the arm64 file); deb installs update through new releases.
           FOOTER
+
+          if [ "$WINDOWS_SIGNED" = 'true' ]; then
+            printf '\nWindows installers and mosix.exe have verified, timestamped SignPath signatures. SmartScreen may still display a reputation warning.\n' >> /tmp/release_body.txt
+          elif compgen -G 'release/Mosix-*-windows-*-setup.exe' > /dev/null; then
+            printf '\nWindows packages in this release are unsigned.\n' >> /tmp/release_body.txt
+          fi
 
           echo "Release body:"
           cat /tmp/release_body.txt
@@ -890,120 +1132,6 @@ jobs:
           prerelease: ${{ needs.get-version.outputs.is_prerelease == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # Desktop packages are released in ZuanCrisp/Mosix-Music-Player-Desktop, where the
-  # desktop updater looks. Releases stay drafts until the repository variable
-  # DESKTOP_RELEASES_PUBLIC is 'true', so nothing ships before testing ends.
-  create-desktop-release:
-    runs-on: ubuntu-latest
-    needs: [get-version, build-macos, build-linux, build-windows]
-    # build-windows may fail without blocking the release (continue-on-error).
-    if: >-
-      ${{ !cancelled()
-      && needs.build-macos.result == 'success'
-      && needs.build-linux.result == 'success' }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0  # Full history needed for git-cliff
-
-      - name: Generate changelog with git-cliff
-        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
-        with:
-          config: cliff.toml
-          args: --latest --strip header
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OUTPUT: /tmp/changelog.txt
-
-      - name: Download desktop packages
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: desktop-release-*
-          merge-multiple: true
-          path: ./release
-
-      # Each build job's checksums are verified, then one SHA256SUMS.txt
-      # covering every asset replaces them. The desktop updater reads it.
-      - name: Verify downloaded artifacts and write SHA256SUMS.txt
-        run: |
-          cd release
-          for sums in SHA256SUMS-*.txt; do
-            sha256sum --check "$sums"
-          done
-          rm -f SHA256SUMS-*.txt
-          sha256sum Mosix-* > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Prepare release body
-        env:
-          VERSION: ${{ needs.get-version.outputs.version }}
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          CURRENT_REF=$(git rev-list -n 1 "$VERSION" 2>/dev/null || git rev-parse HEAD)
-          PREVIOUS_TAG=$(git describe --tags --abbrev=0 "${CURRENT_REF}^" 2>/dev/null || true)
-
-          sed '/^## [0-9][0-9.[:alpha:]-]*$/d; /^\*\*Full Changelog\*\*/d' /tmp/changelog.txt > /tmp/release_body.txt
-
-          # The source and its history live in the main repository.
-          if [ -n "$PREVIOUS_TAG" ]; then
-            printf '\n**Full Changelog**: [%s...%s](https://github.com/%s/compare/%s...%s)\n' \
-              "$PREVIOUS_TAG" "$VERSION" "$REPOSITORY" "$PREVIOUS_TAG" "$VERSION" \
-              >> /tmp/release_body.txt
-          fi
-
-          cat >> /tmp/release_body.txt << FOOTER
-
-          Built from [${REPOSITORY}@${VERSION}](https://github.com/${REPOSITORY}/tree/${VERSION}).
-
-          ---
-
-          ### Downloads
-          | OS | Download | Notes |
-          |---|---|---|
-          FOOTER
-
-          # Rows list only the packages this run produced (Windows is
-          # optional until its job is proven).
-          desktop_row() {
-            if [ -f "release/$2" ]; then
-              printf "| %s | \`%s\` | %s |\n" "$1" "$2" "$3" >> /tmp/release_body.txt
-            fi
-          }
-          desktop_row "macOS" "Mosix-${VERSION}-macos-universal.dmg" "Apple silicon and Intel, macOS 12 or later"
-          desktop_row "Windows" "Mosix-${VERSION}-windows-x64-setup.exe" "Installer (x64), no administrator rights needed"
-          desktop_row "Windows" "Mosix-${VERSION}-windows-x64-portable.zip" "Portable (x64): extract and run mosix.exe"
-          desktop_row "Linux" "Mosix-${VERSION}-linux-x86_64.AppImage" "AppImage (x86_64), updates itself"
-          desktop_row "Linux" "Mosix-${VERSION}-linux-aarch64.AppImage" "AppImage (aarch64), updates itself"
-          desktop_row "Linux" "Mosix-${VERSION}-linux-amd64.deb" "Debian/Ubuntu (amd64)"
-          desktop_row "Linux" "Mosix-${VERSION}-linux-arm64.deb" "Debian/Ubuntu (arm64)"
-
-          cat >> /tmp/release_body.txt << FOOTER
-
-          \`SHA256SUMS.txt\` lists the SHA-256 of every file above.
-
-          ### Installation
-          **macOS**: Open the dmg and drag Mosix to Applications. Mosix is not notarized yet, so macOS blocks the first launch: open System Settings > Privacy & Security, scroll to Security and click "Open Anyway" next to the Mosix message, then confirm with "Open". Later updates open the new dmg for you.
-          **Windows**: Run the setup. The installer is not code signed yet, so SmartScreen may warn: click "More info", then "Run anyway".
-          **Linux**: AppImage: \`chmod +x\` the file and run it. deb: \`sudo apt install ./Mosix-${VERSION}-linux-amd64.deb\` (or the arm64 file); deb installs update through new releases.
-          FOOTER
-
-          echo "Release body:"
-          cat /tmp/release_body.txt
-
-      - name: Create desktop release
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
-        with:
-          repository: ZuanCrisp/Mosix-Music-Player-Desktop
-          token: ${{ secrets.MOSIX_DESKTOP_RELEASE_TOKEN }}
-          tag_name: ${{ needs.get-version.outputs.version }}
-          name: Mosix ${{ needs.get-version.outputs.version }}
-          body_path: /tmp/release_body.txt
-          files: ./release/*
-          draft: ${{ vars.DESKTOP_RELEASES_PUBLIC != 'true' }}
-          prerelease: ${{ needs.get-version.outputs.is_prerelease == 'true' }}
 
   update-altstore:
     runs-on: ubuntu-latest
@@ -1088,7 +1216,9 @@ jobs:
   notify-telegram:
     runs-on: ubuntu-latest
     needs: [get-version, create-release]
-    if: ${{ !cancelled() && needs.create-release.result == 'success' && needs.get-version.outputs.is_prerelease != 'true' }}
+    # Opt in: set the TELEGRAM_CHANNEL_ID repository variable (for example
+    # @your_channel) and the TELEGRAM_BOT_TOKEN secret to announce releases.
+    if: ${{ !cancelled() && needs.create-release.result == 'success' && needs.get-version.outputs.is_prerelease != 'true' && vars.TELEGRAM_CHANNEL_ID != '' }}
 
     steps:
       - name: Checkout repository
@@ -1119,30 +1249,13 @@ jobs:
 
       - name: Convert changelog for Telegram
         id: changelog
+        env:
+          VERSION: ${{ needs.get-version.outputs.version }}
         run: |
-          if [ ! -s /tmp/cliff_tg.txt ]; then
-            echo "See release notes on GitHub for details." > /tmp/changelog.txt
-          else
-            # Convert Markdown to Telegram HTML
-            CHANGELOG=$(cat /tmp/cliff_tg.txt | \
-              sed '/^## [0-9][0-9.[:alpha:]-]*$/d' | \
-              sed '/^\*\*Full Changelog\*\*/d' | \
-              sed 's/ by \[@[^]]*\](https:\/\/github\.com\/[^)]*)//g' | \
-              sed 's/ by @[A-Za-z0-9_-]\+//g' | \
-              sed 's/\[#\([0-9]*\)\]([^)]*)/#\1/g' | \
-              sed 's/\[@\([^]]*\)\]([^)]*)/@\1/g' | \
-              sed 's/&/\&amp;/g' | \
-              sed 's/</\&lt;/g' | \
-              sed 's/>/\&gt;/g' | \
-              sed 's/\*\*\([^*]*\)\*\*/<b>\1<\/b>/g' | \
-              sed 's/^### \(.*\)$/<b>\1<\/b>/g' | \
-              sed 's/^## \(.*\)$/<b>\1<\/b>/g' | \
-              sed 's/^- /• /g')
-
-            # Truncate for Telegram 4096 char limit
-            CHANGELOG=$(echo "$CHANGELOG" | head -c 2500 | sed '$d')
-            echo "$CHANGELOG" > /tmp/changelog.txt
-          fi
+          # The notes written in CHANGELOG.md, else the commit list, as
+          # Telegram HTML kept under the message limit.
+          python3 scripts/release_notes.py telegram --version "$VERSION" \
+            --commits /tmp/cliff_tg.txt --output /tmp/changelog.txt
 
           echo "Telegram changelog:"
           cat /tmp/changelog.txt
@@ -1150,7 +1263,7 @@ jobs:
       - name: Send to Telegram Channel
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNEL_ID: '@mosixupdates'
+          TELEGRAM_CHANNEL_ID: ${{ vars.TELEGRAM_CHANNEL_ID }}
           VERSION: ${{ needs.get-version.outputs.version }}
           REPOSITORY: ${{ github.repository }}
         run: |

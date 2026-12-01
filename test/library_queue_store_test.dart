@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:mosix/services/library_database_models.dart';
+import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/services/library_queue_store.dart';
 import 'package:mosix/services/library_row_mapper.dart';
 import 'package:mosix/services/library_schema.dart';
@@ -46,6 +46,7 @@ void main() {
     String artist = 'Artist',
     String title = 'Song',
     String? path,
+    String? origin,
   }) async {
     final file = path ?? '/$id.flac';
     await db.insert('history_db.history', {
@@ -55,6 +56,7 @@ void main() {
       'album_name': album,
       'album_artist': artist,
       'file_path': file,
+      'origin_file_path': origin,
       'downloaded_at': '2026-01-01',
       'service': 'example-provider',
       'album_key': '${album.toLowerCase()}|${artist.toLowerCase()}',
@@ -148,6 +150,157 @@ void main() {
   tearDown(() => db.close());
 
   test(
+    'offline originals stay indexed, one row plays locally, removal reveals server',
+    () async {
+      const origin = 'network://nas/Artist/Album/01.flac';
+      await addLocal('server', 1, path: origin, album: 'Offline album');
+      await addHistory(
+        'offline-copy',
+        'Offline album',
+        1,
+        path: '/phone/Artist/Album/01.flac',
+        origin: origin,
+      );
+      final before = await store.trackPage(
+        const QueueLibraryDbQuery(searchQuery: 'offline album'),
+      );
+      expect(_tracks(before), ['downloaded:offline-copy']);
+      expect((before.rows.single['item'] as Map)['originAvailable'], isTrue);
+      expect(
+        (await db.query('library', where: 'id = ?', whereArgs: ['server'])),
+        hasLength(1),
+      );
+      expect(
+        await db.rawQuery(
+          'SELECT * FROM history_db.history_path_keys WHERE path_key = ?',
+          [origin],
+        ),
+        isEmpty,
+      );
+
+      final local = await store.trackPage(
+        const QueueLibraryDbQuery(
+          source: 'on-device',
+          searchQuery: 'offline album',
+        ),
+      );
+      expect(_tracks(local), ['downloaded:offline-copy']);
+      await db.delete(
+        'history_db.history',
+        where: 'id = ?',
+        whereArgs: ['offline-copy'],
+      );
+      await db.delete(
+        'history_db.history_path_keys',
+        where: 'item_id = ?',
+        whereArgs: ['offline-copy'],
+      );
+      expect(
+        _tracks(
+          await store.trackPage(
+            const QueueLibraryDbQuery(searchQuery: 'offline album'),
+          ),
+        ),
+        ['local:server'],
+      );
+      expect(
+        (await store.trackPage(
+          const QueueLibraryDbQuery(
+            source: 'on-device',
+            searchQuery: 'offline album',
+          ),
+        )).rows,
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'server deletion preserves phone copy, unrelated same-title file stays separate',
+    () async {
+      const origin = 'network://nas/Artist/Album/01.flac';
+      await addLocal('server', 1, path: origin, album: 'Offline album');
+      await addLocal(
+        'other-server',
+        1,
+        path: 'network://other/01.flac',
+        album: 'Offline album',
+      );
+      await addHistory(
+        'offline-copy',
+        'Offline album',
+        1,
+        path: '/phone/01.flac',
+        origin: origin,
+      );
+      expect(
+        _tracks(
+          await store.trackPage(
+            const QueueLibraryDbQuery(searchQuery: 'offline album'),
+          ),
+        ),
+        ['downloaded:offline-copy', 'local:other-server'],
+      );
+      await db.delete('library', where: 'id = ?', whereArgs: ['server']);
+      final after = await store.trackPage(
+        const QueueLibraryDbQuery(
+          source: 'on-device',
+          searchQuery: 'offline album',
+        ),
+      );
+      expect(_tracks(after), ['downloaded:offline-copy']);
+      expect((after.rows.single['item'] as Map)['originAvailable'], isFalse);
+      expect((after.rows.single['item'] as Map)['filePath'], '/phone/01.flac');
+    },
+  );
+
+  test(
+    'network exclusion happens before paging and keeps local URI rows',
+    () async {
+      for (var i = 0; i < 50; i++) {
+        await addLocal('remote$i', 1, path: 'network://server/song$i.flac');
+      }
+      await addHistory(
+        'remote-history',
+        'Remote',
+        1,
+        path: 'network://phone/song',
+      );
+      await addHistory(
+        'content-history',
+        'Content',
+        1,
+        path: 'content://media/1',
+      );
+      await addLocal('content-local', 1, path: 'content://media/2');
+      await addLocal('windows-local', 1, path: r'C:\Music\song.flac');
+      final all = await store.trackPage(const QueueLibraryDbQuery(limit: 100));
+      const request = QueueLibraryDbQuery(excludeNetwork: true, limit: 100);
+      final filtered = await store.trackPage(request);
+      expect(all.rows.length - filtered.rows.length, 51);
+      expect(
+        _tracks(filtered),
+        containsAll([
+          'downloaded:content-history',
+          'local:content-local',
+          'local:windows-local',
+        ]),
+      );
+      final paged = <String>[];
+      QueueLibraryDbCursor? cursor;
+      do {
+        final page = await store.trackPage(
+          QueueLibraryDbQuery(excludeNetwork: true, limit: 2, cursor: cursor),
+        );
+        paged.addAll(_tracks(page));
+        cursor = page.nextCursor;
+      } while (cursor != null);
+      expect(paged, _tracks(filtered));
+      expect((await store.counts(request)).allTrackCount, filtered.rows.length);
+    },
+  );
+
+  test(
     'track cursors match offset ordering across source ties for every sort',
     () async {
       for (final sort in [
@@ -161,6 +314,8 @@ void main() {
         'album-desc',
         'release-oldest',
         'release-newest',
+        'year-asc',
+        'year-desc',
         'genre-asc',
         'genre-desc',
       ]) {
@@ -358,8 +513,9 @@ void main() {
             ),
           )
           .length;
-      expect(duplicateChecks(fastPlan), 1);
-      expect(duplicateChecks(originalPlan), 2);
+      // The optimized plan uses half as many correlated checks.
+      expect(duplicateChecks(fastPlan), 2);
+      expect(duplicateChecks(originalPlan), 4);
     },
   );
 

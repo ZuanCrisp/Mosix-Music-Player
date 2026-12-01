@@ -11,6 +11,17 @@ first: the dialog stops at 2000 characters in versions before 5.4.5 and at
 Versions 4.9.7 to 5.4.0 have their notes on the
 [releases page](https://github.com/ZuanCrisp/Mosix-Music-Player/releases).
 
+## [5.4.6] - 2026-12-01
+
+### Changed
+
+- **New Mosix Logo Everywhere**: The steel M mark and the Mosix wordmark now appear on every platform: the iOS, macOS, Windows and Linux app icons, the Android TV banner, the mix banners and every brand file. The previous logo is gone from the app.
+- **Playlist From a Folder Uses the Folder Name**: *Create playlist from folder* names the playlist after the last folder of the path, so `/storage/emulated/0/Music/LaguKeren` becomes **LaguKeren**.
+
+### Fixed
+
+- **In-app Updates**: Updates are found in the Mosix releases, so the app installed from v5.4.5 can update itself from *Check for updates*.
+
 ## [5.4.5] - 2026-11-24
 
 ### Added

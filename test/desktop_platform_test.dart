@@ -27,6 +27,9 @@ void main() {
   });
 
   group('default theme style', () {
+    setUp(() => debugDefaultThemeStyleOverride = null);
+    tearDown(() => debugDefaultThemeStyleOverride = AppThemeStyle.material);
+
     test('uses Mosix on Android and Material on iOS', () {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       expect(defaultAppThemeStyle(), AppThemeStyle.mosix);

@@ -52,13 +52,19 @@ MosixAccent mosixAccentFromString(String? value) =>
       orElse: () => MosixAccent.blue,
     );
 
+/// Lets tests pin the default style; null uses the platform's own default.
+@visibleForTesting
+AppThemeStyle? debugDefaultThemeStyleOverride;
+
 /// Style used until the person picks one: Mosix on Android and macOS,
 /// Material on Windows, Linux and other mobile platforms.
 AppThemeStyle defaultAppThemeStyle() =>
-    (defaultTargetPlatform == TargetPlatform.android ||
-        (isDesktopPlatform && defaultTargetPlatform == TargetPlatform.macOS))
-    ? AppThemeStyle.mosix
-    : AppThemeStyle.material;
+    debugDefaultThemeStyleOverride ??
+    ((defaultTargetPlatform == TargetPlatform.android ||
+            (isDesktopPlatform &&
+                defaultTargetPlatform == TargetPlatform.macOS))
+        ? AppThemeStyle.mosix
+        : AppThemeStyle.material);
 
 AppThemeStyle themeStyleFromString(String? value) {
   if (value == 'mornye') return AppThemeStyle.mosix;

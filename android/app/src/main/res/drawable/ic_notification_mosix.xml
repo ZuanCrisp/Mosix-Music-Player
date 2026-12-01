@@ -1,10 +1,9 @@
+<!-- The Mosix M mark as a white status bar and notification icon. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
-    android:viewportWidth="60" android:viewportHeight="60">
-    <group android:translateX="-20" android:translateY="-18">
-        <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
-            android:strokeWidth="7" android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M50,27 V68 M38,57 L50,69 L62,57 M35,36 V46 M65,36 V46" />
+    android:viewportWidth="1024" android:viewportHeight="1024">
+    <group android:translateY="-28">
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M170,190 L512,515 L854,190 L854,760 L724,890 L724,472 L512,665 L300,472 L300,890 L170,760 Z" />
     </group>
 </vector>

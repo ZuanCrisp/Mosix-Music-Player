@@ -100,5 +100,5 @@ skip_tags = "v.*-desktop$"
 sort_commits = "newest"
 
 [remote.github]
-owner = "mosixapp"
-repo = "Mosix"
+owner = "ZuanCrisp"
+repo = "Mosix-Music-Player"

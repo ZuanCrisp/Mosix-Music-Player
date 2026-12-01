@@ -60,7 +60,7 @@ SOXR_SHA256="b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889"
 # Build tool for FFmpeg's x86 assembly; not shipped.
 NASM_VERSION="3.02"
 NASM_SHA256="87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d"
-BTBN_BRANCH="9.0"
+BTBN_BRANCH="9.1"
 BTBN_TAG="${MOSIX_FFMPEG_BTBN_TAG:-latest}"
 MACOS_MIN_VERSION="12.0"
 
@@ -164,7 +164,7 @@ fetch_btbn() {
     windows-arm64) platform=winarm64 ext=zip ;;
   esac
   asset="${MOSIX_FFMPEG_BTBN_ASSET:-ffmpeg-n$BTBN_BRANCH-latest-$platform-lgpl-shared-$BTBN_BRANCH.$ext}"
-  base="https://github.com/BtbN/FFmpeg-Builds/releases/download/$BTBN_TAG"
+  base="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$BTBN_TAG"
 
   # "latest" moves; always fetch the checksums that match the archive.
   rm -f "$WORK_DIR/$asset" "$WORK_DIR/checksums.sha256"
@@ -212,10 +212,10 @@ fetch_btbn() {
   fi
   cp "$root/LICENSE.txt" "$OUT_DIR/LICENSE.txt"
   {
-    echo "FFmpeg LGPL build from BtbN/FFmpeg-Builds."
-    echo "Release: https://github.com/BtbN/FFmpeg-Builds/releases/tag/$BTBN_TAG"
+    echo "FFmpeg LGPL build from FFmpeg-Builds/FFmpeg-Builds."
+    echo "Release: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/$BTBN_TAG"
     echo "Archive: $asset (sha256 $checksum)"
-    echo "Build scripts: https://github.com/BtbN/FFmpeg-Builds"
+    echo "Build scripts: https://github.com/FFmpeg-Builds/FFmpeg-Builds"
     echo "FFmpeg source: https://ffmpeg.org/download.html (release branch $BTBN_BRANCH)"
   } > "$OUT_DIR/SOURCE.txt"
 }

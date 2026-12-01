@@ -7,8 +7,8 @@ by [SignPath Foundation](https://signpath.org).
 As of 2026-10-25, the production certificate is not installed. Releases identify
 whether their Windows packages are signed; older unsigned releases remain unsigned.
 
-- Committer and reviewer: [zarzet](https://github.com/zarzet).
-- Release signing approver: [zarzet](https://github.com/zarzet).
+- Committer and reviewer: [ZuanCrisp](https://github.com/ZuanCrisp).
+- Release signing approver: [ZuanCrisp](https://github.com/ZuanCrisp).
 - The SignPath `CI builds` account can submit requests but cannot approve them.
 
 Release signing requires one manual approval, a trusted GitHub build and origin

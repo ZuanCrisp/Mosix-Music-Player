@@ -138,7 +138,7 @@ download() {
   local url="$1" dest="$2"
   if [[ ! -f "$dest" ]]; then
     echo "Downloading $url"
-    curl -fL --retry 3 -o "$dest.part" "$url"
+    curl -fL --retry 5 --retry-all-errors --retry-delay 5 -o "$dest.part" "$url"
     mv "$dest.part" "$dest"
   fi
 }

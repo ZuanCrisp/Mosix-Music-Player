@@ -25,7 +25,8 @@ class AppInfo {
   static const String githubUrl = 'https://github.com/$githubRepo';
 
   /// Desktop packages are published here; the source stays in [githubRepo].
-  static const String desktopGithubRepo = 'ZuanCrisp/Mosix-Music-Player';
+  static const String desktopGithubRepo =
+      'ZuanCrisp/Mosix-Music-Player-Desktop';
   // The server keeps the endpoint name from before the rename.
   static const String remoteConfigApiUrl =
       'https://api.zarz.moe/v1/spotiflac-mobile/config';

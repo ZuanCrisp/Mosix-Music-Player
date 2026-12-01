@@ -40,17 +40,19 @@
 
 ## Downloads
 
-Every release of Mosix carries all of these packages, built from the same tag:
+Phone releases are published here, on the [Releases](https://github.com/ZuanCrisp/Mosix-Music-Player/releases) page:
 
 | Platform | Package |
 |---|---|
 | Android | `Mosix-<version>-arm64.apk` (recommended), `Mosix-<version>-arm32.apk` |
 | iOS | `Mosix-<version>-ios-unsigned.ipa` (sideload with AltStore, SideStore or Sideloadly) |
-| macOS | `.dmg` for Apple silicon, Intel, or universal |
-| Windows | Installer and portable ZIP for x64 and ARM64 |
-| Linux | AppImage and `.deb` for x86_64 and aarch64 |
 
-`SHA256SUMS.txt` lists the SHA-256 of every file in a release.
+The macOS, Windows and Linux versions have their own releases in
+[Mosix Music Player Desktop](https://github.com/ZuanCrisp/Mosix-Music-Player-Desktop/releases):
+a `.dmg` for macOS, an installer and portable ZIP for Windows, and an AppImage
+and `.deb` for Linux.
+
+`SHA256SUMS.txt` in each release lists the SHA-256 of every file.
 
 ## Extensions
 

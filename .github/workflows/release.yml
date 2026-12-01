@@ -1001,6 +1001,8 @@ jobs:
           body_path: /tmp/release_body.txt
           files: ./release/*
           draft: false
+          # An earlier version published later must not take the Latest label.
+          make_latest: false
           prerelease: ${{ needs.get-version.outputs.is_prerelease == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1130,6 +1132,8 @@ jobs:
           body_path: /tmp/release_body.txt
           files: ./release/*
           draft: false
+          # An earlier version published later must not take the Latest label.
+          make_latest: false
           prerelease: ${{ needs.get-version.outputs.is_prerelease == 'true' }}
 
   update-altstore:

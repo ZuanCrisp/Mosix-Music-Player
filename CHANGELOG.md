@@ -11,67 +11,446 @@ first: the dialog stops at 2000 characters in versions before 5.4.5 and at
 Versions 4.9.7 to 5.4.0 have their notes on the
 [releases page](https://github.com/ZuanCrisp/Mosix-Music-Player/releases).
 
-## [5.4.5] - 2026-11-24
+## [5.4.0] - 2026-11-17
 
-### Added
+### New Features
 
-- **Parametric Equalizer**: Switch between Graphic and Parametric modes with up to 20 custom filters (peak, low shelf, and high shelf; 20 Hz to 20 kHz, +/-24 dB, Q 0.1 to 20), exact numeric entry, and import/export of plain-text AutoEQ-style filter lists (`Preamp` and `Filter` lines). Supported on Desktop, iOS, and Android (via the new playback engine DSP).
-- **Personal Home & Dedicated Search Tab**: Home is now always your personal page in both Material and Mosix styles, while Search becomes its own tab/destination opening directly on the extension feed (*Search feed*). On Material Home, the old gray search prompt row was removed so the greeting leads straight into your sections, with a one-time tooltip for existing installs.
-- **Recommended for You**: Added a daily cached *"Recommended for you"* shelf on Home suggesting tracks outside your Library based on your most played, recently added, and loved songs.
-- **Expanded Home Mixes**: Added **Deep Cuts** and **Year Mix**, daily rotating Artist Mixes and extra genres, balanced variety across mix types, and up to 12 mixes on Home. *On repeat* falls back to Library albums when there is no listening history yet.
-- **Home Shows Your Collection & Edit Home**: Home gains a status line under the greeting (songs added since your last visit, downloads in progress), *Finish your collection* (wishlist songs, albums missing songs, recognized songs not in your Library, failed downloads), a Hi-Res shelf while a DAC or exclusive output plays, and a row for a connected Link device. *Edit Home* at the end of the page reorders sections and shows or hides them; *Finish your collection* and *On repeat* start turned off.
-- **Pin to Home & Your Own Shortcuts**: Pin albums, playlists, Loved, artists, genres, and folders to Home with a long press in the Library (up to 12), and remove any Home shortcut, the built-in ones included, so the grid can hold only what you picked.
-- **Quick Play on Home**: A grid of nine songs from your Library sits under *Shortcuts* (under *Continue listening* in the Mosix style), and one tap plays a song with the other eight queued after it. It leads with the songs you play most and fills up with picks from your Library that change each day, and it can be moved or hidden in *Edit Home*.
-- **Recommendations That Learn More**: With *Personalized autoplay* on, *Recommended for you* puts the songs that fit your taste first, Autoplay and mixes place songs you have not played yet through their album, credited artists, and genre, and learning now knows whether you listen on the speaker, wired headphones, Bluetooth, a DAC, a car, or another device. *Settings > Playback* shows how your mixes and recommendations are received once there is enough to measure. Everything stays on your device.
-- **Cast to DLNA and FCast Devices**: Besides Google Cast, the app now finds DLNA / UPnP speakers and TVs and FCast receivers on your Wi-Fi network and plays your queue on them with play, pause, seek, and volume. On Android, *Audio Output* gains *Other TVs and speakers* under *Cast to TV*; on iOS and desktop they appear in the same list as Google Cast devices.
-- **Update Metadata Over Mosix Link**: Songs you saved from a connected computer or phone can take the tag changes made there since. *Update metadata* on the Link page lists the saved songs that differ, shows each differing tag as the value on this phone and the value on the other device with its own switch, and changes nothing until you confirm.
-- **Albums in Mosix Top Picks**: *Top Picks for You* on the Mosix Home now offers albums next to your mixes, each as a tall card whose cover runs on into a soft blur under the title, and the color backgrounds of mix banners now drift gently (they stay still when the system asks for reduced motion and on low-end devices).
-- **Recommendations by Genre & Top Picks Page**: The arrow next to *Recommended for you* on Home opens a page with today's suggestions and a shelf for each of your Library's main genres. On the Mosix Home, the arrow next to *Top Picks for You* opens every pick sorted onto its own shelf: *Made for You*, *From your Library*, *New releases*, and the picks of your Home feed extension.
-- **Full Profile Page**: Tapping your profile in Settings now opens a complete listener profile with *All time* totals and streaks, *Last 30 days* activity, *Last 12 months*, *Music taste* by genre with a color for each, *Listening habits*, *Time of day*, *Decades*, *Sound quality*, *Top artists/albums/tracks*, and collection counts (profile editing moved to *Edit profile*). *Now playing* shows how far the song has played, and *Listener type* describes you with up to five of 22 traits (such as *Night owl*, *Jazz at heart*, *Throwback lover*, or *Quick skipper*); the two leading ones also show under your name and on the Settings profile row.
-- **Share Your Profile**: *Share profile* turns your profile into a story or square image with your photo, your leading listener type in large type, listening time, music taste, top artists and tracks, and sound quality. Choose what shows and the background, then save or share it.
-- **Download Focus Mode (External Player)**: Selecting *External player* hides built-in-player-only UI across Home, Library, Profile, and Settings without deleting your queue, listening history, or preferences, focusing the app on downloading and file management.
-- **Manual Lyrics Translation Editor & Readable Tags**: Add and edit lyrics translations by hand directly from the player. Saved translations and romanizations now write as readable plain-text tags (`[x-translated:...]`, `[x-romanized:...]`, `[x-translated-words:...]`) in `.mlrc` (`[x-mlrc:2]`) and embedded tags while staying backward-compatible with legacy base64 tags.
-- **Customizable Share Lyrics Cards**: Added a *Style* pane with card shapes (**Story** 1080x1920, **Square** 1080x1080, **Wide** 1920x1080), text sizes (**Small / Auto / Large**), alignment options, and a **Save** button to export as PNG without storage permissions.
-- **Share a Song's Name or Link**: *Share* on a song now offers **Share name** and **Share link**. Share link looks the song up on your installed extensions and shares its link on the service you pick.
-- **Lock Screen Lyrics Title Option**: Added *"Keep the song title"* under *Lyrics on lock screen* so the active lyric line replaces the artist field while keeping the song title visible.
-- **Full-Screen Cover Controls**: Added **Whole cover** (keeps full-screen artwork square at full width without side cropping) and **Cover fade** (**Short / Medium / Long**). On Mosix, still full-screen covers now end with a soft blur transitioning into a matching solid edge color.
-- **Direct USB DAC Resampling & Rate Cap**: Automatically resamples tracks whose native sample rate a DAC rejects using a Kaiser windowed sinc polyphase filter (130 dB stopband, triangular dither for 16-bit output), reads UAC2 clock ranges, remembers working rates per DAC, and adds a **Highest sample rate** setting in Direct USB. A **Dither type** choice (**TPDF** or **TPDF HP**) picks the dither added to converted songs on a 16-bit output; TPDF HP moves the added noise to high frequencies where it is harder to hear.
-- **AutoMix Beat Matching**: Added a *Beat matching* setting (**Standard**, **More often**, **Most often**) controlling how often AutoMix aligns beats between tracks, synced across devices via Link.
-- **Simple Audio Quality Label**: Added a **Simple** audio quality badge mode (*Hi-Res*, *Lossless*, *Dolby*, or format name) for the Library and full player.
-- **Multi-Track Authenticity Chart**: Batch Hi-Res / authenticity checks now overlay average spectra on one shared chart with color-blind-safe per-track colors.
-- **Drag-to-Select Songs**: After a long press selects a song, slide your finger up or down to select or deselect multiple songs with automatic edge scrolling.
-- **CSV Import with Track Links**: Supports `URL`, `Link`, `Track URL`, and `Track Link` columns (including album and playlist links) via matching extensions, with ISRC and stricter title/artist fallbacks.
-- **Library, Queue & Desktop Actions**: Apply one cover image to all selected songs in *Set common values*; added *Re-download* and *Copy title* on track details; added copy/open-album actions for downloads and desktop library items, delete on the desktop album selection bar, desktop scroll arrows for Home shelves and Equalizer band faders, and extension names on verification prompts. *Up Next* gains a button that saves the whole queue, in its order, to a new or existing playlist.
-- **Animation Speed Setting**: Added *Settings > Appearance > Animation speed* (0.5x to 2x) governing page transitions, player motion, sheets, snackbars, banners, and UI animations.
-- **Turn Quiet Songs Up**: *Volume normalization* used to only turn loud songs down, so songs mastered quietly stayed quiet and the app sounded softer than other players. The new *Turn quiet songs up* switch under it raises those songs too, by up to 12 dB. On phones and Macs a limiter holds back their loudest moments; on Windows and Linux they may clip.
+- **home**: Let Continue listening be left off Home
+- **motion**: Give Mosix Apple-style springs and Material a true fade through
+- **metadata**: Rebuild track details on the collection header for both styles
+- **downloads**: Save the album cover as folder.jpg in the album folder
+- **link**: Show Play together in the computer's Devices
+- **link**: Share a phone's storage access songs with other phones
+- **link**: Serve songs the app lends to the Link server
+- **link**: Add Share with other phones to the phone's Link page
+- **link**: Host Link on a phone while it is open or playing
+- **link**: Offer only what the Link host announces
+- **link**: Expose the phone's Link server to Flutter
+- **link**: Let the app advertise a phone host itself
+- **link**: Share the Link server glue with the phone backend
+- **link**: Play together in the Devices sheet
+- **link**: Play together coordinator and computer host
+- **link**: Play together timing core
+- **link**: Start a queue paused and override settings for a session
+- **link**: Sync song lyric offsets with the sound settings
+- **lyrics**: Add a lyric timing offset per song
+- **link**: Add Sync sound settings to the phone's Link page
+- **link**: Sync saved sound settings between phone and computer
+- **link**: Keep a playlist or Loved on this phone from its menu
+- **link**: Save kept collections to the phone by themselves
+- **playlist**: Sort the songs of a playlist by title, artist, album or date added
+- **library**: Show all songs of an artist beside their albums
+- **settings**: Name cars in Play when headphones connect
+- **player**: Shuffle the Library when play arrives with nothing queued
+- **mosix**: End moving artwork in a blur and a colour that follow it
+- **convert**: Choose the resampler quality with a slider
+- **library**: Open details on a tap by default and restyle the details button
+- **library**: Move Shuffle into the Songs page's tool group
+- **authenticity**: Find MP3 sources at any bitrate with the exact filterbank
+- **authenticity**: Share the report and check several songs at once
+- **hires**: Inspect the whole file for damage, real bit depth and lossy sources
+- **library**: Mark the current song on Mosix rows and open CUE tracks on a tap
+- **library**: List a multi-value genre tag under each of its genres
+- **library**: Play a song on a tap and show its details from an info button
+- **settings**: Add a Library choice for what tapping a song does
+- **settings**: Allow Genres as the default Library view
+- **library**: Browse the Library by genre
+- **library**: Read the Library's genres in one grouped query
+- **library**: Bring the Library search back from the header
+- **library**: Shuffle the Songs list from its toolbar
+- **playback**: Ask before loud volume by default
+- **metadata**: Offer only lyrics extensions as the source for lyrics
+- **playlist**: Create playlists from a folder and all its subfolders
+- **metadata**: Review re-enrich changes one by one and undo them
+- **metadata**: Keep one previous state per re-enriched song
+- **convert**: Offer ALAC as an automatic conversion format
+- **library**: Play searched songs on into the Library list
+- **nas**: Save cover and lyrics files next to network songs
+- **nas**: Keep a running upload's progress and result reachable
+- **lyrics**: Add a Best timing first switch to Lyrics settings
+- **lyrics**: Pick the best-timed provider result
+- **player**: Swipe a queued song toward its end to play a copy next
+- **player**: Open Share lyrics at the line being sung
+- **player**: Ask before the volume bar goes above a chosen level
+- **mosix**: Fade the full-screen cover into a blur of itself
+- **player**: Close a paused Mosix mini player with a sideways swipe
+- **convert**: Run SoXR at its highest settings
+- **network**: Optional SMB3 encryption for SMB connections
+- **settings**: Disabled state for segmented choices
+- **audio**: Compare a song with another file from Audio analysis
+- **audio**: Null test engine that aligns and subtracts two files
+- **player**: Speed button in the Material desktop Now Playing
+- **player**: Open Speed and pitch from Now Playing and show a change
+- **player**: Speed and pitch sheet and Playback settings row
+- **darwin**: SetPitch with the time pitch algorithm and a shift in the tap
+- **darwin**: Pitch shifter on AUNewTimePitch with a standalone test
+- **playback**: AutoMix, gapless and the media session at any speed
+- **playback**: Apply speed and pitch in every deck
+- **playback**: Speed and pitch settings and the shared deck contract
+- **lyrics**: Read .lrc files next to songs and bilingual LRC translations
+- **appearance**: Interface size setting that scales the whole app
+- **player**: Play motion artwork as the Material full-screen cover
+- **store**: Multi-repository channel methods on Android and iOS
+- **store**: Read several extension registries in the native repository
+- **store**: Several extension repositories with pinned sources
+- **playback**: Spatial audio switch for the platform spatializer
+- **extensions**: Let string settings grant their URL's host
+- **reenrich**: Pick the result a song is updated from
+- **playback**: One headphone resume choice with three modes
+- **lyrics**: Leave the app language's own script unromanized
+- **lyrics**: Romanize lyrics offline
+- **library**: Build the queue swipe's haptics up to the commit point
+- **library**: Let song rows own sideways swipes in the Library pager
+- **library**: Swipe a song row to play it next or add it to the queue
+- **scrobbling**: Scrobble to Libre.fm and ListenBrainz
+- **playback**: Resume when headphones reconnect after a route loss
+- **queue**: Lock the queue against accidental edits
+- **queue**: Add songs without queueing duplicates
+- **player**: Sleep timer that stops at the end of the song
+- **playback**: Skip silence on the new Android engine
+- **library**: Use folder images as covers for songs without one
+- **library**: Find missing album artwork without a full rescan
+- **lyrics**: Keep long lines readable without an ellipsis
+- **files**: Remove the folders a deleted song leaves empty
+- **link**: Hide a device's songs while it is not connected
+- **extensions**: Check the store in the background and auto-update
+- **lyrics**: Translate the lyrics of downloaded songs
+- **home**: Let the user pick the Home shortcuts
+- **settings**: Turn the new playback engine on by default
+- **settings**: Add the new playback engine beta switch
+- **player**: Play ordinary Android sources through media3 when enabled
+- **android**: Add a media3 ExoPlayer playback engine channel
+- **settings**: Add lyric preview toggle in Lyrics settings page
+- **player**: Add real-time synchronized lyrics preview under track header
+- **motion**: Open right-click menus as the M3E popup
+- **motion**: Let the current snackbar exit before the next
+- **settings**: Fade the Material desktop detail pane between categories
+- **desktop**: Animate Material menus and delay tooltips
+- **motion**: Present sheet dialogs like app dialogs
+- **desktop**: Animate the full-window Now Playing
+- **motion**: Page transitions per platform and reduced motion
+- **motion**: Tick the mini player swipes at their commit points
+- **player**: Grow the Material player out of the mini player
+- **motion**: Fade track changes on the player surfaces
+- **diagnostics**: Add renderer and glass level to log exports
+- **mosix**: Pull to refresh with the iOS refresh control
+- **motion**: Switch download row controls between states
+- **motion**: Collapse removed queue rows and tick at swipe thresholds
+- **desktop**: Ease mouse wheel notches
+- **motion**: Morph the Material Love button as an expressive toggle
+- **motion**: Fade loaded content in once and calm loading motion
+- **motion**: Fade network covers in and add cover hover on desktop
+- **desktop**: Press desktop Material rows with a state layer
+- **motion**: Animate the rail selection, shelf arrows and sidebar tint
+- **motion**: Fade through between Material destinations
+- **autoplay**: Add a randomness setting and rotate suggestions
+- **lyrics**: Show the sung line on the lock screen
+- **convert**: Let Smart Dither use TPDF HP
+- **lastfm**: Scrobble on Android and iOS
+- **motion**: Save animated covers as cover.mp4 in album folders
+- **lyrics**: Save AI translation word timing
+- **lyrics**: Save translations to .mlrc files
+- **lyrics**: Save the shown translation to the song's file
+- **audio**: Add smart dither for file conversion
+- **playlists**: Add Queue FLAC to track selections
+- **link**: Add computer library visibility toggle
+- **home**: Show new releases from favorite artists
+- **artist**: Add album grids and a saved page for offline
+- **library**: Sort album songs by plays or a custom order
+- **lyrics**: Choose the translation language per song
+- **library**: Move playlist actions into a More menu
+- **rewind**: Share a summary card
+- **player**: Name the song source in the Playing on row
+- **library**: Add ascending and descending album year sorting
+- **library**: Add visible playback buttons to desktop song lists
+- **windows**: Add taskbar thumbnail playback controls
+- **lyrics**: Auto-hide translation options after inactivity
 
-### Improved
+### Bug Fixes
 
-- **Material 3 Motion & Scrolling**: Material pages now push solidly with distance-driven fade, pop as a receding card, follow the Android **predictive back gesture** live, and cache scaled transition frames as pictures to eliminate glyph-atlas jank. The Material full-screen player expands and collapses as one solid expressive spring surface, and Android Material lists use native Android fling physics while keeping bounce at both ends. A song's cover now flies back to its row on a back swipe, just as it does on a back press.
-- **Mosix / Apple HIG Liquid Glass Alignment**: Removed Liquid Glass from content surfaces (reserving it for navigation and controls), adopted Cupertino buttons, menus, activity indicators, grouped settings lists, and expanded Cupertino icons, unified Liquid Glass springs, and removed staggered row delays on Mosix lists. Mosix's glass now follows the iOS 27 look on the tab bar, mini player, and controls at the default *Glass clarity*, and switch and slider thumbs turn to glass while you hold them.
-- **Material 3 Expressive Consistency**: Connected option rows across song lists, search results, artists, albums, playlists, menus, loading skeletons, track details, and all bottom sheets; solid container colors without extra outlines; auto-widened menus and content-sized sheets; start-aligned plain lyrics and cleaner instant-apply search sorting; the desktop player bar gains shuffle and repeat beside the playback buttons, and its other buttons join one connected group in which Lyrics and Up Next fill while their panel is open.
-- **Roomier Page Headers**: On phones, album, playlist, and folder pages show at most two buttons at the top and keep the other actions, such as saving songs to this phone or keeping them offline, in one menu, so the buttons no longer sit against each other.
-- **Play From Search**: Tapping a song in Search that you already have now plays it, instead of only saying it is already in your Library.
-- **Shorter Settings With an External Player**: With *External player* chosen, Settings leads with what shapes a download, hides the categories that only serve the built-in player, and offers the player choice as one row. Link stays listed once it is set up.
-- **Accessibility & RTL**: Enforced an 11 pt minimum text floor, full touch targets, and proper RTL mirroring for navigation, sliders, and Rewind taps. Theme changes switch at once when the system asks for reduced motion. Album and artist headers show the still cover instead of the motion cover when the system asks for reduced motion.
-- **Smaller Packages Across Platforms**: Icon tree-shaking, stripped unused font axes, compact binary pinyin data, trimmed concert timezone data, deduplicated LGPL license text, desktop code compiled out of mobile builds, Android resource/asset shrinking, dropped FFmpegKit plugin on macOS/Linux desktop, and size-optimized Rust builds (keeping FLAC decoding and the extension JS engine at full speed, without UniFFI on desktop, and with trimmed SQLite).
-- **Runtime Performance**: Overlapped startup and deferred storage checks; fewer rebuilds, repaints, and preference writes; a lighter cover flight when opening track details from the Library; a lighter Mosix player when it opens and closes; cached squircle paths and lens shaders; stopped hidden controls from tracking playback position; indexed History/Library queries and partial Library updates; cheaper Rust cover resizing, MP3 tag reads, and scans; off-main-thread scan progress parsing; fewer Android SAF/Binder IPC queries and disk writes; and serialized writes to prevent `history.db` lock contention. Album, playlist and mix pages keep their header and its blur when it reaches the top, instead of drawing them again. Home no longer rebuilds after each finished download while *Recommended for you* stays the same. A song change redraws the player, the lock screen controls and the widget fewer times. With *Personalized autoplay* on, the app no longer reads its whole suggestion log again after every song. The wave of the Material mini player moves with less work. When the Mosix tab bar folds or unfolds as you scroll, its two round buttons are no longer made again on every frame, and switching tabs no longer builds the mini player above it again. The drifting banners of Mosix *Top Picks* also rest when a section above them changes and moves them out of sight, and switching tabs no longer builds the whole *Top Picks* shelf again just to stop or start them. The Mosix full player opens with its cover already decoded, and a song change no longer builds the whole player a second time once it finds the song has no motion cover, or the same motion cover as the song before, as within an album. Opening it on a motion cover no longer builds it again when the video reports a size it already knows, or several times over when the video cannot play. Sections you hide in *Edit Home*, and the ones that start turned off, no longer load their songs in the background. Autoplay saves and restores its long list of recently played songs, and Home its feed, away from the screen. *Storage & Cache* shows the size of the Home feed without reading the whole feed. The full player no longer builds itself again as it opens and closes, and the Material player fades in one pass while it grows or shrinks. Opening a menu or sheet over the player no longer redraws the whole player, and neither does finding a song's motion cover in the Material player. While the player is open, the next song's colours are worked out ahead, so they change together with its cover. When you close the Material player after the song changed, the mini player and the bar below it show the new song's colours at once instead of redrawing themselves on every frame of the close. After a download or a scan, your profile reads your listening record again only when something was played since. The day's Library mixes now count plays and weigh your taste away from the screen, and *Personalized autoplay* reads its logs there too when it learns. A Library album no longer builds its whole page a second time as it opens, once its found-artwork and animated cover lookups finish without finding anything. On desktop, the Material sidebar fades your playlists in and out as it opens and closes instead of building every playlist row again on each frame. Resizing the window no longer decodes the cover of the desktop Now Playing view again on every frame. Album, playlist and folder pages on desktop decode their header cover at the size it shows, once, instead of at the width of the window and again whenever that width changes. Covers in desktop grids keep their picture while the Lyrics or Up Next panel or the sidebar slides beside them, and decode again once, when the grid stops moving. Resizing the desktop window no longer builds the sidebar, the open Lyrics or Up Next panel and the player bar controls again on every frame; they only move into their new places. Opening and closing the Material sidebar builds its destinations about six times less often. Typing in the Library search no longer builds its filter chips again each time results for one kind of item arrive. On a song change, the Material mini player and the navigation bar under it take the new cover's colours at once and only fade their background, instead of building both again on every frame of the fade. The playing song's row in a Material list takes the new cover's colours at once too; its fill still fades, and the whole row is no longer built again on every frame. The Material desktop player bar and mini player do the same; the player bar builds about six times less per song change. While Mosix Link shares your Library (*Share with Mosix on your phone* on a computer, *Share with other phones* on a phone), a large Library no longer holds up the screen for as long when its shared list of songs is rebuilt at start and after the Library changes. Songs that Direct USB has to resample start sooner, since the filter for a pair of rates is worked out once. Lyrics the app has found before appear a little sooner. Searching for albums and artists in a large Library is faster. The Lyrics filter of the Library search goes through your songs faster and finds matches sooner. Removing missing downloads from History and sorting the Library by size are faster. While a NAS or server folder is scanned, its counter updates four times a second instead of for every file. Scanning a Subsonic server is faster, since the songs of four albums are asked for at once. With a large Library, Mosix Link also builds its shared list of songs faster on a computer. Starting a long download queue on Android no longer holds up the app for a moment. On phones, Mosix Link no longer starts when the app opens, only once you use it. The home screen player widget no longer holds up the app when the launcher refreshes it. On a Mac, resizing the borderless window by its edges is smoother. The equalizer curve redraws with less work while you drag a band or a filter, and editing one filter no longer rebuilds the whole list. On desktop, opening or closing the Lyrics or Up Next panel no longer builds the open page again, and sidebar playlists hold no animations until you select one. Moving the pointer over desktop album track lists takes less work. Dropping many files on the desktop window no longer stalls it while they are checked. Switching themes and working out the colours of a cover take less work. When the next song has the same background colour, the player no longer animates it. Artist pages, Explore and the wide Search decode their covers at the size they show, and resizing the window no longer decodes them again. Sliding a finger over Library songs to select them takes less work, and Library covers fade in at your *Animation speed*. The extension store filters its list a moment after you stop typing instead of on every letter. Resizing the window with Settings open no longer builds the open settings page again on every frame. Lyrics with word timing draw the sung part of a line with less work, and the blurred lines around the current one keep their picture while nothing in them changes. In the Material player, a song without a cover no longer runs a full-screen blur, and the Mosix cover glow stays smooth while the window resizes. Mosix labels over covers get their contrast right sooner after a page opens. Album cards in Mosix *Top Picks* stay smooth while a desktop window is resized. Extension icons are kept on the device, so they show at once the next time, with the letter tile in their place while one loads. Long download sessions keep a shorter list of finished downloads in memory, a finished download marks its song as downloaded without checking every song on the page again, and removing a song from a long queue no longer copies the whole queue. History upkeep no longer saves songs it found unchanged, and no longer reads again at every start the files it has already read in full. Download rows and the queue header no longer gather animations while a download runs. Material song rows take less to build. Album, playlist and folder page headers no longer build their cover and details again on every frame while they collapse. The lyric line under the mini player and on the desktop mini player no longer rebuilds on every position update, and scrolling titles keep their place when another page covers them. Dragging across the Mosix selection pill rebuilds it only when it reaches another option, and the Mosix landscape player fades only the part of its lyrics you can see. The app reads your saved settings once at start instead of twice, music haptics are no longer worked out again on every position update, and removing songs from a playlist takes less work. Library scans now take the cover of M4A, AAC, Ogg and Opus songs from the same read as their tags instead of opening each song again, more resized covers fit in the cover cache, and a cover that is already resized no longer waits while another is being resized. The Hi-Res check and saving a scanned Library take less work.
-- **Dependencies & Toolchains**: Updated Flutter to 3.50.1, FFmpegKit to 3.0.0 (FFmpeg 8.1.3), Android Gradle Plugin to 9.5.2, Gradle to 9.9.2, AndroidX Lifecycle to 2.11.1, and Rust and Dart dependencies.
+- **android**: Ask for the display's highest refresh rate
+- **player**: Let the closing player be seen all the way to the mini player
+- **metadata**: Work out the cover's colours before track details opens
+- **metadata**: Read a song's own cover before opening its details
+- **metadata**: Stop the cover blink and the late buttons on opening track details
+- **collections**: Give the loading header a flat cover placeholder
+- **motion**: Let a leaving child go the way its spring moves
+- **metadata**: Keep the cover's corners round while it flies to track details
+- **motion**: Move screen transitions onto the style springs
+- **motion**: Move content widgets onto the style springs
+- **motion**: Let shared helpers carry on from the value on screen
+- **motion**: Replace the tutorial and lyrics card bounce curves with springs
+- **motion**: Spring the Mosix transport press and carry a repeated skip
+- **motion**: Change the Mosix player's panels on one spring
+- **motion**: Put the player's fades and resizes on the style's springs
+- **motion**: Finish player gestures from the finger's velocity
+- **desktop**: Cross-fade inspector panels on the style's effects spring
+- **desktop**: Reverse the inspector from where it is and move desktop chrome on style springs
+- **motion**: Hand the selection panel the finger velocity and move shared chrome on style springs
+- **motion**: Spring the destination icons and carry finger velocity in Mosix controls
+- **covers**: Read a song's cover again after a failed read when it is played
+- **link**: Keep Play together through the follower's song end
+- **link**: Do not pause Play together when a song runs out
+- **link**: Open the shared phone rows at once with reduced motion
+- **link**: Say device where the paired host can be a phone
+- **link**: Keep the phone's volume its own while playing together
+- **home**: Do not offer a scanned song to continue while Local Library is off
+- **link**: Log a Play together check every few seconds, not each one
+- **link**: Plan Play together nudges with what rate changes cost
+- **link**: Say whether the computer leads or follows in the start log
+- **link**: Keep a Play together nudge running without a rate change
+- **link**: Extrapolate a Play together report at the rate in force
+- **player**: Start a song loaded paused where it was put
+- **player**: Keep the Darwin clock continuous across rate changes
+- **link**: End the selection when a host cannot change its songs
+- **link**: Do not keep a song this phone already has from elsewhere
+- **library**: Match a track to this device's file before a remote one
+- **link**: Draw sending to another phone as a phone
+- **link**: Say that another phone's songs cannot be changed from here
+- **link**: Do not report a dropped handshake as a changed certificate
+- **home**: Say so when the Mosix Home has nothing to show
+- **covers**: Bring covers back after the app cache is cleared
+- **discord**: Bring presence back after the activity or the connection is lost
+- **media3**: Decode as float only what holds more than 16 bits
+- **android-auto**: Show the covers of scanned albums and artists
+- **android-auto**: Find covers stored under the app folder's other path
+- **library**: Name the tap's action in the Tapping a song choices
+- **mosix**: Dim the player only as far as white labels need
+- **flutter**: Carry the semantics geometry patch to Flutter 3.50.0
+- **windows**: Ask for more frames after the window first shows
+- **authenticity**: Shorten the selection action to one line
+- **cue**: File split songs under the folder of the song they came from
+- **convert**: File a converted song under its original's library folder
+- **mosix**: End the full-screen cover in the lyrics page's tones
+- **cast**: Serve the TV from an address on its own network
+- **player**: Start the player only to turn shuffle on
+- **library**: Use a native Mosix glyph for genres
+- **player**: Turn shuffle on before the player has started
+- **network**: Use only a valid cached DoH answer inside the resolver window
+- **player**: Rest the Mosix player title marquees while paused
+- **library**: Bound folder artwork and retry failed folder image reads
+- **downloads**: Keep the wake lock for every path that still needs it
+- **downloads**: Release the wake lock while the queue is paused
+- **library**: Let Refresh read songs flagged without lyrics again
+- **extensions**: Keep the 5 ms stop check for lyrics providers
+- **lyrics**: Read each lyric line in its own direction (#844)
+- **lyrics**: Render RTL word-by-word and synced lyrics right-to-left
+- **lyrics**: Read edited SAF songs again instead of their old copy (#859)
+- **tags**: Stop stale TXXX lyrics from shadowing saved lyrics
+- **mosix**: Blur the cover under the controls into one tone
+- **ui**: Draw the smaller cover note as a caution and keep Browse feedback in its sheet
+- **link**: Show playlist covers a synced playlist cannot load
+- **desktop**: List the File shortcuts on the Keyboard Shortcuts page
+- **playlist**: Reach folder browse from the empty sheet and scan off the UI thread (#837)
+- **desktop**: Keep the Show all comment and drop the unused active filter (#885)
+- **usb**: Type the DAC volume trace map
+- **android**: Leave the mixed output effect off on a USB output
+- **usb**: Keep the DAC level across a track change
+- **nas**: Lay out uploads with the download folder settings
+- **library**: Keep a paired phone's songs when Link is off
+- **ios**: Pass the edited cover under the path its folder is granted as
+- **desktop**: Blame a runtime error only when the app ended soon after
+- **mosix**: Span the album cover across the width on phones
+- **tags**: Write track and disc totals in their own FLAC and Ogg fields
+- **library**: Remove songs of a removed network server
+- **desktop**: Start the backend without a Documents folder
+- **player**: Round the Mosix queue play-next strip like its remove strip
+- **mosix**: Keep glass on its own box under an interface size
+- **player**: Keep the lyric line's row through a song change
+- **extensions**: Recover from a lost storage key instead of refusing to start
+- **lyrics**: Never step lyrics back on a late position report
+- **lyrics**: Draw playing lyrics a display delay ahead of the audio
+- **lyrics**: Ease the scroll to a new lyric line in from rest
+- **player**: Fade the lyrics options button on its own and move it to the end
+- **player**: Say why bit-perfect is not possible on iOS
+- **player**: Move only the page background on a Material skip
+- **player**: Smooth the Material full-screen cover on a track change
+- **player**: Keep Mosix player labels white over light covers
+- **network**: NAS saves survive the screen turning off
+- **files**: Edited songs no longer turn hidden on local and mounted drives
+- **player**: Restore manual fullscreen lyrics and persist auto-hide choice
+- **usb**: Set the rate on the clock source behind a clock selector
+- **player**: Honor lyrics auto-hide choice with accessibility
+- **usb**: Drive a DAC with several USB configurations
+- **network**: Edited and uploaded NAS songs no longer turn hidden
+- **convert**: Choose plain TPDF or TPDF HP for Smart Dither
+- **library**: A removed folder stays removed after a reload
+- **playback**: New playback engine off by default
+- **player**: Readable speed and pitch sliders
+- **player**: Open the Material queue at the playing song
+- **usb**: Play mono on stereo DACs and remember a declined USB prompt
+- **usb**: Explain Direct USB fallbacks and decode compressed formats
+- **audio**: Warning-toned compare notice and delete the picked copy
+- **player**: Keep the Mosix motion cover layout across song changes
+- **player**: Preserve fullscreen lyrics idle countdown
+- **scrobbling**: Count half the song at any playback speed
+- **player**: Scroll the Material Now Playing menus on short screens
+- **playlists**: Match more M3U entries to local files
+- **setup**: Use the shared loading indicator on Get Started
+- **store**: Tell repositories with the same name apart
+- **playback**: Hide spatial audio on Android TV
+- **reenrich**: Ask every provider and apply one matching release
+- **playback**: Offer the headphone resume choice on Android TV too
+- **l10n**: Translate the AI romanization switch title into Indonesian
+- **listenbrainz**: Allow plain http only for local servers
+- **scrobbling**: Drop only the bad listens of a refused batch
+- **haptics**: Let swipe ticks follow the touch feedback setting
+- **link**: Follow the computer's audio when showing its lyrics on a phone
+- **lyrics**: Keep the current line over a late position report
+- **lyrics**: Keep a translation's word timing in Fast mode
+- **lyrics**: Show lock screen lyrics for songs in picked folders
+- **player**: Show the lyric line for directly played SAF songs
+- **lyrics**: Keep timed lyrics moving forward between position reports
+- **lyrics**: Drop "Translate to" when the lyrics are already in that language
+- **downloads**: Count missing-provider and decrypt failures in the session
+- **link**: Download phone requests with a service this computer has
+- **import**: Skip CSV songs already in the Local Library
+- **android**: Size the media3 audio buffer for 2x speed
+- **player**: Keep LAN cleartext streams on the platform player
+- **library**: Keep search hits when the pane crosses the cover breakpoint
+- **desktop**: Keep the Material rail width inside its ends
+- **desktop**: Stop the lyrics pane at its width and animate its first opening
+- **player**: Keep the lyric line opt-in and in sync
+- **motion**: Cancel a waiting snackbar when its owner closes it
+- **motion**: Complete a queued snackbar when the messenger clears
+- **motion**: Move focus off the shell when Now Playing opens
+- **motion**: Skip the badge bump under reduced motion
+- **motion**: Keep fading a cover that a skip interrupts
+- **player**: Wait for the Material full player cover's first frame
+- **player**: Open and close the full player at once under reduced motion
+- **player**: Move the Material shrink on a spring, fade the grow on effects
+- **motion**: Fade to the placeholder when a network cover cannot be fetched
+- **player**: Give the Material mini player the expressive transport
+- **desktop**: Drop an eased notch when Shift goes down
+- **motion**: Fade the outgoing download control out
+- **motion**: Keep each Love glyph's colour through its crossfade
+- **motion**: Fade the Material playing row fill in without a dark flash
+- **desktop**: Keep rail focus when reduced motion toggles it
+- **motion**: Keep a deselected rail pill's width while it fades
+- **desktop**: Stop the orientation fade blinking desktop windows
+- **analysis**: Finish progress for skipped and duplicate songs
+- **autoplay**: Rotate recent suggestions across queue changes
+- **home**: Put Mosix's profile avatar on the title line
+- **history**: Keep downloads whose storage cannot be checked
+- **webdav**: Verify upload content when listed sizes differ
+- **library**: Keep cover and lyrics saving after a song moves
+- **cast**: Stop treating every TV media error as fatal
+- **lyrics**: Preserve editor track when playback changes
+- **player**: Darken the Mosix background with dark covers
+- **android**: Let the player reach the bottom of the screen
+- **search**: Use the filled Material button for covers
+- **player**: Keep labels steady over moving artwork
+- **android**: Reject unknown Direct USB packet timing
+- **windows**: Use the default WASAPI exclusive buffer
+- **downloads**: Skip songs already in the queue
+- **menu**: Open Mosix menus out of the control that asked
+- **link**: Keep the song on screen while it moves to the computer
+- **library**: Keep the offline badge clear of the play button
+- **playback**: Respect external player mode for Link and cloud songs
+- **android**: Limit the Glyph mixer workaround to Nothing phones
+- **player**: Stop lyrics showing through the mask edge
+- **lyrics**: Keep spaces after word closing timestamps
+- **downloads**: Skip indexed local tracks in bulk downloads
 
-### Fixed
+### Performance
 
-- **Closing the Material Player**: Closing the full player with the back gesture now flies the cover into the mini player, as the close button and the back button do, instead of sliding it down with the page. The player also closes as quickly as it opens, the cover no longer jumps in size when you let go of a drag, and closing the player again while it is still opening takes the cover straight back.
-- **Previous Song When Closing the Player**: After you skip songs in the full player, closing it no longer shows the previous song's cover and title in the mini player for a moment before they fade to the new song.
-- **Music After a Call on Android**: Music paused by a call now plays on once the call ends, also after calls in other apps that never hand the sound back, and it waits until the call has fully ended. If the song does not move when it starts again, it reloads at the same spot, so a skip is no longer needed to get it playing.
-- **Playback, Previews & Cast**: Re-fetches expired preview URLs and falls back across extensions; respects *Metadata Priority* when opening artists or albums; eliminated cover flicker/blink when opening track details or collections; falls back to embedded artwork when web covers fail; preserves the last session when the system stops playback; fixes continuing through an album or playlist from a local tap; keeps Android awake and advances cleanly to the next track on Cast; fixes black screen from lingering touches after closing the player; keeps Mosix player corners rounded while moving; lines up the song title and buttons with the small cover above the Mosix lyrics and Up Next; shows a single cover while the Mosix player closes onto the mini player, also when the page is scrolled meanwhile; and aligns album descriptions under the sheet's rounded top edge. On iPhone, iPad and Mac, moving an equalizer control no longer lets a moment of sound through without the equalizer, which could be heard as a small tick.
-- **Search Opening on Recent Searches**: If you had turned the feed off to see your own Home, Search now opens on the feed again instead of only your recent searches. You can still turn it off under *Search feed*.
-- **Home With an External Player**: A tap on a *Recently added* song on Home now opens it in your chosen player instead of the built-in one.
-- **Direct USB DAC**: Keeps playing when another app plays a sound, pausing only for a call; releases idle DACs so other apps retain audio, restores initial DAC volume on exit, downloads network tracks fully before USB playback, and handles smaller USB endpoints reliably.
-- **Lyrics & Translations**: Lyric lines follow the sung language direction while translations follow their own setting; aligned translation editor rows and icon; fixed Android pinyin data loading.
-- **Network & Link**: Automatically rebinds the local playback proxy after iOS closes its listener, and keeps manually typed computer addresses in Link instead of overwriting them with discovery results.
-- **Downloads & Platforms**: Keeps failed downloads in the queue across restarts; keeps download and Library scan progress updating on Android after the system closes the app's window while music keeps playing; allows absolute Windows download directories in the extension sandbox; fixes the Android player widget prior to Android 12; fixes dragged row offset under UI scaling; releases desktop audio devices cleanly on exit and keeps outputs open across gapless track changes; fixes desktop crashes when moving windows across displays; disables Impeller automatically on Linux with NVIDIA drivers and aligns the Linux system unwinder; the Play button on desktop album and playlist pages is as tall as the buttons beside it again. In the Material style on iPhone and iPad, pulling a list down to refresh no longer opens a gap under its pinned title.
+- **library**: Learn a switch of tab without building the Library again
+- **lyrics**: Stop animating controls the lyrics view has hidden
+- **player**: Open the Mosix queue where it was left without the rows above
+- **shell**: Keep each tab's pages when the tab changes
+- **lyrics**: Append new cache results to a journal instead of a full rewrite
+- **reenrich**: Ask every provider at once in the single-song picker
+- **network**: Skip the system resolver briefly for hosts only DoH answers
+- **desktop**: Wake the FFmpeg wait when the process exits
+- **player**: Roll Mosix time digits on the 30 Hz decorative clock
+- **player**: Skip the Mosix lyrics fade while it is fully opaque
+- **player**: Move built Mosix panels through the page switch
+- **library**: Skip the snapshot sync and reuse deletion statements
+- **library**: Read folder images and CUE sheets once
+- **android**: Reuse the cover copies when only the media item's text changes
+- **player**: Hold back artwork-only Android queue sends past the song change
+- **player**: Open an Android song before looking for a moved download
+- **player**: List an Android song's folder once for its sidecars and cover
+- **player**: Make the artwork theme's animation on its first move
+- **library**: Refresh lyrics searches on index revisions, not every batch
+- **library**: Page the lyrics index per source and skip known lyric-less songs
+- **extensions**: Wait for busy engines and planners without 5 ms polling
+- **extensions**: Skip the store write when a set changes nothing
+- **extensions**: Reuse the compiled script when a VM reloads
+- **lyrics**: Pulse instrumental gap dots on the 30 Hz decorative clock
+- **lyrics**: Keep lyric rows when the parent rebuilds unchanged
+- **lyrics**: Parse small lyrics without isolate hops
+- **link**: Free the replaced catalog outside the write lock
+- **link**: Write lastSeenMs outside the authentication lock
+- **link**: Share and bound cover resizes, list the cover cache less
+- **desktop**: Build the cover Play button on first hover or focus
+- **mosix**: Keep glass lenses out of unrelated viewport changes
+- **scrobbling**: Wake only when a listen counts or a retry is due
+- **scrobbling**: Keep pending listens in a file instead of preferences
+- **player**: Stretch the Material cover blur during a window resize
+- **desktop**: Keep Now Playing content built through panel motion
+- **desktop**: Move only the page background on a Material skip
+- **player**: Drop the mini player's second artwork scope under the shell
+- **player**: Rest the mini player marquee while playback is paused
+- **library**: Resolve collection cover fallbacks without reading whole collections
+- **player**: Open Up Next at the playing song without building the rows before it
+- **desktop**: Avoid rebuilding download popover on progress updates
+- **lyrics**: Rebuild only the opening row while a lyric row reveals
+- **reenrich**: Keep the early stop when a batch lists candidates
+- **lyrics**: Skip per-frame word effects on modest phones
+- **desktop**: Keep resizes from rebuilding Home and hidden tabs
 
----
+### Refactoring
+
+- **motion**: Name the move that must stop at its end
+- **services**: Remove unused folder and taste helpers
+- **onboarding**: Remove the 5.3 What's New tour
+- **player**: Generalize the exclusive output deck switch
+
+### Testing
+
+- **motion**: Follow the Mosix selector's pill under reduced motion
+- **link**: Simulate the measured rate change cost and start delay
+- **autoplay**: Train the Dart taste reference in the followup test itself
+- **library**: Cover Songs shuffle and the header search action
+- **header**: Resume the app so the header blur settles
+- **player**: Use a whole-semitone pitch in the tempo badge test
+- **extensions**: Keep auto-update helper private
+- **store**: Use the multi-repository calls in the recovery integration test
+- **store**: Repository management and change repository in both styles
+- **store**: Pinned-source rules across several repositories
+- **cover**: Backdate the legacy thumbnail before the regenerate marker
+- **design**: Allow the right-click menu as a menu popup host
+- **motion**: Pass reduced motion to the shell harness in the rail focus test
+- **motion**: Pin the Mosix selection tint to a cut
+- **motion**: Cover rapid Material destination changes
+
+### Dependencies
+
+- **deps**: Update packages, Rust 1.100.0 and Gradle 9.9.1
+- **deps**: Update Rust dependencies
+- **deps**: Update Dart packages
+
+### Chores
+
+- **link**: Drop a comment main already removed from this test
+- Remove comments that restate the code
+- Remove redundant comments and unused import
+- **desktop**: Run the renamed scrobble listening test on macOS
+- **flutter**: Move to Flutter 3.50.0 and the material_ui packages
+- Clear three analyzer findings left on main
+- **player**: Log why lyrics controls stay visible
+- **lint**: Run the riverpod_lint 3.2.0 analyzer plugin
+- **android**: Update AGP to 9.5.1 and Gradle to 9.9.0
+- **flutter**: Update the SDK to 3.47.9
+- Bump version to 5.4.0 (169)
+- Bump version to 5.3.5 (168)
+- Update AltStore source to v5.3.1
+
+### Build
+
+- **rust**: Drop the unused rusqlite hooks feature
+- **android**: Update Media3 to 1.11.1
 
 ## [5.2.7] - 2026-10-30
 

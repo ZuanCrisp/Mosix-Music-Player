@@ -61,7 +61,9 @@ SOXR_SHA256="b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889"
 NASM_VERSION="3.02"
 NASM_SHA256="87336eba53b4acfe917424ab5d500d2b0054d9f5148d35c2273ccf2cfb712f0d"
 BTBN_BRANCH="9.1"
-BTBN_TAG="${MOSIX_FFMPEG_BTBN_TAG:-latest}"
+# A dated build: "latest" is replaced daily and GitHub answers errors while it
+# is being republished.
+BTBN_TAG="${MOSIX_FFMPEG_BTBN_TAG:-autobuild-2026-11-30-12-45}"
 MACOS_MIN_VERSION="12.0"
 
 # Encoders the app requests: conversions and the extension host (aac, alac,
@@ -150,12 +152,24 @@ fetch_btbn() {
     windows-x64) platform=win64 ext=zip ;;
     windows-arm64) platform=winarm64 ext=zip ;;
   esac
-  asset="${MOSIX_FFMPEG_BTBN_ASSET:-ffmpeg-n$BTBN_BRANCH-latest-$platform-lgpl-$BTBN_BRANCH.$ext}"
+  local variant="lgpl"
   base="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$BTBN_TAG"
 
-  # "latest" moves; always fetch the checksums that match the archive.
-  rm -f "$WORK_DIR/$asset" "$WORK_DIR/checksums.sha256"
+  # Dated builds name the archive after the commit
+  # (ffmpeg-n9.1-7-g<hash>-linux64-lgpl-9.1.tar.xz); "latest" uses "-latest-".
+  rm -f "$WORK_DIR/checksums.sha256"
   download "$base/checksums.sha256" "$WORK_DIR/checksums.sha256"
+  asset="${MOSIX_FFMPEG_BTBN_ASSET:-}"
+  if [[ -z "$asset" ]]; then
+    asset="$(awk '{sub(/^\*/, "", $2); print $2}' "$WORK_DIR/checksums.sha256" |
+      grep -E "^ffmpeg-n${BTBN_BRANCH//./\\.}(-latest|-[0-9]+-g[0-9a-f]+)-$platform-$variant-${BTBN_BRANCH//./\\.}\.$ext\$" |
+      head -n 1)"
+  fi
+  if [[ -z "$asset" ]]; then
+    echo "Error: no $platform $variant FFmpeg $BTBN_BRANCH archive in $BTBN_TAG." >&2
+    exit 1
+  fi
+  rm -f "$WORK_DIR/$asset"
   download "$base/$asset" "$WORK_DIR/$asset"
   checksum="$(awk -v name="$asset" '$2 == name || $2 == "*" name {print $1}' "$WORK_DIR/checksums.sha256")"
   if [[ -z "$checksum" ]]; then

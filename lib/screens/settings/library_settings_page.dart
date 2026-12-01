@@ -292,14 +292,17 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
       }
 
       final collections = ref.read(libraryCollectionsProvider.notifier);
-      final playlistId = await collections.createPlaylist(displayName);
+      final playlistName = playlistNameForFolder(
+        displayName.trim().isEmpty ? folderPath : displayName,
+      );
+      final playlistId = await collections.createPlaylist(playlistName);
       final result = await collections.addTracksToPlaylist(playlistId, tracks);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             context.l10n.libraryAutoPlaylistCreated(
-              displayName,
+              playlistName,
               result.addedCount,
             ),
           ),
@@ -1275,4 +1278,22 @@ class _LibrarySongTapChoice extends StatelessWidget {
     );
     return SettingsSearchTarget(label: title, child: content);
   }
+}
+
+/// The last folder of [path], as a playlist name: `LaguKeren` for
+/// `/storage/emulated/0/Music/LaguKeren`, and for a storage access tree such
+/// as `content://…/tree/primary%3AMusic%2FLaguKeren` or `primary:Music/LaguKeren`.
+@visibleForTesting
+String playlistNameForFolder(String path) {
+  var value = path.trim();
+  try {
+    value = Uri.decodeComponent(value);
+  } catch (_) {}
+  value = value.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+  final slash = value.lastIndexOf('/');
+  if (slash >= 0) value = value.substring(slash + 1);
+  final colon = value.lastIndexOf(':');
+  if (colon >= 0) value = value.substring(colon + 1);
+  value = value.trim();
+  return value.isEmpty ? path.trim() : value;
 }

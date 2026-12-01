@@ -94,6 +94,7 @@ filter_commits = false
 
 # Tag pattern for version detection
 tag_pattern = "v[0-9].*"
+skip_tags = "v.*-desktop$"
 
 # Sort commits by newest first
 sort_commits = "newest"

@@ -4,11 +4,27 @@
   <p>A music player for your local library, offline listening, lyrics, and service extensions.</p>
   <p><strong>Flutter · Rust · Android · iOS · macOS · Windows · Linux</strong></p>
   <p>
+    <a href="https://github.com/ZuanCrisp/Mosix-Music-Player/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ZuanCrisp/Mosix-Music-Player?style=for-the-badge&label=release"></a>
+    <a href="LICENSE"><img alt="License: LGPL-3.0-only" src="https://img.shields.io/badge/license-LGPL--3.0--only-blue?style=for-the-badge"></a>
+    <a href="https://github.com/ZuanCrisp/Mosix-Music-Player/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/ZuanCrisp/Mosix-Music-Player?style=for-the-badge"></a>
+  </p>
+  <p>
+    <img alt="Android" src="https://img.shields.io/badge/Android-7%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white">
+    <img alt="iOS" src="https://img.shields.io/badge/iOS-sideload-000000?style=for-the-badge&logo=apple&logoColor=white">
+    <img alt="macOS" src="https://img.shields.io/badge/macOS-12%2B-000000?style=for-the-badge&logo=apple&logoColor=white">
+    <img alt="Windows" src="https://img.shields.io/badge/Windows-10%2B-0078D4?style=for-the-badge&logo=windows11&logoColor=white">
+    <img alt="Linux" src="https://img.shields.io/badge/Linux-x86__64%20%7C%20arm64-FCC624?style=for-the-badge&logo=linux&logoColor=black">
+  </p>
+  <p>
     <a href="https://github.com/ZuanCrisp/Mosix-Music-Player/releases/latest"><b>Download the latest release</b></a>
+    &nbsp;·&nbsp;
+    <a href="#install"><b>Install</b></a>
+    &nbsp;·&nbsp;
+    <a href="#faq"><b>FAQ</b></a>
   </p>
 </div>
 
-## A closer look
+## Screenshots
 
 <table>
   <tr>
@@ -38,21 +54,75 @@
 | **Extensions** | Add metadata, lyrics and download sources from extension repositories and choose their priority. The official store is part of this repository. |
 | **Yours to keep** | Back up and restore settings, history and playlists. Mosix is open source and offers an AltStore / SideStore source on iOS. |
 
-## Downloads
+## Install
 
-Phone releases are published here, on the [Releases](https://github.com/ZuanCrisp/Mosix-Music-Player/releases) page:
+Phone packages and computer packages are published as two separate releases of
+the same version, both on the [Releases](https://github.com/ZuanCrisp/Mosix-Music-Player/releases)
+page. The phone release is tagged `vX.Y.Z`; the desktop one is tagged
+`vX.Y.Z-desktop` and carries the same notes.
 
-| Platform | Package |
-|---|---|
-| Android | `Mosix-<version>-arm64.apk` (recommended), `Mosix-<version>-arm32.apk` |
-| iOS | `Mosix-<version>-ios-unsigned.ipa` (sideload with AltStore, SideStore or Sideloadly) |
-
-The macOS, Windows and Linux versions have their own releases in
-[Mosix Music Player Desktop](https://github.com/ZuanCrisp/Mosix-Music-Player-Desktop/releases):
-a `.dmg` for macOS, an installer and portable ZIP for Windows, and an AppImage
-and `.deb` for Linux.
+| Platform | Release | Package |
+|---|---|---|
+| Android | `vX.Y.Z` | `Mosix-vX.Y.Z-arm64.apk` (recommended), `Mosix-vX.Y.Z-arm32.apk` for older devices |
+| iOS | `vX.Y.Z` | `Mosix-vX.Y.Z-ios-unsigned.ipa` |
+| macOS | `vX.Y.Z-desktop` | `.dmg` for Apple silicon, Intel, or universal |
+| Windows | `vX.Y.Z-desktop` | Installer and portable ZIP, for x64 and ARM64 |
+| Linux | `vX.Y.Z-desktop` | AppImage and `.deb`, for x86_64 and aarch64 |
 
 `SHA256SUMS.txt` in each release lists the SHA-256 of every file.
+
+<details>
+<summary><b>Android</b></summary>
+<br>
+
+1. Download the arm64 APK (use arm32 only on an older 32-bit device).
+2. Open it and allow **Install from unknown sources** when asked.
+3. `*.apk.idsig` files are only for `adb install --incremental`; a normal install does not need them.
+
+</details>
+
+<details>
+<summary><b>iOS</b></summary>
+<br>
+
+The IPA is unsigned, so it has to be sideloaded with AltStore, SideStore or
+Sideloadly. The repository ships an AltStore source: add
+`https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/apps.json`
+in AltStore to install and update Mosix from there.
+
+</details>
+
+<details>
+<summary><b>macOS</b></summary>
+<br>
+
+Open the `.dmg` and drag Mosix to Applications. Mosix is not notarized yet, so
+the first launch is blocked: open **System Settings > Privacy & Security**,
+scroll to Security, click **Open Anyway** next to the Mosix message and confirm.
+Later updates open the new dmg for you.
+
+</details>
+
+<details>
+<summary><b>Windows</b></summary>
+<br>
+
+Run the setup (no administrator rights needed), or extract the portable ZIP and
+run `mosix.exe`. If SmartScreen shows "Windows protected your PC", click
+**More info**, then **Run anyway**.
+
+</details>
+
+<details>
+<summary><b>Linux</b></summary>
+<br>
+
+AppImage: `chmod +x Mosix-*.AppImage` and run it; it updates itself. Debian and
+Ubuntu: `sudo apt install ./Mosix-vX.Y.Z-linux-amd64.deb` (or the arm64 file).
+If choosing a folder does nothing, install `xdg-desktop-portal` and the portal
+for your desktop (`xdg-desktop-portal-gtk` or `-kde`).
+
+</details>
 
 ## Extensions
 
@@ -194,6 +264,12 @@ directly in this repository.
 
 </details>
 
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
+and the [code of conduct](CODE_OF_CONDUCT.md). Translations live in
+`lib/l10n/arb/`.
+
 ## Maintainer
 
 **ZuanCrisp**
@@ -208,3 +284,11 @@ from SpotiFLAC Mobile. Their copyright and license notices are kept in
 ## License
 
 Mosix is distributed under LGPL-3.0-only, with the incorporated GPL-3.0 terms. See [LICENSE](LICENSE), [COPYING](COPYING), and [NOTICE](NOTICE).
+
+## Disclaimer
+
+This project is provided for educational and research purposes, "as-is" and
+without warranty of any kind. No copyrighted content is hosted or distributed
+by this repository. Make sure your use of the software is authorized and
+complies with applicable laws and third-party terms of service. Mosix is an
+independent project and is not affiliated with any streaming service.

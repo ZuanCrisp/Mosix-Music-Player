@@ -235,14 +235,46 @@ class UpdateChecker {
            },
        _supportedAbis = supportedAbis;
 
-  /// Android updates come from the main repository; desktop packages are
-  /// released in their own.
+  /// Android and desktop updates come from the same repository. Desktop
+  /// packages are released apart from the phone ones, under tags that end in
+  /// [_desktopTagSuffix].
   String get _releaseRepo => _host.os == UpdateHost.android.os
       ? AppInfo.githubRepo
       : AppInfo.desktopGithubRepo;
 
   /// Installed versions this many stable releases (or more) behind must
   /// update before continuing to use the app.
+
+  static const String _desktopTagSuffix = '-desktop';
+
+  /// The version a release tag names: `v5.4.5` and `v5.4.5-desktop` are 5.4.5.
+  static String _tagVersion(String? tag) {
+    final name = (tag ?? '').replaceFirst('v', '');
+    return name.endsWith(_desktopTagSuffix)
+        ? name.substring(0, name.length - _desktopTagSuffix.length)
+        : name;
+  }
+
+  /// The releases that carry packages for this host: phone releases for
+  /// Android, desktop releases for a computer. A repository without desktop
+  /// releases yet lists every release, as before they were split.
+  List<Map<String, dynamic>> _releasesForHost(
+    List<Map<String, dynamic>> releases,
+  ) {
+    bool isDesktop(Map<String, dynamic> release) =>
+        ((release['tag_name'] as String?) ?? '').endsWith(_desktopTagSuffix);
+    if (_host.os == UpdateHost.android.os) {
+      return [
+        for (final release in releases)
+          if (!isDesktop(release)) release,
+      ];
+    }
+    final desktop = [
+      for (final release in releases)
+        if (isDesktop(release)) release,
+    ];
+    return desktop.isEmpty ? releases : desktop;
+  }
 
   // Revalidate on every check. A local TTL can hide a newly published release;
   // ETag still avoids downloading the release list when it has not changed.
@@ -342,7 +374,7 @@ class UpdateChecker {
         return null;
       }
 
-      final releases = _parseReleases(snapshot.body);
+      final releases = _releasesForHost(_parseReleases(snapshot.body));
       if (releases.isEmpty) {
         _log.i('No releases found');
         return null;
@@ -365,16 +397,13 @@ class UpdateChecker {
       }
 
       final tagName = releaseData['tag_name'] as String? ?? '';
-      final latestVersion = tagName.replaceFirst('v', '');
+      final latestVersion = _tagVersion(tagName);
       final isPrerelease = releaseData['prerelease'] as bool? ?? false;
 
       var releasesBehind = 0;
       for (final release in releases) {
         if (release['prerelease'] == true) continue;
-        final version = (release['tag_name'] as String? ?? '').replaceFirst(
-          'v',
-          '',
-        );
+        final version = _tagVersion(release['tag_name'] as String?);
         if (version.isNotEmpty && _isNewerVersion(version, _installedVersion)) {
           releasesBehind++;
         }

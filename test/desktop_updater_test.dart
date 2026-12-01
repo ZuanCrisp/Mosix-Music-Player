@@ -225,53 +225,63 @@ void main() {
       ),
     );
 
+    test('desktop and Android read the same repository', () async {
+      final requested = <Uri>[];
+      UpdateChecker recording(UpdateHost host) => UpdateChecker(
+        installedVersion: '5.2.1',
+        host: host,
+        client: MockClient((request) async {
+          requested.add(request.url);
+          return http.Response('[]', 200);
+        }),
+      );
+      await recording(_appImageHost).checkForUpdate();
+      await recording(UpdateHost.android).checkForUpdate();
+      expect(requested.map((url) => url.path), [
+        '/repos/ZuanCrisp/Mosix-Music-Player/releases',
+        '/repos/ZuanCrisp/Mosix-Music-Player/releases',
+      ]);
+    });
+
     test(
-      'desktop reads the desktop repository, Android the main one',
+      'desktop follows the -desktop releases, Android the phone ones',
       () async {
-        final requested = <Uri>[];
-        UpdateChecker recording(UpdateHost host) => UpdateChecker(
+        Map<String, Object?> tagged(String tag, List<String> names) => {
+          'tag_name': tag,
+          'prerelease': false,
+          'body': '- $tag',
+          'html_url': 'https://example.test/releases/$tag',
+          'assets': [
+            for (final name in names)
+              {
+                'name': name,
+                'browser_download_url': 'https://example.test/$name',
+              },
+          ],
+        };
+        // Newest first, as GitHub lists them: the desktop release was
+        // published after the phone one of the same version.
+        final releases = jsonEncode([
+          tagged('v5.3.0-desktop', [
+            'Mosix-v5.3.0-linux-x86_64.AppImage',
+            'SHA256SUMS.txt',
+          ]),
+          tagged('v5.3.0', ['Mosix-v5.3.0-arm64.apk']),
+        ]);
+        UpdateChecker on(UpdateHost host) => UpdateChecker(
           installedVersion: '5.2.1',
           host: host,
-          client: MockClient((request) async {
-            requested.add(request.url);
-            return http.Response('[]', 200);
-          }),
+          client: MockClient((_) async => http.Response(releases, 200)),
         );
-        await recording(_appImageHost).checkForUpdate();
-        await recording(UpdateHost.android).checkForUpdate();
-        expect(requested.map((url) => url.path), [
-          '/repos/ZuanCrisp/Mosix-Music-Player-Desktop/releases',
-          '/repos/ZuanCrisp/Mosix-Music-Player/releases',
-        ]);
-      },
-    );
 
-    test(
-      'a main repository list saved before the split is not reused',
-      () async {
-        // Saved by an earlier desktop build, which read the main repository.
-        SharedPreferences.setMockInitialValues({
-          'update_checker_releases_json': jsonEncode([release()]),
-          'update_checker_releases_etag': '"main"',
-        });
-        final headers = <Map<String, String>>[];
-        final offline = UpdateChecker(
-          installedVersion: '5.2.1',
-          host: _appImageHost,
-          client: MockClient((request) async {
-            headers.add(request.headers);
-            throw http.ClientException('Offline');
-          }),
-        );
-        expect(await offline.checkForUpdate(), isNull);
-        expect(headers.single.containsKey('If-None-Match'), isFalse);
+        final desktop = await on(_appImageHost).checkForUpdate();
+        expect(desktop?.version, '5.3.0');
+        expect(desktop?.assetName, 'Mosix-v5.3.0-linux-x86_64.AppImage');
 
-        // A list fetched from the desktop repository is reused offline.
-        await checker(_appImageHost).checkForUpdate();
-        expect(
-          (await offline.checkForUpdate())?.assetName,
-          'Mosix-$_version-linux-x86_64.AppImage',
-        );
+        final phone = await on(UpdateHost.android).checkForUpdate();
+        expect(phone?.version, '5.3.0');
+        expect(phone?.assetName, isNull);
+        expect(phone?.downloadUrl, 'https://example.test/releases/v5.3.0');
       },
     );
 

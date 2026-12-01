@@ -380,15 +380,18 @@ class UpdateChecker {
         return null;
       }
 
+      // The newest version wins, not the newest upload: a release published
+      // later for an older version must not hide a newer one.
       Map<String, dynamic>? releaseData;
-      if (channel == 'preview') {
-        releaseData = releases.first;
-      } else {
-        for (final release in releases) {
-          if (release['prerelease'] != true) {
-            releaseData = release;
-            break;
-          }
+      for (final release in releases) {
+        if (channel != 'preview' && release['prerelease'] == true) continue;
+        final best = releaseData;
+        if (best == null ||
+            _isNewerVersion(
+              _tagVersion(release['tag_name'] as String?),
+              _tagVersion(best['tag_name'] as String?),
+            )) {
+          releaseData = release;
         }
       }
       if (releaseData == null) {

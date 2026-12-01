@@ -971,9 +971,7 @@ void main() {
           ],
           child: MaterialApp(
             locale: const Locale('ar'),
-            theme: mosix
-                ? MosixTheme.build(Brightness.dark)
-                : AppTheme.light(),
+            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
             localizationsDelegates: appLocalizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: const LibraryTracksFolderScreen(

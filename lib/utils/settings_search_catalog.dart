@@ -97,13 +97,7 @@ class SettingsSearchCatalog {
           icon: Icons.rounded_corner,
           title: l10n.appearanceGlassOutlines,
           subtitle: l10n.appearanceGlassOutlinesSubtitle,
-          keywords: const [
-            'mosix',
-            'liquid glass',
-            'border',
-            'rim',
-            'outline',
-          ],
+          keywords: const ['mosix', 'liquid glass', 'border', 'rim', 'outline'],
         ),
         SettingsSearchEntry(
           icon: Icons.wallpaper,

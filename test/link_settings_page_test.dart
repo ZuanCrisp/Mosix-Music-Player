@@ -328,21 +328,21 @@ void main() {
         await _settle(tester);
         expect(find.text('Desktop b'), findsOneWidget);
 
-          await tester.tap(find.text('Desktop b'));
-          await _settle(tester);
-          expect(
-            harness.pairing.probes.single.expectedFingerprint,
-            linkTestFingerprint('b'),
-          );
-          await tester.enterText(find.byKey(LinkPinDialog.fieldKey), '123456');
-          await tester.pump();
-          await tester.tap(find.text(_l10n.linkPair));
-          await _settle(tester);
-          expect(harness.pairing.pins, ['123456']);
-          expect(find.byType(LinkPinDialog), findsNothing);
-          expect(find.text(_l10n.linkPaired('Desktop b')), findsOneWidget);
-          expect(find.text(_l10n.linkPairedSection), findsOneWidget);
-          expect(harness.sessions.single.server.serverId, 'b');
+        await tester.tap(find.text('Desktop b'));
+        await _settle(tester);
+        expect(
+          harness.pairing.probes.single.expectedFingerprint,
+          linkTestFingerprint('b'),
+        );
+        await tester.enterText(find.byKey(LinkPinDialog.fieldKey), '123456');
+        await tester.pump();
+        await tester.tap(find.text(_l10n.linkPair));
+        await _settle(tester);
+        expect(harness.pairing.pins, ['123456']);
+        expect(find.byType(LinkPinDialog), findsNothing);
+        expect(find.text(_l10n.linkPaired('Desktop b')), findsOneWidget);
+        expect(find.text(_l10n.linkPairedSection), findsOneWidget);
+        expect(harness.sessions.single.server.serverId, 'b');
 
         // What this phone does with the computer shows once paired.
         expect(find.text(_l10n.linkPhoneSection), findsOneWidget);

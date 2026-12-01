@@ -531,8 +531,7 @@ class NowPlayingRoute extends PageRoute<void> {
     final reversing = animation.status == AnimationStatus.reverse;
     // Mosix's full-bleed artwork travels with its panel. Material keeps the
     // independent cover flight back to the mini-player on button/back pop.
-    final inPlacePop =
-        reversing && !_interactiveTransition && !context.isMosix;
+    final inPlacePop = reversing && !_interactiveTransition && !context.isMosix;
     final slide = _interactiveTransition || _mosixSprings(context)
         ? animation
         : animation.drive(CurveTween(curve: Easing.emphasizedDecelerate));

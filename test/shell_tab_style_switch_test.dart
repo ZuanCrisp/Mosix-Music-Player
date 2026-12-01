@@ -33,10 +33,7 @@ void main() {
           materialSettings,
         );
         // Mosix's Search lands on Material's Home, where Material searches.
-        expect(
-          switched(mosixSearch, fromMosix: true, showStore: showStore),
-          0,
-        );
+        expect(switched(mosixSearch, fromMosix: true, showStore: showStore), 0);
         for (final index in [0, 1, if (showStore) 2]) {
           expect(
             switched(index, fromMosix: false, showStore: showStore),

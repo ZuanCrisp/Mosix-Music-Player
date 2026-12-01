@@ -87,11 +87,7 @@ int _watchRepoUpdatesCount(WidgetRef ref) =>
 
 /// The tab at [index] in a style's destination order.
 @visibleForTesting
-ShellTab shellTabAt(
-  int index, {
-  required bool mosix,
-  required bool showStore,
-}) {
+ShellTab shellTabAt(int index, {required bool mosix, required bool showStore}) {
   if (index == 0) return ShellTab.home;
   if (index == 1) return ShellTab.library;
   if (showStore && index == 2) return ShellTab.repository;

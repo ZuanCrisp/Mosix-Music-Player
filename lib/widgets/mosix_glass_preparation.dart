@@ -19,9 +19,7 @@ class MosixGlassPreparation extends ConsumerWidget {
         ref.watch(mosixGlassLevelProvider) == MosixGlassLevel.liquid &&
         MosixTheme.glassClarityOf(context) > 0.2 &&
         !ref.watch(
-          mosixGlassContrastBlockedProvider(
-            MediaQuery.highContrastOf(context),
-          ),
+          mosixGlassContrastBlockedProvider(MediaQuery.highContrastOf(context)),
         )) {
       unawaited(MosixGlassWarmup.prepare(View.of(context)));
     }

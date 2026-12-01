@@ -177,14 +177,8 @@ class ThemeNotifier extends Notifier<ThemeSettings> {
       await prefs.setDouble(kLyricsTextScaleKey, snapshot.lyricsTextScale);
       await prefs.setDouble(kLyricsBlurKey, snapshot.lyricsBlur);
       await prefs.setInt(kLyricsOffsetKey, snapshot.lyricsOffsetMs);
-      await prefs.setDouble(
-        kMosixGlassClarityKey,
-        snapshot.mosixGlassClarity,
-      );
-      await prefs.setBool(
-        kMosixGlassOutlinesKey,
-        snapshot.mosixGlassOutlines,
-      );
+      await prefs.setDouble(kMosixGlassClarityKey, snapshot.mosixGlassClarity);
+      await prefs.setBool(kMosixGlassOutlinesKey, snapshot.mosixGlassOutlines);
     } catch (e) {
       debugPrint('Error saving theme settings: $e');
     }

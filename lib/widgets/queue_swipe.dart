@@ -305,9 +305,7 @@ class _QueueSwipeState extends State<QueueSwipe>
       _offset.value = 0;
       return;
     }
-    final spring = context.isMosix
-        ? MosixMotion.standardSpring
-        : _returnSpring;
+    final spring = context.isMosix ? MosixMotion.standardSpring : _returnSpring;
     final offset = _offset.value;
     final limit = math.sqrt(spring.stiffness / spring.mass) * offset.abs();
     final start = velocity.sign == offset.sign || offset == 0

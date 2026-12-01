@@ -10,7 +10,6 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:mosix/controllers/library_re_enrich_all.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/library_scan_failure.dart';
-import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/models/track.dart';
@@ -260,7 +259,16 @@ class _LibrarySettingsPageState extends ConsumerState<LibrarySettingsPage> {
       final folderPrefix = folderPath
           .replaceAll('\\', '/')
           .replaceAll(RegExp(r'/+$'), '');
-      final rows = await LibraryDatabase.instance.getAll();
+      final rows = <Map<String, dynamic>>[];
+      for (var offset = 0; ; offset += 500) {
+        final page = await LibraryDatabase.instance.getPage(
+          limit: 500,
+          offset: offset,
+        );
+        rows.addAll(page);
+        if (page.length < 500) break;
+      }
+      if (!mounted) return;
       final tracks = <Track>[];
       for (final row in rows) {
         final item = LocalLibraryItem.fromJson(row);

@@ -172,17 +172,6 @@ fetch_btbn() {
   # Always fetch the checksums of the same release as the archive.
   rm -f "$WORK_DIR/$asset" "$WORK_DIR/checksums.sha256"
   download "$base/checksums.sha256" "$WORK_DIR/checksums.sha256"
-  asset="${MOSIX_FFMPEG_BTBN_ASSET:-}"
-  if [[ -z "$asset" ]]; then
-    asset="$(awk '{sub(/^\*/, "", $2); print $2}' "$WORK_DIR/checksums.sha256" |
-      grep -E "^ffmpeg-n${BTBN_BRANCH//./\\.}(-latest|-[0-9]+-g[0-9a-f]+)-$platform-$variant-${BTBN_BRANCH//./\\.}\.$ext\$" |
-      head -n 1)"
-  fi
-  if [[ -z "$asset" ]]; then
-    echo "Error: no $platform $variant FFmpeg $BTBN_BRANCH archive in $BTBN_TAG." >&2
-    exit 1
-  fi
-  rm -f "$WORK_DIR/$asset"
   download "$base/$asset" "$WORK_DIR/$asset"
   checksum="$(awk -v name="$asset" '$2 == name || $2 == "*" name {print $1}' "$WORK_DIR/checksums.sha256")"
   if [[ -z "$checksum" ]]; then

@@ -9,6 +9,8 @@ import 'package:mosix/theme/cover_palette.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/album_track_sort_provider.dart';
+import 'package:mosix/models/album_track_time.dart';
+import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/widgets/album_track_sort_button.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
@@ -24,6 +26,7 @@ import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/services/local_track_redownload_service.dart';
 import 'package:mosix/providers/deleted_library_files.dart';
 import 'package:mosix/providers/library_album_artwork_provider.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
@@ -37,6 +40,7 @@ import 'package:mosix/screens/track_metadata_screen.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/collection_scaffold.dart';
 import 'package:mosix/widgets/collection_suggestions_section.dart';
+import 'package:mosix/widgets/album_related_shelves.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
@@ -50,6 +54,7 @@ import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/album_track_tile.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/loaded_sliver_fade_in.dart';
+import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/library_track_selection_bar.dart';
 import 'package:mosix/widgets/link/link_actions.dart';
@@ -60,10 +65,12 @@ import 'package:mosix/widgets/local_library_artwork_builder.dart';
 import 'package:mosix/widgets/disc_separator_chip.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/header_toolbar_actions.dart';
+import 'package:mosix/widgets/song_share_sheet.dart';
 import 'package:mosix/widgets/mosix_artist_header.dart';
 import 'package:mosix/widgets/motion_header_banner.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
 import 'package:mosix/widgets/track_card.dart';
+import 'package:mosix/widgets/track_detail_actions.dart';
 
 class LocalAlbumScreen extends ConsumerStatefulWidget {
   final String albumName;
@@ -99,9 +106,15 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
   Object? _loadError;
   int _loadGeneration = 0;
 
+  /// Songs deleted from this page; the songs it was given still hold them.
+  final Set<String> _deletedIds = {};
+
   void _showCueVirtualTrackSnackBar() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text(cueVirtualTrackRequiresSplitMessage)),
+    showAppSnackBar(
+      context,
+      content: Text(
+        context.l10n.trackCueSplitFirst(context.l10n.cueSplitButton),
+      ),
     );
   }
 
@@ -152,7 +165,9 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
 
   void _rebuildTrackCaches() {
     _trackOrder = AlbumTrackOrder(
-      _loadedTracks ?? widget.tracks,
+      (_loadedTracks ?? widget.tracks).where(
+        (track) => !_deletedIds.contains(track.id),
+      ),
       discNumber: (track) => track.discNumber,
       trackNumber: (track) => track.trackNumber,
       trackName: (track) => track.trackName,
@@ -179,6 +194,7 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
     }
     final libraryNotifier = ref.read(localLibraryProvider.notifier);
     final tracksById = {for (final track in currentTracks) track.id: track};
+    var deletedIds = const <String>[];
 
     final deletedCount = await confirmAndDeleteTracks(
       context: context,
@@ -195,6 +211,7 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
         return true;
       },
       persistDeletedItems: (ids) async {
+        deletedIds = ids;
         final items = ids.map((id) => tracksById[id]!);
         await removeDeletedLibraryFileEntries(
           container,
@@ -211,13 +228,23 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
       onExitSelectionMode: exitSelectionMode,
     );
 
-    if (deletedCount == currentTracks.length && mounted) {
+    if (!mounted) return;
+    if (deletedCount == currentTracks.length) {
       Navigator.pop(context);
+    } else if (deletedIds.isNotEmpty) {
+      setState(() {
+        _deletedIds.addAll(deletedIds);
+        _rebuildTrackCaches();
+      });
     }
   }
 
+  /// Another app would play a CUE track's whole audio file.
+  bool get _refusesCueTracks =>
+      ref.read(settingsProvider).playerMode != 'internal';
+
   Future<void> _openFile(LocalLibraryItem track) async {
-    if (isCueVirtualPath(track.filePath)) {
+    if (_refusesCueTracks && isCueVirtualPath(track.filePath)) {
       _showCueVirtualTrackSnackBar();
       return;
     }
@@ -291,8 +318,13 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
 
   Widget _buildPage(BuildContext context, String? coverPath) {
     final colorScheme = Theme.of(context).colorScheme;
-    final qualityLabelMode = ref.watch(
-      settingsProvider.select((s) => s.libraryQualityLabelMode),
+    final (qualityLabelMode, showDuration) = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          s.libraryQualityLabelMode,
+          s.albumTrackTime != AlbumTrackTime.hidden,
+        ),
+      ),
     );
     final bottomPadding = isSelectionMode
         ? MediaQuery.paddingOf(context).bottom
@@ -342,16 +374,24 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
             loading: _loadingTracks,
             enabled: isDesktopPlatform || widget.loadTracks != null,
             sliver: _loadingTracks
-                ? const SliverToBoxAdapter(
+                ? SliverToBoxAdapter(
                     child: RepaintBoundary(
                       child: AlbumTrackListSkeleton(
                         itemCount: 8,
-                        showQuality: true,
+                        showArtistLine: true,
+                        showQuality:
+                            qualityLabelMode !=
+                            AppSettings.libraryQualityLabelFileFormat,
+                        showDuration: showDuration,
                       ),
                     ),
                   )
                 : _buildTrackList(context, colorScheme, tracks),
           ),
+          if (!_loadingTracks && isDesktopPlatform && context.isMosix)
+            buildTrackListFooter(context, colorScheme, [
+              for (final item in _albumItems()) item.toTrack(),
+            ], albumLayout: true),
           if (!_loadingTracks && !showsSelectionBar)
             CollectionSuggestionsSliver(
               collectionKey:
@@ -367,6 +407,13 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
                     isrc: item.isrc,
                   ),
               ],
+            ),
+          if (!_loadingTracks && !showsSelectionBar)
+            LibraryAlbumRelatedShelves(
+              albumName: widget.albumName,
+              artistName: widget.artistName,
+              tracks: [for (final item in _albumItems()) item.toTrack()],
+              genres: [for (final item in tracks) item.genre],
             ),
         ],
       ],
@@ -407,6 +454,25 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
             )).select((lookup) => lookup.value),
           )
         : null;
+    // The album's menu rows, built when a menu opens.
+    List<List<ContextMenuAction>> menuGroups({bool play = true}) =>
+        _withArtworkActions(
+          libraryTrackMenuGroups(
+            context,
+            ref,
+            items: _albumItems(),
+            onPlay: play ? _playAll : null,
+            playlistName: albumPlaylistName(
+              album: widget.albumName,
+              artist: widget.artistName,
+            ),
+          ),
+          hasCover: coverPath != null,
+          hasMotion:
+              motion != null ||
+              !context.isMosix ||
+              MediaQuery.disableAnimationsOf(context),
+        );
 
     final cacheWidth = detailHeaderCoverCacheWidth(context);
     final bgCacheWidth = !context.isMosix
@@ -486,20 +552,60 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
       ),
       meta: _buildLocalHeaderMeta(context, qualityLabelMode),
       appBarActions: [
-        HeaderToolbarActions(
-          sort: AlbumTrackSortButton(
-            albumKey: _sortKey,
-            songs: [for (final track in _sortedTracksCache) track.trackName],
+        if (isDesktopPlatform)
+          HeaderToolbarActions(
+            sort: AlbumTrackSortButton(
+              albumKey: _sortKey,
+              songs: [for (final track in _sortedTracksCache) track.trackName],
+            ),
+            actions: (context, ref) {
+              final items = _albumItems();
+              return [
+                ?networkOfflineItemsAction(context, ref, items),
+                ?networkUploadAction(context, ref, items),
+                ...linkTransferActions(context, ref, items),
+              ];
+            },
+          )
+        else
+          // Share stays a button; Sort and the album's other actions share
+          // More.
+          Consumer(
+            builder: (toolbar, ref, _) {
+              final transfers = linkTransferActions(
+                toolbar,
+                ref,
+                _albumItems(),
+              );
+              return HeaderShareMore(
+                onShare: () => showSongShare(
+                  context,
+                  title: widget.albumName,
+                  artist: widget.artistName,
+                  album: true,
+                ),
+                onMore: (button) => showHeaderMenu(
+                  button,
+                  groups: [
+                    [
+                      albumTrackSortAction(
+                        button,
+                        ref,
+                        albumKey: _sortKey,
+                        songs: [
+                          for (final track in _sortedTracksCache)
+                            track.trackName,
+                        ],
+                      ),
+                    ],
+                    // Play is the header's own button.
+                    ...menuGroups(play: false),
+                    transfers,
+                  ],
+                ),
+              );
+            },
           ),
-          actions: (context, ref) {
-            final items = _albumItems();
-            return [
-              ?networkOfflineItemsAction(context, ref, items),
-              ?networkUploadAction(context, ref, items),
-              ...linkTransferActions(context, ref, items),
-            ];
-          },
-        ),
       ],
       actions: Consumer(
         builder: (context, ref, _) {
@@ -528,23 +634,15 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
               Navigator.of(context, rootNavigator: true).context,
               ref,
               [for (final item in _albumItems()) item.toTrack()],
+              playlistNamePrefill: albumPlaylistName(
+                album: widget.albumName,
+                artist: widget.artistName,
+              ),
             ),
           );
         },
       ),
-      moreMenu: () => _withArtworkActions(
-        libraryTrackMenuGroups(
-          context,
-          ref,
-          items: _albumItems(),
-          onPlay: _playAll,
-        ),
-        hasCover: coverPath != null,
-        hasMotion:
-            motion != null ||
-            !context.isMosix ||
-            MediaQuery.disableAnimationsOf(context),
-      ),
+      moreMenu: menuGroups,
     );
   }
 
@@ -623,9 +721,25 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
       );
       return;
     }
+    // The lookup can take a while and the closed menu shows nothing of it.
+    showAppSnackBar(
+      context,
+      content: Row(
+        children: [
+          const AppLoadingIndicator(size: 16, strokeWidth: 2),
+          SizedBox(width: context.tokens.gapMd),
+          Expanded(child: Text(l10n.libraryFindArtworkRunning)),
+        ],
+      ),
+      duration: const Duration(seconds: 30),
+    );
     try {
       final summary = await artwork.findForAlbum(albumKey, motion: motion);
-      if (summary == null || !mounted) return;
+      if (!mounted) return;
+      if (summary == null) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        return;
+      }
       final found =
           summary.covers > 0 || summary.motion > 0 || summary.failed > 0;
       showAppSnackBar(
@@ -671,6 +785,14 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
 
   Widget _buildLocalHeaderMeta(BuildContext context, String qualityLabelMode) {
     final tracks = _sortedTracksCache;
+    // Mosix desktop lists the counts under the songs instead.
+    if (isDesktopPlatform && context.isMosix) {
+      return libraryAlbumDetailsMeta(
+        genre: tracks.map((t) => t.genre).nonNulls.firstOrNull,
+        releaseDate: tracks.map((t) => t.releaseDate).nonNulls.firstOrNull,
+        quality: _getCommonQuality(qualityLabelMode),
+      );
+    }
     final totalSeconds = tracks.fold<int>(
       0,
       (sum, t) => sum + ((t.duration ?? 0) > 0 ? t.duration! : 0),
@@ -696,8 +818,9 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
   }
 
   Future<void> _shuffleAll() async {
+    final refuses = _refusesCueTracks;
     final tracks = _sortedTracksCache
-        .where((t) => !isCueVirtualPath(t.filePath))
+        .where((t) => !refuses || !isCueVirtualPath(t.filePath))
         .toList();
     if (tracks.isEmpty) return;
     await ref.read(musicPlayerControllerProvider).setShuffle(true);
@@ -779,67 +902,95 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
     );
   }
 
-  /// The desktop song table: a click plays, right-click opens the
-  /// selection's actions.
+  /// The desktop song table: a click plays (in Mosix a click marks the row
+  /// and a double click plays it), right-click opens the selection's
+  /// actions.
   Widget _buildDesktopTable(
     BuildContext context,
     List<LocalLibraryItem> tracks,
   ) {
-    final mode = ref.watch(
-      settingsProvider.select((s) => s.libraryQualityLabelMode),
+    final (mode, showFormat, time) = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          s.libraryQualityLabelMode,
+          s.showAlbumTrackFormat,
+          s.albumTrackTime,
+        ),
+      ),
     );
     final byId = {for (final track in tracks) track.id: track};
     return SliverPadding(
       padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
       sliver: SliverTrackTable(
-        rows: [
-          for (final track in tracks)
-            TrackTableRow(
-              id: track.id,
-              number: track.trackNumber,
-              title: track.trackName,
-              artist: track.artistName,
-              album: track.albumName,
-              quality: buildLibraryAudioQualityLabel(
-                mode: mode,
-                format: track.format,
-                filePath: track.filePath,
-                bitrateKbps: track.bitrate,
-                bitDepth: track.bitDepth,
-                sampleRate: track.sampleRate,
-              ),
-              duration: track.duration == null
-                  ? null
-                  : Duration(seconds: track.duration!),
-              playback: mediaItemPlaybackUiProvider(_playbackKey(track)),
-              trailing: Consumer(
-                builder: (context, ref, _) {
-                  final isCurrent = ref.watch(
-                    currentMediaItemProvider.select(
-                      (state) => _isCurrentTrack(state.value, track),
-                    ),
-                  );
-                  final isPlaying =
-                      isCurrent && ref.watch(playbackPlayingProvider);
-                  return AlbumTrackPlayButton(
-                    isPlaying: isPlaying,
-                    onPlay: isCurrent
-                        ? () => ref
-                              .read(musicPlayerControllerProvider)
-                              .togglePlayPause(isPlaying)
-                        : () => _openFile(track),
-                    dense: true,
-                  );
-                },
-              ),
-            ),
-        ],
-        columns: const [
+        rows: tracks
+            .map((track) {
+              final format = libraryTrackFileFormat(
+                track.format,
+                track.filePath,
+              );
+              final duration = time.label(track.duration);
+              final item = UnifiedLibraryItem.fromLocalLibrary(track);
+              return TrackTableRow(
+                id: track.id,
+                favorite: libraryCollectionsProvider.select(
+                  (state) => state.containsLovedKey(item.collectionKey),
+                ),
+                onToggleFavorite: () => ref
+                    .read(libraryCollectionsProvider.notifier)
+                    .toggleLoved(item.toTrack()),
+                number: track.trackNumber,
+                disc: track.discNumber,
+                title: track.trackName,
+                artist: track.artistName,
+                explicit: track.explicit,
+                fileFormat: showFormat ? format : null,
+                album: track.albumName,
+                quality: albumTrackQuality(
+                  buildLibraryAudioQualityLabel(
+                    mode: mode,
+                    format: track.format,
+                    filePath: track.filePath,
+                    bitrateKbps: track.bitrate,
+                    bitDepth: track.bitDepth,
+                    sampleRate: track.sampleRate,
+                  ),
+                  format,
+                ),
+                duration: duration == null
+                    ? null
+                    : Duration(seconds: track.duration!),
+                durationText: duration,
+                playback: mediaItemPlaybackUiProvider(_playbackKey(track)),
+                trailing: Consumer(
+                  builder: (context, ref, _) {
+                    final isCurrent = ref.watch(
+                      currentMediaItemProvider.select(
+                        (state) => _isCurrentTrack(state.value, track),
+                      ),
+                    );
+                    final isPlaying =
+                        isCurrent && ref.watch(playbackPlayingProvider);
+                    return AlbumTrackPlayButton(
+                      isPlaying: isPlaying,
+                      onPlay: isCurrent
+                          ? () => ref
+                                .read(musicPlayerControllerProvider)
+                                .togglePlayPause(isPlaying)
+                          : () => _openFile(track),
+                      dense: true,
+                    );
+                  },
+                ),
+              );
+            })
+            .toList(growable: false),
+        columns: [
           TrackTableColumn.number,
           TrackTableColumn.title,
           TrackTableColumn.artist,
-          TrackTableColumn.quality,
-          TrackTableColumn.duration,
+          if (mode != AppSettings.libraryQualityLabelFileFormat)
+            TrackTableColumn.quality,
+          if (time != AlbumTrackTime.hidden) TrackTableColumn.duration,
         ],
         selectedIds: selectedIds,
         albumLayout: context.isMosix,
@@ -902,29 +1053,14 @@ class _LocalAlbumScreenState extends ConsumerState<LocalAlbumScreen>
           );
           final isPlaying = isCurrent && ref.watch(playbackPlayingProvider);
           return AlbumTrackTile(
-            filePath: track.filePath,
             isCurrent: isCurrent,
             isPlaying: isPlaying,
             trackNumber: track.trackNumber,
             trackName: track.trackName,
-            subtitle: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    track.artistName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (track.format != null) ...[
-                  const Text(' • ', style: TextStyle(fontSize: 12)),
-                  Text(
-                    track.format!.toUpperCase(),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ],
-              ],
-            ),
+            artist: track.artistName,
+            filePath: track.filePath,
+            format: track.format,
+            durationSeconds: track.duration,
             isSelectionMode: isSelectionMode,
             isSelected: selectedIds.contains(track.id),
             onToggleSelection: () => toggleSelection(track.id),

@@ -13,6 +13,7 @@ import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_text_field.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/expressive_button.dart';
@@ -20,6 +21,16 @@ import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 
 final _log = AppLogger('PlaylistPicker');
+
+/// "Artist - Album": the name a playlist made from a whole album starts
+/// with, which the listener can still change. The album alone when it has
+/// no artist; null, so the field stays empty, when it has no name.
+String? albumPlaylistName({required String album, String? artist}) {
+  final name = album.trim();
+  if (name.isEmpty) return null;
+  final by = artist?.trim() ?? '';
+  return by.isEmpty ? name : '$by - $name';
+}
 
 Future<void> showAddTrackToPlaylistSheet(
   BuildContext context,
@@ -54,7 +65,7 @@ Future<void> showAddTracksToPlaylistSheet(
         preserveOccurrences: preserveOccurrences,
       );
       return sheetContext.isMosix
-          ? MosixGlassPanel(tintOpacity: 0.78, child: content)
+          ? MosixGlassPanel(tintOpacity: 0.78, refracts: false, child: content)
           : content;
     },
   );
@@ -83,6 +94,10 @@ class _PlaylistPickerSheetContentState
   final Set<String> _committedPlaylistIds = {};
   bool _isSubmitting = false;
 
+  /// Why the last write failed. It shows in the sheet, as a page snackbar
+  /// would be painted behind it.
+  String? _notice;
+
   @override
   void initState() {
     super.initState();
@@ -94,7 +109,10 @@ class _PlaylistPickerSheetContentState
 
   Future<void> _handleDone(List<PlaylistPickerSummary> playlists) async {
     if (_isSubmitting) return;
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _isSubmitting = true;
+      _notice = null;
+    });
     final notifier = ref.read(libraryCollectionsProvider.notifier);
     final effectiveDisabledIds = <String>{
       ..._committedPlaylistIds,
@@ -123,10 +141,10 @@ class _PlaylistPickerSheetContentState
     } catch (error, stack) {
       _log.e('Failed to add tracks to selected playlists', error, stack);
       if (!mounted) return;
-      setState(() => _isSubmitting = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.friendlyError(error))));
+      setState(() {
+        _isSubmitting = false;
+        _notice = context.friendlyError(error);
+      });
       return;
     }
 
@@ -137,8 +155,9 @@ class _PlaylistPickerSheetContentState
       final name = addedNames.length == 1
           ? addedNames.first
           : addedNames.join(', ');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.collectionAddedToPlaylist(name))),
+      showAppSnackBar(
+        context,
+        content: Text(context.l10n.collectionAddedToPlaylist(name)),
       );
     }
   }
@@ -240,23 +259,38 @@ class _PlaylistPickerSheetContentState
                 if (name == null || name.trim().isEmpty || !context.mounted) {
                   return;
                 }
-                final playlistId = await notifier.createPlaylist(name.trim());
-                await notifier.addTracksToPlaylist(
-                  playlistId,
-                  widget.tracks,
-                  preserveOccurrences: widget.preserveOccurrences,
-                );
+                setState(() {
+                  _isSubmitting = true;
+                  _notice = null;
+                });
+                final String playlistId;
+                try {
+                  playlistId = await notifier.createPlaylist(name.trim());
+                  await notifier.addTracksToPlaylist(
+                    playlistId,
+                    widget.tracks,
+                    preserveOccurrences: widget.preserveOccurrences,
+                  );
+                } catch (error, stack) {
+                  _log.e('Failed to create playlist from picker', error, stack);
+                  if (!mounted) return;
+                  setState(() {
+                    _isSubmitting = false;
+                    _notice = context.friendlyError(error);
+                  });
+                  return;
+                }
                 if (!mounted) return;
                 setState(() {
+                  _isSubmitting = false;
                   _committedPlaylistIds.add(playlistId);
                   _selectedPlaylistIds.remove(playlistId);
                 });
                 if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      context.l10n.collectionAddedToPlaylist(name.trim()),
-                    ),
+                showAppSnackBar(
+                  context,
+                  content: Text(
+                    context.l10n.collectionAddedToPlaylist(name.trim()),
                   ),
                 );
               },
@@ -337,7 +371,7 @@ class _PlaylistPickerSheetContentState
                 error: (_, _) => Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
                   child: Text(
-                    context.l10n.collectionNoPlaylistsYet,
+                    context.l10n.collectionPlaylistsLoadFailed,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -347,6 +381,19 @@ class _PlaylistPickerSheetContentState
             ),
           ),
           const SizedBox(height: 8),
+          if (_notice case final notice?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+              child: SizedBox(
+                width: double.infinity,
+                child: Text(
+                  notice,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             child: SizedBox(

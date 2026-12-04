@@ -27,8 +27,10 @@ class _Transport {
   int mutedWarnings = 0;
   Completer<void>? pauseGate;
   bool failPause = false;
+  bool handover = false;
   DateTime now = DateTime(2026, 11, 8, 12);
   final List<Object> errors = [];
+  final List<String> logs = [];
 
   late final PlaybackAutomation automation = PlaybackAutomation(
     isPlaying: () => playing,
@@ -45,6 +47,8 @@ class _Transport {
     },
     onError: errors.add,
     onMutedPause: () => mutedWarnings++,
+    usbHandover: () => handover,
+    log: logs.add,
     now: () => now,
   );
 
@@ -545,6 +549,103 @@ void main() {
     });
   });
 
+  group('a DAC that Direct USB takes and hands back', () {
+    // Android gives the DAC a new id each time it returns.
+    AudioDevice dac(String id) => device(id, AudioDeviceType.usbAudio);
+
+    test('neither pauses nor plays, in a loop or after a pause', () async {
+      final transport = _Transport();
+      await transport.enable(mute: false, headphones: true);
+      await transport.automation.devicesChanged({dac('dac-1')});
+      for (var round = 2; round < 6; round++) {
+        transport.handover = true;
+        // Taken during a song load: Android drops the DAC's output.
+        await transport.automation.devicesChanged({});
+        expect(transport.pauses, 0);
+        // A pause, then handed back while idle: the output returns.
+        transport.playing = false;
+        await transport.automation.devicesChanged({dac('dac-$round')});
+        expect(transport.plays, 0);
+        transport.playing = true;
+      }
+      // Later reports compare with the DAC Android has now.
+      transport.handover = false;
+      transport.playing = false;
+      await transport.automation.devicesChanged({dac('dac-5')});
+      expect(transport.plays, 0);
+      expect(transport.pauses, 0);
+      expect(
+        transport.logs,
+        everyElement(startsWith('USB output change ignored')),
+      );
+      await transport.automation.dispose();
+    });
+
+    test('a real unplug still pauses, and a real plug still plays', () async {
+      final transport = _Transport();
+      await transport.enable(mute: false, headphones: true);
+      await transport.automation.devicesChanged({dac('dac-1')});
+      await transport.automation.devicesChanged({});
+      expect(transport.pauses, 1);
+      expect(transport.playing, isFalse);
+      await transport.automation.devicesChanged({dac('dac-2')});
+      expect(transport.plays, 1);
+      expect(transport.logs, [
+        'Automatic pause: headphones disconnected',
+        'Automatic play: headphones connected (usbAudio)',
+      ]);
+      await transport.automation.dispose();
+    });
+
+    test('other headphones still connect and disconnect meanwhile', () async {
+      final transport = _Transport()..playing = false;
+      await transport.enable(mute: false, headphones: true);
+      await transport.automation.devicesChanged({dac('dac-1')});
+      transport.handover = true;
+      await transport.automation.devicesChanged({dac('dac-1'), ..._bluetooth});
+      expect(transport.plays, 1);
+      // The held DAC still plays, so losing the car is no unplug.
+      await transport.automation.devicesChanged({});
+      expect(transport.pauses, 0);
+      await transport.automation.dispose();
+    });
+
+    test('a route-loss pause does not resume on the DAC coming back', () async {
+      final transport = _Transport();
+      await transport.enable(mute: false, reconnect: true);
+      await transport.automation.devicesChanged({dac('dac-1')});
+      transport.handover = true;
+      await transport.unplugWhilePlaying();
+      await transport.automation.devicesChanged({dac('dac-2')});
+      expect(transport.plays, 0);
+      await transport.automation.dispose();
+    });
+  });
+
+  test('mute pause and unmute play name their reason', () async {
+    final transport = _Transport();
+    await transport.enable();
+    await transport.automation.volumeChanged(0);
+    await transport.automation.volumeChanged(0.5);
+    expect(transport.logs, [
+      'Automatic pause: media volume muted',
+      'Automatic play: media volume raised after a mute pause',
+    ]);
+    await transport.automation.dispose();
+  });
+
+  test('a reconnect resume names its reason', () async {
+    final transport = _Transport();
+    await transport.enable(mute: false, reconnect: true);
+    await transport.automation.devicesChanged(_bluetooth);
+    await transport.unplugWhilePlaying();
+    await transport.automation.devicesChanged(_bluetooth);
+    expect(transport.logs, [
+      'Automatic play: output back after a route-loss pause (bluetoothA2dp)',
+    ]);
+    await transport.automation.dispose();
+  });
+
   test('disposal cancels queued work and stale notifications', () async {
     final transport = _Transport();
     await transport.enable(headphones: true);
@@ -620,6 +721,52 @@ void main() {
       expect(
         playbackOutputKind(devices: {speaker, usb}, dac: true, elsewhere: true),
         AutoplayOutput.remote,
+      );
+    });
+  });
+
+  group('the wireless output name', () {
+    AudioDevice named(
+      String name,
+      AudioDeviceType type, {
+      bool output = true,
+    }) => AudioDevice(
+      id: name,
+      name: name,
+      isInput: !output,
+      isOutput: output,
+      type: type,
+    );
+
+    test('is the Bluetooth or AirPlay device music plays on', () {
+      final speaker = named('Phone', AudioDeviceType.builtInSpeaker);
+      for (final type in [
+        AudioDeviceType.bluetoothA2dp,
+        AudioDeviceType.bluetoothLe,
+        AudioDeviceType.hearingAid,
+        AudioDeviceType.airPlay,
+      ]) {
+        expect(
+          wirelessOutputName({speaker, named(' Kitchen speaker ', type)}),
+          'Kitchen speaker',
+          reason: '$type',
+        );
+      }
+    });
+
+    test('is empty on the phone itself, on a wire and for a call route', () {
+      expect(wirelessOutputName({}), isNull);
+      expect(
+        wirelessOutputName({
+          named('Phone', AudioDeviceType.builtInSpeaker),
+          named('Wired', AudioDeviceType.wiredHeadphones),
+          named('DAC', AudioDeviceType.usbAudio),
+          named('Headset call', AudioDeviceType.bluetoothSco),
+          // A paired microphone is not where music plays.
+          named('Mic', AudioDeviceType.bluetoothA2dp, output: false),
+          named('  ', AudioDeviceType.bluetoothA2dp),
+        }),
+        isNull,
       );
     });
   });

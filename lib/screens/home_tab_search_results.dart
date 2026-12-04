@@ -107,13 +107,35 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
     }
 
     return ErrorCard(
-      error: l10n.errorUrlFetchFailed,
+      error: looksLikeUrlOrSpotifyUri(_urlController.text.trim())
+          ? l10n.errorUrlFetchFailed
+          : l10n.searchFailed,
       colorScheme: colorScheme,
       onRetry: retry,
     );
   }
 
   Widget _buildEmptySearchResultWidget(ColorScheme colorScheme) {
+    final settings = ref.read(settingsProvider);
+    final extensions = ref.read(extensionProvider).extensions;
+    // Nothing could have searched: the cause is a missing extension, not
+    // the keyword.
+    final canSearch =
+        HomeSearchProviderPolicy.hasProvider(
+          settings.searchProvider,
+          extensions,
+        ) ||
+        (settings.useExtensionProviders &&
+            extensions.any((e) => e.enabled && e.hasMetadataProvider));
+    if (!canSearch) return _buildNoSearchProviderMessage(colorScheme);
+    final filter = HomeSearchProviderPolicy.canonicalFilterId(
+      HomeSearchProviderPolicy.displayFilterSelection(
+        ref.read(trackProvider).selectedSearchFilter,
+        settings.defaultSearchTab,
+        settings.searchProvider,
+        extensions,
+      ),
+    );
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 340),
       child: Column(
@@ -131,7 +153,9 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
           ),
           const SizedBox(height: 16),
           Text(
-            context.l10n.errorNoTracksFound,
+            filter == 'track'
+                ? context.l10n.errorNoTracksFound
+                : context.l10n.searchNoResults,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
               color: colorScheme.onSurface,
@@ -228,6 +252,9 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
       artistOf: (p) => p.$1.artistName,
       durationOf: (p) => p.$1.duration,
       dateOf: (p) => p.$1.releaseDate,
+      albumOf: (p) => p.$1.albumName,
+      discOf: (p) => p.$1.discNumber,
+      trackOf: (p) => p.$1.trackNumber,
     );
     final sortedTracks = sortedPairs.map((p) => p.$1).toList(growable: false);
     final sortedIndexes = sortedPairs.map((p) => p.$2).toList(growable: false);
@@ -966,7 +993,8 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
 
   void _triggerSearchWithFilter(String? filter) {
     final text = _urlController.text.trim();
-    if (text.isEmpty || text.length < _HomeTabState._minLiveSearchChars) return;
+    // As short as Enter accepts, so a filter applies to every result shown.
+    if (text.length < _HomeTabState._minSubmitSearchChars) return;
     if (looksLikeUrlOrSpotifyUri(text)) return;
 
     _lastSearchQuery = null;
@@ -1091,7 +1119,7 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
       return;
     }
 
-    if (text.length >= 2) {
+    if (text.length >= _HomeTabState._minSubmitSearchChars) {
       _performSearch(text);
     }
     _searchFocusNode.unfocus();

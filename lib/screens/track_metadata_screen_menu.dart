@@ -131,6 +131,12 @@ extension _TrackMetadataMenu on _TrackMetadataScreenState {
         dividerAbove: _fileExists,
         onTap: () => _copyToClipboard(screenContext, cleanFilePath),
       ),
+      if (_fileExists && canRevealInFileManager(cleanFilePath))
+        _MetadataOption(
+          icon: revealInFileManagerIcon,
+          label: revealInFileManagerLabel(l10n),
+          onTap: () => revealWithFeedback(screenContext, cleanFilePath),
+        ),
       _MetadataOption(
         icon: Icons.copy_all_rounded,
         label: l10n.trackOptionCopyTrackAndArtist,
@@ -404,6 +410,8 @@ extension _TrackMetadataMenu on _TrackMetadataScreenState {
       showMosixContextMenu<void>(
         context: screenContext,
         anchor: anchor,
+        // The header's More button is a round glass button of its own.
+        roundControl: anchor != null,
         builder: buildMenu,
       );
       return;

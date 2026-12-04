@@ -7,7 +7,6 @@ import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/local_track_redownload_service.dart';
 import 'package:mosix/services/playable_media.dart';
-import 'package:mosix/utils/file_access.dart';
 
 /// Keeps one file lookup for an unchanged, ordered collection selection.
 @immutable
@@ -34,7 +33,8 @@ final collectionTrackFilesProvider = FutureProvider.autoDispose
     );
 
 /// The playable files of [tracks] that have a download or a local copy, in
-/// order; tracks without one, and cue sheet entries, are left out.
+/// order; tracks without one are left out. A CUE sheet track plays from its
+/// sheet's audio file but has no file of its own to delete or share.
 Future<List<PlayableMedia>> resolveCollectionTrackFiles(
   PlaybackController playback,
   List<Track> tracks,
@@ -43,8 +43,7 @@ Future<List<PlayableMedia>> resolveCollectionTrackFiles(
   return [
     for (var index = 0; index < tracks.length; index++)
       if (paths[index] case final path?)
-        if (path.isNotEmpty && !isCueVirtualPath(path))
-          playableFromTrack(tracks[index], path),
+        if (path.isNotEmpty) playableFromTrack(tracks[index], path),
   ];
 }
 

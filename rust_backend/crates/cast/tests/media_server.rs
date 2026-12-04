@@ -4,6 +4,7 @@
 use mosix_cast::MediaServer;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 
 struct Reply {
     status: u16,
@@ -208,8 +209,29 @@ async fn dlna_renderers_get_their_headers_and_cast_receivers_do_not() {
 
         let timed = fetch_with(&song, "GET", &[("TimeSeekRange.dlna.org", "npt=10.0-")]);
         assert_eq!(timed.status, 406, "only byte ranges are offered");
+        let from_start = fetch_with(&song, "GET", &[("TimeSeekRange.dlna.org", "npt=0-")]);
+        assert_eq!(from_start.status, 200, "a range from the start is the file");
+        assert_eq!(from_start.body.len(), 5000);
 
-        server.set_dlna(true);
+        // Names in title case, for renderers that compare them exactly.
+        let names: Vec<&str> = from_start
+            .headers
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        for name in ["Content-Type", "Content-Length", "Accept-Ranges"] {
+            assert!(names.contains(&name), "{name} in {names:?}");
+        }
+        assert!(song.ends_with(".flac"), "{song}");
+        assert!(cover.ends_with(".jpg"), "{cover}");
+
+        server.set_dlna(Some("http-get:*:audio/x-flac:*,http-get:*:image/jpeg:*"));
+        let spelled = fetch(&song, "HEAD", None);
+        assert_eq!(
+            spelled.header("content-type"),
+            Some("audio/x-flac"),
+            "the type as the renderer lists it, as in the DIDL"
+        );
         let image = fetch(&cover, "GET", None);
         assert_eq!(image.header("transferMode.dlna.org"), Some("Interactive"));
         assert!(
@@ -232,4 +254,49 @@ async fn dlna_renderers_get_their_headers_and_cast_receivers_do_not() {
     .await
     .unwrap();
     drop((song, cover, relayed, server));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn requests_are_logged_once_per_kind_without_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private song.flac");
+    std::fs::write(&path, vec![1u8; 2000]).unwrap();
+    let server = MediaServer::bind("127.0.0.1".parse().unwrap())
+        .await
+        .unwrap();
+    let lines = Arc::<Mutex<Vec<(String, String)>>>::default();
+    let sink = Arc::clone(&lines);
+    server.set_log(Arc::new(move |level: &str, message: &str| {
+        let line = (level.to_owned(), message.to_owned());
+        sink.lock().unwrap().push(line);
+    }));
+    let song = server
+        .register(path.to_str().unwrap(), "audio/flac")
+        .unwrap();
+    let token = song.rsplit('/').next().unwrap().to_owned();
+    tokio::task::spawn_blocking(move || {
+        let ranged = [("Range", "bytes=0-"), ("User-Agent", "Renderer/1.0")];
+        fetch_with(&song, "GET", &ranged);
+        // The same kind of request again is not logged again.
+        fetch_with(&song, "GET", &[("Range", "bytes=1000-")]);
+        fetch(&song.replace(".flac", "0.flac"), "GET", None);
+    })
+    .await
+    .unwrap();
+    let lines = lines.lock().unwrap().clone();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0].0, "debug");
+    assert!(
+        lines[0]
+            .1
+            .ends_with("*.flac HTTP/1.1 [range: bytes=0-] [user-agent: Renderer/1.0] -> 206"),
+        "{}",
+        lines[0].1
+    );
+    assert_eq!(lines[1].0, "warn");
+    assert!(lines[1].1.ends_with("-> 404"), "{}", lines[1].1);
+    for (_, line) in &lines {
+        assert!(!line.contains("private"), "no paths: {line}");
+        assert!(!line.contains(&token[..20]), "the token is cut: {line}");
+    }
 }

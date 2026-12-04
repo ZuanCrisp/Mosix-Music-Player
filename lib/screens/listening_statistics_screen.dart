@@ -336,6 +336,9 @@ class _ListeningStatisticsScreenState
         ? 0
         : days.map((e) => e.value).reduce((a, b) => a > b ? a : b);
     final textTheme = Theme.of(context).textTheme;
+    final recording = ref.watch(
+      settingsProvider.select((s) => s.listeningStatisticsEnabled),
+    );
     return [
       SliverToBoxAdapter(
         child: Padding(
@@ -383,7 +386,11 @@ class _ListeningStatisticsScreenState
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(context.l10n.listeningStatsEmpty),
+            child: Text(
+              recording
+                  ? context.l10n.listeningStatsEmpty
+                  : context.l10n.listeningStatsRecordingOff,
+            ),
           ),
         ),
       if (days.isNotEmpty) ...[
@@ -434,11 +441,12 @@ class _ListeningStatisticsScreenState
           ),
         ),
       ],
-      SliverToBoxAdapter(
-        child: SettingsSectionHeader(
-          title: context.l10n.listeningStatsTopArtists,
+      if (topArtists.isNotEmpty)
+        SliverToBoxAdapter(
+          child: SettingsSectionHeader(
+            title: context.l10n.listeningStatsTopArtists,
+          ),
         ),
-      ),
       SliverList.list(
         children: [
           for (final (index, artist) in topArtists.indexed)
@@ -480,11 +488,12 @@ class _ListeningStatisticsScreenState
             ),
         ],
       ),
-      SliverToBoxAdapter(
-        child: SettingsSectionHeader(
-          title: context.l10n.listeningStatsTopTracks,
+      if (topTracks.isNotEmpty)
+        SliverToBoxAdapter(
+          child: SettingsSectionHeader(
+            title: context.l10n.listeningStatsTopTracks,
+          ),
         ),
-      ),
       SliverList.list(
         children: [
           for (final (index, total) in topTracks.indexed)

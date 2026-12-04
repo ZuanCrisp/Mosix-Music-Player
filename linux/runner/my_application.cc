@@ -9,6 +9,7 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "url_scheme.h"
 
 // Smallest window, in logical pixels, that the desktop layouts support.
 static constexpr gint kMinimumWidth = 800;

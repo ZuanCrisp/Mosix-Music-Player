@@ -11,8 +11,19 @@ class _Footnote extends StatelessWidget {
     builder: (context, constraints) {
       final inset = settingsHorizontalInset(context, constraints.maxWidth) + 16;
       final theme = Theme.of(context);
+      // The form's notes sit on its control column.
+      final column = MosixSettingsForm.of(context)
+          ? settingsFormColumn(constraints.maxWidth)
+          : null;
       return Padding(
-        padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
+        padding: column == null
+            ? EdgeInsets.fromLTRB(inset, 4, inset, 8)
+            : EdgeInsetsDirectional.fromSTEB(
+                column.controls,
+                0,
+                column.right,
+                8,
+              ),
         child: Text(
           text,
           style: theme.textTheme.bodySmall?.copyWith(
@@ -54,6 +65,44 @@ class _DetailValue extends StatelessWidget {
   }
 }
 
+/// The desktop form's preset pop-up. A tone matching no preset shows as
+/// Custom; saved presets add a button to manage them.
+class _FormPresetRow extends ConsumerWidget {
+  const _FormPresetRow({required this.onManage});
+
+  final VoidCallback onManage;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final saved = ref.watch(equalizerProvider.select((s) => s.presets));
+    final selected = ref.watch(_selectedEqualizerPresetProvider);
+    final presets = [...EqualizerPreset.builtIn, ...saved];
+    final custom = selected == null;
+    final offset = custom ? 1 : 0;
+    return SettingsFormChoiceRow(
+      title: l10n.equalizerPresets,
+      labels: [
+        if (custom) l10n.equalizerCustom,
+        for (final preset in presets) preset.name,
+      ],
+      selectedIndex: custom ? 0 : presets.indexOf(selected),
+      onChanged: (index) {
+        if (index < offset) return;
+        ref
+            .read(equalizerProvider.notifier)
+            .applyPreset(presets[index - offset]);
+      },
+      footer: saved.isEmpty
+          ? null
+          : SettingsFormPushButton(
+              title: l10n.equalizerManagePresets,
+              onPressed: onManage,
+            ),
+    );
+  }
+}
+
 /// iOS action cell: tinted text that runs a command instead of navigating.
 class _ActionRow extends StatelessWidget {
   const _ActionRow({
@@ -77,6 +126,13 @@ class _ActionRow extends StatelessWidget {
         : destructive
         ? colors.error
         : colors.primary;
+    if (MosixSettingsForm.of(context)) {
+      return SettingsFormButtonRow(
+        title: label,
+        titleColor: destructive ? colors.error : null,
+        onPressed: onTap,
+      );
+    }
     return Semantics(
       button: true,
       child: Column(
@@ -470,7 +526,10 @@ class _BandEditor extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: EdgeInsets.symmetric(horizontal: tokens.gapLg),
+            padding: settingsRowPadding(
+              context,
+              EdgeInsets.symmetric(horizontal: tokens.gapLg),
+            ),
             child: SizedBox(
               width: double.infinity,
               child: _countPicker(context, ref, count),
@@ -633,7 +692,10 @@ class _BandFader extends StatelessWidget {
                   max: 15,
                   origin: 0,
                   step: 0.5,
-                  knobRadius: ((width - 8) / 2).clamp(9.0, 14.0),
+                  // The form's knobs are 14.5 pt, as its other sliders'.
+                  knobRadius: MosixSettingsForm.of(context)
+                      ? 7.25
+                      : ((width - 8) / 2).clamp(9.0, 14.0),
                   semanticLabel: semanticLabel,
                   semanticFormatterCallback: semantics,
                   onChanged: (v) => onChanged(_snap(v, 0.5)),
@@ -754,6 +816,17 @@ class _SliderTile extends ConsumerWidget {
     final subtitle = control == _ToneControl.preamp
         ? '${context.l10n.equalizerEffectivePreamp}: ${_signed(inputGain)} dB'
         : null;
+    final l10n = context.l10n;
+    // Balance names its side; a bare sign does not say which ear.
+    String format(double v) {
+      if (control != _ToneControl.balance) return _format(v);
+      final percent = v.abs().toStringAsFixed(0);
+      if (percent == '0') return l10n.equalizerBalanceCenter;
+      return v < 0
+          ? l10n.equalizerBalanceLeft(percent)
+          : l10n.equalizerBalanceRight(percent);
+    }
+
     void onChanged(double value) => ref
         .read(equalizerProvider.notifier)
         .update(control.change(ref.read(equalizerProvider).settings, value));
@@ -761,12 +834,14 @@ class _SliderTile extends ConsumerWidget {
     final colors = theme.colorScheme;
     final tokens = context.tokens;
     final mosix = context.isMosix;
+    // The desktop form draws its own slider and no hairlines between rows.
+    final levelSlider = mosix && !MosixSettingsForm.of(context);
     final content = Padding(
       padding: EdgeInsetsDirectional.fromSTEB(
         tokens.rowPaddingH + (indented && !mosix ? 24 + tokens.rowIconGap : 0),
         tokens.rowPaddingVCompact,
         tokens.rowPaddingH,
-        mosix ? 0 : tokens.gapXs,
+        levelSlider ? 0 : tokens.gapXs,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -774,7 +849,7 @@ class _SliderTile extends ConsumerWidget {
           SliderValueHeader(
             title: title,
             subtitle: subtitle,
-            value: _format(value),
+            value: format(value),
             // Mosix rows, like iOS Settings, carry no leading glyphs.
             leading: icon == null || mosix
                 ? null
@@ -784,7 +859,7 @@ class _SliderTile extends ConsumerWidget {
                     size: 24,
                   ),
           ),
-          if (mosix)
+          if (levelSlider)
             MosixLevelSlider(
               value: value.clamp(min, max),
               min: min,
@@ -792,7 +867,7 @@ class _SliderTile extends ConsumerWidget {
               origin: centered ? (min + max) / 2 : null,
               step: step,
               semanticLabel: title,
-              semanticFormatterCallback: _format,
+              semanticFormatterCallback: format,
               onChanged: (v) => onChanged(_snap(v, step).clamp(min, max)),
             )
           else
@@ -802,7 +877,7 @@ class _SliderTile extends ConsumerWidget {
               max: max,
               centered: centered,
               semanticLabel: title,
-              semanticFormatterCallback: _format,
+              semanticFormatterCallback: format,
               onChanged: (v) => onChanged(_snap(v, step).clamp(min, max)),
             ),
         ],
@@ -810,7 +885,7 @@ class _SliderTile extends ConsumerWidget {
     );
     return SettingsSearchTarget(
       label: title,
-      child: mosix && !last
+      child: levelSlider && !last
           ? Column(
               mainAxisSize: MainAxisSize.min,
               children: [

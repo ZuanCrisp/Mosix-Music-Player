@@ -1,8 +1,11 @@
+import 'dart:math' show Random;
+
 import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/models/album_track_order.dart';
 import 'package:mosix/models/download_history.dart';
+import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/services/history_database.dart';
 import 'package:mosix/services/library_database.dart';
@@ -298,4 +301,20 @@ Future<void> playLocalAlbum(
   await ref
       .read(playbackProvider.notifier)
       .playLocalLibraryQueue(tracks, startItem: tracks.first);
+}
+
+/// Plays a scanned album in shuffle from a random song, as the album
+/// page's Shuffle does.
+Future<void> shuffleLocalAlbum(
+  WidgetRef ref,
+  List<LocalLibraryItem> items,
+) async {
+  if (items.isEmpty) return;
+  await ref.read(musicPlayerControllerProvider).setShuffle(true);
+  await ref
+      .read(playbackProvider.notifier)
+      .playLocalLibraryQueue(
+        items,
+        startItem: items[Random().nextInt(items.length)],
+      );
 }

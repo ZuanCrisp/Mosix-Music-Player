@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/settings/about_page.dart';
 import 'package:mosix/screens/settings/settings_tab.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/settings_search_catalog.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
 import 'support/page_back.dart';
@@ -72,6 +74,37 @@ void main() {
     });
   }
 
+  testWidgets('podcast and audiobook rows are found by search', (tester) async {
+    await pumpSettings(tester);
+    for (final (query, row, page) in [
+      ('new episodes', 'Check for new episodes', 'Podcasts and audiobooks'),
+      ('audiobook folders', 'Audiobook folders', 'Podcasts and audiobooks'),
+      ('skip forward', 'Skip forward', 'Playback'),
+    ]) {
+      await tester.enterText(find.byType(TextField), query);
+      await tester.pump();
+      expect(find.text(row), findsWidgets, reason: query);
+      expect(find.text(page), findsWidgets, reason: query);
+    }
+  });
+
+  testWidgets('startup tab search follows Radio visibility', (tester) async {
+    await pumpSettings(tester);
+    await tester.enterText(find.byType(TextField), 'radio default tab');
+    await tester.pumpAndSettle();
+    final startup = find.text('Startup tab');
+    expect(startup, findsNothing);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(SettingsTab)),
+    );
+    container.read(settingsProvider.notifier).setShowRadioTab(true);
+    await tester.pumpAndSettle();
+    expect(startup, findsOneWidget);
+    container.read(settingsProvider.notifier).setPlayerMode('external');
+    await tester.pumpAndSettle();
+    expect(startup, findsNothing);
+  });
+
   testWidgets('network protocols are discoverable from Settings', (
     tester,
   ) async {
@@ -81,6 +114,33 @@ void main() {
       await tester.pump();
       expect(find.text('Network storage'), findsOneWidget);
     }
+  });
+
+  testWidgets('results point at rows their page builds', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const Scaffold(),
+      ),
+    );
+    final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
+    final catalog = SettingsSearchCatalog(l10n);
+    Set<String> titles(List<SettingsSearchEntry> entries) => {
+      for (final entry in entries) entry.title,
+    };
+
+    expect(titles(catalog.library), contains(l10n.libraryAddFolder));
+    final startup = catalog.app.singleWhere(
+      (entry) => entry.title == l10n.optionsStartupTab,
+    );
+    expect(startup.matches(SettingsSearchQuery('default tab')), isTrue);
+    expect(titles(catalog.library), isNot(contains(l10n.libraryFolder)));
+    expect(titles(catalog.download), isNot(contains(l10n.downloadLossyFormat)));
+    final clearAll = catalog.cache.singleWhere(
+      (entry) => entry.title == l10n.cacheClearAll,
+    );
+    expect(clearAll.targetLabel, l10n.cacheClearAll);
   });
 
   testWidgets(

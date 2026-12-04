@@ -303,8 +303,9 @@ extension _QueueTabSelectionActions on _QueueTabState {
     );
 
     if (totalTracks == 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.snackbarSelectedPlaylistsEmpty)),
+      showAppSnackBar(
+        context,
+        content: Text(context.l10n.snackbarSelectedPlaylistsEmpty),
       );
       return;
     }
@@ -337,7 +338,8 @@ extension _QueueTabSelectionActions on _QueueTabState {
     final extensionState = ref.read(extensionProvider);
     final queueNotifier = ref.read(downloadQueueProvider.notifier);
 
-    void enqueueAll({String? qualityOverride, String? service}) {
+    /// False when no extension can download, which it says itself.
+    bool enqueueAll({String? qualityOverride, String? service}) {
       final svc =
           service ??
           resolveEffectiveDownloadService(
@@ -346,11 +348,12 @@ extension _QueueTabSelectionActions on _QueueTabState {
           );
       if (svc.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(context.l10n.extensionsNoDownloadProvider)),
+          showAppSnackBar(
+            context,
+            content: Text(context.l10n.extensionsNoDownloadProvider),
           );
         }
-        return;
+        return false;
       }
       queueNotifier.addBatchesToQueue(
         [
@@ -363,6 +366,7 @@ extension _QueueTabSelectionActions on _QueueTabState {
         svc,
         qualityOverride: qualityOverride,
       );
+      return true;
     }
 
     if (settings.askQualityBeforeDownload || settings.allowQualityVariants) {
@@ -371,7 +375,7 @@ extension _QueueTabSelectionActions on _QueueTabState {
         trackName: context.l10n.tracksCount(totalTracks),
         artistName: context.l10n.playlistsCount(selectedPlaylists.length),
         onSelect: (quality, service) {
-          enqueueAll(qualityOverride: quality, service: service);
+          if (!enqueueAll(qualityOverride: quality, service: service)) return;
           if (!mounted) return;
           _exitPlaylistSelectionMode();
           showAppSnackBar(
@@ -381,7 +385,7 @@ extension _QueueTabSelectionActions on _QueueTabState {
         },
       );
     } else {
-      enqueueAll();
+      if (!enqueueAll()) return;
       _exitPlaylistSelectionMode();
       showAppSnackBar(
         context,
@@ -411,8 +415,9 @@ extension _QueueTabSelectionActions on _QueueTabState {
 
     if (!context.mounted) return;
     _exitPlaylistSelectionMode();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.l10n.collectionPlaylistsDeleted(count))),
+    showAppSnackBar(
+      context,
+      content: Text(context.l10n.collectionPlaylistsDeleted(count)),
     );
   }
 

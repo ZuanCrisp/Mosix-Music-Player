@@ -5,6 +5,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:audio_service/audio_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoButton, CupertinoIcons;
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/controllers/clickable_metadata.dart' show pushPage;
@@ -14,25 +15,37 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/lyrics_translation_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/runtime_profile_provider.dart'
+    show lowEndDeviceProvider;
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/equalizer_screen.dart';
+import 'package:mosix/services/playback_deck.dart' show playbackTempoSupport;
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/player_artwork_theme.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
+import 'package:mosix/widgets/desktop/desktop_commands.dart';
 import 'package:mosix/widgets/desktop/desktop_inspector.dart';
+import 'package:mosix/widgets/desktop/desktop_player_bar.dart'
+    show toggleDesktopMiniPlayer;
 import 'package:mosix/widgets/desktop/desktop_window.dart';
 import 'package:mosix/widgets/lyrics_options_button.dart';
 import 'package:mosix/widgets/material_player_backdrop.dart';
+import 'package:mosix/widgets/mini_player_glyph.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
+import 'package:mosix/widgets/mosix_moving_backdrop.dart';
 import 'package:mosix/widgets/mosix_playback_button.dart';
 import 'package:mosix/widgets/mosix_player_background.dart';
-import 'package:mosix/widgets/mosix_player_favorite_button.dart';
 import 'package:mosix/widgets/mosix_player_queue.dart';
 import 'package:mosix/widgets/no_scrollbars.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/player_details_sheet.dart';
+import 'package:mosix/widgets/player_kinds/player_chapters_sheet.dart';
+import 'package:mosix/widgets/player_kinds/player_kind_actions.dart';
+import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
+import 'package:mosix/widgets/player_kinds/player_kind_widgets.dart';
 import 'package:mosix/widgets/player_lyrics_section.dart';
 import 'package:mosix/widgets/player_metadata_title.dart';
 import 'package:mosix/widgets/playback_source_label.dart';
@@ -82,8 +95,13 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
       (previous, next) {
         if (previous?.value?.id != next.value?.id) _seekPreview.reset();
         if (previous?.value?.id == next.value?.id && previous != null) return;
+        // A station or talk has no tags, lyrics or format to read.
+        final item = next.value;
         unawaited(
-          _metadata.load(next.value, inspectUnresolvedContentUri: true),
+          _metadata.load(
+            mediaKindOf(item).isSong ? item : null,
+            inspectUnresolvedContentUri: true,
+          ),
         );
       },
       fireImmediately: true,
@@ -102,6 +120,17 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
   /// Centers the top buttons on the traffic lights' row.
   static double _controlsTop(BuildContext context) =>
       (desktopTitleBarHeightFor(context) - 36) / 2;
+
+  static Widget _closeButton(BuildContext context, bool mosix) => _RoundButton(
+    key: const ValueKey('desktop-now-playing-close'),
+    tooltip: desktopTooltip(
+      context,
+      MaterialLocalizations.of(context).closeButtonTooltip,
+      DesktopCommand.dismiss,
+    ),
+    icon: mosix ? CupertinoIcons.xmark : Icons.close,
+    onPressed: closeDesktopNowPlaying,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -130,9 +159,26 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (mosix)
-              MosixPlayerBackground(artUri: mediaItem?.artUri)
-            else if (mediaItem != null)
+            if (mosix) ...[
+              MosixPlayerBackground(artUri: mediaItem?.artUri),
+              // Opt-in, as on the phone; the reference app's page always
+              // drifts. Watched here, so play and pause do not rebuild it.
+              Consumer(
+                builder: (context, ref, _) =>
+                    !ref.watch(
+                      settingsProvider.select((s) => s.playerMovingBackground),
+                    )
+                    ? const SizedBox.shrink()
+                    : MosixMovingBackdrop(
+                        key: const ValueKey('desktop-now-playing-drift'),
+                        artUri: mediaItem?.artUri?.toString(),
+                        visible: true,
+                        moving:
+                            ref.watch(playbackPlayingProvider) &&
+                            !ref.watch(lowEndDeviceProvider),
+                      ),
+              ),
+            ] else if (mediaItem != null)
               MaterialPlayerBackdrop(
                 mediaItem: mediaItem,
                 colorScheme: colorScheme,
@@ -168,78 +214,123 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
               builder: (context, fullScreen, button) => PositionedDirectional(
                 top: _controlsTop(context),
                 start: desktopTitleBarInContentFor(context) && !fullScreen
-                    ? desktopWindowControlsWidthFor(context) + 12
+                    ? desktopWindowControlsWidthFor(context) + (mosix ? 23 : 12)
                     : 20,
                 child: button!,
               ),
-              child: _RoundButton(
-                key: const ValueKey('desktop-now-playing-close'),
-                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                icon: mosix ? CupertinoIcons.xmark : Icons.close,
-                onPressed: closeDesktopNowPlaying,
-              ),
+              child: mosix
+                  // As in the reference app, the mini player sits beside
+                  // close in one capsule.
+                  ? _Capsule(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _closeButton(context, mosix),
+                          _RoundButton(
+                            tooltip: desktopTooltip(
+                              context,
+                              context.l10n.desktopMenuMiniPlayer,
+                              DesktopCommand.miniPlayer,
+                            ),
+                            icon: CupertinoIcons.rectangle_on_rectangle,
+                            glyph: const MiniPlayerGlyph(
+                              key: ValueKey('desktop-now-playing-mini-glyph'),
+                            ),
+                            onPressed: toggleDesktopMiniPlayer,
+                          ),
+                        ],
+                      ),
+                    )
+                  : _closeButton(context, mosix),
             ),
             PositionedDirectional(
               top: _controlsTop(context),
-              end: 20,
-              width: 260,
+              end: mosix ? 8.5 : 20,
+              width: mosix ? 179 : 260,
               child: _Capsule(
                 child: PlayerVolumeControl(
                   foreground: mosix ? Colors.white : colorScheme.onSurface,
+                  compact: mosix,
                 ),
               ),
             ),
             PositionedDirectional(
-              bottom: 20,
-              end: 20,
+              bottom: mosix ? 11 : 20,
+              end: mosix ? 10 : 20,
               child: ValueListenableBuilder<DesktopInspectorPanel?>(
                 valueListenable: desktopInspectorPanel,
                 builder: (context, panel, _) => _Capsule(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Mosix reaches Speed and pitch from its More menu;
-                      // the Material player has no More menu.
-                      if (!mosix) ...[
-                        Consumer(
-                          builder: (context, ref, _) => _RoundButton(
-                            key: const ValueKey('desktop-now-playing-tempo'),
-                            tooltip: context.l10n.playbackTempoTitle,
-                            icon: Icons.speed,
-                            selected: ref.watch(
-                              settingsProvider.select(
-                                (settings) =>
-                                    settings.playbackSpeed != 1 ||
-                                    settings.playbackPitch != 0,
+                  child: Consumer(
+                    builder: (context, ref, upNext) {
+                      final kind = ref.watch(playerMediaKindProvider);
+                      final chapters =
+                          kind.isSpoken &&
+                          ref.watch(playerChaptersProvider).isNotEmpty;
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // Mosix reaches Speed and pitch from its More
+                          // menu; the Material player has no More menu. A
+                          // station has no speed to set.
+                          if (!mosix && !kind.isLive) ...[
+                            _RoundButton(
+                              key: const ValueKey('desktop-now-playing-tempo'),
+                              tooltip: context.l10n.playbackTempoTitle,
+                              icon: Icons.speed,
+                              selected: kind.isSpoken
+                                  ? ref.watch(playerSpokenSpeedProvider) != 1
+                                  : ref.watch(
+                                      settingsProvider.select(
+                                        (settings) =>
+                                            settings.playbackSpeed != 1 ||
+                                            settings.playbackPitch != 0,
+                                      ),
+                                    ),
+                              onPressed: () => showPlaybackTempoSheet(context),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          // Talk lists its chapters where songs show lyrics.
+                          if (kind.isSong || chapters) ...[
+                            _RoundButton(
+                              tooltip: kind.isSong
+                                  ? desktopTooltip(
+                                      context,
+                                      context.l10n.nowPlayingTabLyrics,
+                                      DesktopCommand.lyrics,
+                                    )
+                                  : context.l10n.playerChapters,
+                              icon: !kind.isSong
+                                  ? (mosix
+                                        ? CupertinoIcons.list_number
+                                        : Icons.format_list_numbered)
+                                  : mosix
+                                  ? CupertinoIcons.quote_bubble
+                                  : Icons.lyrics_outlined,
+                              selected: panel == DesktopInspectorPanel.lyrics,
+                              onPressed: () => toggleDesktopInspector(
+                                DesktopInspectorPanel.lyrics,
                               ),
                             ),
-                            onPressed: () => showPlaybackTempoSheet(context),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      _RoundButton(
-                        tooltip: context.l10n.nowPlayingTabLyrics,
-                        icon: mosix
-                            ? CupertinoIcons.quote_bubble
-                            : Icons.lyrics_outlined,
-                        selected: panel == DesktopInspectorPanel.lyrics,
-                        onPressed: () => toggleDesktopInspector(
-                          DesktopInspectorPanel.lyrics,
-                        ),
+                            SizedBox(width: mosix ? 1.5 : 4),
+                          ],
+                          upNext!,
+                        ],
+                      );
+                    },
+                    child: _RoundButton(
+                      tooltip: desktopTooltip(
+                        context,
+                        context.l10n.nowPlayingUpNext,
+                        DesktopCommand.upNext,
                       ),
-                      const SizedBox(width: 4),
-                      _RoundButton(
-                        tooltip: context.l10n.nowPlayingUpNext,
-                        icon: mosix
-                            ? CupertinoIcons.list_bullet
-                            : Icons.queue_music,
-                        selected: panel == DesktopInspectorPanel.upNext,
-                        onPressed: () => toggleDesktopInspector(
-                          DesktopInspectorPanel.upNext,
-                        ),
-                      ),
-                    ],
+                      icon: mosix
+                          ? CupertinoIcons.list_bullet
+                          : Icons.queue_music,
+                      selected: panel == DesktopInspectorPanel.upNext,
+                      onPressed: () =>
+                          toggleDesktopInspector(DesktopInspectorPanel.upNext),
+                    ),
                   ),
                 ),
               ),
@@ -258,12 +349,10 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
   ) {
     if (panel != null) _lastPanel = panel;
     final reduce = MediaQuery.disableAnimationsOf(context);
-    // Opening follows the inspector's spring; closing matches its exit
-    // (Apple's fast critically damped spring in Mosix, M3 accelerate in Material).
-    final motion = panel != null
+    // Opening follows the inspector's motion; closing matches its exit
+    // (the same timed curve in Mosix, M3 accelerate in Material).
+    final motion = panel != null || context.isMosix
         ? desktopInspectorMotion(context)
-        : context.isMosix
-        ? MosixMotion.fast
         : AppMotionSpec(
             MotionPace.duration(const Duration(milliseconds: 220)),
             Easing.standardAccelerate,
@@ -342,12 +431,17 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
   ) {
     final width = constraints.maxWidth;
     final size = progress.clamp(0.0, 1.0);
-    final columnWidth = lerpDouble(
-      _columnWidthFor(constraints, _largestColumnWidth),
-      _columnWidthFor(constraints, math.min(440.0, width * 0.34)),
-      size,
-    )!;
-    final leading = width * 5 / 11;
+    final mosix = context.isMosix;
+    // Mosix keeps the reference app's column: 28% of the window, at least
+    // 360, beside a panel that takes the trailing half.
+    final columnWidth = mosix
+        ? math.max(360.0, width * 0.28)
+        : lerpDouble(
+            _columnWidthFor(constraints, _largestColumnWidth),
+            _columnWidthFor(constraints, math.min(440.0, width * 0.34)),
+            size,
+          )!;
+    final leading = mosix ? width / 2 : width * 5 / 11;
     final centerX = lerpDouble(width / 2, leading / 2, progress)!;
     final rtl = Directionality.of(context) == TextDirection.rtl;
     // Whole device pixels, so the fading lyrics never land between pixels
@@ -427,16 +521,26 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                 duration: switchDuration,
                 curve: crossFade.curve,
                 child: NoScrollbars(
-                  child: PlayerLyricsSection(
-                    metadata: _metadata,
-                    seekPreview: _seekPreview,
-                    colorScheme: colorScheme,
-                    isActive: true,
-                    animateWords: showsLyrics,
-                    options: LyricsOptionsButton(
+                  // An episode's or book's chapters take the lyrics' place.
+                  child: Consumer(
+                    builder: (context, ref, lyrics) =>
+                        ref.watch(playerMediaKindProvider).isSpoken
+                        ? const Align(
+                            alignment: AlignmentDirectional.topStart,
+                            child: PlayerChaptersList(padding: EdgeInsets.zero),
+                          )
+                        : lyrics!,
+                    child: PlayerLyricsSection(
                       metadata: _metadata,
+                      seekPreview: _seekPreview,
                       colorScheme: colorScheme,
-                      translationOwner: this,
+                      isActive: true,
+                      animateWords: showsLyrics,
+                      options: LyricsOptionsButton(
+                        metadata: _metadata,
+                        colorScheme: colorScheme,
+                        translationOwner: this,
+                      ),
                     ),
                   ),
                 ),
@@ -455,7 +559,19 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                       key: const ValueKey('desktop-now-playing-upNext'),
                       child: NoScrollbars(
                         child: context.isMosix
-                            ? MosixPlayerQueue(colorScheme: colorScheme)
+                            // The reference app's mode buttons start 89.5
+                            // pt down, 70 pt in from the window's end.
+                            ? Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  top: 17.5,
+                                  end: 12,
+                                ),
+                                child: MosixPlayerQueue(
+                                  colorScheme: colorScheme,
+                                  panel: true,
+                                  modeLabels: true,
+                                ),
+                              )
                             : DesktopMaterialQueue(colorScheme: colorScheme),
                       ),
                     )
@@ -487,7 +603,6 @@ class _PlayerColumn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mosix = context.isMosix;
-    final textTheme = Theme.of(context).textTheme;
     final corners = BorderRadius.circular(mosix ? 12 : 28);
     final artwork = PlayerArtwork(
       artUri: mediaItem.artUri?.toString(),
@@ -496,111 +611,203 @@ class _PlayerColumn extends StatelessWidget {
       cacheWidth: (decodeSize * MediaQuery.devicePixelRatioOf(context)).round(),
       crossfade: playerTrackChangeMotion(context),
     );
+    final cover = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: corners,
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x40000000),
+            blurRadius: 28,
+            offset: Offset(0, 16),
+          ),
+        ],
+      ),
+      child: mosix
+          ? ClipRSuperellipse(borderRadius: corners, child: artwork)
+          : ClipRRect(borderRadius: corners, child: artwork),
+    );
+    final details = _details(context);
+    Widget column(Widget cover) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [cover, ...details],
+    );
+    if (!mosix) return column(AspectRatio(aspectRatio: 1, child: cover));
+    final scaled = _MosixCoverScale(child: cover);
+    // A short window shrinks the cover, not the column, keeping room for
+    // the title and transport below. The rest is built once, outside.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final side = math.max(
+          120.0,
+          math.min(constraints.maxWidth, constraints.maxHeight - 296),
+        );
+        return column(
+          Center(
+            child: SizedBox.square(dimension: side, child: scaled),
+          ),
+        );
+      },
+    );
+  }
+
+  /// The title row and transport under the cover.
+  List<Widget> _details(BuildContext context) {
+    final mosix = context.isMosix;
+    final textTheme = Theme.of(context).textTheme;
+    final kind = mediaKindOf(mediaItem);
     final subtitle = [
       mediaItem.artist,
       mediaItem.album,
     ].whereType<String>().where((part) => part.trim().isNotEmpty).join(' · ');
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // As wide as the column, which the panel motion resizes.
-        AspectRatio(
-          aspectRatio: 1,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: corners,
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x40000000),
-                  blurRadius: 28,
-                  offset: Offset(0, 16),
-                ),
-              ],
-            ),
-            child: mosix
-                ? ClipRSuperellipse(borderRadius: corners, child: artwork)
-                : ClipRRect(borderRadius: corners, child: artwork),
-          ),
-        ),
-        const SizedBox(height: 28),
-        Row(
-          children: [
-            Expanded(
-              child: PlayerTrackCrossfade(
-                trackKey: mediaItem.id,
-                alignment: AlignmentDirectional.topStart,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    PlayerMetadataTitle(
-                      mediaItem: mediaItem,
-                      metadata: metadata,
-                      style:
-                          (mosix ? textTheme.titleMedium : textTheme.titleLarge)
-                              ?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: colorScheme.onSurface,
-                              ),
+    // Mosix's title is fully white and its subtitle white at 56%, as the
+    // reference app's measure over the artwork.
+    final subtitleStyle = mosix
+        ? textTheme.bodyMedium?.copyWith(
+            fontSize: 13,
+            color: colorScheme.onSurface.withValues(alpha: 0.56),
+          )
+        : textTheme.titleSmall?.copyWith(color: colorScheme.onSurfaceVariant);
+    return [
+      SizedBox(height: mosix ? 19 : 28),
+      Row(
+        children: [
+          Expanded(
+            child: PlayerTrackCrossfade(
+              trackKey: mediaItem.id,
+              alignment: AlignmentDirectional.topStart,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  PlayerMetadataTitle(
+                    mediaItem: mediaItem,
+                    metadata: metadata,
+                    style:
+                        (mosix
+                                ? textTheme.titleMedium?.copyWith(fontSize: 15)
+                                : textTheme.titleLarge)
+                            ?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: colorScheme.onSurface.withValues(alpha: 1),
+                            ),
+                    maxLines: 1,
+                  ),
+                  if (!kind.isSong)
+                    PlayerKindSubtitle(item: mediaItem, style: subtitleStyle)
+                  else if (subtitle.isNotEmpty)
+                    Text(
+                      subtitle,
                       maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: subtitleStyle,
                     ),
-                    if (subtitle.isNotEmpty)
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style:
-                            (mosix
-                                    ? textTheme.bodyMedium
-                                    : textTheme.titleSmall)
-                                ?.copyWith(color: colorScheme.onSurfaceVariant),
-                      ),
-                    PlaybackSourceLabel(
-                      item: mediaItem,
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ],
-                ),
+                  PlaybackSourceLabel(
+                    item: mediaItem,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                  // The chapter list opens in the side panel.
+                  PlayerSpokenDetails(
+                    kind: kind,
+                    color: colorScheme.onSurfaceVariant,
+                    onChaptersTap: () {
+                      if (desktopInspectorPanel.value !=
+                          DesktopInspectorPanel.lyrics) {
+                        toggleDesktopInspector(DesktopInspectorPanel.lyrics);
+                      }
+                    },
+                  ),
+                ],
               ),
             ),
-            if (mosix) ...[
+          ),
+          if (mosix) ...[
+            // Talk has no star to give.
+            if (!kind.isSpoken) ...[
               const SizedBox(width: 8),
               _ActionDisc(
-                child: MosixPlayerFavoriteButton(
+                child: PlayerFavoriteSlot(
                   mediaItem: mediaItem,
                   color: colorScheme.onSurface,
                   iconSize: _actionIconSize,
                   padding: _actionPadding,
                 ),
               ),
-              const SizedBox(width: 8),
-              _ActionDisc(
-                child: _PlayerMoreButton(
-                  mediaItem: mediaItem,
-                  metadata: metadata,
-                  colorScheme: colorScheme,
-                ),
-              ),
             ],
+            const SizedBox(width: 8),
+            _ActionDisc(
+              child: _PlayerMoreButton(
+                mediaItem: mediaItem,
+                metadata: metadata,
+                colorScheme: colorScheme,
+              ),
+            ),
           ],
-        ),
-        PlayerPlaybackControls(
-          key: ValueKey(mediaItem.id),
-          mediaId: mediaItem.id,
-          duration: mediaItem.duration ?? Duration.zero,
-          seekPreview: seekPreview,
-          colorScheme: colorScheme,
-          metadata: metadata,
-          compact: true,
-          edgeAligned: true,
-        ),
-      ],
-    );
+        ],
+      ),
+      PlayerPlaybackControls(
+        key: ValueKey(mediaItem.id),
+        mediaId: mediaItem.id,
+        duration: mediaItem.duration ?? Duration.zero,
+        seekPreview: seekPreview,
+        colorScheme: colorScheme,
+        metadata: metadata,
+        compact: true,
+        edgeAligned: true,
+        kind: kind,
+      ),
+    ];
   }
 }
 
-const _actionIconSize = 16.0;
-const _actionPadding = EdgeInsets.all(8);
+const _actionIconSize = 14.0;
+const _actionPadding = EdgeInsets.all(6);
+
+/// Mosix's cover steps back while paused, as the reference app's does,
+/// and springs on from where it is when playback flips.
+class _MosixCoverScale extends ConsumerStatefulWidget {
+  const _MosixCoverScale({required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<_MosixCoverScale> createState() => _MosixCoverScaleState();
+}
+
+class _MosixCoverScaleState extends ConsumerState<_MosixCoverScale>
+    with SingleTickerProviderStateMixin {
+  static const _pausedScale = 0.73;
+
+  late final AnimationController _scale = AnimationController.unbounded(
+    vsync: this,
+    value: ref.read(playbackPlayingProvider) ? 1 : _pausedScale,
+  );
+
+  @override
+  void dispose() {
+    _scale.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<bool>(playbackPlayingProvider, (_, playing) {
+      final target = playing ? 1.0 : _pausedScale;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _scale.value = target;
+        return;
+      }
+      _scale.animateWith(
+        SpringSimulation(
+          MosixMotion.slowSpring,
+          _scale.value,
+          target,
+          _scale.velocity,
+        ),
+      );
+    });
+    return ScaleTransition(scale: _scale, child: widget.child);
+  }
+}
 
 /// The translucent disc behind the Favorite and More buttons.
 class _ActionDisc extends StatelessWidget {
@@ -610,7 +817,7 @@ class _ActionDisc extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
-    dimension: 32,
+    dimension: 26,
     child: ClipOval(
       child: ColoredBox(
         color: Colors.white.withValues(alpha: 0.14),
@@ -620,7 +827,245 @@ class _ActionDisc extends StatelessWidget {
   );
 }
 
-/// Actions for the playing song, including the desktop Equalizer entry.
+/// A row the player bar adds at the end of the playing song's menu.
+class DesktopPlayerMenuExtra {
+  const DesktopPlayerMenuExtra(this.label, this.onSelected);
+
+  final String label;
+  final VoidCallback onSelected;
+}
+
+/// Opens the playing song's actions, including the desktop Equalizer entry,
+/// above the button at [context] or [anchor]; [extras] end the menu.
+Future<void> showDesktopPlayerMoreMenu(
+  BuildContext context,
+  WidgetRef ref, {
+  required MediaItem mediaItem,
+  required PlayerMetadataController metadata,
+  required ColorScheme colorScheme,
+  Rect? anchor,
+  List<DesktopPlayerMenuExtra> extras = const [],
+}) async {
+  final l10n = context.l10n;
+  final track = ref.read(playerCollectionTrackProvider(mediaItem)).value;
+  final loved =
+      track != null && ref.read(libraryCollectionsProvider).isLoved(track);
+  BuildContext? menu;
+  MosixMenuAction row(
+    BuildContext menuContext,
+    String value,
+    String label, {
+    IconData? icon,
+    String? subtitle,
+    bool disclosure = false,
+    bool selected = false,
+  }) {
+    menu = menuContext;
+    return MosixMenuAction(
+      icon: icon,
+      label: label,
+      subtitle: subtitle,
+      disclosure: disclosure,
+      selected: selected,
+      onPressed: () => Navigator.of(menuContext).pop(value),
+    );
+  }
+
+  final menuAnchor = anchor ?? mosixMenuAnchor(context);
+  // Its actions name this song, so the menu closes when the song changes.
+  final songChange = ref.listenManual(currentMediaItemProvider, (_, next) {
+    final menuContext = menu;
+    if (next.value?.id == mediaItem.id || menuContext == null) return;
+    menu = null;
+    if (menuContext.mounted && ModalRoute.of(menuContext)?.isCurrent == true) {
+      Navigator.of(menuContext).pop();
+    }
+  });
+  final kind = mediaKindOf(mediaItem);
+  final stationSaved =
+      kind.isLive &&
+      ref.read(
+        playerStationFavoriteProvider(
+          mediaCollectionOf(mediaItem) ?? mediaItem.id,
+        ),
+      );
+  List<MosixMenuAction> extraGroup(BuildContext menuContext) => [
+    for (final (index, extra) in extras.indexed)
+      row(menuContext, 'extra:$index', extra.label),
+  ];
+  // A station, episode or book file: its own actions and the playback
+  // ones that apply, none of a song's.
+  List<List<MosixMenuAction>> kindGroups(BuildContext menuContext) => [
+    [
+      if (kind.isLive)
+        row(
+          menuContext,
+          'stationFavorite',
+          stationSaved ? l10n.playerStationRemove : l10n.playerStationAdd,
+          selected: stationSaved,
+        ),
+      if (kind == MediaKind.book) ...[
+        row(menuContext, 'bookmark', l10n.playerAddBookmark),
+        row(menuContext, 'book', l10n.playerGoToBook),
+      ],
+      if (kind == MediaKind.episode) ...[
+        row(menuContext, 'markPlayed', l10n.playerMarkPlayed),
+        row(menuContext, 'show', l10n.playerGoToShow),
+      ],
+    ],
+    [
+      row(menuContext, 'equalizer', l10n.equalizerTitle),
+      if (kind.isSpoken)
+        row(
+          menuContext,
+          'tempo',
+          l10n.playbackTempoSpeed,
+          subtitle: spokenTempoSummary(
+            l10n,
+            support: playbackTempoSupport.value,
+          ),
+        ),
+    ],
+    if (extras.isNotEmpty) extraGroup(menuContext),
+  ];
+  final action = await showMosixContextMenu<String>(
+    context: context,
+    anchor: menuAnchor,
+    preferAbove: true,
+    maxWidth: 240,
+    builder: (menuContext) => MosixContextMenu(
+      dense: true,
+      groups: !kind.isSong
+          ? kindGroups(menuContext)
+          : [
+              [
+                row(
+                  menuContext,
+                  'playlist',
+                  l10n.collectionAddToPlaylist,
+                  disclosure: true,
+                ),
+              ],
+              [
+                row(menuContext, 'details', l10n.mosixGetInfo),
+                row(
+                  menuContext,
+                  'favorite',
+                  loved ? l10n.mosixFavorited : l10n.mosixFavorite,
+                  selected: loved,
+                ),
+                row(menuContext, 'equalizer', l10n.equalizerTitle),
+                row(
+                  menuContext,
+                  'tempo',
+                  l10n.playbackTempoTitle,
+                  subtitle: playbackTempoSettingsSummary(
+                    l10n,
+                    ref.read(settingsProvider),
+                    support: playbackTempoSupport.value,
+                  ),
+                ),
+              ],
+              [
+                if ((mediaItem.album ?? '').trim().isNotEmpty)
+                  row(menuContext, 'album', l10n.homeGoToAlbum),
+                if ((mediaItem.artist ?? '').trim().isNotEmpty)
+                  row(menuContext, 'artist', l10n.mosixGoToArtist),
+              ],
+              [
+                row(
+                  menuContext,
+                  'share',
+                  l10n.trackMetadataShare,
+                  icon: CupertinoIcons.share,
+                  disclosure: true,
+                ),
+              ],
+              if (extras.isNotEmpty) extraGroup(menuContext),
+            ],
+    ),
+  );
+  songChange.close();
+  if (action == null || !context.mounted) return;
+  if (action.startsWith('extra:')) {
+    extras[int.parse(action.substring('extra:'.length))].onSelected();
+    return;
+  }
+  switch (action) {
+    case 'stationFavorite':
+      await togglePlayerStationFavorite(context, ref, mediaItem);
+    case 'bookmark':
+      await addPlayerBookmark(context, ref, mediaItem);
+    case 'markPlayed':
+      await markPlayerEpisodePlayed(context, ref, mediaItem);
+    case 'show':
+      await openPlayerShow(context, ref, mediaItem);
+    case 'book':
+      openPlayerBook(context, ref, mediaItem);
+    case 'playlist' || 'favorite':
+      await _updatePlayerCollection(
+        context,
+        ref,
+        mediaItem,
+        favorite: action == 'favorite',
+      );
+    case 'details':
+      unawaited(
+        showPlayerDetailsSheet(
+          context,
+          colorScheme,
+          metadata: metadata,
+          mediaItem: mediaItem,
+        ),
+      );
+    case 'equalizer':
+      await pushPage<void>(context, (_) => const EqualizerScreen());
+    case 'tempo':
+      await showPlaybackTempoSheet(context);
+    case 'album':
+      await openPlayingAlbum(
+        context,
+        ref,
+        mediaItem: mediaItem,
+        source: mediaItem.extras?['source']?.toString() ?? '',
+      );
+    case 'artist':
+      await openPlayingArtist(context, ref, mediaItem);
+    case 'share':
+      await showSongShare(
+        context,
+        title: mediaItem.title,
+        artist: mediaItem.artist ?? '',
+      );
+  }
+}
+
+Future<void> _updatePlayerCollection(
+  BuildContext context,
+  WidgetRef ref,
+  MediaItem mediaItem, {
+  required bool favorite,
+}) async {
+  try {
+    final provider = playerCollectionTrackProvider(mediaItem);
+    if (ref.read(provider).hasError) ref.invalidate(provider);
+    final track = await ref.read(provider.future);
+    if (!context.mounted) return;
+    if (favorite) {
+      await ref.read(libraryCollectionsProvider.notifier).toggleLoved(track);
+    } else {
+      await showAddTrackToPlaylistSheet(context, ref, track);
+    }
+  } catch (error) {
+    if (!context.mounted) return;
+    showAppSnackBar(
+      context,
+      content: Text(context.l10n.snackbarError(context.friendlyError(error))),
+    );
+  }
+}
+
+/// The Favorite disc's neighbour: the playing song's actions.
 class _PlayerMoreButton extends ConsumerWidget {
   const _PlayerMoreButton({
     required this.mediaItem,
@@ -632,143 +1077,6 @@ class _PlayerMoreButton extends ConsumerWidget {
   final PlayerMetadataController metadata;
   final ColorScheme colorScheme;
 
-  Future<void> _open(BuildContext context, WidgetRef ref) async {
-    final l10n = context.l10n;
-    final track = ref.read(playerCollectionTrackProvider(mediaItem)).value;
-    final loved =
-        track != null && ref.read(libraryCollectionsProvider).isLoved(track);
-    MosixMenuAction row(
-      BuildContext menuContext,
-      String value,
-      String label, {
-      IconData? icon,
-      String? subtitle,
-      bool disclosure = false,
-      bool selected = false,
-    }) => MosixMenuAction(
-      icon: icon,
-      label: label,
-      subtitle: subtitle,
-      disclosure: disclosure,
-      selected: selected,
-      onPressed: () => Navigator.of(menuContext).pop(value),
-    );
-    final anchor = mosixMenuAnchor(context);
-    final action = await showMosixContextMenu<String>(
-      context: context,
-      anchor: anchor,
-      preferAbove: true,
-      maxWidth: 240,
-      builder: (menuContext) => MosixContextMenu(
-        dense: true,
-        groups: [
-          [
-            row(
-              menuContext,
-              'playlist',
-              l10n.collectionAddToPlaylist,
-              disclosure: true,
-            ),
-          ],
-          [
-            row(menuContext, 'details', l10n.mosixGetInfo),
-            row(
-              menuContext,
-              'favorite',
-              loved ? l10n.mosixFavorited : l10n.mosixFavorite,
-              selected: loved,
-            ),
-            row(menuContext, 'equalizer', l10n.equalizerTitle),
-            row(
-              menuContext,
-              'tempo',
-              l10n.playbackTempoTitle,
-              subtitle: playbackTempoSettingsSummary(
-                l10n,
-                ref.read(settingsProvider),
-              ),
-            ),
-          ],
-          [
-            if ((mediaItem.album ?? '').trim().isNotEmpty)
-              row(menuContext, 'album', l10n.homeGoToAlbum),
-            if ((mediaItem.artist ?? '').trim().isNotEmpty)
-              row(menuContext, 'artist', l10n.mosixGoToArtist),
-          ],
-          [
-            row(
-              menuContext,
-              'share',
-              l10n.trackMetadataShare,
-              icon: CupertinoIcons.share,
-              disclosure: true,
-            ),
-          ],
-        ],
-      ),
-    );
-    if (action == null || !context.mounted) return;
-    switch (action) {
-      case 'playlist' || 'favorite':
-        await _updateCollection(context, ref, favorite: action == 'favorite');
-      case 'details':
-        unawaited(
-          showPlayerDetailsSheet(
-            context,
-            colorScheme,
-            metadata: metadata,
-            mediaItem: mediaItem,
-          ),
-        );
-      case 'equalizer':
-        await pushPage<void>(context, (_) => const EqualizerScreen());
-      case 'tempo':
-        await showPlaybackTempoSheet(context);
-      case 'album':
-        await openPlayingAlbum(
-          context,
-          ref,
-          mediaItem: mediaItem,
-          source: mediaItem.extras?['source']?.toString() ?? '',
-        );
-      case 'artist':
-        await openPlayingArtist(context, ref, mediaItem);
-      case 'share':
-        await showSongShare(
-          context,
-          title: mediaItem.title,
-          artist: mediaItem.artist ?? '',
-        );
-    }
-  }
-
-  Future<void> _updateCollection(
-    BuildContext context,
-    WidgetRef ref, {
-    required bool favorite,
-  }) async {
-    try {
-      final provider = playerCollectionTrackProvider(mediaItem);
-      if (ref.read(provider).hasError) ref.invalidate(provider);
-      final track = await ref.read(provider.future);
-      if (!context.mounted) return;
-      if (favorite) {
-        await ref.read(libraryCollectionsProvider.notifier).toggleLoved(track);
-      } else {
-        await showAddTrackToPlaylistSheet(context, ref, track);
-      }
-    } catch (error) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.l10n.snackbarError(context.friendlyError(error)),
-          ),
-        ),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) => Builder(
     builder: (buttonContext) => MosixPlaybackButton(
@@ -777,7 +1085,13 @@ class _PlayerMoreButton extends ConsumerWidget {
       color: colorScheme.onSurface,
       iconSize: _actionIconSize,
       padding: _actionPadding,
-      onPressed: () => _open(buttonContext, ref),
+      onPressed: () => showDesktopPlayerMoreMenu(
+        buttonContext,
+        ref,
+        mediaItem: mediaItem,
+        metadata: metadata,
+        colorScheme: colorScheme,
+      ),
     ),
   );
 }
@@ -790,14 +1104,82 @@ class _Capsule extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final fill = context.isMosix
-        ? Colors.white.withValues(alpha: 0.12)
+    final mosix = context.isMosix;
+    final fill = mosix
+        ? Colors.white.withValues(alpha: 0.14)
         : scheme.surfaceContainerHigh.withValues(alpha: 0.72);
-    return DecoratedBox(
+    // Mosix's capsule is 36 pt tall with a glass rim, its buttons plain
+    // glyphs 35 pt apart.
+    final capsule = DecoratedBox(
       decoration: ShapeDecoration(color: fill, shape: const StadiumBorder()),
-      child: Padding(padding: const EdgeInsets.all(4), child: child),
+      child: Padding(
+        padding: mosix
+            ? const EdgeInsets.symmetric(horizontal: 2.5, vertical: 0.5)
+            : const EdgeInsets.all(4),
+        child: child,
+      ),
+    );
+    return mosix
+        ? CustomPaint(
+            foregroundPainter: const _GlassRimPainter(),
+            child: capsule,
+          )
+        : capsule;
+  }
+}
+
+/// The reference app's glass capsule edge: a bright hairline along the top
+/// and bottom with a soft glow inside it, and a dark one down the sides.
+class _GlassRimPainter extends CustomPainter {
+  const _GlassRimPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    LinearGradient vertical(List<Color> colors, List<double> stops) =>
+        LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: colors,
+          stops: stops,
+        );
+    const light = Color(0xd4ffffff);
+    const dark = Color(0x9c000000);
+    const clear = Color(0x00ffffff);
+    final radius = Radius.circular(rect.height / 2);
+    // The inside brightens toward both edges, then a glow under the rim.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, radius),
+      Paint()
+        ..shader = vertical(
+          const [Color(0x1affffff), clear, clear, Color(0x1fffffff)],
+          const [0, 0.25, 0.75, 1],
+        ).createShader(rect),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect.deflate(0.75), radius),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.5
+        ..shader = vertical(
+          const [Color(0x73ffffff), clear, clear, Color(0x73ffffff)],
+          const [0, 0.1, 0.9, 1],
+        ).createShader(rect),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect.deflate(0.25), radius),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.5
+        ..shader = vertical(
+          const [light, dark, dark, light],
+          const [0.02, 0.3, 0.7, 0.98],
+        ).createShader(rect),
     );
   }
+
+  @override
+  bool shouldRepaint(_GlassRimPainter oldDelegate) => false;
 }
 
 /// A round icon button over the artwork backdrop; [selected] fills it.
@@ -808,12 +1190,16 @@ class _RoundButton extends StatelessWidget {
     required this.icon,
     required this.onPressed,
     this.selected = false,
+    this.glyph,
   });
 
   final String tooltip;
   final IconData icon;
   final VoidCallback onPressed;
   final bool selected;
+
+  /// Mosix only: a drawn glyph in place of [icon].
+  final Widget? glyph;
 
   @override
   Widget build(BuildContext context) {
@@ -825,17 +1211,16 @@ class _RoundButton extends StatelessWidget {
           button: true,
           selected: selected,
           child: CupertinoButton(
-            minimumSize: const Size.square(36),
+            minimumSize: const Size.square(35),
             padding: EdgeInsets.zero,
-            borderRadius: BorderRadius.circular(18),
-            color: selected
-                ? Colors.white.withValues(alpha: 0.9)
-                : Colors.white.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(17.5),
+            color: selected ? Colors.white.withValues(alpha: 0.9) : null,
             onPressed: onPressed,
-            child: AppIcon(
-              icon,
-              size: 18,
-              color: selected ? Colors.black : Colors.white,
+            child: IconTheme.merge(
+              data: IconThemeData(
+                color: selected ? Colors.black : Colors.white,
+              ),
+              child: glyph ?? AppIcon(icon, size: 18),
             ),
           ),
         ),

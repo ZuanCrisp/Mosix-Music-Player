@@ -5,6 +5,7 @@ import 'package:mosix/services/library_schema.dart';
 import 'package:mosix/services/library_file_sizes.dart';
 import 'package:mosix/services/sqlite_helpers.dart' as sqlite;
 import 'package:mosix/utils/library_format_filters.dart';
+import 'package:mosix/utils/library_artist_name.dart';
 
 String confirmedMissingLyricsSqlPredicate({
   required String hasLyricsExpr,
@@ -13,6 +14,16 @@ String confirmedMissingLyricsSqlPredicate({
 
 String missingReplayGainSqlPredicate({required String hasReplayGainExpr}) =>
     'COALESCE($hasReplayGainExpr, 0) = 0';
+
+bool _isReleaseSort(String mode) =>
+    mode == 'release-newest' || mode == 'release-oldest';
+
+/// The song sorts that keep an album's songs together, in track order.
+bool isAlbumOrderSort(String mode) =>
+    _isReleaseSort(mode) ||
+    mode.startsWith('artist-') ||
+    mode.startsWith('album-') ||
+    mode.startsWith('year-');
 
 class _QueueOrderTerm {
   final String column;
@@ -43,7 +54,7 @@ class LibraryQueueStore {
   Future<QueueLibraryDbPage> trackPage(QueueLibraryDbQuery request) =>
       _queuePage(
         request,
-        _queueOrderTerms(request.sortMode, 'sort_track', 'id'),
+        _queueOrderTerms(request.sortMode, 'sort_track', 'id', songs: true),
         _queueTrackUnionSql,
         _queueTrackRowToJson,
       );
@@ -322,21 +333,21 @@ class LibraryQueueStore {
     final parts = <String>[
       '''
         SELECT sort_album_artist AS artist_key,
-          COALESCE(NULLIF(album_artist, ''), artist_name) AS artist_name,
+          ${sqlite.libraryArtistLabelSql('h')} AS artist_name,
           cover_url, NULL AS cover_path, file_path AS sample_file_path
-        FROM history_db.history
+        FROM history_db.history h
       ''',
       if (request.includeLocal)
         '''
           SELECT album_artist_norm AS artist_key,
-            COALESCE(NULLIF(album_artist, ''), artist_name) AS artist_name,
+            ${sqlite.libraryArtistLabelSql('l')} AS artist_name,
             NULL AS cover_url, cover_path, file_path AS sample_file_path
           FROM ${LibrarySchema.visibleView} l
           WHERE ${_notShadowedByHistory('l')}
         ''',
     ];
-    final search = sqlite.normalizeLookupText(request.searchQuery);
-    return _db.rawQuery(
+    final search = libraryArtistKey(request.searchQuery);
+    final rows = await _db.rawQuery(
       '''
       SELECT artist_key, MIN(artist_name) AS artist_name,
         MAX(NULLIF(cover_url, '')) AS cover_url,
@@ -355,6 +366,13 @@ class LibraryQueueStore {
         request.offset,
       ],
     );
+    return [
+      for (final row in rows)
+        {
+          ...row,
+          'artist_name': libraryArtistName(row['artist_name'] as String?),
+        },
+    ];
   }
 
   /// Genre tags across downloaded and scanned music, one row for each
@@ -416,6 +434,20 @@ class LibraryQueueStore {
     matchKeys,
     includeLocal: includeLocal,
     columns: 'release_date, format, bit_depth, sample_rate',
+  );
+
+  /// Genre, release date, format, bit depth and sample rate of each Library
+  /// song among [matchKeys] in a single SQLite pass.
+  Future<List<Map<String, Object?>>> genresAndDetailsOfSongs(
+    List<String> matchKeys, {
+    required bool includeLocal,
+  }) => _rowsOfSongs(
+    matchKeys,
+    includeLocal: includeLocal,
+    // A genre counts where [genresOfSongs] counts it: with a sort genre.
+    columns:
+        "CASE WHEN sort_genre != '' THEN TRIM(genre) ELSE '' END "
+        'AS genre_name, release_date, format, bit_depth, sample_rate',
   );
 
   /// `match_key` and [columns] of the songs among [matchKeys] in both
@@ -536,6 +568,7 @@ class LibraryQueueStore {
           ${_releaseSortColumn(request.sortMode, 'h')},
           h.sort_added
           ${_trackSizeColumns(request.sortMode)}
+          ${_albumOrderColumns(request.sortMode, 'h')}
         FROM history_db.history h
         ${_sizeJoin(request.sortMode, 'history_db', 'h')}
         ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}
@@ -616,6 +649,7 @@ class LibraryQueueStore {
           ${_releaseSortColumn(request.sortMode, 'l')},
           l.sort_added
           ${_trackSizeColumns(request.sortMode)}
+          ${_albumOrderColumns(request.sortMode, 'l')}
         FROM ${LibrarySchema.visibleView} l
         ${_sizeJoin(request.sortMode, 'main', 'l')}
         ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}
@@ -681,6 +715,7 @@ class LibraryQueueStore {
           NULL AS sort_release,
           NULL AS sort_added
           ${isLibrarySizeSort(request.sortMode) ? ', NULL AS file_size_bytes, 1 AS sort_size_unknown, 0 AS sort_size' : ''}
+          ${isAlbumOrderSort(request.sortMode) ? ', 0 AS sort_disc, 999 AS sort_track_number' : ''}
         WHERE 0
       ''';
     }
@@ -909,7 +944,7 @@ class LibraryQueueStore {
     }
     if (request.albumArtist != null) {
       where.add('h.sort_album_artist = ?');
-      args.add(sqlite.normalizeLookupText(request.albumArtist));
+      args.add(libraryArtistKey(request.albumArtist));
     }
     if (request.genreTags case final tags?) {
       where.add(
@@ -918,7 +953,7 @@ class LibraryQueueStore {
       args.addAll(tags.map(sqlite.normalizeLookupText));
     }
     if (request.creditedArtist case final artist?) {
-      final key = sqlite.normalizeLookupText(artist);
+      final key = libraryArtistKey(artist);
       where.add(
         "(h.sort_album_artist = ? OR h.sort_artist LIKE ? ESCAPE '\\')",
       );
@@ -986,7 +1021,7 @@ class LibraryQueueStore {
     }
     if (request.albumArtist != null) {
       where.add('l.album_artist_norm = ?');
-      args.add(sqlite.normalizeLookupText(request.albumArtist));
+      args.add(libraryArtistKey(request.albumArtist));
     }
     if (request.genreTags case final tags?) {
       where.add(
@@ -995,7 +1030,7 @@ class LibraryQueueStore {
       args.addAll(tags.map(sqlite.normalizeLookupText));
     }
     if (request.creditedArtist case final artist?) {
-      final key = sqlite.normalizeLookupText(artist);
+      final key = libraryArtistKey(artist);
       where.add(
         "(l.album_artist_norm = ? OR l.artist_name_norm LIKE ? ESCAPE '\\')",
       );
@@ -1245,6 +1280,15 @@ class LibraryQueueStore {
             'COALESCE(file_sizes.size_bytes, 0) AS sort_size'
       : '';
 
+  /// Disc and track numbers as non-null sort keys for the album-order
+  /// sorts, so an album's songs stay in track order and the keyset cursor
+  /// keeps working. A missing track number sorts after the numbered tracks.
+  String _albumOrderColumns(String sortMode, String alias) =>
+      isAlbumOrderSort(sortMode)
+      ? ', COALESCE($alias.disc_number, 0) AS sort_disc, '
+            'COALESCE($alias.track_number, 999) AS sort_track_number'
+      : '';
+
   String _albumSizeColumns(String sortMode) => isLibrarySizeSort(sortMode)
       ? ', (COUNT(file_sizes.size_bytes) < COUNT(*)) AS sort_size_unknown, '
             'COALESCE(SUM(file_sizes.size_bytes), 0) AS sort_size'
@@ -1255,6 +1299,17 @@ class LibraryQueueStore {
     String alias, {
     bool album = false,
   }) {
+    if (_isReleaseSort(sortMode)) {
+      // Undated items sort after every dated one in both directions: the
+      // newest-first run ends on '', the oldest-first run on a date no real
+      // release can reach.
+      final unknown = sortMode == 'release-oldest' ? "'9999-12-31'" : "''";
+      return album
+          ? "COALESCE(MAX(NULLIF(TRIM($alias.release_date), '')), $unknown) "
+                'AS sort_release'
+          : "COALESCE(NULLIF(TRIM($alias.sort_release), ''), $unknown) "
+                'AS sort_release';
+    }
     if (sortMode != 'year-asc' && sortMode != 'year-desc') {
       return album
           ? "COALESCE(MAX($alias.release_date), '') AS sort_release"
@@ -1274,13 +1329,27 @@ class LibraryQueueStore {
   }
 
   /// Leading sort terms, then [nameColumn], the source and [keyColumn] as the
-  /// unique tie-breakers that keyset cursors seek on.
+  /// unique tie-breakers that keyset cursors seek on. A [songs] list keeps
+  /// each album together in track order under an album-order sort.
   List<_QueueOrderTerm> _queueOrderTerms(
     String sortMode,
     String nameColumn,
-    String keyColumn,
-  ) {
+    String keyColumn, {
+    bool songs = false,
+  }) {
     final name = _QueueOrderTerm(nameColumn);
+    final albumOrder = songs && isAlbumOrderSort(sortMode);
+    final inTrackOrder = [
+      if (albumOrder) ...const [
+        _QueueOrderTerm('sort_disc'),
+        _QueueOrderTerm('sort_track_number'),
+      ],
+      name,
+    ];
+    final inAlbumOrder = [
+      if (albumOrder) const _QueueOrderTerm('sort_album'),
+      ...inTrackOrder,
+    ];
     return [
       ...switch (sortMode) {
         'size-asc' || 'size-desc' => [
@@ -1295,18 +1364,18 @@ class LibraryQueueStore {
         'oldest' => [const _QueueOrderTerm('sort_added'), name],
         'artist-asc' || 'artist-desc' => [
           _QueueOrderTerm('sort_artist', descending: sortMode == 'artist-desc'),
-          name,
+          ...inAlbumOrder,
         ],
         'album-asc' || 'album-desc' => [
           _QueueOrderTerm('sort_album', descending: sortMode == 'album-desc'),
-          name,
+          ...inTrackOrder,
         ],
         'year-asc' || 'year-desc' || 'release-oldest' || 'release-newest' => [
           _QueueOrderTerm(
             'sort_release',
             descending: sortMode == 'release-newest' || sortMode == 'year-desc',
           ),
-          name,
+          ...inAlbumOrder,
         ],
         'genre-asc' || 'genre-desc' => [
           _QueueOrderTerm('sort_genre', descending: sortMode == 'genre-desc'),

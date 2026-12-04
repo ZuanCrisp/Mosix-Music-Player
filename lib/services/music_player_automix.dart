@@ -120,7 +120,10 @@ class _MusicAutoMix {
       handler._repeatMode != AudioServiceRepeatMode.one &&
       // The song plays to its end; a mix would cut it short.
       !handler._sleepAtEndOfSong &&
-      handler._media.length > 1;
+      // The analysis and the mix deck read whole files, not a CUE track.
+      !handler._playsCueTrack &&
+      handler._media.length > 1 &&
+      handler._currentKind.isSong;
 
   /// A crossfade is audible: the incoming song already counts as current.
   bool get crossfading => _fadeTimer != null;
@@ -214,6 +217,10 @@ class _MusicAutoMix {
       final current = handler._media[index];
       final next = handler._media[nextIndex];
       if (current.isNetwork || next.isNetwork) return;
+      if (isCueVirtualPath(next.source)) return;
+      // Only songs mix: a station has no end, and an episode or audiobook
+      // file is heard to its last word.
+      if (!current.kind.isSong || !next.kind.isSong) return;
       final currentPath = await handler._formats.resolve(current);
       if (currentPath == null || !_current(generation)) return;
       pins.add(currentPath);
@@ -224,10 +231,13 @@ class _MusicAutoMix {
       // nor the analysis opens.
       if (_isUrl(currentPath) || _isUrl(nextPath)) return;
       pins.add(nextPath);
-      deck = handler._dependencies.createDeck(
+      deck = handler._createDeck(
         'music-mix-$generation-${DateTime.now().microsecondsSinceEpoch}',
       );
       handler._listenToPlayer(deck);
+      if (deck is Media3EngineDeck) {
+        deck.rememberDolbyFormat(nextPath, next.format);
+      }
       await deck.configureOutput();
       await deck.setVolume(0);
       if (!_current(generation)) return;

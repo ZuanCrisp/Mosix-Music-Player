@@ -1,5 +1,15 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:mosix/controllers/catalog_track_selection.dart';
 import 'package:mosix/controllers/track_history_snapshot.dart';
+import 'package:mosix/providers/collection_track_files_provider.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
+import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/playback_provider.dart';
+import 'package:mosix/services/playable_media.dart';
+import 'package:mosix/widgets/desktop/context_menu.dart';
+import 'package:mosix/widgets/song_share_sheet.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/header_toolbar_actions.dart';
 import 'package:mosix/widgets/collection_header_actions.dart';
@@ -66,8 +76,8 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
         CollapsingHeaderScrollMixin<PlaylistScreen> {
   final _historySnapshot = TrackHistorySnapshot();
 
-  /// Double click and Enter actions of the desktop table rows, by row id.
-  final Map<String, VoidCallback> _desktopActivations = {};
+  late final _selection = CatalogTrackSelection(_trackSelectionId);
+  ValueChanged<int>? _activateDesktopRow;
   List<Track>? _fetchedTracks;
   bool _isLoading = false;
   String? _error;
@@ -261,6 +271,8 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
       final headerVideo = playlistInfo?['header_video']?.toString();
 
       setState(() {
+        // Like an online album: an empty list gets the card with Retry.
+        if (tracks.isEmpty) _error = context.l10n.errorNoTracksFound;
         _fetchedTracks = tracks;
         _resolvedPlaylistName = resolvedPlaylistName;
         _resolvedCoverUrl = (playlistInfo?['images'] ?? owner?['images'])
@@ -298,18 +310,21 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
         ? MediaQuery.paddingOf(context).bottom
         : 0.0;
 
-    final displayTracks = _displayTracks;
-    final ids = [
-      for (var index = 0; index < displayTracks.length; index++)
-        _trackSelectionId(displayTracks[index], index),
-    ];
+    _selection.update(_displayTracks);
+    final ids = _selection.ids;
     slideSelectIds = ids;
-    pruneSelection(ids.toSet());
+    pruneSelection(_selection.validIds);
+    _activateDesktopRow = null;
 
     return DesktopListScope(
       onSelectAll: ids.isEmpty ? null : () => selectAll(ids),
       onClearSelection: isSelectionMode ? exitSelectionMode : null,
-      onActivate: () => _desktopActivations[selectionAnchorId]?.call(),
+      onActivate: () {
+        final anchor = selectionAnchorId;
+        if (anchor == null) return;
+        final index = ids.indexOf(anchor);
+        if (index >= 0) _activateDesktopRow?.call(index);
+      },
       child: CollectionScaffold(
         scrollController: scrollController,
         isSelectionMode: isSelectionMode,
@@ -403,27 +418,46 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
                 : playlistPlaceholder(size: 48),
       meta: HeaderMetaRow(
         items: [
-          HeaderMetaItem(
-            context.l10n.tracksCount(_tracks.length),
-            icon: Icons.playlist_play,
-          ),
+          // No "0 tracks" while the songs load or after they failed to.
+          if (!_isLoading && _error == null)
+            HeaderMetaItem(
+              context.l10n.tracksCount(_tracks.length),
+              icon: Icons.playlist_play,
+            ),
         ],
       ),
-      appBarActions: ref.watch(linkPhoneClientProvider) == null
-          ? null
-          : [
-              HeaderToolbarActions(
-                actions: (context, ref) => [
-                  ?linkDownloadOnDesktopAction(
-                    context,
-                    ref,
-                    _tracks,
-                    service: _recommendedDownloadService(),
-                    playlistName: _playlistName,
-                  ),
-                ],
+      appBarActions: [
+        if (isDesktopPlatform)
+          HeaderToolbarActions(
+            actions: (context, ref) => [
+              ?linkDownloadOnDesktopAction(
+                context,
+                ref,
+                _tracks,
+                service: _recommendedDownloadService(),
+                playlistName: _playlistName,
               ),
             ],
+          )
+        else
+          // Share stays a button; the playlist's other actions share More.
+          Consumer(
+            builder: (toolbar, ref, _) {
+              final onDesktop = linkDownloadOnDesktopAction(
+                toolbar,
+                ref,
+                _tracks,
+                service: _recommendedDownloadService(),
+                playlistName: _playlistName,
+              );
+              return HeaderShareMore(
+                onShare: _tracks.isEmpty ? null : () => _sharePlaylist(toolbar),
+                onMore: (button) =>
+                    _showPlaylistMenu(button, onDesktop: onDesktop),
+              );
+            },
+          ),
+      ],
       actions: CollectionHeaderActions(
         tracks: _tracks,
         onLoveAll: () => loveAllTracks(this.context, ref, _tracks),
@@ -537,6 +571,94 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
     }
   }
 
+  void _sharePlaylist(BuildContext button) =>
+      sharePlaylist(button, name: _playlistName, tracks: _tracks);
+
+  /// The More menu of a phone header: shortcuts for the playlist's main
+  /// actions, then the rest. Queue rows show once a song has a file.
+  Future<void> _showPlaylistMenu(
+    BuildContext button, {
+    ContextMenuAction? onDesktop,
+  }) async {
+    final tracks = _tracks;
+    final media = ref.read(playerUiEnabledProvider) && tracks.isNotEmpty
+        ? await resolveCollectionTrackFiles(
+            ref.read(playbackProvider.notifier),
+            tracks,
+          ).catchError((Object _) => <PlayableMedia>[])
+        : const <PlayableMedia>[];
+    if (!mounted || !button.mounted) return;
+    final l10n = context.l10n;
+    final collections = ref.read(libraryCollectionsProvider);
+    final allLoved = tracks.isNotEmpty && tracks.every(collections.isLoved);
+    final enabled = tracks.isNotEmpty;
+    void enqueue({required bool playNext}) => unawaited(
+      ref
+          .read(musicPlayerControllerProvider)
+          .enqueueMedia(media, playNext: playNext),
+    );
+    await showHeaderMenu(
+      button,
+      quickActions: [
+        ContextMenuAction(
+          icon: Icons.download_rounded,
+          label: l10n.dialogDownload,
+          onSelected: enabled
+              ? () => confirmDownloadAllDialog(
+                  context,
+                  tracks.length,
+                  () => _downloadAll(context),
+                )
+              : null,
+        ),
+        ContextMenuAction(
+          icon: allLoved ? Icons.favorite : Icons.favorite_border,
+          label: allLoved ? l10n.mosixFavorited : l10n.mosixFavorite,
+          checked: allLoved,
+          onSelected: enabled
+              ? () => loveAllTracks(context, ref, tracks)
+              : null,
+        ),
+        ContextMenuAction(
+          icon: Icons.ios_share,
+          label: l10n.trackMetadataShare,
+          onSelected: enabled ? () => _sharePlaylist(button) : null,
+        ),
+      ],
+      groups: [
+        [
+          ContextMenuAction(
+            icon: Icons.playlist_add,
+            label: l10n.collectionAddToPlaylist,
+            onSelected: enabled
+                ? () => showAddTracksToPlaylistSheet(
+                    context,
+                    ref,
+                    tracks,
+                    playlistNamePrefill: widget.playlistName,
+                    preserveOccurrences: true,
+                  )
+                : null,
+          ),
+        ],
+        if (media.isNotEmpty)
+          [
+            ContextMenuAction(
+              icon: Icons.playlist_play,
+              label: l10n.trackPlayNext,
+              onSelected: () => enqueue(playNext: true),
+            ),
+            ContextMenuAction(
+              icon: Icons.queue_music,
+              label: l10n.trackAddToQueue,
+              onSelected: () => enqueue(playNext: false),
+            ),
+          ],
+        [?onDesktop],
+      ],
+    );
+  }
+
   Widget _buildPlaylistFooter(BuildContext context, ColorScheme colorScheme) =>
       buildTrackListFooter(
         context,
@@ -580,14 +702,12 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
     }
 
     _historySnapshot.update(tracks);
+    final ids = _selection.ids;
     final historyKeys = _historySnapshot.lookupKeys;
     final existingHistoryKeys = ref.watch(
       downloadHistoryVisibleBatchExistsProvider(_historySnapshot.request),
     );
     if (isDesktopPlatform) {
-      final ids = [
-        for (var i = 0; i < tracks.length; i++) _trackSelectionId(tracks[i], i),
-      ];
       final inHistory = [
         for (final key in historyKeys) existingHistoryKeys.contains(key),
       ];
@@ -605,11 +725,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
           forceQualityPicker: forceQualityPicker,
         ),
       );
-      _desktopActivations
-        ..clear()
-        ..addAll({
-          for (var i = 0; i < ids.length; i++) ids[i]: () => activate(i),
-        });
+      _activateDesktopRow = activate;
       return TrackListTable(
         tracks: tracks,
         ids: ids,
@@ -628,7 +744,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
       sliver: SliverList(
         delegate: SliverChildBuilderDelegate((context, index) {
           final track = tracks[index];
-          final selectionId = _trackSelectionId(track, index);
+          final selectionId = ids[index];
           final isInHistory = existingHistoryKeys.contains(historyKeys[index]);
           // Material joins the rows into one connected list.
           return TrackCardSegment.at(

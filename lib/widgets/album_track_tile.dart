@@ -3,6 +3,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/utils/audio_quality_badge_policy.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
@@ -20,7 +22,11 @@ class AlbumTrackTile extends ConsumerWidget {
     super.key,
     required this.trackNumber,
     required this.trackName,
-    required this.subtitle,
+    required this.artist,
+    required this.filePath,
+    this.fileName,
+    this.format,
+    this.durationSeconds,
     required this.isSelectionMode,
     required this.isSelected,
     required this.onToggleSelection,
@@ -30,12 +36,16 @@ class AlbumTrackTile extends ConsumerWidget {
     this.isCurrent = false,
     this.isPlaying = false,
     this.queueSwipe,
-    this.filePath,
   });
 
   final int? trackNumber;
   final String trackName;
-  final Widget subtitle;
+
+  final String artist;
+  final String filePath;
+  final String? fileName;
+  final String? format;
+  final int? durationSeconds;
   final bool isSelectionMode;
   final bool isSelected;
   final VoidCallback onToggleSelection;
@@ -52,11 +62,19 @@ class AlbumTrackTile extends ConsumerWidget {
   /// See [TrackCard.queueSwipe].
   final QueueSwipeActions? queueSwipe;
 
-  /// The track's file. A CUE virtual track's tap opens it ([songRowTap]).
-  final String? filePath;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final (showFormat, time) = ref.watch(
+      settingsProvider.select(
+        (s) => (s.showAlbumTrackFormat, s.albumTrackTime),
+      ),
+    );
+    final credit = albumTrackCredit(
+      artist,
+      showFormat
+          ? libraryTrackFileFormat(format, filePath, fileName: fileName)
+          : null,
+    );
     return TrackCard(
       style: collectionTrackCardStyle(context),
       queueSwipe: queueSwipe,
@@ -66,8 +84,9 @@ class AlbumTrackTile extends ConsumerWidget {
       isPlaying: isPlaying,
       onTap: isSelectionMode
           ? onToggleSelection
-          : songRowTap(ref, path: filePath, openDetails: onOpen, play: onPlay),
+          : songRowTap(ref, openDetails: onOpen, play: onPlay),
       onLongPress: onEnterSelectionMode,
+      leadingWidth: 24,
       leading: SizedBox(
         width: 24,
         // Takes the row's supporting colour, which follows a current fill.
@@ -78,11 +97,13 @@ class AlbumTrackTile extends ConsumerWidget {
         ),
       ),
       title: trackName,
-      subtitle: subtitle,
+      durationLabel: time.label(durationSeconds),
+      subtitle: credit.isEmpty
+          ? null
+          : Text(credit, maxLines: 1, overflow: TextOverflow.ellipsis),
       trailing: SongRowButton(
         playButton: AlbumTrackPlayButton(isPlaying: isPlaying, onPlay: onPlay),
         onOpenDetails: onOpen,
-        path: filePath,
       ),
     );
   }

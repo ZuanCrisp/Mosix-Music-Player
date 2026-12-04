@@ -23,7 +23,11 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/system_volume_provider.dart';
 import 'package:mosix/screens/home_tab.dart';
 import 'package:mosix/screens/main_shell.dart';
+import 'package:mosix/widgets/profile_avatar.dart';
+import 'package:mosix/screens/podcasts/podcast_show_screen.dart';
 import 'package:mosix/screens/queue_tab.dart';
+import 'package:mosix/screens/settings/settings_tab.dart';
+import 'package:mosix/services/share_intent_service.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -35,6 +39,7 @@ import 'package:mosix/widgets/desktop/desktop_window.dart';
 import 'package:mosix/widgets/expressive_navigation_bar.dart';
 import 'package:mosix/widgets/mini_player.dart';
 import 'package:mosix/widgets/mosix_bottom_bar.dart';
+import 'package:mosix/widgets/mosix_page_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -77,7 +82,15 @@ void main() {
     required bool desktop,
     required bool mosix,
     Stream<MediaItem?>? items,
+    ValueNotifier<bool>? style,
+    AppSettings settings = const AppSettings(
+      searchProvider: 'example',
+      hasSearchedBefore: true,
+    ),
   }) async {
+    // Whether the Mosix style is on; a test may change it while it runs.
+    final mosixStyle = style ?? ValueNotifier(mosix);
+    if (style == null) addTearDown(mosixStyle.dispose);
     debugDesktopPlatformOverride = desktop;
     debugDesktopTitleBarInContentOverride = false;
     tester.view.physicalSize = desktop
@@ -92,6 +105,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          initialSettingsProvider.overrideWithValue(settings),
           settingsProvider.overrideWith(_Settings.new),
           extensionProvider.overrideWith(_Extensions.new),
           exploreProvider.overrideWith(_Explore.new),
@@ -113,16 +127,100 @@ void main() {
           desktopSidebarPlaylistsProvider.overrideWithValue(const []),
           desktopSidebarProfileProvider.overrideWithValue(null),
         ],
-        child: MaterialApp.router(
-          theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          routerConfig: router,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: mosixStyle,
+          builder: (context, mosix, _) => MaterialApp.router(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            routerConfig: router,
+          ),
         ),
       ),
     );
     await tester.pump();
     await settle(tester);
+  }
+
+  for (final mosix in [false, true]) {
+    for (final (tab, key) in [
+      (StartupTab.search, ShellNavigationService.searchTabNavigatorKey),
+      (StartupTab.library, ShellNavigationService.libraryTabNavigatorKey),
+      (StartupTab.radio, ShellNavigationService.radioTabNavigatorKey),
+    ]) {
+      testWidgets(
+        'starts on ${tab.name} and stays there when the preference changes (Mosix: $mosix)',
+        (tester) async {
+          await pumpShell(
+            tester,
+            desktop: tab == StartupTab.library,
+            mosix: mosix,
+            settings: AppSettings(
+              startupTab: tab,
+              showExtensionStore: mosix,
+              showRadioTab: tab == StartupTab.radio || mosix,
+              searchProvider: 'example',
+              hasSearchedBefore: true,
+            ),
+          );
+          expect(key.currentState, isNotNull);
+          expect(
+            ShellNavigationService.activeTabNavigator(),
+            same(key.currentState),
+          );
+          expect(
+            find.byKey(ValueKey('tab-${tab.name}')).last.hitTestable(),
+            findsOneWidget,
+          );
+          expect(ShellNavigationService.canNavigateBack, isFalse);
+          // Mosix ends Search's title line with the profile too.
+          if (tab == StartupTab.search) {
+            expect(
+              find.byType(HomeProfileButton).hitTestable(),
+              mosix ? findsOneWidget : findsNothing,
+            );
+          }
+
+          final container = ProviderScope.containerOf(
+            tester.element(find.byType(MainShell)),
+          );
+          await container
+              .read(settingsProvider.notifier)
+              .setStartupTab(StartupTab.home);
+          await settle(tester);
+          expect(
+            ShellNavigationService.activeTabNavigator(),
+            same(key.currentState),
+          );
+        },
+      );
+    }
+  }
+
+  for (final externalPlayer in [false, true]) {
+    testWidgets(
+      'a hidden Radio startup tab opens Home (external player: $externalPlayer)',
+      (tester) async {
+        await pumpShell(
+          tester,
+          desktop: false,
+          mosix: false,
+          settings: AppSettings(
+            startupTab: StartupTab.radio,
+            showRadioTab: externalPlayer,
+            playerMode: externalPlayer ? 'external' : 'internal',
+            searchProvider: 'example',
+            hasSearchedBefore: true,
+          ),
+        );
+        expect(find.byKey(const ValueKey('tab-radio')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('tab-home')).last.hitTestable(),
+          findsOneWidget,
+        );
+        expect(ShellNavigationService.canNavigateBack, isFalse);
+      },
+    );
   }
 
   /// Opens Library, pushes a probe page there and returns to Home, so the
@@ -283,6 +381,75 @@ void main() {
   double? tabPage(WidgetTester tester) =>
       tester.widget<PageView>(tabView()).controller!.page;
 
+  for (final mosix in [false, true]) {
+    testWidgets('a shared podcast feed opens its show on the open tab '
+        '(${mosix ? 'Mosix' : 'Material'})', (tester) async {
+      await pumpShell(tester, desktop: false, mosix: mosix);
+      // The service keeps the link for a shell that starts later.
+      addTearDown(ShareIntentService().consumePendingUrl);
+      ShareIntentService().injectUrl('feed://example.com/show/rss');
+      await settle(tester);
+      await settle(tester);
+      final show = tester.widget<PodcastShowScreen>(
+        find.byType(PodcastShowScreen),
+      );
+      expect(show.feedUrl, 'http://example.com/show/rss');
+      // Radio is off, so Home, the open tab, holds the page.
+      expect(
+        ShellNavigationService.homeTabNavigatorKey.currentState!.canPop(),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a desktop style change keeps the page of the marked '
+      'destination', (tester) async {
+    final style = ValueNotifier(true);
+    addTearDown(style.dispose);
+    await pumpShell(tester, desktop: true, mosix: true, style: style);
+    ShellNavigationService.requestTab(ShellTab.settings);
+    await settle(tester);
+    expect(find.byType(SettingsTab).hitTestable(), findsOneWidget);
+
+    // Material builds its pager anew; it must open on Settings, not Home.
+    style.value = false;
+    await settle(tester);
+    await settle(tester);
+    expect(find.byType(SettingsTab).hitTestable(), findsOneWidget);
+    expect(find.byType(HomeTab).hitTestable(), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('trying the Mosix style on a phone and coming back returns to '
+      'Settings', (tester) async {
+    final style = ValueNotifier(false);
+    addTearDown(style.dispose);
+    await pumpShell(tester, desktop: false, mosix: false, style: style);
+    ShellNavigationService.requestTab(ShellTab.settings);
+    await settle(tester);
+    expect(find.byType(SettingsTab).hitTestable(), findsOneWidget);
+
+    // Mosix phones have no Settings destination, so Home shows meanwhile.
+    style.value = true;
+    await settle(tester);
+    style.value = false;
+    await settle(tester);
+    await settle(tester);
+    expect(find.byType(SettingsTab).hitTestable(), findsOneWidget);
+
+    // A tab opened in between is where the person is; it stays.
+    style.value = true;
+    await settle(tester);
+    ShellNavigationService.requestTab(ShellTab.library);
+    await settle(tester);
+    style.value = false;
+    await settle(tester);
+    await settle(tester);
+    expect(find.byType(SettingsTab).hitTestable(), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final desktop in [true, false]) {
     final platform = desktop ? 'desktop' : 'phone';
     testWidgets('Material destinations fade through instead of sliding '
@@ -389,6 +556,98 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  for (final mosix in [true, false]) {
+    final opens = mosix
+        ? 'Mosix opens a page sheet once'
+        : 'Material switches to the tab';
+    testWidgets('Settings on a phone: $opens', (tester) async {
+      await pumpShell(tester, desktop: false, mosix: mosix);
+      ShellNavigationService.requestTab(ShellTab.settings);
+      await settle(tester);
+      await settle(tester);
+      if (mosix) {
+        expect(find.byType(MosixPageSheetHeader), findsOneWidget);
+        // A second request while the sheet is open does nothing.
+        ShellNavigationService.requestTab(ShellTab.settings);
+        await settle(tester);
+        expect(find.byType(MosixPageSheetHeader), findsOneWidget);
+        expect(find.byType(SettingsTab), findsOneWidget);
+      } else {
+        expect(find.byType(MosixPageSheetHeader), findsNothing);
+        expect(find.byType(SettingsTab), findsOneWidget);
+        expect(find.byType(HomeTab), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('the Radio tab takes the place of Settings on a Material phone '
+      'and gives it back', (tester) async {
+    await pumpShell(tester, desktop: false, mosix: false);
+    final bar = find.byType(ExpressiveNavigationBar);
+    Finder destination(String label) =>
+        find.descendant(of: bar, matching: find.text(label));
+    final settings = ProviderScope.containerOf(
+      tester.element(find.byType(MainShell)),
+    ).read(settingsProvider.notifier);
+    // Off by default: Settings is in the bar and Home has no profile button.
+    expect(destination('Settings'), findsOneWidget);
+    expect(destination('Radio'), findsNothing);
+    expect(find.byType(HomeProfileButton), findsNothing);
+    ShellNavigationService.requestTab(ShellTab.settings);
+    await settle(tester);
+    expect(find.byType(SettingsTab).hitTestable(), findsOneWidget);
+
+    // Switched on from Settings: its tab is gone, so Home shows meanwhile.
+    settings.setShowRadioTab(true);
+    await settle(tester);
+    await settle(tester);
+    expect(destination('Settings'), findsNothing);
+    expect(destination('Radio'), findsOneWidget);
+    expect(find.byType(HomeTab).hitTestable(), findsOneWidget);
+    expect(find.byType(HomeProfileButton), findsOneWidget);
+    // Settings now opens as a page, once.
+    ShellNavigationService.requestTab(ShellTab.settings);
+    await settle(tester);
+    ShellNavigationService.requestTab(ShellTab.settings);
+    await settle(tester);
+    expect(find.byType(SettingsTab).hitTestable(), findsOneWidget);
+    expect(find.byType(HomeTab).hitTestable(), findsNothing);
+    Navigator.of(tester.element(find.byType(SettingsTab))).pop();
+    await settle(tester);
+
+    // Switched off again without leaving Home: back on the Settings tab.
+    settings.setShowRadioTab(false);
+    await settle(tester);
+    await settle(tester);
+    expect(destination('Radio'), findsNothing);
+    expect(find.byType(SettingsTab).hitTestable(), findsOneWidget);
+    expect(find.byType(HomeProfileButton), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a tab opened on purpose stays when Radio goes away', (
+    tester,
+  ) async {
+    await pumpShell(tester, desktop: false, mosix: false);
+    final settings = ProviderScope.containerOf(
+      tester.element(find.byType(MainShell)),
+    ).read(settingsProvider.notifier);
+    settings.setShowRadioTab(true);
+    await settle(tester);
+    ShellNavigationService.requestTab(ShellTab.search);
+    await settle(tester);
+    final search = ShellNavigationService.activeTabNavigator();
+    expect(search, isNotNull);
+
+    settings.setShowRadioTab(false);
+    await settle(tester);
+    await settle(tester);
+    expect(ShellNavigationService.activeTabNavigator(), same(search));
+    expect(find.byType(SettingsTab).hitTestable(), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   /// The widget [type]'s state built last; a new instance means its state
   /// built again.
@@ -637,8 +896,7 @@ class _ProbePage extends StatelessWidget {
 
 class _Settings extends SettingsNotifier {
   @override
-  AppSettings build() =>
-      const AppSettings(searchProvider: 'example', hasSearchedBefore: true);
+  AppSettings build() => ref.read(initialSettingsProvider);
 }
 
 class _Extensions extends ExtensionNotifier {

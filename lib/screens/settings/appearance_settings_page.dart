@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/constants/language_choices.dart';
 import 'package:mosix/controllers/clickable_metadata.dart';
@@ -15,11 +14,14 @@ import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
-import 'package:mosix/widgets/slider_value_header.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
+import 'package:mosix/widgets/settings_choice_item.dart';
+import 'package:mosix/widgets/settings_form.dart';
+import 'package:mosix/widgets/settings_form_choice.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/settings_percent_slider.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/custom_font_setting.dart';
@@ -51,47 +53,39 @@ class AppearanceSettingsPage extends ConsumerWidget {
               title: context.l10n.appearanceStyle,
               children: [
                 for (final style in AppThemeStyle.values)
-                  ListTile(
-                    title: Wrap(
-                      spacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          style == AppThemeStyle.mosix
-                              ? 'Mosix Theme'
-                              : 'Material',
-                        ),
-                      ],
+                  // The standard row, so the pair lines up with every other
+                  // Settings row.
+                  SettingsItem(
+                    title: style == AppThemeStyle.mosix
+                        ? 'Mosix Theme'
+                        : 'Material',
+                    icon: style == AppThemeStyle.mosix
+                        ? Icons.music_note_outlined
+                        : Icons.palette_outlined,
+                    trailing: SettingsChoiceMark(
+                      selected: themeSettings.style == style,
+                      icon: Icons.check_circle,
                     ),
-                    leading: context.isMosix
-                        ? null
-                        : AppIcon(
-                            style == AppThemeStyle.mosix
-                                ? Icons.music_note_outlined
-                                : Icons.palette_outlined,
-                          ),
-                    trailing: themeSettings.style == style
-                        ? AppIcon(
-                            Icons.check_circle,
-                            color: Theme.of(context).colorScheme.primary,
-                          )
-                        : null,
                     selected: themeSettings.style == style,
                     onTap: () =>
                         ref.read(themeProvider.notifier).setStyle(style),
+                    showDivider: style != AppThemeStyle.values.last,
                   ),
               ],
             ),
 
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: 16 + wideListInset(context),
-                  vertical: 8,
+            // The preview draws a phone's tab bar, which the desktop window
+            // does not have, so the Settings form leaves it out.
+            if (!MosixSettingsForm.of(context))
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 16 + wideListInset(context),
+                    vertical: 8,
+                  ),
+                  child: _ThemePreviewCard(),
                 ),
-                child: _ThemePreviewCard(),
               ),
-            ),
 
             if (themeSettings.style == AppThemeStyle.mosix)
               ...settingsSectionSlivers(

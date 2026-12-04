@@ -77,6 +77,10 @@ class CoverPalette {
   static final List<String> _cacheOrder = <String>[];
   static const int _maxEntries = 32;
 
+  /// A colour is a few bytes, so far more of them are kept than schemes: a
+  /// page opened again on a cover seen this session has its colour at once.
+  static const int _maxColours = 512;
+
   /// [sourceColor] by versioned source, from either resolver. A null value
   /// marks a decoded cover without opaque pixels or a failed pixel readback.
   static final Map<String, Color?> _coverColors = {};
@@ -201,16 +205,14 @@ class CoverPalette {
                 replaced: previous != null && previous != version,
               );
               final sample = await _coverSample(source);
+              // Not stored: a cover that could not be read is read again.
               if (sample == null) return null;
               try {
                 final (_, straight) = await _readSample(
                   sample,
                   premultiplied: false,
                 );
-                return _storeSourceColor(
-                  version,
-                  await compute(_sourceColorOf, straight),
-                );
+                return _storeSourceColor(version, _sourceColorOf(straight));
               } catch (_) {
                 return null;
               }
@@ -224,7 +226,7 @@ class CoverPalette {
   static String? _trackVersion(String source, String version) {
     final previous = _coverVersions.remove(source);
     _coverVersions[source] = version;
-    if (_coverVersions.length > _maxEntries) {
+    if (_coverVersions.length > _maxColours) {
       _coverVersions.remove(_coverVersions.keys.first);
     }
     return previous;
@@ -232,7 +234,7 @@ class CoverPalette {
 
   static Color? _storeSourceColor(String version, Color? color) {
     _coverColors[version] = color;
-    if (_coverColors.length > _maxEntries) {
+    if (_coverColors.length > _maxColours) {
       _coverColors.remove(_coverColors.keys.first);
     }
     return color;
@@ -563,10 +565,14 @@ class CoverPaletteBuilder extends StatefulWidget {
 }
 
 class _CoverPaletteBuilderState extends State<CoverPaletteBuilder> {
+  static const _localStatThrottle = Duration(seconds: 2);
+
   ColorScheme? _scheme;
   String? _resolvedSource;
   Brightness? _resolvedBrightness;
   bool? _resolvedNeutral;
+  DateTime? _lastLocalCheck;
+  Timer? _recheck;
   int _resolveGeneration = 0;
 
   @override
@@ -580,13 +586,30 @@ class _CoverPaletteBuilderState extends State<CoverPaletteBuilder> {
     super.didUpdateWidget(oldWidget);
     final source = widget.imageSource;
     // An unchanged remote URL keeps its palette (a failed one retries on the
-    // next remount); local files re-check, since edits replace cover bytes.
-    if (oldWidget.imageSource == source &&
-        source != null &&
-        isHttpCoverUrl(source)) {
-      return;
+    // next remount); local files re-check after a short cooldown so ordinary
+    // parent rebuilds do not re-stat disk on every frame.
+    if (oldWidget.imageSource == source && source != null) {
+      if (isHttpCoverUrl(source)) return;
+      final checkedAt = _lastLocalCheck;
+      if (checkedAt != null) {
+        final wait = _localStatThrottle - DateTime.now().difference(checkedAt);
+        if (wait > Duration.zero) {
+          // An edit made meanwhile is still seen once the cooldown ends.
+          _recheck ??= Timer(wait, () {
+            _recheck = null;
+            if (mounted) _maybeResolve();
+          });
+          return;
+        }
+      }
     }
     _maybeResolve();
+  }
+
+  @override
+  void dispose() {
+    _recheck?.cancel();
+    super.dispose();
   }
 
   void _maybeResolve() {
@@ -600,8 +623,12 @@ class _CoverPaletteBuilderState extends State<CoverPaletteBuilder> {
       _resolvedSource = null;
       _resolvedBrightness = null;
       _resolvedNeutral = null;
+      _lastLocalCheck = null;
       _scheme = null;
       return;
+    }
+    if (!isHttpCoverUrl(source)) {
+      _lastLocalCheck = DateTime.now();
     }
     final requestGeneration = ++_resolveGeneration;
     if (_resolvedSource != source ||
@@ -667,7 +694,11 @@ class CoverSourceColorBuilder extends StatefulWidget {
 }
 
 class _CoverSourceColorBuilderState extends State<CoverSourceColorBuilder> {
+  static const _localStatThrottle = Duration(seconds: 2);
+
   Color? _built;
+  DateTime? _lastLocalCheck;
+  Timer? _recheck;
   int _resolveGeneration = 0;
 
   @override
@@ -680,18 +711,40 @@ class _CoverSourceColorBuilderState extends State<CoverSourceColorBuilder> {
   void didUpdateWidget(CoverSourceColorBuilder oldWidget) {
     super.didUpdateWidget(oldWidget);
     final source = widget.imageSource;
-    if (oldWidget.imageSource == source &&
-        source != null &&
-        isHttpCoverUrl(source)) {
-      return;
+    if (oldWidget.imageSource == source && source != null) {
+      if (isHttpCoverUrl(source)) return;
+      final checkedAt = _lastLocalCheck;
+      if (checkedAt != null) {
+        final wait = _localStatThrottle - DateTime.now().difference(checkedAt);
+        if (wait > Duration.zero) {
+          // An edit made meanwhile is still seen once the cooldown ends.
+          _recheck ??= Timer(wait, () {
+            _recheck = null;
+            if (mounted) _resolve();
+          });
+          return;
+        }
+      }
     }
     _resolve();
+  }
+
+  @override
+  void dispose() {
+    _recheck?.cancel();
+    super.dispose();
   }
 
   void _resolve() {
     final source = widget.imageSource;
     final requestGeneration = ++_resolveGeneration;
-    if (source == null || source.isEmpty) return;
+    if (source == null || source.isEmpty) {
+      _lastLocalCheck = null;
+      return;
+    }
+    if (!isHttpCoverUrl(source)) {
+      _lastLocalCheck = DateTime.now();
+    }
     CoverPalette.resolveSourceColor(source).then((color) {
       if (!mounted || _resolveGeneration != requestGeneration) return;
       if (_built != color) setState(() {});

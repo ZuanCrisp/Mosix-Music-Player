@@ -20,6 +20,7 @@ import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/beta_badge.dart';
 import 'package:mosix/widgets/link/link_devices_sheet.dart';
+import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
 import 'support/link_fakes.dart';
@@ -503,14 +504,23 @@ void main() {
         );
         await open(tester);
         expect(row(tester, 'link-play-together').onTap, isNull);
+        // The desktop row above says it is not connected.
+        expect(
+          row(tester, 'link-play-together').subtitle,
+          'This phone and Studio PC',
+        );
 
-        // Connected, but neither device has a song.
+        // Connected, but neither device has a song: the row says so.
         await tester.pumpWidget(const SizedBox());
         await tester.pumpWidget(
           host(theme: theme, client: desktop(desktopPlays: false)),
         );
         await open(tester);
         expect(row(tester, 'link-play-together').onTap, isNull);
+        expect(
+          row(tester, 'link-play-together').subtitle,
+          'Play a song on either device first',
+        );
       });
 
       testWidgets('starting it keeps the sheet open and shows the timing', (
@@ -631,9 +641,12 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
 
         expect(find.byType(LinkDevicesSheet), findsNothing);
+        final message = find.text('Update Mosix on Studio PC to play together');
+        expect(message, findsOneWidget);
+        // The message wears the style's own chrome.
         expect(
-          find.text('Update Mosix on Studio PC to play together'),
-          findsOneWidget,
+          find.ancestor(of: message, matching: find.byType(MosixGlassPanel)),
+          style == 'mosix' ? findsOneWidget : findsNothing,
         );
       });
 

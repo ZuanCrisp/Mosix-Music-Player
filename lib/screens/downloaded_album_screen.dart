@@ -13,6 +13,8 @@ import 'package:mosix/models/track.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/models/album_track_order.dart';
 import 'package:mosix/providers/album_track_sort_provider.dart';
+import 'package:mosix/models/album_track_time.dart';
+import 'package:mosix/models/settings.dart';
 import 'package:mosix/widgets/album_track_sort_button.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
@@ -21,6 +23,7 @@ import 'package:mosix/utils/cover_art_utils.dart';
 import 'package:mosix/utils/image_cache_utils.dart';
 import 'package:mosix/providers/deleted_library_files.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
@@ -34,6 +37,7 @@ import 'package:mosix/screens/track_metadata_screen.dart';
 import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
 import 'package:mosix/widgets/collection_scaffold.dart';
 import 'package:mosix/widgets/collection_suggestions_section.dart';
+import 'package:mosix/widgets/album_related_shelves.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
@@ -53,11 +57,13 @@ import 'package:mosix/widgets/network_upload_actions.dart';
 import 'package:mosix/widgets/disc_separator_chip.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/header_toolbar_actions.dart';
+import 'package:mosix/widgets/song_share_sheet.dart';
 import 'package:mosix/widgets/mosix_artist_header.dart';
 import 'package:mosix/widgets/motion_header_banner.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
 import 'package:mosix/widgets/track_card.dart';
+import 'package:mosix/widgets/track_detail_actions.dart';
 
 class DownloadedAlbumScreen extends ConsumerStatefulWidget {
   final String albumName;
@@ -340,6 +346,11 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
         appBar: _buildAppBar(context, colorScheme, tracks, qualityLabelMode),
         slivers: [
           _buildTrackList(context, colorScheme, order),
+          if (isDesktopPlatform && context.isMosix)
+            buildTrackListFooter(context, colorScheme, [
+              for (final item in tracks)
+                UnifiedLibraryItem.fromDownloadHistory(item).toTrack(),
+            ], albumLayout: true),
           if (!showsSelectionBar)
             CollectionSuggestionsSliver(
               collectionKey:
@@ -357,6 +368,16 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
                     isrc: item.isrc,
                   ),
               ],
+            ),
+          if (!showsSelectionBar)
+            LibraryAlbumRelatedShelves(
+              albumName: widget.albumName,
+              artistName: widget.artistName,
+              tracks: [
+                for (final item in tracks)
+                  UnifiedLibraryItem.fromDownloadHistory(item).toTrack(),
+              ],
+              genres: [for (final item in tracks) item.genre],
             ),
         ],
         selectionBar: _buildSelectionBottomBar(tracks, bottomPadding),
@@ -406,6 +427,9 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
             )).select((lookup) => lookup.value),
           )
         : null;
+    List<UnifiedLibraryItem> albumItems() => [
+      for (final track in tracks) UnifiedLibraryItem.fromDownloadHistory(track),
+    ];
 
     final cacheWidth = detailHeaderCoverCacheWidth(context);
     final bgCacheWidth = !context.isMosix
@@ -479,25 +503,63 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
           ? _buildDownloadedHeaderMeta(context, tracks, commonQuality)
           : null,
       appBarActions: [
-        HeaderToolbarActions(
-          sort: tracks.isNotEmpty
-              ? AlbumTrackSortButton(
-                  albumKey: _sortKey,
-                  songs: [for (final track in tracks) track.trackName],
-                )
-              : null,
-          actions: (context, ref) {
-            final items = [
-              for (final track in tracks)
-                UnifiedLibraryItem.fromDownloadHistory(track),
-            ];
-            return [
-              ?networkOfflineItemsAction(context, ref, items),
-              ?networkUploadAction(context, ref, items),
-              ...linkTransferActions(context, ref, items),
-            ];
-          },
-        ),
+        if (isDesktopPlatform)
+          HeaderToolbarActions(
+            sort: tracks.isNotEmpty
+                ? AlbumTrackSortButton(
+                    albumKey: _sortKey,
+                    songs: [for (final track in tracks) track.trackName],
+                  )
+                : null,
+            actions: (context, ref) {
+              final items = albumItems();
+              return [
+                ?networkOfflineItemsAction(context, ref, items),
+                ?networkUploadAction(context, ref, items),
+                ...linkTransferActions(context, ref, items),
+              ];
+            },
+          )
+        else if (tracks.isNotEmpty)
+          // Share stays a button; Sort and the album's other actions share
+          // More.
+          Consumer(
+            builder: (toolbar, ref, _) {
+              final transfers = linkTransferActions(toolbar, ref, albumItems());
+              return HeaderShareMore(
+                onShare: () => showSongShare(
+                  context,
+                  title: widget.albumName,
+                  artist: widget.artistName,
+                  album: true,
+                ),
+                onMore: (button) => showHeaderMenu(
+                  button,
+                  groups: [
+                    [
+                      albumTrackSortAction(
+                        button,
+                        ref,
+                        albumKey: _sortKey,
+                        songs: [for (final track in tracks) track.trackName],
+                      ),
+                    ],
+                    // Play is the header's own button.
+                    ...libraryTrackMenuGroups(
+                      context,
+                      ref,
+                      items: albumItems(),
+                      playlistName: albumPlaylistName(
+                        album: widget.albumName,
+                        artist: widget.artistName,
+                      ),
+                    ),
+                    transfers,
+                  ],
+                ),
+              );
+            },
+          ),
       ],
       actions: tracks.isNotEmpty
           ? AlbumPlayActions(
@@ -513,6 +575,10 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
                   for (final track in tracks)
                     UnifiedLibraryItem.fromDownloadHistory(track).toTrack(),
                 ],
+                playlistNamePrefill: albumPlaylistName(
+                  album: widget.albumName,
+                  artist: widget.artistName,
+                ),
               ),
             )
           : null,
@@ -521,11 +587,12 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
           : () => libraryTrackMenuGroups(
               context,
               ref,
-              items: [
-                for (final track in tracks)
-                  UnifiedLibraryItem.fromDownloadHistory(track),
-              ],
+              items: albumItems(),
               onPlay: () => _playAll(tracks),
+              playlistName: albumPlaylistName(
+                album: widget.albumName,
+                artist: widget.artistName,
+              ),
             ),
     );
   }
@@ -576,6 +643,14 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
     List<DownloadHistoryItem> tracks,
     String? commonQuality,
   ) {
+    // Mosix desktop lists the counts under the songs instead.
+    if (isDesktopPlatform && context.isMosix) {
+      return libraryAlbumDetailsMeta(
+        genre: tracks.map((t) => t.genre).nonNulls.firstOrNull,
+        releaseDate: tracks.map((t) => t.releaseDate).nonNulls.firstOrNull,
+        quality: commonQuality,
+      );
+    }
     final totalSeconds = tracks.fold<int>(
       0,
       (sum, t) => sum + ((t.duration ?? 0) > 0 ? t.duration! : 0),
@@ -731,14 +806,21 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
     );
   }
 
-  /// The desktop song table: a click plays, right-click opens the
-  /// selection's actions.
+  /// The desktop song table: a click plays (in Mosix a click marks the row
+  /// and a double click plays it), right-click opens the selection's
+  /// actions.
   Widget _buildDesktopTable(
     BuildContext context,
     List<DownloadHistoryItem> tracks,
   ) {
-    final mode = ref.watch(
-      settingsProvider.select((s) => s.libraryQualityLabelMode),
+    final (mode, showFormat, time) = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          s.libraryQualityLabelMode,
+          s.showAlbumTrackFormat,
+          s.albumTrackTime,
+        ),
+      ),
     );
     final indexById = {
       for (var index = 0; index < tracks.length; index++)
@@ -747,46 +829,69 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
     return SliverPadding(
       padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
       sliver: SliverTrackTable(
-        rows: [
-          for (final track in tracks)
-            TrackTableRow(
-              id: track.id,
-              number: track.trackNumber,
-              title: track.trackName,
-              artist: track.artistName,
-              album: track.albumName,
-              quality: buildLibraryAudioQualityLabel(
-                mode: mode,
-                format: track.format,
-                filePath: track.filePath,
+        rows: tracks
+            .map((track) {
+              final format = libraryTrackFileFormat(
+                track.format,
+                track.filePath,
                 fileName: track.safFileName,
-                bitrateKbps: track.bitrate,
-                bitDepth: track.bitDepth,
-                sampleRate: track.sampleRate,
-                storedQuality: track.quality,
-              ),
-              duration: track.duration == null
-                  ? null
-                  : Duration(seconds: track.duration!),
-              playback: mediaItemPlaybackUiProvider(_playbackKey(track)),
-              trailing: _TrackPlaybackBuilder(
-                playbackKey: _playbackKey(track),
-                builder: (context, _, playback, toggle) => AlbumTrackPlayButton(
-                  isPlaying: playback.isPlaying,
-                  onPlay: playback.isCurrent
-                      ? toggle
-                      : () => _openFile(track, queueItems: tracks),
-                  dense: true,
+              );
+              final duration = time.label(track.duration);
+              final item = UnifiedLibraryItem.fromDownloadHistory(track);
+              return TrackTableRow(
+                id: track.id,
+                favorite: libraryCollectionsProvider.select(
+                  (state) => state.containsLovedKey(item.collectionKey),
                 ),
-              ),
-            ),
-        ],
-        columns: const [
+                onToggleFavorite: () => ref
+                    .read(libraryCollectionsProvider.notifier)
+                    .toggleLoved(item.toTrack()),
+                number: track.trackNumber,
+                disc: track.discNumber,
+                title: track.trackName,
+                artist: track.artistName,
+                explicit: track.explicit,
+                fileFormat: showFormat ? format : null,
+                album: track.albumName,
+                quality: albumTrackQuality(
+                  buildLibraryAudioQualityLabel(
+                    mode: mode,
+                    format: track.format,
+                    filePath: track.filePath,
+                    fileName: track.safFileName,
+                    bitrateKbps: track.bitrate,
+                    bitDepth: track.bitDepth,
+                    sampleRate: track.sampleRate,
+                    storedQuality: track.quality,
+                  ),
+                  format,
+                ),
+                duration: duration == null
+                    ? null
+                    : Duration(seconds: track.duration!),
+                durationText: duration,
+                playback: mediaItemPlaybackUiProvider(_playbackKey(track)),
+                trailing: _TrackPlaybackBuilder(
+                  playbackKey: _playbackKey(track),
+                  builder: (context, _, playback, toggle) =>
+                      AlbumTrackPlayButton(
+                        isPlaying: playback.isPlaying,
+                        onPlay: playback.isCurrent
+                            ? toggle
+                            : () => _openFile(track, queueItems: tracks),
+                        dense: true,
+                      ),
+                ),
+              );
+            })
+            .toList(growable: false),
+        columns: [
           TrackTableColumn.number,
           TrackTableColumn.title,
           TrackTableColumn.artist,
-          TrackTableColumn.quality,
-          TrackTableColumn.duration,
+          if (mode != AppSettings.libraryQualityLabelFileFormat)
+            TrackTableColumn.quality,
+          if (time != AlbumTrackTime.hidden) TrackTableColumn.duration,
         ],
         selectedIds: selectedIds,
         albumLayout: context.isMosix,
@@ -837,11 +942,6 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
     List<DownloadHistoryItem> navigationItems,
     int navigationIndex,
   ) {
-    final subtitle = Text(
-      track.artistName,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    );
     return slideSelectRow(
       track.id,
       _TrackPlaybackBuilder(
@@ -849,7 +949,11 @@ class _DownloadedAlbumScreenState extends ConsumerState<DownloadedAlbumScreen>
         builder: (context, rowRef, playback, toggle) => AlbumTrackTile(
           trackNumber: track.trackNumber,
           trackName: track.trackName,
-          subtitle: subtitle,
+          artist: track.artistName,
+          filePath: track.filePath,
+          fileName: track.safFileName,
+          format: track.format,
+          durationSeconds: track.duration,
           isSelectionMode: isSelectionMode,
           isSelected: selectedIds.contains(track.id),
           isCurrent: playback.isCurrent,

@@ -3,10 +3,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:mosix/services/dolby_audio_file.dart';
 import 'package:mosix/services/music_playback_deck.dart';
 import 'package:mosix/services/playback_deck.dart';
 import 'package:mosix/services/playback_equalizer.dart';
+import 'package:mosix/services/streaming/stream_relay.dart';
 import 'package:mosix/services/switching_playback_deck.dart';
+import 'package:mosix/utils/audio_format_utils.dart';
 import 'package:mosix/utils/logger.dart';
 
 final _log = AppLogger('Media3Deck');
@@ -321,8 +324,13 @@ class Media3PlaybackDeck implements PlaybackDeck, QueuedPlaybackDeck {
         if (_boostWanted != _boostAsked) _equalizerChanged();
         next.onStarted();
       case 'trace':
-        // The decoder and output the phone used; no path or title.
-        _log.i('Engine: ${event['message']}');
+        // Native diagnostics carry code locations and no source details.
+        final message = 'Engine: ${event['message']}';
+        if (event['level'] == 'error') {
+          _log.e(message);
+        } else {
+          _log.i(message);
+        }
       case 'completed':
         _next = null;
         _setState(PlaybackDeckState.completed);
@@ -730,7 +738,9 @@ class Media3PlaybackDeck implements PlaybackDeck, QueuedPlaybackDeck {
 }
 
 /// Android's music deck: audioplayers, or media3 while
-/// [playbackMedia3Engine] is on. Sources for the native USB and AAudio
+/// [playbackMedia3Engine] is on. Live stations take media3 either way: the
+/// platform player never finishes preparing a live AAC stream, whose bitrate
+/// it cannot tell. Sources for the native USB and AAudio
 /// outputs ([DeckSource.needsNativeOutput]) stay on audioplayers, which hosts
 /// them, as do streams media3 may not fetch ([media3CanFetch]), and so does
 /// everything when this build has no media3 player.
@@ -746,6 +756,34 @@ class Media3EngineDeck extends SwitchingPlaybackDeck {
     required PlaybackDeck Function() createMedia3,
   }) : super(primary: audioplayers, createAlternate: createMedia3);
 
+  final _dolbyHints = <String>{};
+  final _dolbySources = Expando<bool>();
+
+  /// A stream gateway URL and an Android file descriptor can both lose the
+  /// extension of the song. Use the library codec when it identifies Dolby.
+  void rememberDolbyFormat(String location, String? codec) {
+    final format = normalizeAudioFormatValue(codec);
+    if (const {'ac3', 'eac3', 'ac4'}.contains(format)) {
+      if (_dolbyHints.length >= 128) _dolbyHints.clear();
+      _dolbyHints.add(location);
+    } else {
+      _dolbyHints.remove(location);
+    }
+  }
+
+  @override
+  Future<void> inspectSource(DeckSource source) async {
+    // A descriptor number can be reused for a different song on its next load.
+    if (_dolbyHints.remove(source.location)) {
+      _dolbySources[source] = true;
+      return;
+    }
+    if (playbackMedia3Engine.value || source.needsNativeOutput) return;
+    _dolbySources[source] = source.network
+        ? hasRawDolbyExtension(source.location, includeAc3: true)
+        : await isDolbyAudioFile(source.location, includeAc3: true);
+  }
+
   @override
   String get switchName => 'media3 engine';
 
@@ -757,7 +795,10 @@ class Media3EngineDeck extends SwitchingPlaybackDeck {
 
   @override
   bool wantsAlternate(DeckSource? source) =>
-      playbackMedia3Engine.value &&
+      (playbackMedia3Engine.value ||
+          (source != null &&
+              ((_dolbySources[source] ?? false) ||
+                  StreamRelay.isLiveAddress(source.location)))) &&
       Media3PlaybackDeck.isAvailable &&
       !(source?.needsNativeOutput ?? false) &&
       (source == null || media3CanFetch(source.location));
@@ -771,6 +812,9 @@ class Media3EngineDeck extends SwitchingPlaybackDeck {
     required void Function() onStarted,
   }) async {
     if (!media3CanFetch(source)) return false;
+    final next = DeckSource.queued(source);
+    await inspectSource(next);
+    if (!wantsAlternate(next)) return false;
     return super.queueNextSource(source, volume: volume, onStarted: onStarted);
   }
 

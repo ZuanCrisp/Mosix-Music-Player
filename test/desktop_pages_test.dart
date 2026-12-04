@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,6 +28,7 @@ import 'package:mosix/widgets/desktop/desktop_navigation.dart';
 import 'package:mosix/widgets/desktop/desktop_now_playing.dart';
 import 'package:mosix/widgets/playback_seek_slider.dart';
 import 'package:mosix/widgets/player_artwork.dart';
+import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/desktop/desktop_shortcuts.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart'
     show desktopWindowFullScreen;
@@ -156,7 +160,8 @@ void main() {
     final style = mosix ? 'Mosix' : 'Material';
 
     group('$style settings', () {
-      testWidgets('shows categories beside the selected page', (tester) async {
+      testWidgets('shows categories ${mosix ? 'as tabs above' : 'beside'} the '
+          'selected page', (tester) async {
         final semantics = tester.ensureSemantics();
         await setWindow(tester, 1400);
         await tester.pumpWidget(
@@ -181,12 +186,33 @@ void main() {
         await tester.pumpAndSettle();
         final detail = find.descendant(
           of: find.byType(Navigator).last,
-          matching: find.text('Appearance'),
+          // The Mosix band names the page; the page itself is a form.
+          matching: mosix
+              ? find.byType(SettingsFormGroup)
+              : find.text('Appearance'),
         );
         expect(detail, findsWidgets);
+        if (mosix) {
+          expect(
+            find.descendant(of: list, matching: find.text('Appearance')),
+            findsNWidgets(2),
+          );
+          // The tabs sit above the page, not beside it.
+          expect(
+            tester.getBottomLeft(list).dy,
+            lessThanOrEqualTo(
+              tester.getTopLeft(find.byType(Navigator).last).dy,
+            ),
+          );
+        }
         expect(
           tester.getSemantics(
-            find.descendant(of: appearance, matching: find.byType(InkWell)),
+            mosix
+                ? appearance
+                : find.descendant(
+                    of: appearance,
+                    matching: find.byType(InkWell),
+                  ),
           ),
           isSemantics(isSelected: true, hasTapAction: true),
         );
@@ -236,6 +262,136 @@ void main() {
         expect(tester.takeException(), isNull);
       });
 
+      if (mosix) {
+        testWidgets('tabs that do not fit open from the chevron', (
+          tester,
+        ) async {
+          await setWindow(tester, 1400);
+          await tester.pumpWidget(
+            app(mosix: true, home: Scaffold(body: const SettingsTab())),
+          );
+          await tester.pumpAndSettle();
+          final list = find.byKey(const ValueKey('settings-category-list'));
+          final about = find.byKey(const ValueKey('settings-category:About'));
+          // The last tab waits behind the chevron, as in a native toolbar.
+          expect(about, findsNothing);
+          await tester.tap(find.byKey(const ValueKey('settings-tab-overflow')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('About').last);
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(of: list, matching: find.text('About')),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        });
+
+        testWidgets('search results replace the page and open their tab', (
+          tester,
+        ) async {
+          await setWindow(tester, 1400);
+          await tester.pumpWidget(
+            app(mosix: true, home: Scaffold(body: const SettingsTab())),
+          );
+          await tester.pumpAndSettle();
+          final list = find.byKey(const ValueKey('settings-category-list'));
+          await tester.enterText(
+            find.descendant(of: list, matching: find.byType(EditableText)),
+            'gapless',
+          );
+          await tester.pumpAndSettle();
+          final result = find.byWidgetPredicate((widget) {
+            final key = widget.key;
+            return key is ValueKey<String> &&
+                key.value.startsWith('settings-search:Playback:');
+          });
+          expect(result, findsOneWidget);
+          await tester.tap(result);
+          await tester.pumpAndSettle();
+          expect(result, findsNothing);
+          expect(
+            find.descendant(of: list, matching: find.text('Playback')),
+            findsNWidgets(2),
+          );
+          expect(
+            tester
+                .widget<EditableText>(
+                  find.descendant(
+                    of: list,
+                    matching: find.byType(EditableText),
+                  ),
+                )
+                .controller
+                .text,
+            isEmpty,
+          );
+          expect(tester.takeException(), isNull);
+        });
+      }
+
+      if (!mosix) {
+        testWidgets(
+          'shows a scrollbar and the wheel reaches the last category',
+          (tester) async {
+            // A short window: the last categories start below the fold.
+            tester.view.physicalSize = const Size(1400, 480);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+            await tester.pumpWidget(
+              app(
+                mosix: mosix,
+                home: Scaffold(body: const SettingsTab()),
+              ),
+            );
+            await tester.pumpAndSettle();
+            final list = find.byKey(const ValueKey('settings-category-list'));
+            // Without a wheel, the bar is the only way down with a mouse.
+            expect(
+              find.descendant(of: list, matching: find.byType(Scrollbar)),
+              findsOneWidget,
+            );
+            expect(
+              find.descendant(
+                of: find.byType(Navigator).last,
+                matching: find.byType(Scrollbar),
+              ),
+              findsWidgets,
+            );
+            final about = find.byKey(const ValueKey('settings-category:About'));
+            expect(about.hitTestable(), findsNothing);
+            final wheel = TestPointer(1, PointerDeviceKind.mouse);
+            await tester.sendEventToBinding(
+              wheel.hover(tester.getCenter(list)),
+            );
+            for (
+              var i = 0;
+              i < 20 && about.hitTestable().evaluate().isEmpty;
+              i++
+            ) {
+              await tester.sendEventToBinding(
+                wheel.scroll(const Offset(0, 120)),
+              );
+              await tester.pumpAndSettle();
+            }
+            expect(about.hitTestable(), findsOneWidget);
+            expect(tester.takeException(), isNull);
+          },
+          variant: TargetPlatformVariant.only(TargetPlatform.windows),
+        );
+      }
+
+      testWidgets('the single list shows a scrollbar', (tester) async {
+        await setWindow(tester, 600);
+        await tester.pumpWidget(
+          app(
+            mosix: mosix,
+            home: Scaffold(body: const SettingsTab()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(Scrollbar), findsWidgets);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
       testWidgets('keeps the single list in narrow panes', (tester) async {
         await setWindow(tester, 600);
         await tester.pumpWidget(
@@ -253,9 +409,9 @@ void main() {
     });
 
     group('$style inspector', () {
-      List<Override> playerOverrides() => [
+      List<Override> playerOverrides({Stream<MediaItem?>? items}) => [
         currentMediaItemProvider.overrideWithBuild(
-          (ref, notifier) => Stream.value(_track),
+          (ref, notifier) => items ?? Stream.value(_track),
         ),
         playbackStateProvider.overrideWith(
           (ref) => Stream.value(PlaybackState()),
@@ -269,6 +425,7 @@ void main() {
         WidgetTester tester,
         double width, {
         Widget nowPlaying = const Center(child: Text('now playing')),
+        Stream<MediaItem?>? items,
       }) async {
         await setWindow(tester, width);
         final navigatorKey = GlobalKey<NavigatorState>();
@@ -276,7 +433,7 @@ void main() {
           app(
             mosix: mosix,
             navigatorKey: navigatorKey,
-            overrides: playerOverrides(),
+            overrides: playerOverrides(items: items),
             home: Scaffold(
               body: DesktopShellLayout(
                 destinations: const [
@@ -316,9 +473,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      testWidgets('sits beside the content at 1400, or floats in Mosix', (
-        tester,
-      ) async {
+      testWidgets('sits beside the content at 1400', (tester) async {
         await pumpShell(tester, 1400);
         final lyrics = find.byKey(const ValueKey('desktop-inspector-lyrics'));
         expect(lyrics, findsNothing);
@@ -328,7 +483,7 @@ void main() {
         expect(lyrics, findsOneWidget);
         expect(
           tester.getSize(lyrics).width,
-          mosix ? mosixGlassInspectorWidth : desktopInspectorWidth,
+          mosix ? mosixInspectorWidth : desktopInspectorWidth,
         );
         final content = tester.getRect(
           find.ancestor(
@@ -336,30 +491,21 @@ void main() {
             matching: find.byType(Center),
           ),
         );
-        if (mosix) {
-          // The glass runs the window's height over a pane that stays put.
-          expect(content.right, 1400);
-          expect(tester.getRect(lyrics).height, 800);
-        } else {
-          expect(content.right, tester.getRect(lyrics).left);
-        }
+        expect(content.right, tester.getRect(lyrics).left);
+        // Mosix's side panel runs the window's height.
+        if (mosix) expect(tester.getRect(lyrics).height, 800);
 
         await pressShortcut(tester, LogicalKeyboardKey.keyU);
         expect(lyrics, findsNothing);
         final upNext = find.byKey(const ValueKey('desktop-inspector-upNext'));
         expect(upNext, findsOneWidget);
-        // Escape closes a floating inspector and leaves one beside the
-        // content open.
+        // Escape leaves an inspector beside the content open.
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
-        expect(upNext, mosix ? findsNothing : findsOneWidget);
+        expect(upNext, findsOneWidget);
 
-        if (!mosix) {
-          await tester.tap(
-            find.byKey(const ValueKey('desktop-player-up-next')),
-          );
-          await tester.pumpAndSettle();
-        }
+        await tester.tap(find.byKey(const ValueKey('desktop-player-up-next')));
+        await tester.pumpAndSettle();
         expect(desktopInspectorPanel.value, isNull);
         expect(tester.takeException(), isNull);
       });
@@ -373,7 +519,7 @@ void main() {
           await pumpShell(tester, 1400);
           await pressShortcut(tester, LogicalKeyboardKey.keyU);
           final upNext = find.byKey(const ValueKey('desktop-inspector-upNext'));
-          expect(tester.getSize(upNext).width, desktopInspectorWidth);
+          expect(tester.getSize(upNext).width, mosixInspectorWidth);
           expect(tester.getRect(upNext).height, 800);
           expect(tester.takeException(), isNull);
         });
@@ -420,6 +566,45 @@ void main() {
         expect(find.text('content'), findsOneWidget);
       });
 
+      if (mosix) {
+        testWidgets('the Now Playing menu closes when the song changes', (
+          tester,
+        ) async {
+          final items = StreamController<MediaItem?>();
+          addTearDown(items.close);
+          await pumpShell(
+            tester,
+            1400,
+            nowPlaying: const DesktopNowPlaying(),
+            items: items.stream,
+          );
+          items.add(_track);
+          desktopNowPlayingOpen.value = true;
+          await tester.pumpAndSettle();
+          final l10n = AppLocalizations.of(
+            tester.element(find.byType(DesktopNowPlaying)),
+          );
+          await tester.tap(
+            findByTooltip(
+              MaterialLocalizations.of(
+                tester.element(find.byType(DesktopNowPlaying)),
+              ).moreButtonTooltip,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text(l10n.mosixGetInfo), findsOneWidget);
+
+          // Its actions would apply to the song that ended.
+          items.add(
+            const MediaItem(id: 'next', title: 'Next song', artist: 'Other'),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Next song'), findsWidgets);
+          expect(find.text(l10n.mosixGetInfo), findsNothing);
+          expect(tester.takeException(), isNull);
+        });
+      }
+
       testWidgets('Now Playing lines the timeline up with the cover', (
         tester,
       ) async {
@@ -433,8 +618,15 @@ void main() {
           ),
         );
         final timeline = tester.getRect(find.byType(PlaybackSeekSlider));
-        expect(timeline.left, cover.left);
-        expect(timeline.right, cover.right);
+        if (mosix) {
+          // A 28% column; paused, the cover steps back to 73% of it.
+          expect(timeline.width, closeTo(1400 * 0.28, 0.01));
+          expect(cover.center.dx, closeTo(timeline.center.dx, 0.01));
+          expect(cover.width, closeTo(timeline.width * 0.73, 0.01));
+        } else {
+          expect(timeline.left, cover.left);
+          expect(timeline.right, cover.right);
+        }
       });
 
       testWidgets('full screen opens lyrics in Now Playing', (tester) async {

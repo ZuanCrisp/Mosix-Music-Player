@@ -1,16 +1,21 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/screens/settings/link_desktop_settings_page.dart';
 import 'package:mosix/screens/settings/playback_settings_page.dart';
 import 'package:mosix/screens/settings/settings_tab.dart';
+import 'package:mosix/services/link/desktop/link_desktop_host.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/link_desktop_fakes.dart';
 
 const _external = AppSettings(playerMode: 'external');
 const _playerRow = ValueKey('settings-player-choice');
@@ -19,18 +24,23 @@ Future<ProviderContainer> _pump(
   WidgetTester tester, {
   required AppSettings settings,
   bool mosix = false,
-  bool linkInUse = false,
+  bool? linkInUse = false,
   bool asPage = false,
   Size size = const Size(400, 2400),
+  Map<String, Object> prefs = const {},
+  List<Override> overrides = const [],
 }) async {
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues(prefs);
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final container = ProviderContainer(
     overrides: [
       initialSettingsProvider.overrideWithValue(settings),
-      settingsLinkInUseProvider.overrideWithValue(linkInUse),
+      // Null follows the real Link state.
+      if (linkInUse != null)
+        settingsLinkInUseProvider.overrideWithValue(linkInUse),
+      ...overrides,
     ],
   );
   addTearDown(container.dispose);
@@ -188,4 +198,75 @@ void main() {
     expect(find.byType(PlaybackSettingsPage), findsOneWidget);
     semantics.dispose();
   });
+
+  for (final mosix in [false, true]) {
+    final style = mosix ? 'Mosix' : 'Material';
+
+    testWidgets('$style: turning Link off on its open page marks no other '
+        'category', (tester) async {
+      debugDesktopPlatformOverride = true;
+      await _pump(
+        tester,
+        settings: _external,
+        mosix: mosix,
+        linkInUse: null,
+        // Wide enough for every Mosix tab in the test font's wide glyphs.
+        size: Size(mosix ? 4000 : 1400, 2400),
+        prefs: {linkDesktopEnabledKey: true, linkDesktopNameKey: 'Studio'},
+        overrides: linkHostOverrides(
+          backend: FakeLinkBackend(),
+          player: FakeLinkPlayer(),
+        ),
+      );
+      final l10n = _l10n(tester);
+      await tester.tap(
+        find.byKey(
+          ValueKey('settings-category:${l10n.linkDesktopSettingsTitle}'),
+        ),
+      );
+      await _settle(tester);
+      expect(find.byType(LinkDesktopSettingsPage), findsOneWidget);
+
+      // With another app playing, Link leaves the list once it is off.
+      await tester.tap(find.byKey(const ValueKey('link-enable')));
+      await _settle(tester);
+      expect(
+        find.byKey(
+          ValueKey('settings-category:${l10n.linkDesktopSettingsTitle}'),
+        ),
+        findsNothing,
+      );
+      expect(find.byType(LinkDesktopSettingsPage), findsOneWidget);
+      expect(find.byType(PlaybackSettingsPage), findsNothing);
+      final marked = find.descendant(
+        of: find.byKey(const ValueKey('settings-category-list')),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.selected == true,
+        ),
+      );
+      expect(marked, findsNothing);
+
+      // Turned on again, its category comes back marked.
+      await tester.tap(find.byKey(const ValueKey('link-enable')));
+      await _settle(tester);
+      expect(find.byType(LinkDesktopSettingsPage), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(
+            ValueKey('settings-category:${l10n.linkDesktopSettingsTitle}'),
+          ),
+          matching: marked,
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 10; i++) {
+    await tester.pump();
+  }
+  await tester.pump(const Duration(milliseconds: 500));
 }

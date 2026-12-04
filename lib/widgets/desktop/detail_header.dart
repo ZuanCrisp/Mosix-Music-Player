@@ -11,6 +11,7 @@ import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
+import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 
 /// Space below a desktop detail page, so its last rows clear the floating
@@ -19,10 +20,21 @@ const double desktopDetailBottomInset = 90;
 
 const double _toolbarHeight = 52;
 
+/// The largest Mosix header artwork, and its distance from the pane's edge,
+/// the album list's own.
+const double _mosixArtworkMaxSize = 270;
+const double _mosixInset = TrackTableLayout.albumListInset;
+
+/// The height of the Mosix toolbar's back button and capsule.
+const double _mosixToolbarExtent = 36;
+
 /// The header artwork side for a content column: about a third of it, from
-/// 200 to 300.
-double desktopDetailArtworkSize(double contentWidth) =>
-    (contentWidth * 0.32).clamp(200.0, desktopDetailArtworkMaxSize);
+/// 200 to 300 (270 in Mosix).
+double desktopDetailArtworkSize(double contentWidth, {bool mosix = false}) =>
+    (contentWidth * 0.32).clamp(
+      200.0,
+      mosix ? _mosixArtworkMaxSize : desktopDetailArtworkMaxSize,
+    );
 
 /// The artist line under a desktop detail title, large and in the accent color.
 ///
@@ -34,7 +46,7 @@ TextStyle desktopDetailSubtitleStyle(BuildContext context) {
   return context.isMosix
       ? (textTheme.headlineSmall ?? const TextStyle()).copyWith(
           color: scheme.primary,
-          fontSize: 24,
+          fontSize: 26,
           fontWeight: FontWeight.w400,
           height: 1.2,
         )
@@ -47,11 +59,12 @@ TextStyle desktopDetailSubtitleStyle(BuildContext context) {
 /// The desktop header of album, playlist, folder and artist pages.
 ///
 /// The artwork sits on the left edge of the list below, with the title,
-/// [subtitle] and [meta] centered beside it and [actions] along its bottom
-/// edge. The page background stays plain. Mosix floats a glass back button
-/// and a capsule of [appBarActions] over the pane; Material keeps a toolbar
-/// that shows the title once the header scrolls away. [moreMenu] adds a
-/// "More" button that opens those groups as a menu.
+/// [subtitle] and [meta] beside it (centered in Material, from the top in
+/// Mosix) and [actions] along its bottom edge. The page background stays
+/// plain. Mosix floats a glass back button and a capsule of
+/// [appBarActions] over the pane; Material keeps a toolbar that shows the
+/// title once the header scrolls away. [moreMenu] adds a "More" button that
+/// opens those groups as a menu.
 ///
 /// In Material, the artwork and details take the scheme of [paletteSource]
 /// (a cover URL or local path) through [PlayerArtworkTheme] and
@@ -74,27 +87,33 @@ List<Widget> desktopDetailHeaderSlivers(
   final theme = Theme.of(context);
   final mosix = context.isMosix;
   // Lines the artwork up with the description and track table below.
-  final inset = wideListInset(context) + 20;
+  final inset = wideListInset(context) + (mosix ? _mosixInset : 20);
   final more = moreMenu == null ? null : HeaderMoreButton(groups: moreMenu);
   final trailing = [...?appBarActions, ?more];
 
   Widget details(BuildContext context, BoxConstraints constraints) {
-    final side = desktopDetailArtworkSize(constraints.maxWidth);
-    const gap = 28.0;
+    final side = desktopDetailArtworkSize(constraints.maxWidth, mosix: mosix);
+    final gap = mosix ? 32.0 : 28.0;
     final textWidth = (constraints.maxWidth - side - gap).clamp(
       0.0,
       double.infinity,
     );
-    final radius = circularArtwork ? side / 2 : (mosix ? 12.0 : 20.0);
+    final radius = circularArtwork ? side / 2 : (mosix ? 8.0 : 20.0);
     // Mosix uses continuous corners on rectangular covers.
     final continuous = mosix && !circularArtwork;
     final corners = BorderRadius.circular(radius);
     final shadows = [
-      BoxShadow(
-        color: Colors.black.withValues(alpha: 0.18),
-        blurRadius: 18,
-        offset: const Offset(0, 6),
-      ),
+      mosix
+          ? BoxShadow(
+              color: Colors.black.withValues(alpha: 0.28),
+              blurRadius: 24,
+              offset: const Offset(0, 8),
+            )
+          : BoxShadow(
+              color: Colors.black.withValues(alpha: 0.18),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
     ];
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -104,11 +123,14 @@ List<Widget> desktopDetailHeaderSlivers(
           title,
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
+          // Measured: the title and artist are 26pt with capitals 18.5pt
+          // tall, one line apart, the details' baseline 22 under the artist.
           style: mosix
               ? Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontSize: 28,
+                  color: Theme.of(context).colorScheme.onSurface,
+                  fontSize: 26,
                   fontWeight: FontWeight.w700,
-                  height: 1.15,
+                  height: 1.2,
                 )
               // The text theme keeps the app's on-surface color, so the
               // title reads the header scheme directly.
@@ -117,10 +139,14 @@ List<Widget> desktopDetailHeaderSlivers(
                   fontWeight: FontWeight.w600,
                 ),
         ),
-        if (subtitle != null) ...[const SizedBox(height: 2), subtitle],
-        if (meta != null) ...[const SizedBox(height: 8), meta],
+        if (subtitle != null) ...[SizedBox(height: mosix ? 0 : 2), subtitle],
+        if (meta != null) ...[SizedBox(height: mosix ? 2 : 8), meta],
       ],
     );
+    // Mosix sets the details from the artwork's top, Material centers them.
+    final textAlignment = mosix
+        ? AlignmentDirectional.topStart
+        : AlignmentDirectional.centerStart;
     return SizedBox(
       height: side,
       child: Row(
@@ -145,20 +171,23 @@ List<Widget> desktopDetailHeaderSlivers(
                     child: artwork(context, side),
                   ),
           ),
-          const SizedBox(width: gap),
+          SizedBox(width: gap),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    // Large text scales down instead of overflowing the
-                    // artwork's height.
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: SizedBox(width: textWidth, child: text),
+                  child: Padding(
+                    padding: EdgeInsets.only(top: mosix ? 39.5 : 0),
+                    child: Align(
+                      alignment: textAlignment,
+                      // Large text scales down instead of overflowing the
+                      // artwork's height.
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: textAlignment,
+                        child: SizedBox(width: textWidth, child: text),
+                      ),
                     ),
                   ),
                 ),
@@ -184,6 +213,8 @@ List<Widget> desktopDetailHeaderSlivers(
                     tooltip: MaterialLocalizations.of(
                       context,
                     ).backButtonTooltip,
+                    buttonSize: _mosixToolbarExtent,
+                    iconSize: 18,
                     onPressed: () => Navigator.maybePop(context),
                   )
                 : AppIconButton(
@@ -233,21 +264,31 @@ List<Widget> desktopDetailHeaderSlivers(
           leading: back == null
               ? const SizedBox.shrink()
               : Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 16),
-                  child: Center(child: back),
+                  padding: EdgeInsetsDirectional.only(start: mosix ? 8 : 16),
+                  child: Align(
+                    alignment: mosix
+                        ? AlignmentDirectional.centerStart
+                        : Alignment.center,
+                    child: back,
+                  ),
                 ),
-          actionsPadding: const EdgeInsetsDirectional.only(end: 16),
+          actionsPadding: EdgeInsetsDirectional.only(end: mosix ? 8 : 16),
           actions: trailing.isEmpty
               ? null
               : mosix
-              ? [MosixActionCapsule(children: trailing)]
+              ? [
+                  MosixActionCapsule(
+                    extent: _mosixToolbarExtent,
+                    children: trailing,
+                  ),
+                ]
               : trailing,
         );
       },
     ),
     SliverToBoxAdapter(
       child: Padding(
-        padding: EdgeInsets.fromLTRB(inset, 4, inset, 28),
+        padding: EdgeInsets.fromLTRB(inset, mosix ? 0 : 4, inset, 28),
         child: mosix
             ? LayoutBuilder(builder: details)
             // Kept without a source too, so artwork that arrives later

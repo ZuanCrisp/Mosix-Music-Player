@@ -61,6 +61,13 @@ String? simpleAudioQualityLabel({String? format, int? bitDepth}) {
   return depth >= 24 ? simpleQualityHiRes : simpleQualityLossless;
 }
 
+/// The Mosix player's wording of [simpleAudioQualityLabel]: its Hi-Res tier
+/// is lossless too, and says so.
+String? playerQualityBadgeLabel(String? simpleLabel) =>
+    simpleLabel == simpleQualityHiRes
+    ? '$simpleQualityHiRes $simpleQualityLossless'
+    : simpleLabel;
+
 String? _libraryFileFormatLabel(String? format) {
   final rawFormat = normalizeOptionalString(format);
   if (rawFormat == null) return null;
@@ -79,6 +86,28 @@ String? _libraryFileFormatLabel(String? format) {
     'm4a' => 'M4A',
     _ => rawFormat.replaceFirst(_leadingDotPattern, '').toUpperCase(),
   };
+}
+
+String? libraryTrackFileFormat(
+  String? format,
+  String filePath, {
+  String? fileName,
+}) => _libraryFileFormatLabel(
+  normalizeOptionalString(format) ??
+      audioFormatForPath(filePath, fileName: fileName),
+);
+
+String albumTrackCredit(String artist, String? format) =>
+    [if (artist.isNotEmpty) artist, ?format].join(' • ');
+
+/// Album rows show the file format in the artist line when requested. Keep
+/// the measured quality in its own desktop column.
+String? albumTrackQuality(String? quality, String? format) {
+  if (quality == null || quality == format) return null;
+  if (format != null && quality.startsWith('$format ')) {
+    return quality.substring(format.length + 1);
+  }
+  return quality;
 }
 
 /// Builds a Library label from metadata already held in memory. Lossy formats

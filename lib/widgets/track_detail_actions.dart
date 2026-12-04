@@ -11,10 +11,12 @@ import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/download_service_picker.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
+import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/view_queue_snackbar_action.dart';
 
 /// Shared single-track "add to queue" flow for detail screens: shows the
@@ -70,8 +72,9 @@ void downloadSingleTrack(
     );
     if (service.isEmpty) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.extensionsNoDownloadProvider)),
+      showAppSnackBar(
+        context,
+        content: Text(context.l10n.extensionsNoDownloadProvider),
       );
       return;
     }
@@ -126,7 +129,9 @@ void confirmDownloadAllDialog(
 void showQueuedSnackbar(BuildContext context, int added, int skipped) {
   if (!context.mounted) return;
   final message = skipped > 0
-      ? context.l10n.discographySkippedDownloaded(added, skipped)
+      ? added == 0
+            ? context.l10n.snackbarAllAlreadyQueued(skipped)
+            : context.l10n.discographySkippedDownloaded(added, skipped)
       : context.l10n.snackbarAddedTracksToQueue(added);
   showAppSnackBar(context, content: Text(message));
 }
@@ -138,11 +143,12 @@ bool shouldShowBatchDownloadPicker({
 }) => forceQualityPicker || askQualityBeforeDownload || allowQualityVariants;
 
 /// What makes two download queue entries the same song.
-Iterable<String> _queueKeys(Track track) sync* {
+Iterable<String> _queueKeys(Track track, {required bool matchAlbum}) sync* {
+  final edition = matchAlbum ? track.albumName.trim().toLowerCase() : '';
   final id = track.id.trim();
-  if (id.isNotEmpty) yield 'id:$id';
+  if (id.isNotEmpty) yield '$edition\u0000id:$id';
   final isrc = track.isrc?.trim().toUpperCase();
-  if (isrc != null && isrc.isNotEmpty) yield 'isrc:$isrc';
+  if (isrc != null && isrc.isNotEmpty) yield '$edition\u0000isrc:$isrc';
 }
 
 /// Positions of [tracks] already in the Local Library, matched by ISRC and
@@ -151,8 +157,9 @@ Iterable<String> _queueKeys(Track track) sync* {
 /// lookup fails so the caller can still queue.
 Future<Set<int>> localLibraryMatchIndices(
   WidgetRef ref,
-  List<Track> tracks,
-) async {
+  List<Track> tracks, {
+  bool matchAlbum = false,
+}) async {
   if (tracks.isEmpty || !ref.read(settingsProvider).localLibraryEnabled) {
     return const {};
   }
@@ -165,6 +172,7 @@ Future<Set<int>> localLibraryMatchIndices(
               isrc: track.isrc,
               trackName: track.name,
               artistName: track.artistName,
+              albumName: matchAlbum ? track.albumName : null,
             ),
         ]);
     return {
@@ -194,6 +202,7 @@ Future<void> queueTracksSkippingDownloaded(
   WidgetRef ref,
   List<Track> tracks, {
   required String artistNameForPicker,
+  bool matchAlbum = false,
   String? recommendedService,
   String? playlistName,
   bool resolveDefaultService = true,
@@ -206,7 +215,7 @@ Future<void> queueTracksSkippingDownloaded(
   final skipExisting =
       settings.deduplicateDownloads && !settings.allowQualityVariants;
   final historyLookups = tracks
-      .map(historyLookupForTrack)
+      .map((track) => historyLookupForTrack(track, matchAlbum: matchAlbum))
       .toList(growable: false);
   Set<String> existingHistoryKeys = const {};
   if (skipExisting) {
@@ -226,7 +235,7 @@ Future<void> queueTracksSkippingDownloaded(
   }
   if (!context.mounted) return;
   final existingLocalIndices = skipExisting
-      ? await localLibraryMatchIndices(ref, tracks)
+      ? await localLibraryMatchIndices(ref, tracks, matchAlbum: matchAlbum)
       : const <int>{};
   if (!context.mounted) return;
   // Quality variants ask for a second copy of a song on purpose.
@@ -237,7 +246,7 @@ Future<void> queueTracksSkippingDownloaded(
             if (item.status == DownloadStatus.queued ||
                 item.status == DownloadStatus.downloading ||
                 item.status == DownloadStatus.finalizing)
-              ..._queueKeys(item.track),
+              ..._queueKeys(item.track, matchAlbum: matchAlbum),
         };
   final tracksToQueue = <Track>[];
   var skippedCount = 0;
@@ -248,7 +257,10 @@ Future<void> queueTracksSkippingDownloaded(
         skipExisting &&
         existingHistoryKeys.contains(historyLookups[i].lookupKey);
     final isInLocal = existingLocalIndices.contains(i);
-    final isWaiting = _queueKeys(track).any(waiting.contains);
+    final isWaiting = _queueKeys(
+      track,
+      matchAlbum: matchAlbum,
+    ).any(waiting.contains);
 
     if (isInHistory || isInLocal || isWaiting) {
       skippedCount++;
@@ -258,12 +270,9 @@ Future<void> queueTracksSkippingDownloaded(
   }
 
   if (tracksToQueue.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          context.l10n.discographySkippedDownloaded(0, skippedCount),
-        ),
-      ),
+    showAppSnackBar(
+      context,
+      content: Text(context.l10n.snackbarAllAlreadyQueued(skippedCount)),
     );
     return;
   }
@@ -275,7 +284,7 @@ Future<void> queueTracksSkippingDownloaded(
   )) {
     DownloadServicePicker.show(
       context,
-      trackName: '${tracksToQueue.length} tracks',
+      trackName: context.l10n.tracksCount(tracksToQueue.length),
       artistName: artistNameForPicker,
       recommendedService: recommendedService,
       onSelect: (quality, service) {
@@ -302,8 +311,9 @@ Future<void> queueTracksSkippingDownloaded(
       extensionState,
     );
     if (service.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.extensionsNoDownloadProvider)),
+      showAppSnackBar(
+        context,
+        content: Text(context.l10n.extensionsNoDownloadProvider),
       );
       return;
     }
@@ -335,12 +345,14 @@ String formatReleaseDate(String date) {
 
 /// Shared release-date/track-count/duration footer for album/playlist detail
 /// screens. Set [excludeEpochReleaseDate] to hide a `1970-...` placeholder
-/// release date (playlists can carry one; albums never do).
+/// release date (playlists can carry one; albums never do). Set
+/// [albumLayout] under a [SliverTrackTable.albumLayout] list.
 Widget buildTrackListFooter(
   BuildContext context,
   ColorScheme colorScheme,
   List<Track> tracks, {
   bool excludeEpochReleaseDate = false,
+  bool albumLayout = false,
 }) {
   if (tracks.isEmpty) {
     return const SliverToBoxAdapter(child: SizedBox.shrink());
@@ -362,13 +374,22 @@ Widget buildTrackListFooter(
     lines.add(formatReleaseDate(releaseDate));
   }
   final countText = context.l10n.tracksCount(tracks.length);
-  lines.add(totalMinutes > 0 ? '$countText • $totalMinutes min' : countText);
+  lines.add(
+    totalMinutes > 0
+        ? '$countText • ${context.l10n.listeningStatsMinutes(totalMinutes)}'
+        : countText,
+  );
 
-  // Lines up with the track list, which centers on tablets.
-  final inset = wideListInset(context);
+  // Lines up with the track list, which centers on tablets, and on desktop
+  // with the album layout's disc headings.
+  final inset =
+      wideListInset(context) +
+      (isDesktopPlatform && albumLayout
+          ? TrackTableLayout.albumListInset + 14
+          : 20);
   return SliverToBoxAdapter(
     child: Padding(
-      padding: EdgeInsets.fromLTRB(20 + inset, 8, 20 + inset, 8),
+      padding: EdgeInsets.fromLTRB(inset, 8, inset, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -402,13 +423,12 @@ Future<void> loveAllTracks(
       .read(libraryCollectionsProvider.notifier)
       .toggleLovedTracks(tracks);
   if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          result.removed
-              ? context.l10n.snackbarRemovedTracksFromLoved(result.count)
-              : context.l10n.snackbarAddedTracksToLoved(result.count),
-        ),
+    showAppSnackBar(
+      context,
+      content: Text(
+        result.removed
+            ? context.l10n.snackbarRemovedTracksFromLoved(result.count)
+            : context.l10n.snackbarAddedTracksToLoved(result.count),
       ),
     );
   }

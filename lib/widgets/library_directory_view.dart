@@ -25,6 +25,7 @@ import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
+import 'package:mosix/utils/reveal_in_file_manager.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/app_icon.dart';
@@ -39,6 +40,7 @@ import 'package:mosix/widgets/desktop/desktop_selection.dart';
 import 'package:mosix/widgets/desktop/detail_header.dart';
 import 'package:mosix/widgets/desktop/hover_play_button.dart';
 import 'package:mosix/widgets/desktop/library_track_menu.dart';
+import 'package:mosix/widgets/desktop/reveal_action.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/expressive_button.dart';
@@ -224,27 +226,41 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
       ? playableFromLocal(item.localItem!)
       : playableFromHistory(item.historyItem!);
 
-  /// Plays [items] from [start], or from the top, or shuffled. CUE virtual
-  /// tracks need splitting first, so they are left out of the queue.
+  /// Plays [items] from [start], or from the top, or shuffled. Another app
+  /// would play a CUE track's whole audio file, so the external player
+  /// leaves CUE tracks out until they are split.
   Future<void> _play(
     List<UnifiedLibraryItem> items, {
     UnifiedLibraryItem? start,
     bool shuffle = false,
   }) async {
-    if (start != null && isCueVirtualPath(start.filePath)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text(cueVirtualTrackRequiresSplitMessage)),
+    final external = ref.read(settingsProvider).playerMode != 'internal';
+    bool refused(UnifiedLibraryItem item) =>
+        external && isCueVirtualPath(item.filePath);
+    if (start != null && refused(start)) {
+      showAppSnackBar(
+        context,
+        content: Text(
+          context.l10n.trackCueSplitFirst(context.l10n.cueSplitButton),
+        ),
       );
       return;
     }
     final playable = items
-        .where(
-          (item) =>
-              item.filePath.trim().isNotEmpty &&
-              !isCueVirtualPath(item.filePath),
-        )
+        .where((item) => item.filePath.trim().isNotEmpty && !refused(item))
         .toList(growable: false);
-    if (playable.isEmpty) return;
+    if (playable.isEmpty) {
+      // A folder of CUE tracks alone would start nothing without a word.
+      if (items.any(refused)) {
+        showAppSnackBar(
+          context,
+          content: Text(
+            context.l10n.trackCueSplitFirst(context.l10n.cueSplitButton),
+          ),
+        );
+      }
+      return;
+    }
     final index = start != null
         ? max(0, playable.indexWhere((item) => item.id == start.id))
         : shuffle
@@ -378,6 +394,7 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
               coverFile: folder.coverFile,
             ),
           ),
+          ?revealMenuAction(context, folder.path),
         ],
         ...groups,
       ],
@@ -569,10 +586,8 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
             ? null
             // Built inside the header, so Material reads its artwork scheme.
             : Builder(
-                builder: (header) => Text(
-                  folder.path,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                builder: (header) => _FolderPath(
+                  path: folder.path,
                   style: Theme.of(header).textTheme.titleMedium?.copyWith(
                     color: Theme.of(header).colorScheme.onSurfaceVariant,
                   ),
@@ -708,13 +723,27 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
         const SliverToBoxAdapter(child: SizedBox.shrink())
       else if (!songsValue.hasValue && songsValue.hasError)
         SliverToBoxAdapter(
-          child: Center(
-            child: ExpressiveButton(
-              text: true,
-              icon: const Icon(Icons.refresh),
-              onPressed: () =>
-                  ref.invalidate(libraryDirectoryTracksProvider(folder.key)),
-              child: Text(context.l10n.dialogRetry),
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: gutter),
+            child: Column(
+              children: [
+                Text(
+                  context.l10n.libraryFolderSongsLoadFailed,
+                  textAlign: TextAlign.center,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                SizedBox(height: tokens.gapSm),
+                ExpressiveButton(
+                  text: true,
+                  icon: const Icon(Icons.refresh),
+                  onPressed: () => ref.invalidate(
+                    libraryDirectoryTracksProvider(folder.key),
+                  ),
+                  child: Text(context.l10n.dialogRetry),
+                ),
+              ],
             ),
           ),
         )
@@ -904,18 +933,12 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
               onPressed: play,
             ),
             onOpenDetails: openDetails,
-            path: item.filePath,
           ),
           isSelectionMode: isSelectionMode,
           isSelected: selectedIds.contains(item.id),
           onTap: isSelectionMode
               ? () => toggleSelection(item.id)
-              : songRowTap(
-                  ref,
-                  path: item.filePath,
-                  openDetails: openDetails,
-                  play: play,
-                ),
+              : songRowTap(ref, openDetails: openDetails, play: play),
           onLongPress: () => holdToSelect(item.id),
           onContextMenu: (position) =>
               showSelectionMenu(item.id, () => _showSongMenu(item, position)),
@@ -993,6 +1016,45 @@ class _LibraryDirectoryViewState extends ConsumerState<LibraryDirectoryView>
           if (item == null) return;
           showSelectionMenu(id, () => _showSongMenu(item, position));
         },
+      ),
+    );
+  }
+}
+
+/// The desktop header's folder path. A click shows the folder in the file
+/// manager when it is on this computer; a server's path is plain text.
+class _FolderPath extends StatelessWidget {
+  const _FolderPath({required this.path, required this.style});
+
+  final String path;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Text(
+      path,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    if (!canRevealInFileManager(path)) return text;
+    return Tooltip(
+      message: revealInFileManagerLabel(context.l10n),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          key: const ValueKey('folder-path-reveal'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => revealWithFeedback(context, path),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: text),
+              const SizedBox(width: 6),
+              AppIcon(revealInFileManagerIcon, size: 16, color: style?.color),
+            ],
+          ),
+        ),
       ),
     );
   }

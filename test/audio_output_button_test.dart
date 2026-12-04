@@ -3,10 +3,14 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/services/cast_output.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/audio_output_button.dart';
+import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/output_waves_glyph.dart';
 
 import 'support/tooltip_finder.dart';
 
@@ -20,7 +24,9 @@ void main() {
     ValueChanged<bool>? onChanged,
     Color? background,
     CastOutput? output,
+    ThemeData? theme,
   }) => MaterialApp(
+    theme: theme,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Scaffold(
@@ -66,6 +72,40 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
+
+  testWidgets('a button removed under its sheet still reports it closed', (
+    tester,
+  ) async {
+    final shown = ValueNotifier(true);
+    addTearDown(shown.dispose);
+    final visibility = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ValueListenableBuilder<bool>(
+            valueListenable: shown,
+            builder: (context, value, _) => value
+                ? AudioOutputButton(onPickerChanged: visibility.add, width: 56)
+                : const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(findByTooltip('Audio Output'));
+    await tester.pumpAndSettle();
+    expect(visibility, [true]);
+
+    // A rotation swaps the layout the button sits in.
+    shown.value = false;
+    await tester.pump();
+    expect(find.byType(AudioOutputButton), findsNothing);
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+
+    expect(visibility, [true, false]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets(
     'iOS lists Cast receivers in the app and connects to the chosen one',
@@ -172,6 +212,70 @@ void main() {
     await tester.pumpAndSettle();
     expect(visibility, [true, false]);
     expect(find.text('Unable to open audio output settings.'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('Android draws the pointer under rings in Mosix and the '
+      'speakers in Material, on the button and its sheet row', (tester) async {
+    for (final mosix in [false, true]) {
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey(mosix),
+          child: app(theme: mosix ? MosixTheme.build(Brightness.light) : null),
+        ),
+      );
+      final rings = find.byType(OutputWavesGlyph);
+      expect(rings, mosix ? findsOneWidget : findsNothing);
+      await tester.tap(findByTooltip('Audio Output'));
+      await tester.pumpAndSettle();
+      // The row keeps Android's own words.
+      expect(find.text('This device and Bluetooth'), findsOneWidget);
+      expect(rings, mosix ? findsNWidgets(2) : findsNothing);
+      if (mosix) {
+        // The row's glyph is the size and accent of the rows' other icons.
+        final row = tester.widget<OutputWavesGlyph>(rings.last);
+        final theme = Theme.of(tester.element(rings.last));
+        expect(row.size, 24);
+        expect(row.color, theme.colorScheme.primary);
+      }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('iOS draws the pointer under rings in both styles, never the '
+      'glyph with a screen', (tester) async {
+    for (final mosix in [false, true]) {
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey(mosix),
+          child: app(theme: mosix ? MosixTheme.build(Brightness.light) : null),
+        ),
+      );
+      expect(find.byType(OutputWavesGlyph), findsOneWidget);
+      await tester.tap(findByTooltip('Audio Output'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OutputWavesGlyph), findsNWidgets(2));
+      expect(find.byIcon(Icons.airplay), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('a failed picker shows the Mosix message look', (tester) async {
+    messenger.setMockMethodCallHandler(channel, (_) async => false);
+    await tester.pumpWidget(
+      ProviderScope(child: app(theme: MosixTheme.build(Brightness.light))),
+    );
+    await tester.tap(findByTooltip('Audio Output'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('This device and Bluetooth'));
+    await tester.pumpAndSettle();
+    final message = find.text('Unable to open audio output settings.');
+    expect(message, findsOneWidget);
+    expect(
+      find.ancestor(of: message, matching: find.byType(MosixGlassPanel)),
+      findsOneWidget,
+    );
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   group('Android cast rows', () {

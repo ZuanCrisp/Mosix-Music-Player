@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mosix/services/cover_store.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/utils/raster_snapshots.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/mosix_artwork_contrast.dart'
@@ -84,11 +85,67 @@ class MosixAlbumPick extends StatefulWidget {
 
 /// One drawn soft copy and what it was drawn from.
 typedef _Soft = ({ui.Image image, Object inputs});
+typedef _SoftKey = (String source, int width, int height);
+typedef _Decode = WeakReference<ImageStreamCompleter>;
 
 class _MosixAlbumPickState extends State<MosixAlbumPick>
     with WidgetsBindingObserver {
   /// What a card without a cover, or still waiting for it, is filled with.
   static const _bare = Color(0xff2c2c2e);
+  static const _maxSoftCache = 24;
+  static const _maxDimCache = 128;
+
+  // Each entry names the decode it was drawn from. A cover replaced under
+  // the same address decodes anew, and then misses.
+  static final Map<_SoftKey, ({ui.Image image, _Decode from})> _softCache = {};
+  static final Map<_SoftKey, ({double dim, _Decode from})> _dimCache = {};
+
+  static ui.Image? _takeSoft(_SoftKey key, ImageStreamCompleter from) {
+    final existing = _softCache.remove(key);
+    if (existing == null) return null;
+    if (!identical(existing.from.target, from)) {
+      existing.image.dispose();
+      return null;
+    }
+    _softCache[key] = existing;
+    return existing.image.clone();
+  }
+
+  static void _putSoft(
+    _SoftKey key,
+    ui.Image image,
+    ImageStreamCompleter from,
+  ) {
+    final replaced = _softCache.remove(key);
+    replaced?.image.dispose();
+    _softCache[key] = (image: image, from: WeakReference(from));
+    while (_softCache.length > _maxSoftCache) {
+      final oldest = _softCache.keys.first;
+      _softCache.remove(oldest)?.image.dispose();
+    }
+  }
+
+  static void _clearSoftCache() {
+    for (final entry in _softCache.values) {
+      entry.image.dispose();
+    }
+    _softCache.clear();
+  }
+
+  static double? _takeDim(_SoftKey key, ImageStreamCompleter from) {
+    final existing = _dimCache.remove(key);
+    if (existing == null || !identical(existing.from.target, from)) return null;
+    _dimCache[key] = existing;
+    return existing.dim;
+  }
+
+  static void _putDim(_SoftKey key, double dim, ImageStreamCompleter from) {
+    _dimCache.remove(key);
+    _dimCache[key] = (dim: dim, from: WeakReference(from));
+    while (_dimCache.length > _maxDimCache) {
+      _dimCache.remove(_dimCache.keys.first);
+    }
+  }
 
   late final _listener = ImageStreamListener(
     _setArt,
@@ -107,6 +164,7 @@ class _MosixAlbumPickState extends State<MosixAlbumPick>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    RasterSnapshots.readiness.addListener(_snapshotsChanged);
   }
 
   @override
@@ -127,10 +185,25 @@ class _MosixAlbumPickState extends State<MosixAlbumPick>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // A hidden surface may lose its GPU context. Draw the soft copy again;
-    // the dim read from the same cover holds.
+    // A hidden surface may lose its GPU context. Draw the soft copy again,
+    // once a surface shows the app; the dim read from the same cover holds.
     if (state != AppLifecycleState.resumed || !mounted) return;
-    setState(_dropSoft);
+    if (RasterSnapshots.ready) {
+      _clearSoftCache();
+      setState(_dropSoft);
+    } else {
+      _redrawOnSurface = true;
+    }
+  }
+
+  bool _redrawOnSurface = false;
+
+  void _snapshotsChanged() {
+    if (!RasterSnapshots.ready || !mounted) return;
+    final redraw = _redrawOnSurface;
+    _redrawOnSurface = false;
+    if (redraw) _clearSoftCache();
+    setState(redraw ? _dropSoft : () {});
   }
 
   Timer? _resizeSettle;
@@ -204,10 +277,18 @@ class _MosixAlbumPickState extends State<MosixAlbumPick>
 
   /// Reads how light the caption's end of [soft] is, drawn from [art]. A
   /// read that fails leaves the labels the dim a white cover needs.
-  void _measure(_Soft soft, ImageInfo art) {
+  void _measure(
+    _Soft soft,
+    ImageInfo art, {
+    _SoftKey? cacheKey,
+    ImageStreamCompleter? decode,
+  }) {
     const whole = 0.5;
     final source = widget.artUri;
-    void settle(double dim) {
+    void settle(double dim, {required bool cacheable}) {
+      if (cacheable && cacheKey != null && decode != null) {
+        _putDim(cacheKey, dim, decode);
+      }
       if (!mounted || !identical(_art, art)) return;
       setState(() {
         _dim = dim;
@@ -228,8 +309,9 @@ class _MosixAlbumPickState extends State<MosixAlbumPick>
                       width: image.width,
                       height: image.height,
                     ),
+              cacheable: pixels != null,
             ),
-            onError: (Object _) => settle(whole),
+            onError: (Object _) => settle(whole, cacheable: false),
           )
           .whenComplete(image.dispose),
     );
@@ -238,6 +320,7 @@ class _MosixAlbumPickState extends State<MosixAlbumPick>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    RasterSnapshots.readiness.removeListener(_snapshotsChanged);
     _resizeSettle?.cancel();
     _stream?.removeListener(_listener);
     _art?.dispose();
@@ -335,23 +418,51 @@ class _MosixAlbumPickState extends State<MosixAlbumPick>
     if (info != null && art != null) {
       final dpr = MediaQuery.devicePixelRatioOf(context);
       final inputs = (art, width, dpr);
-      if (_soft == null || _softArt != art || _softDpr != dpr) {
+      final stale = _soft == null || _softArt != art || _softDpr != dpr;
+      if (stale && !RasterSnapshots.ready) {
+        // Drawn once the surface shows the app (_snapshotsChanged).
+      } else if (stale) {
         _resizeSettle?.cancel();
         _dropSoft();
-        final soft = _soft = (
-          image: _render(
+        final scale = dpr / 4;
+        final pixelWidth = math.max(1, (width * scale).ceil());
+        final pixelHeight = math.max(1, ((height - softTop) * scale).ceil());
+        final source = widget.artUri;
+        final decode = _stream?.completer;
+        final cacheKey = decode != null && source != null && source.isNotEmpty
+            ? (source, pixelWidth, pixelHeight)
+            : null;
+        final cached = cacheKey == null ? null : _takeSoft(cacheKey, decode!);
+        final ui.Image image;
+        if (cached != null) {
+          image = cached;
+        } else {
+          image = _render(
             art,
             width: width,
             height: height,
             softTop: softTop,
             dpr: dpr,
-          ),
-          inputs: inputs,
-        );
+          );
+          if (cacheKey != null) {
+            _putSoft(cacheKey, image.clone(), decode!);
+          }
+        }
+        final soft = _soft = (image: image, inputs: inputs);
         _softArt = art;
         _softWidth = width;
         _softDpr = dpr;
-        if (_dim == null) _measure(soft, info);
+        if (_dim == null) {
+          final cachedDim = cacheKey == null
+              ? null
+              : _takeDim(cacheKey, decode!);
+          if (cachedDim != null) {
+            _dim = cachedDim;
+            _dimArtUri = source;
+          } else {
+            _measure(soft, info, cacheKey: cacheKey, decode: decode);
+          }
+        }
       } else if (_softWidth != width) {
         // Stretch the existing soft blur while desktop window width moves;
         // re-render at exact width once resize settles.
@@ -368,8 +479,8 @@ class _MosixAlbumPickState extends State<MosixAlbumPick>
       const AppMotionSpec(Duration(milliseconds: 200), Curves.easeOut),
     );
     final textTheme = Theme.of(context).textTheme;
-    // Pointer layouts use a compact caption.
-    final captionSize = isDesktopPlatform ? 12.0 : null;
+    // One small size for all three lines; pointer layouts go one smaller.
+    final captionSize = isDesktopPlatform ? 12.0 : 13.0;
     return RepaintBoundary(
       child: MediaQuery.withClampedTextScaling(
         maxScaleFactor: 1.2,

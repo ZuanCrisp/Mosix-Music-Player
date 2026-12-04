@@ -15,6 +15,7 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
+import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/library_track_menu.dart';
 
@@ -26,42 +27,44 @@ class _History extends DownloadHistoryNotifier {
 }
 
 class _Queue extends DownloadQueueNotifier {
-  _Queue(this.item);
+  _Queue(this.items);
 
-  final DownloadItem item;
+  final List<DownloadItem> items;
 
   @override
   DownloadQueueState build() =>
-      const DownloadQueueState().copyWith(items: [item], isPaused: true);
+      const DownloadQueueState().copyWith(items: items, isPaused: true);
 }
 
-DownloadItem _download(DownloadStatus status, {double progress = 0}) =>
-    DownloadItem(
-      id: 'download-${status.name}',
-      track: const Track(
-        id: 'example:song',
-        name: 'Song',
-        artistName: 'Artist',
-        albumName: 'Album',
-        albumId: 'example-album',
-        duration: 180,
-        source: 'example',
-      ),
-      service: 'example',
-      status: status,
-      progress: progress,
-      createdAt: DateTime.utc(2026),
-      error: status == DownloadStatus.failed ? 'Connection refused' : null,
-      errorType: status == DownloadStatus.failed
-          ? DownloadErrorType.network
-          : null,
-    );
+DownloadItem _download(
+  DownloadStatus status, {
+  double progress = 0,
+  String name = 'Song',
+}) => DownloadItem(
+  id: 'download-${status.name}-$name',
+  track: Track(
+    id: 'example:$name',
+    name: name,
+    artistName: 'Artist',
+    albumName: 'Album',
+    albumId: 'example-album',
+    duration: 180,
+    source: 'example',
+  ),
+  service: 'example',
+  status: status,
+  progress: progress,
+  createdAt: DateTime.utc(2026),
+  error: status == DownloadStatus.failed ? 'Connection refused' : null,
+  errorType: status == DownloadStatus.failed ? DownloadErrorType.network : null,
+);
 
 Future<AppLocalizations> _pumpQueue(
   WidgetTester tester,
   DownloadItem item, {
   required bool mosix,
   bool settle = true,
+  List<DownloadItem> others = const [],
 }) async {
   tester.view.physicalSize = const Size(430, 1000);
   tester.view.devicePixelRatio = 1;
@@ -71,7 +74,7 @@ Future<AppLocalizations> _pumpQueue(
       overrides: [
         settingsProvider.overrideWith(FixedSettingsNotifier.new),
         downloadHistoryProvider.overrideWith(_History.new),
-        downloadQueueProvider.overrideWith(() => _Queue(item)),
+        downloadQueueProvider.overrideWith(() => _Queue([item, ...others])),
       ],
       child: MaterialApp(
         theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
@@ -88,6 +91,11 @@ Future<AppLocalizations> _pumpQueue(
   }
   return tester.element(find.byType(QueueTab)).l10n;
 }
+
+/// Row buttons named [label], in either style.
+Finder _rowButton(String label) => find.byWidgetPredicate(
+  (widget) => widget is AppIconButton && widget.tooltip == label,
+);
 
 /// Records what the app puts on the clipboard.
 List<String> _mockClipboard(WidgetTester tester) {
@@ -119,16 +127,22 @@ void main() {
         mosix: mosix,
       );
 
+      // The only waiting download is next and has nowhere to move.
+      expect(_rowButton(l10n.queueDownloadNext), findsNothing);
       await tester.longPress(find.text('Song'));
       await tester.pumpAndSettle();
       for (final label in [
-        l10n.queueDownloadNext,
-        l10n.queueMoveUp,
-        l10n.queueMoveDown,
         l10n.homeGoToAlbum,
         l10n.trackOptionCopyTrackAndArtist,
       ]) {
         expect(find.text(label), findsOneWidget, reason: label);
+      }
+      for (final label in [
+        l10n.queueDownloadNext,
+        l10n.queueMoveUp,
+        l10n.queueMoveDown,
+      ]) {
+        expect(find.text(label), findsNothing, reason: label);
       }
 
       await tester.tap(find.text(l10n.trackOptionCopyTrackAndArtist));
@@ -136,6 +150,34 @@ void main() {
       expect(copied, ['Song - Artist']);
       expect(find.text(l10n.trackCopiedToClipboard), findsOneWidget);
       expect(find.text(l10n.queueMoveUp), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('only the download next in line drops Download next '
+        '(Mosix: $mosix)', (tester) async {
+      debugDesktopPlatformOverride = false;
+      final l10n = await _pumpQueue(
+        tester,
+        _download(DownloadStatus.queued),
+        others: [
+          _download(DownloadStatus.queued, name: 'Later'),
+          _download(DownloadStatus.queued, name: 'Last'),
+        ],
+        mosix: mosix,
+      );
+
+      expect(_rowButton(l10n.queueDownloadNext), findsNWidgets(2));
+      await tester.longPress(find.text('Song'));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.queueDownloadNext), findsNothing);
+      expect(find.text(l10n.queueMoveUp), findsOneWidget);
+      expect(find.text(l10n.queueMoveDown), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.text('Last'));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.queueDownloadNext), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -268,9 +310,14 @@ void main() {
     );
     expect(
       labels(row),
-      containsAll([l10n.homeGoToAlbum, l10n.trackOptionCopyTrackAndArtist]),
+      containsAll([
+        l10n.homeGoToAlbum,
+        l10n.trackOptionCopyTrackAndArtist,
+        l10n.trackMetadataShare,
+        l10n.trackOptionAddToLoved,
+      ]),
     );
-    // A collection header (no onDone) and a multiple selection have neither.
+    // A collection header (no onDone) and a multiple selection have none.
     for (final groups in [
       libraryTrackMenuGroups(menuContext, menuRef, items: [song]),
       libraryTrackMenuGroups(
@@ -285,6 +332,7 @@ void main() {
         labels(groups),
         isNot(contains(l10n.trackOptionCopyTrackAndArtist)),
       );
+      expect(labels(groups), isNot(contains(l10n.trackOptionAddToLoved)));
     }
 
     row

@@ -7,9 +7,14 @@ import 'package:flutter/rendering.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/desktop/compact_menu.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/mosix_squircle_border.dart';
+import 'package:mosix/widgets/player_underlay.dart';
 
-/// Bounds of the tapped control or row, in the root overlay's coordinates.
+/// Bounds of the tapped control or row: its top left on screen, its size in
+/// layout pixels.
 Rect? mosixMenuAnchor(BuildContext context) {
   final box = context.findRenderObject();
   if (box is! RenderBox || !box.hasSize) return null;
@@ -17,66 +22,226 @@ Rect? mosixMenuAnchor(BuildContext context) {
   return box.localToGlobal(Offset.zero) & box.size;
 }
 
+/// A control with no round shape of its own that a menu opens from: a bare
+/// icon glyph, or a button sharing one glass capsule with others. The
+/// menu's glass presses it back as it returns, and it springs to rest. Put
+/// it above the context given to [showMosixContextMenu].
+class MosixMenuReturn extends StatefulWidget {
+  const MosixMenuReturn({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<MosixMenuReturn> createState() => MosixMenuReturnState();
+}
+
+class MosixMenuReturnState extends State<MosixMenuReturn>
+    with SingleTickerProviderStateMixin {
+  /// How small the control gets under the returning glass.
+  static const pressedScale = 0.78;
+
+  late final _controller = AnimationController(vsync: this);
+  late final _scale = TweenSequence<double>([
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 1.0,
+        end: pressedScale,
+      ).chain(CurveTween(curve: Curves.easeOut)),
+      weight: 28,
+    ),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: pressedScale,
+        end: 1.0,
+      ).chain(CurveTween(curve: Curves.easeOutBack)),
+      weight: 72,
+    ),
+  ]).animate(_controller);
+
+  /// Presses the control in and lets it spring back.
+  void push() {
+    if (!mounted || MediaQuery.disableAnimationsOf(context)) return;
+    _controller
+      ..duration = MotionPace.duration(const Duration(milliseconds: 420))
+      ..forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ScaleTransition(scale: _scale, child: widget.child);
+}
+
+/// The glass grows from nothing and returns to nothing. [roundControl] is
+/// for a round glass toolbar button standing alone: the glass then starts
+/// and ends as a round drop of that button's size. A [MosixMenuReturn]
+/// above [context] is never round, and is pushed as the glass returns.
+///
+/// [preview] is for a held item, usually a [MosixMenuPreview]: a card lifts
+/// from the item to a place where the pair fits, and the menu opens under
+/// it. A caller that can hide the item gives [onLift], told true before the
+/// card leaves it and false as the card lands back on it; the card is then
+/// the item itself, moving, and not a copy fading in over it.
+///
+/// On desktop the menu opens as a [CompactMenu] under [anchor] instead, with
+/// no glass, motion or preview.
 Future<T?> showMosixContextMenu<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   Rect? anchor,
   Offset? origin,
   bool preferAbove = false,
-  double maxWidth = 320,
+  bool roundControl = false,
+  double maxWidth = mosixMenuWidth,
+  Widget? preview,
+  ValueChanged<bool>? onLift,
 }) {
+  if (isDesktopPlatform) {
+    return showCompactMenu<T>(
+      context: context,
+      anchor: anchor ?? mosixMenuAnchor(context),
+      preferAbove: preferAbove,
+      builder: builder,
+    );
+  }
+  // A short window has no room for both; the menu matters more.
+  final held = MediaQuery.sizeOf(context).height >= 520 ? preview : null;
+  _PreviewLift? flight;
   final navigator = Navigator.of(context, rootNavigator: true);
+  final control = context.findAncestorStateOfType<MosixMenuReturnState>();
+  final plain = !roundControl || control != null;
   final themes = InheritedTheme.capture(from: context, to: navigator.context);
-  final target = anchor ?? mosixMenuAnchor(context);
+  final screenAnchor = anchor ?? mosixMenuAnchor(context);
+  // Interface size scales the overlay, so screen points must be mapped in.
+  final overlay = navigator.overlay?.context.findRenderObject();
+  final target = screenAnchor == null || overlay is! RenderBox
+      ? screenAnchor
+      : overlay.globalToLocal(screenAnchor.topLeft) & screenAnchor.size;
+  final flightOrigin =
+      origin ??
+      (target == null || overlay is! RenderBox
+          ? target?.center
+          : overlay.localToGlobal(target.center));
   final reduce = MediaQuery.disableAnimationsOf(context);
-  return navigator.push<T>(
-    _MenuRoute<T>(
-      barrierColor: Colors.black.withValues(alpha: 0.12),
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      transitionDuration: reduce
-          ? Duration.zero
-          : MosixMotion.glassMorph.duration,
-      closeDuration: reduce
-          ? Duration.zero
-          : MotionPace.duration(const Duration(milliseconds: 240)),
-      // Opacity layers isolate a BackdropFilter from the underlying artwork.
-      transitionBuilder: (_, _, _, child) => child,
-      pageBuilder: (context, animation, _) {
-        final padding = MediaQuery.paddingOf(context);
-        final viewInsets = MediaQuery.viewInsetsOf(context);
+  final route = _MenuRoute<T>(
+    barrierColor: Colors.black.withValues(alpha: 0.12),
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    transitionDuration: reduce
+        ? Duration.zero
+        : MosixMotion.glassMorph.duration,
+    closeDuration: reduce
+        ? Duration.zero
+        : MotionPace.duration(const Duration(milliseconds: 240)),
+    // Opacity layers isolate a BackdropFilter from the underlying artwork.
+    transitionBuilder: (_, _, _, child) => child,
+    pageBuilder: (context, animation, _) {
+      final padding = MediaQuery.paddingOf(context);
+      final viewInsets = MediaQuery.viewInsetsOf(context);
+      final insets = padding.copyWith(
+        bottom: math.max(padding.bottom, viewInsets.bottom),
+      );
+      if (held != null) {
+        final lift = flight ??= _PreviewLift(animation, onLift);
         return Semantics(
           scopesRoute: true,
           namesRoute: true,
           label: MaterialLocalizations.of(context).popupMenuLabel,
           explicitChildNodes: true,
-          child: CustomSingleChildLayout(
-            delegate: _MenuLayout(
+          child: CustomMultiChildLayout(
+            delegate: _PreviewedMenuLayout(
+              lift: lift,
               anchor: target,
-              preferAbove: preferAbove,
               maxWidth: maxWidth,
-              textDirection: Directionality.of(context),
-              padding: padding.copyWith(
-                bottom: math.max(padding.bottom, viewInsets.bottom),
+              padding: insets,
+            ),
+            children: [
+              // Sizes the pair; the card that is seen flies to it.
+              LayoutId(
+                id: _MenuSlot.measure,
+                child: Visibility(
+                  visible: false,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: themes.wrap(held),
+                ),
               ),
-            ),
-            child: _MenuFlight(
-              animation: animation,
-              anchor: origin ?? target?.center,
-              child: themes.wrap(Builder(builder: builder)),
-            ),
+              LayoutId(
+                id: _MenuSlot.preview,
+                child: _PreviewCard(
+                  lift: lift,
+                  width: math.min(
+                    MosixMenuPreview.width,
+                    math.max(
+                      0.0,
+                      MediaQuery.sizeOf(context).width -
+                          insets.horizontal -
+                          _PreviewedMenuLayout._margin * 2,
+                    ),
+                  ),
+                  child: themes.wrap(held),
+                ),
+              ),
+              LayoutId(
+                id: _MenuSlot.menu,
+                child: _MenuFlight(
+                  animation: animation,
+                  anchor: null,
+                  growFrom: Alignment.topCenter,
+                  unrolls: true,
+                  dropSize: 0,
+                  onReturn: null,
+                  child: themes.wrap(Builder(builder: builder)),
+                ),
+              ),
+            ],
           ),
         );
-      },
-    ),
+      }
+      return Semantics(
+        scopesRoute: true,
+        namesRoute: true,
+        label: MaterialLocalizations.of(context).popupMenuLabel,
+        explicitChildNodes: true,
+        child: CustomSingleChildLayout(
+          delegate: _MenuLayout(
+            anchor: target,
+            preferAbove: preferAbove,
+            maxWidth: maxWidth,
+            textDirection: Directionality.of(context),
+            padding: insets,
+          ),
+          child: _MenuFlight(
+            animation: animation,
+            anchor: flightOrigin,
+            dropSize: plain ? 0 : _toolbarDropSize,
+            onReturn: control?.push,
+            child: themes.wrap(Builder(builder: builder)),
+          ),
+        ),
+      );
+    },
   );
+  if (held != null && onLift != null) {
+    // Hidden in the frame the card first stands in its place.
+    onLift(true);
+    route.completed.whenComplete(() => onLift(false));
+  }
+  return navigator.push<T>(route);
 }
 
 /// Fraction of the opening flight that width trails height, so the drop
 /// elongates vertically before spreading to the menu's width.
 const double _widthDelay = 0.08;
 
-/// A dialog route that closes faster than it opens.
-class _MenuRoute<T> extends RawDialogRoute<T> {
+/// A dialog route that closes faster than it opens and freezes the underlying
+/// Mosix shell into a single texture while pouring open or closed.
+class _MenuRoute<T> extends RawDialogRoute<T> with OverlayUnderlayRoute<T> {
   _MenuRoute({
     required super.pageBuilder,
     required super.barrierColor,
@@ -95,12 +260,26 @@ class _MenuRoute<T> extends RawDialogRoute<T> {
 /// How far along the opening rows start taking presses.
 const double _pressableFrom = 0.38;
 
+/// A menu's width unless its caller sets one: the system's own, so a menu
+/// reads as a small panel over the page and not as a sheet.
+const double mosixMenuWidth = 250;
+
+/// The drop a menu pours out of: the size of a round toolbar button.
+const double _toolbarDropSize = 44;
+
+/// How far into the closing the glass reaches its control.
+const double _returnsAt = 0.5;
+
 /// The route's progress, which the menu's glass follows.
 class _MenuFlight extends InheritedWidget {
   const _MenuFlight({
     required this.animation,
     required this.anchor,
+    required this.dropSize,
+    required this.onReturn,
     required super.child,
+    this.growFrom = Alignment.center,
+    this.unrolls = false,
   });
 
   final Animation<double> animation;
@@ -108,12 +287,29 @@ class _MenuFlight extends InheritedWidget {
   /// Center of the control the menu pours out of, in global coordinates.
   final Offset? anchor;
 
+  /// Where on its own box the glass grows from when there is no [anchor].
+  final Alignment growFrom;
+
+  /// Whether the glass is its full width from the start and only runs
+  /// down, as a menu under a held item's card does.
+  final bool unrolls;
+
+  /// Side of the round drop the glass starts and ends as; zero for none.
+  final double dropSize;
+
+  /// Called once as the closing glass reaches its control.
+  final VoidCallback? onReturn;
+
   static _MenuFlight? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_MenuFlight>();
 
   @override
   bool updateShouldNotify(_MenuFlight oldWidget) =>
-      animation != oldWidget.animation || anchor != oldWidget.anchor;
+      animation != oldWidget.animation ||
+      anchor != oldWidget.anchor ||
+      growFrom != oldWidget.growFrom ||
+      unrolls != oldWidget.unrolls ||
+      dropSize != oldWidget.dropSize;
 }
 
 /// One axis of the Liquid Glass opening on [MosixMotion.glassMorph],
@@ -156,18 +352,20 @@ class _LiquidMenuGlass extends StatefulWidget {
 }
 
 class _LiquidMenuGlassState extends State<_LiquidMenuGlass> {
-  static const double _dropSize = 44;
   static const double _restingRadius = 28;
 
   final _geometry = _MenuGeometry();
   double? _closingFrom;
   double _closingWidth = 1;
   double _closingHeight = 1;
+  bool _returned = false;
 
   @override
   void initState() {
     super.initState();
-    widget.flight.animation.addStatusListener(_onStatus);
+    widget.flight.animation
+      ..addStatusListener(_onStatus)
+      ..addListener(_onTick);
   }
 
   @override
@@ -175,13 +373,19 @@ class _LiquidMenuGlassState extends State<_LiquidMenuGlass> {
     super.didUpdateWidget(oldWidget);
     final animation = widget.flight.animation;
     if (animation == oldWidget.flight.animation) return;
-    oldWidget.flight.animation.removeStatusListener(_onStatus);
-    animation.addStatusListener(_onStatus);
+    oldWidget.flight.animation
+      ..removeStatusListener(_onStatus)
+      ..removeListener(_onTick);
+    animation
+      ..addStatusListener(_onStatus)
+      ..addListener(_onTick);
   }
 
   @override
   void dispose() {
-    widget.flight.animation.removeStatusListener(_onStatus);
+    widget.flight.animation
+      ..removeStatusListener(_onStatus)
+      ..removeListener(_onTick);
     super.dispose();
   }
 
@@ -194,9 +398,21 @@ class _LiquidMenuGlassState extends State<_LiquidMenuGlass> {
     _closingWidth = _pour(progress, _widthDelay);
   }
 
+  /// Tells the control once that the closing glass has reached it. A tick is
+  /// outside the build, so the control may start its own motion from here.
+  void _onTick() {
+    final from = _closingFrom;
+    if (_returned || from == null || from <= 0) return;
+    if (1 - widget.flight.animation.value / from < _returnsAt) return;
+    _returned = true;
+    widget.flight.onReturn?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final animation = widget.flight.animation;
+    final dropSize = widget.flight.dropSize;
+    final unrolls = widget.flight.unrolls;
     final closeCurve = MosixMotion.fast.curve;
     final fadeCurve = MosixMotion.effectsFast.curve;
     return AnimatedBuilder(
@@ -210,21 +426,23 @@ class _LiquidMenuGlassState extends State<_LiquidMenuGlass> {
         if (from != null && from > 0) {
           final closing = 1 - (animation.value / from).clamp(0.0, 1.0);
           // Drawn back into the control on Apple's fast spring, width first.
-          width =
-              _closingWidth *
-              (1 - closeCurve.transform((closing * 1.15).clamp(0.0, 1.0)));
+          width = unrolls
+              ? 1
+              : _closingWidth *
+                    (1 -
+                        closeCurve.transform((closing * 1.15).clamp(0.0, 1.0)));
           height = _closingHeight * (1 - closeCurve.transform(closing));
           fade = 1 - const Interval(0, 0.45).transform(closing);
         } else {
           final progress = animation.value;
-          width = _pour(progress, _widthDelay);
+          width = unrolls ? 1 : _pour(progress, _widthDelay);
           height = _pour(progress, 0);
           fade = Interval(0.14, 0.46, curve: fadeCurve).transform(progress);
         }
         final resting = _geometry.resting;
         final shortest = math.min(
-          lerpDouble(_dropSize, resting.width, width)!,
-          lerpDouble(_dropSize, resting.height, height)!,
+          lerpDouble(dropSize, resting.width, width)!,
+          lerpDouble(dropSize, resting.height, height)!,
         );
         // A drop is round; the corners tighten as it spreads.
         final radius = math.min(
@@ -239,20 +457,34 @@ class _LiquidMenuGlassState extends State<_LiquidMenuGlass> {
           ignoring:
               animation.value < _pressableFrom ||
               animation.status == AnimationStatus.reverse,
-          child: _MenuFrame(
-            geometry: _geometry,
-            anchor: widget.flight.anchor,
-            width: width,
-            height: height,
-            dropSize: _dropSize,
-            child: widget.glass(
-              radius,
-              _MenuContent(
-                geometry: _geometry,
-                width: width,
-                height: height,
-                dropSize: _dropSize,
-                child: Opacity(opacity: fade, child: content),
+          // With no drop the glass ends as nothing: laid out, not painted.
+          // It keeps its size: a menu placed by its height must not move
+          // once the glass shows. Before the first layout there is no size
+          // to go by, and with reduced motion no later frame, so the
+          // progress decides.
+          child: Visibility(
+            visible:
+                dropSize != 0 ||
+                (resting.isEmpty ? math.min(width, height) > 0 : shortest >= 1),
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: _MenuFrame(
+              geometry: _geometry,
+              anchor: widget.flight.anchor,
+              growFrom: widget.flight.growFrom,
+              width: width,
+              height: height,
+              dropSize: dropSize,
+              child: widget.glass(
+                radius,
+                _MenuContent(
+                  geometry: _geometry,
+                  width: width,
+                  height: height,
+                  dropSize: dropSize,
+                  child: Opacity(opacity: fade, child: content),
+                ),
               ),
             ),
           ),
@@ -267,6 +499,7 @@ class _MenuFrame extends SingleChildRenderObjectWidget {
   const _MenuFrame({
     required this.geometry,
     required this.anchor,
+    required this.growFrom,
     required this.width,
     required this.height,
     required this.dropSize,
@@ -275,6 +508,7 @@ class _MenuFrame extends SingleChildRenderObjectWidget {
 
   final _MenuGeometry geometry;
   final Offset? anchor;
+  final Alignment growFrom;
   final double width;
   final double height;
   final double dropSize;
@@ -283,6 +517,7 @@ class _MenuFrame extends SingleChildRenderObjectWidget {
   RenderObject createRenderObject(BuildContext context) => _RenderMenuFrame(
     geometry,
     anchor: anchor,
+    growFrom: growFrom,
     widthProgress: width,
     heightProgress: height,
     dropSize: dropSize,
@@ -291,6 +526,7 @@ class _MenuFrame extends SingleChildRenderObjectWidget {
   @override
   void updateRenderObject(BuildContext context, _RenderMenuFrame renderObject) {
     if (renderObject.anchor == anchor &&
+        renderObject.growFrom == growFrom &&
         renderObject.widthProgress == width &&
         renderObject.heightProgress == height &&
         renderObject.dropSize == dropSize) {
@@ -298,6 +534,7 @@ class _MenuFrame extends SingleChildRenderObjectWidget {
     }
     renderObject
       ..anchor = anchor
+      ..growFrom = growFrom
       ..widthProgress = width
       ..heightProgress = height
       ..dropSize = dropSize
@@ -309,6 +546,7 @@ class _RenderMenuFrame extends RenderProxyBox {
   _RenderMenuFrame(
     this.geometry, {
     required this.anchor,
+    required this.growFrom,
     required this.widthProgress,
     required this.heightProgress,
     required this.dropSize,
@@ -316,6 +554,7 @@ class _RenderMenuFrame extends RenderProxyBox {
 
   final _MenuGeometry geometry;
   Offset? anchor;
+  Alignment growFrom;
   double widthProgress;
   double heightProgress;
   double dropSize;
@@ -332,7 +571,7 @@ class _RenderMenuFrame extends RenderProxyBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     final origin = anchor == null
-        ? size.center(Offset.zero)
+        ? growFrom.alongSize(size)
         : globalToLocal(anchor!);
     final drop = origin - Offset(dropSize, dropSize) / 2;
     geometry.position = Offset(
@@ -532,31 +771,434 @@ class _MenuLayout extends SingleChildLayoutDelegate {
       textDirection != oldDelegate.textDirection;
 }
 
+enum _MenuSlot { measure, preview, menu }
+
+/// How far a held item's card has lifted: zero on the item, one in its
+/// place over the menu. A close goes back from wherever the opening had
+/// reached.
+class _PreviewLift {
+  _PreviewLift(this.animation, this.onLift) {
+    animation
+      ..addStatusListener(_onStatus)
+      ..addListener(_onTick);
+  }
+
+  final Animation<double> animation;
+
+  /// See [showMosixContextMenu]; null while the item stays on screen.
+  final ValueChanged<bool>? onLift;
+
+  /// How much of the way back is left when the item shows again under the
+  /// landing card.
+  static const double _landsAt = 0.12;
+
+  double? _closingFrom;
+  double _closingLift = 1;
+  bool _landed = false;
+
+  static double _opening(double progress) =>
+      MosixMotion.glassMorph.curve.transform(progress.clamp(0.0, 1.0));
+
+  void _onStatus(AnimationStatus status) {
+    if (status != AnimationStatus.reverse) return;
+    _closingFrom = animation.value;
+    _closingLift = _opening(animation.value);
+  }
+
+  void _onTick() {
+    final from = _closingFrom;
+    if (_landed || from == null) return;
+    if (from > 0 && animation.value / from > _landsAt) return;
+    _landed = true;
+    onLift?.call(false);
+  }
+
+  /// What is left of a closing, from one down to zero; null while opening.
+  double? get _left {
+    final from = _closingFrom;
+    if (from == null) return null;
+    return from <= 0 ? 0 : (animation.value / from).clamp(0.0, 1.0);
+  }
+
+  double get value {
+    final left = _left;
+    return left == null
+        ? _opening(animation.value)
+        : _closingLift * Curves.easeInOutCubic.transform(left);
+  }
+
+  /// A card over an item that stays on screen fades in and out; one that
+  /// stands for a hidden item is solid all the way.
+  double get opacity {
+    if (onLift != null) return 1;
+    final left = _left;
+    return left == null
+        ? const Interval(
+            0,
+            0.3,
+            curve: Curves.easeOut,
+          ).transform(animation.value.clamp(0.0, 1.0))
+        : Curves.easeIn.transform(left);
+  }
+
+  /// The card between [anchor], the held item, and [resting]. A bar or a
+  /// row lifts in its own shape; anything taller starts as a smaller card
+  /// on the item.
+  Rect rect(Rect? anchor, Rect resting) {
+    final start = anchor != null && anchor.height <= resting.height
+        ? anchor
+        : Rect.fromCenter(
+            center: (anchor ?? resting).center,
+            width: resting.width * 0.86,
+            height: resting.height * 0.86,
+          );
+    final at = Rect.lerp(start, resting, value)!;
+    return Rect.fromLTWH(
+      at.left,
+      at.top,
+      math.max(1.0, at.width),
+      math.max(1.0, at.height),
+    );
+  }
+}
+
+/// Places a held item's preview where the item is and its menu under it,
+/// moving the pair only as far as it needs to fit on screen.
+class _PreviewedMenuLayout extends MultiChildLayoutDelegate {
+  _PreviewedMenuLayout({
+    required this.lift,
+    required this.anchor,
+    required this.padding,
+    required this.maxWidth,
+  }) : super(relayout: lift.animation);
+
+  final _PreviewLift lift;
+  final Rect? anchor;
+  final EdgeInsets padding;
+  final double maxWidth;
+  static const double _margin = 16;
+  static const double _gap = 10;
+
+  @override
+  void performLayout(Size size) {
+    final left = padding.left + _margin;
+    final top = padding.top + _margin;
+    final width = math.max(0.0, size.width - padding.horizontal - _margin * 2);
+    final height = math.max(0.0, size.height - padding.vertical - _margin * 2);
+    final previewWidth = math.min(MosixMenuPreview.width, width);
+    final preview = layoutChild(
+      _MenuSlot.measure,
+      BoxConstraints(
+        minWidth: previewWidth,
+        maxWidth: previewWidth,
+        maxHeight: height,
+      ),
+    );
+    final menuWidth = math.min(maxWidth, width);
+    final menu = layoutChild(
+      _MenuSlot.menu,
+      BoxConstraints(
+        minWidth: menuWidth,
+        maxWidth: menuWidth,
+        maxHeight: math.max(0.0, height - preview.height - _gap),
+      ),
+    );
+    final pair = preview.height + _gap + menu.height;
+    final held = anchor?.center ?? size.center(Offset.zero);
+    final x = (held.dx - preview.width / 2)
+        .clamp(left, math.max(left, left + width - preview.width))
+        .toDouble();
+    final wanted = anchor == null
+        ? (size.height - pair) / 2
+        : held.dy - preview.height / 2;
+    final y = wanted.clamp(top, math.max(top, top + height - pair)).toDouble();
+    final menuX = (held.dx - menu.width / 2)
+        .clamp(x, math.max(x, x + preview.width - menu.width))
+        .toDouble();
+    final resting = Offset(x, y) & preview;
+    final flying = lift.rect(anchor, resting);
+    positionChild(_MenuSlot.measure, resting.topLeft);
+    layoutChild(_MenuSlot.preview, BoxConstraints.tight(flying.size));
+    positionChild(_MenuSlot.preview, flying.topLeft);
+    // The menu rides under the card, so the two never cross.
+    positionChild(_MenuSlot.menu, Offset(menuX, flying.bottom + _gap));
+  }
+
+  @override
+  bool shouldRelayout(_PreviewedMenuLayout oldDelegate) =>
+      lift != oldDelegate.lift ||
+      anchor != oldDelegate.anchor ||
+      padding != oldDelegate.padding ||
+      maxWidth != oldDelegate.maxWidth;
+}
+
+/// Marks a [MosixMenuPreview] whose card is drawn by [_PreviewCard].
+class _BarePreview extends InheritedWidget {
+  const _BarePreview({required this.width, required super.child});
+
+  /// The preview's width at rest, which its lines keep all the way.
+  final double width;
+
+  static double? widthOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_BarePreview>()?.width;
+
+  @override
+  bool updateShouldNotify(_BarePreview oldWidget) => width != oldWidget.width;
+}
+
+/// The card in flight: its box really changes size between the held item
+/// and its place. The preview fills the box, so a bar's height holds a
+/// bar's cover and the cover grows from there; a box narrower than the
+/// preview holds the whole preview made smaller.
+class _PreviewCard extends StatelessWidget {
+  const _PreviewCard({
+    required this.lift,
+    required this.width,
+    required this.child,
+  });
+
+  final _PreviewLift lift;
+
+  /// The preview's width at rest.
+  final double width;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = MosixTheme.fromContext(
+      context,
+    ).colorScheme.surfaceContainer;
+    final content = _BarePreview(width: width, child: child);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // A bar's round ends open into the card's corners.
+        final shape = MosixSquircleBorder(
+          math.min(MosixMenuPreview.radius, constraints.maxHeight / 2),
+        );
+        final scale = width <= 0
+            ? 1.0
+            : math.min(1.0, constraints.maxWidth / width);
+        return AnimatedBuilder(
+          animation: lift.animation,
+          builder: (context, child) =>
+              Opacity(opacity: lift.opacity, child: child),
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: surface,
+              shape: shape,
+              shadows: MosixMenuPreview.shadows,
+            ),
+            child: ClipPath(
+              clipper: ShapeBorderClipper(shape: shape),
+              child: FittedBox(
+                fit: BoxFit.fill,
+                child: SizedBox(
+                  width: constraints.maxWidth / scale,
+                  height: constraints.maxHeight / scale,
+                  child: content,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// A held item shown over its menu: its cover, its name and up to two
+/// lines about it. A tap opens the item where [onTap] is given.
+class MosixMenuPreview extends StatelessWidget {
+  const MosixMenuPreview({
+    super.key,
+    required this.cover,
+    required this.title,
+    this.subtitle,
+    this.caption,
+    this.onTap,
+  });
+
+  /// The card's width where the screen has room for it.
+  static const double width = 340;
+
+  /// Side of the square [cover].
+  static const double coverSize = 88;
+
+  /// The card's corners.
+  static const double radius = 28;
+
+  /// Space around the cover at rest.
+  static const double _inset = 16;
+
+  static const shadows = [
+    BoxShadow(color: Color(0x33000000), blurRadius: 28, offset: Offset(0, 10)),
+  ];
+
+  final Widget cover;
+  final String title;
+  final String? subtitle;
+  final String? caption;
+
+  /// Closing the menu is the caller's to do.
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = MosixTheme.fromContext(context);
+    final scheme = theme.colorScheme;
+    final text = theme.textTheme;
+    final secondary = text.bodyMedium?.copyWith(
+      color: scheme.onSurfaceVariant,
+      fontSize: 15,
+    );
+    Widget art(double side) => ClipPath(
+      clipper: ShapeBorderClipper(
+        shape: MosixSquircleBorder(14 * side / coverSize),
+      ),
+      child: SizedBox.square(dimension: side, child: cover),
+    );
+    final lines = Row(
+      children: [
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: text.titleMedium?.copyWith(
+                  color: scheme.onSurface,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              for (final line in [subtitle, caption])
+                if (line != null && line.trim().isNotEmpty)
+                  Text(
+                    line,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: secondary,
+                  ),
+            ],
+          ),
+        ),
+        if (onTap != null) ...[
+          const SizedBox(width: 8),
+          Icon(
+            CupertinoIcons.chevron_forward,
+            size: 17,
+            color: scheme.onSurfaceVariant,
+          ),
+        ],
+      ],
+    );
+    final flying = _BarePreview.widthOf(context);
+    return Theme(
+      data: theme,
+      child: Semantics(
+        button: onTap != null,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: flying == null
+              ? DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: scheme.surfaceContainer,
+                    shape: const MosixSquircleBorder(radius),
+                    shadows: shadows,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(_inset),
+                    child: Row(
+                      children: [
+                        art(coverSize),
+                        const SizedBox(width: _inset),
+                        Expanded(child: lines),
+                      ],
+                    ),
+                  ),
+                )
+              // In a menu the flying card around it is the surface, and the
+              // cover follows that card's height.
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final height = constraints.maxHeight;
+                    final inset = (height * _inset / (coverSize + _inset * 2))
+                        .clamp(5.0, _inset)
+                        .toDouble();
+                    final side = math.min(
+                      coverSize,
+                      math.max(0.0, height - inset * 2),
+                    );
+                    final room = math.max(0.0, flying - coverSize - _inset * 3);
+                    return Row(
+                      children: [
+                        SizedBox(width: inset),
+                        art(side),
+                        SizedBox(width: inset),
+                        // Set as at rest, so no line wraps anew in flight,
+                        // and made smaller while the box is too low.
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 1),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: AlignmentDirectional.centerStart,
+                              child: SizedBox(width: room, child: lines),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The material and rows stay mounted while the route moves the menu.
 class _MenuSurface extends StatelessWidget {
-  const _MenuSurface({required this.child});
+  const _MenuSurface({required this.clear, required this.child});
 
+  /// See [MosixContextMenu.clearGlass].
+  final bool clear;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    Widget glass(double radius, Widget child) => MosixGlassPanel.overlay(
-      radius: radius,
-      smoothCorners: true,
-      highlightBorder: true,
-      highlightIntensity: 0.4,
-      tintColor: theme.extension<MosixTheme>()?.chromeSurface != null
-          ? null
-          : dark
-          ? const Color(0xff414141)
-          : Colors.white,
-      tintOpacity: dark
-          ? 0.80 - 0.20 * (theme.extension<MosixTheme>()?.glassClarity ?? 0)
-          : 0.80,
-      child: child,
-    );
+    Widget glass(double radius, Widget child) => clear
+        // The lens's own material: the page behind gives the colour.
+        ? MosixGlassPanel(
+            radius: radius,
+            smoothCorners: true,
+            highlightBorder: true,
+            highlightIntensity: 0.4,
+            tintOpacity: 0.40,
+            child: child,
+          )
+        : MosixGlassPanel.overlay(
+            radius: radius,
+            smoothCorners: true,
+            highlightBorder: true,
+            highlightIntensity: 0.4,
+            tintColor: theme.extension<MosixTheme>()?.chromeSurface != null
+                ? null
+                : dark
+                ? const Color(0xff414141)
+                : Colors.white,
+            tintOpacity: dark
+                ? 0.80 -
+                      0.20 * (theme.extension<MosixTheme>()?.glassClarity ?? 0)
+                : 0.80,
+            child: child,
+          );
     final flight = _MenuFlight.maybeOf(context);
     return flight == null
         ? glass(28, child)
@@ -594,12 +1236,18 @@ class MosixContextMenu extends StatelessWidget {
     this.quickActions = const [],
     required this.groups,
     this.inheritSurface = false,
+    this.clearGlass = false,
     this.dense = false,
   });
 
   final List<MosixMenuAction> quickActions;
   final List<List<MosixMenuAction>> groups;
   final bool inheritSurface;
+
+  /// Clear glass that takes its colour from the page behind it, for a menu
+  /// over artwork. Other menus keep a neutral tint, which reads the same on
+  /// every page.
+  final bool clearGlass;
   final bool dense;
 
   @override
@@ -609,10 +1257,22 @@ class MosixContextMenu extends StatelessWidget {
         : MosixTheme.fromContext(context);
     final dark = theme.brightness == Brightness.dark;
     final visibleGroups = groups.where((group) => group.isNotEmpty).toList();
+    if (CompactMenuScope.contains(context)) {
+      // The desktop menu lists the shortcuts as its first group.
+      return Theme(
+        data: theme,
+        child: CompactMenu(
+          groups: [
+            for (final group in [quickActions, ...visibleGroups])
+              [for (final action in group) _compactItem(action)],
+          ],
+        ),
+      );
+    }
     final shortcuts = quickActions.isEmpty
         ? null
         : Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -622,7 +1282,7 @@ class MosixContextMenu extends StatelessWidget {
             ),
           );
     final actions = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -654,6 +1314,7 @@ class MosixContextMenu extends StatelessWidget {
     return Theme(
       data: theme,
       child: _MenuSurface(
+        clear: clearGlass,
         child: LayoutBuilder(
           builder: (context, constraints) {
             // Let the entire menu scroll when pinning the shortcuts would
@@ -679,6 +1340,36 @@ class MosixContextMenu extends StatelessWidget {
       ),
     );
   }
+
+  /// The rows the reference app's desktop menus give a symbol: playing,
+  /// queueing, stations and sharing. Its other rows are text only.
+  static final _compactSymbols = <IconData>{
+    Icons.play_arrow,
+    Icons.play_arrow_rounded,
+    Icons.shuffle,
+    Icons.playlist_play,
+    Icons.queue_music,
+    Icons.radio,
+    Icons.sensors,
+    Icons.ios_share,
+    Icons.share,
+    CupertinoIcons.play,
+    CupertinoIcons.play_fill,
+    CupertinoIcons.shuffle,
+    CupertinoIcons.share,
+    CupertinoIcons.share_solid,
+  };
+
+  CompactMenuItem _compactItem(MosixMenuAction action) => CompactMenuItem(
+    icon: action.icon == null || !_compactSymbols.contains(action.icon)
+        ? null
+        : mosixIconFor(action.icon!),
+    label: action.label,
+    subtitle: action.subtitle,
+    onPressed: action.onPressed,
+    checked: action.selected,
+    disclosure: action.disclosure,
+  );
 
   Widget _action(
     ThemeData theme,
@@ -718,10 +1409,11 @@ class MosixContextMenu extends StatelessWidget {
     return Semantics(
       selected: action.selected,
       child: CupertinoButton(
-        minimumSize: const Size(48, 48),
+        // The system's row height; the quick actions keep the larger target.
+        minimumSize: compact ? const Size(48, 48) : const Size(44, 44),
         padding: compact
             ? EdgeInsets.symmetric(horizontal: 4, vertical: dense ? 6 : 10)
-            : EdgeInsets.symmetric(horizontal: 16, vertical: dense ? 8 : 14),
+            : EdgeInsets.symmetric(horizontal: 16, vertical: dense ? 8 : 11),
         onPressed: action.onPressed,
         child: compact
             ? Column(

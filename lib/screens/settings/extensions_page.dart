@@ -25,6 +25,7 @@ import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/home_feed_region_setting.dart';
 import 'package:mosix/widgets/extension_storage_setting.dart';
@@ -94,7 +95,16 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                   ),
                 ),
 
-              if (extState.error != null)
+              // The form shows the failure as an error note on its column.
+              if (extState.error != null && MosixSettingsForm.of(context))
+                SliverToBoxAdapter(
+                  child: SettingsInfoCard(
+                    message: context.friendlyError(extState.error),
+                    icon: Icons.error_outline,
+                    tone: SettingsInfoTone.error,
+                  ),
+                )
+              else if (extState.error != null)
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -187,45 +197,64 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                   ),
                 ),
 
-              SliverToBoxAdapter(
-                child: SettingsSearchTarget(
-                  label: context.l10n.extensionsInstallButton,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      // Same edges as the extension group above.
-                      final inset = settingsHorizontalInset(
-                        context,
-                        constraints.maxWidth,
-                      );
-                      return Padding(
-                        padding: EdgeInsets.fromLTRB(inset, 16, inset, 16),
-                        child: context.isMosix
-                            ? MosixGlassPanel.overlay(
-                                radius: 28,
-                                samplesBackdrop: false,
-                                child: SizedBox(
+              // The form's push button carries the warning as its note.
+              if (MosixSettingsForm.of(context))
+                SliverToBoxAdapter(
+                  child: SettingsSearchTarget(
+                    label: context.l10n.extensionsInstallButton,
+                    child: SettingsFormGroup(
+                      closed: false,
+                      children: [
+                        SettingsFormButtonRow(
+                          title: context.l10n.extensionsInstallButton,
+                          note: context.l10n.extensionsInfoTip,
+                          onPressed: _installExtension,
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else ...[
+                SliverToBoxAdapter(
+                  child: SettingsSearchTarget(
+                    label: context.l10n.extensionsInstallButton,
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        // Same edges as the extension group above.
+                        final inset = settingsHorizontalInset(
+                          context,
+                          constraints.maxWidth,
+                        );
+                        return Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 16, inset, 16),
+                          child: context.isMosix
+                              ? MosixGlassPanel.overlay(
+                                  radius: 28,
+                                  samplesBackdrop: false,
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    child: installButton,
+                                  ),
+                                )
+                              : SizedBox(
                                   width: double.infinity,
                                   child: installButton,
                                 ),
-                              )
-                            : SizedBox(
-                                width: double.infinity,
-                                child: installButton,
-                              ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
                 ),
-              ),
 
-              SliverToBoxAdapter(
-                child: SettingsInfoCard(
-                  icon: Icons.info_outline,
-                  tone: SettingsInfoTone.warning,
-                  message: context.l10n.extensionsInfoTip,
-                  margin: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                SliverToBoxAdapter(
+                  child: SettingsInfoCard(
+                    icon: Icons.info_outline,
+                    tone: SettingsInfoTone.warning,
+                    message: context.l10n.extensionsInfoTip,
+                    margin: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  ),
                 ),
-              ),
+              ],
               const NavBarSliverSpacer(),
             ],
           ),

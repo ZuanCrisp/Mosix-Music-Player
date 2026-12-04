@@ -26,12 +26,15 @@ import 'package:mosix/services/library_database.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/utils/string_utils.dart';
+import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/error_card.dart';
 
 class CacheManagementPage extends ConsumerStatefulWidget {
   const CacheManagementPage({super.key});
@@ -45,6 +48,9 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
   _CacheOverview? _overview;
   bool _isLoading = true;
   String? _busyAction;
+
+  /// Why the first read failed, shown in place of the rows.
+  Object? _loadError;
 
   @override
   void initState() {
@@ -64,14 +70,19 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
       setState(() {
         _overview = overview;
         _isLoading = false;
+        _loadError = null;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.snackbarError(context.friendlyError(e))),
-        ),
+      setState(() {
+        _isLoading = false;
+        _loadError = e;
+      });
+      // Without rows the page itself says it; a later refresh keeps them.
+      if (_overview == null) return;
+      showAppSnackBar(
+        context,
+        content: Text(context.l10n.snackbarError(context.friendlyError(e))),
       );
     }
   }
@@ -231,16 +242,13 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
       await action();
       if (!mounted) return;
       if (successMessage != null && successMessage.isNotEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(successMessage)));
+        showAppSnackBar(context, content: Text(successMessage));
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.snackbarError(context.friendlyError(e))),
-        ),
+      showAppSnackBar(
+        context,
+        content: Text(context.l10n.snackbarError(context.friendlyError(e))),
       );
     } finally {
       if (mounted) {
@@ -282,14 +290,15 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
           );
 
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.l10n.cacheCleanupResult(
-              orphanedDownloads,
-              missingLibraryEntries,
-            ),
-          ),
+      showAppSnackBar(
+        context,
+        content: Text(
+          orphanedDownloads == 0 && missingLibraryEntries == 0
+              ? context.l10n.cacheCleanupNothing
+              : context.l10n.cacheCleanupResult(
+                  orphanedDownloads,
+                  missingLibraryEntries,
+                ),
         ),
       );
     });
@@ -328,8 +337,15 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
   );
 
   Widget _buildClearTrailing(String actionKey, VoidCallback onPressed) {
+    final form = MosixSettingsForm.of(context);
     if (_busyAction == actionKey) {
-      return const AppLoadingIndicator(size: 18, strokeWidth: 2);
+      return AppLoadingIndicator(size: form ? 14 : 18, strokeWidth: 2);
+    }
+    if (form) {
+      return SettingsFormPushButton(
+        title: context.l10n.dialogClear,
+        onPressed: _isBusy ? null : onPressed,
+      );
     }
 
     return ExpressiveButton(
@@ -338,6 +354,54 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
       child: Text(context.l10n.dialogClear),
     );
   }
+
+  Future<void> _confirmClearAll() async {
+    final l10n = context.l10n;
+    final confirmed = await _confirmClear(
+      l10n.cacheClearAllConfirmTitle,
+      l10n.cacheClearAllExceptMotionMessage,
+    );
+    if (!confirmed || !mounted) return;
+    await _runAction(
+      'clear_all',
+      _clearAllCaches,
+      successMessage: l10n.cacheClearSuccess(l10n.cacheClearAll),
+    );
+  }
+
+  /// The desktop form's summary: the estimate as a plain row and its two
+  /// actions as push buttons, in place of the tinted card.
+  List<Widget> _formOverview(_CacheOverview overview) => settingsSectionSlivers(
+    title: context.l10n.cacheSummaryTitle,
+    children: [
+      SettingsFormTextRow(
+        title: context.l10n.cacheEstimatedTotal(
+          formatBytes(overview.totalKnownDiskCacheBytes),
+        ),
+        note: context.l10n.cacheSummarySubtitle,
+      ),
+      SettingsSearchTarget(
+        label: context.l10n.cacheClearAll,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              SettingsFormPushButton(
+                title: context.l10n.cacheClearAll,
+                onPressed: _isBusy ? null : _confirmClearAll,
+              ),
+              SettingsFormPushButton(
+                title: context.l10n.cacheRefreshStats,
+                onPressed: _isBusy || _isLoading ? null : _refreshOverview,
+              ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
 
   Widget _overviewSurface({required Widget child}) {
     final scheme = Theme.of(context).colorScheme;
@@ -361,6 +425,7 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final mosix = context.isMosix;
+    final form = MosixSettingsForm.of(context);
     final overview = _overview;
 
     return MosixSettingsTheme(
@@ -370,101 +435,137 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
             AppSliverHeader.page(
               title: context.l10n.cacheTitle,
               actions: [
-                AppIconButton(
-                  tooltip: context.l10n.cacheRefresh,
-                  onPressed: _isBusy ? null : _refreshOverview,
-                  icon: const AppIcon(Icons.refresh),
-                ),
+                // A later refresh keeps the rows in place and spins here.
+                if (_isLoading && overview != null)
+                  SizedBox.square(
+                    dimension: form ? 22 : 48,
+                    child: Center(
+                      child: AppLoadingIndicator(
+                        size: form ? 14 : 18,
+                        strokeWidth: 2,
+                      ),
+                    ),
+                  )
+                else
+                  AppIconButton(
+                    tooltip: context.l10n.cacheRefresh,
+                    onPressed: _isBusy ? null : _refreshOverview,
+                    icon: const AppIcon(Icons.refresh),
+                  ),
               ],
             ),
 
-            if (_isLoading || overview == null)
+            if (overview == null && !_isLoading && _loadError != null && form)
+              SliverToBoxAdapter(
+                child: SettingsInfoCard(
+                  tone: SettingsInfoTone.error,
+                  icon: Icons.error_outline,
+                  message: context.l10n.cacheLoadFailed(
+                    context.friendlyError(_loadError),
+                  ),
+                  action: SettingsFormPushButton(
+                    title: context.l10n.dialogRetry,
+                    onPressed: _refreshOverview,
+                  ),
+                ),
+              )
+            else if (overview == null && !_isLoading && _loadError != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: ErrorCard(
+                    error: context.l10n.cacheLoadFailed(
+                      context.friendlyError(_loadError),
+                    ),
+                    colorScheme: colorScheme,
+                    onRetry: _refreshOverview,
+                  ),
+                ),
+              )
+            else if (overview == null)
               const SliverFillRemaining(
                 child: Center(child: AppLoadingIndicator()),
               )
             else ...[
-              SliverToBoxAdapter(
-                child: _overviewSurface(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        context.l10n.cacheSummaryTitle,
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: mosix
-                                  ? colorScheme.onSurface
-                                  : colorScheme.onPrimaryContainer,
-                            ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        context.l10n.cacheEstimatedTotal(
-                          formatBytes(overview.totalKnownDiskCacheBytes),
+              if (form)
+                ..._formOverview(overview)
+              else
+                SliverToBoxAdapter(
+                  child: _overviewSurface(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          context.l10n.cacheSummaryTitle,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: mosix
+                                    ? colorScheme.onSurface
+                                    : colorScheme.onPrimaryContainer,
+                              ),
                         ),
-                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                          color: mosix
-                              ? colorScheme.onSurface
-                              : colorScheme.onPrimaryContainer,
+                        const SizedBox(height: 6),
+                        Text(
+                          context.l10n.cacheEstimatedTotal(
+                            formatBytes(overview.totalKnownDiskCacheBytes),
+                          ),
+                          style: Theme.of(context).textTheme.bodyLarge
+                              ?.copyWith(
+                                color: mosix
+                                    ? colorScheme.onSurface
+                                    : colorScheme.onPrimaryContainer,
+                              ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        context.l10n.cacheSummarySubtitle,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: mosix
-                              ? colorScheme.onSurfaceVariant
-                              : colorScheme.onPrimaryContainer.withValues(
-                                  alpha: 0.85,
-                                ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          AppActionButton(
-                            isDestructive: true,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: colorScheme.secondaryContainer,
-                              foregroundColor: colorScheme.onSecondaryContainer,
-                            ),
-                            onPressed: _isBusy
-                                ? null
-                                : () async {
-                                    final l10n = context.l10n;
-                                    final confirmed = await _confirmClear(
-                                      l10n.cacheClearAllConfirmTitle,
-                                      l10n.cacheClearAllConfirmMessage,
-                                    );
-                                    if (!confirmed) return;
-                                    if (!mounted) return;
-                                    await _runAction(
-                                      'clear_all',
-                                      _clearAllCaches,
-                                      successMessage: l10n.cacheClearSuccess(
-                                        l10n.cacheClearAll,
+                        const SizedBox(height: 2),
+                        Text(
+                          context.l10n.cacheSummarySubtitle,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: mosix
+                                    ? colorScheme.onSurfaceVariant
+                                    : colorScheme.onPrimaryContainer.withValues(
+                                        alpha: 0.85,
                                       ),
-                                    );
-                                  },
-                            icon: const AppIcon(Icons.delete_sweep_outlined),
-                            label: Text(context.l10n.cacheClearAll),
+                              ),
+                        ),
+                        const SizedBox(height: 12),
+                        SettingsSearchTarget(
+                          label: context.l10n.cacheClearAll,
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              AppActionButton(
+                                isDestructive: true,
+                                style: FilledButton.styleFrom(
+                                  backgroundColor:
+                                      colorScheme.secondaryContainer,
+                                  foregroundColor:
+                                      colorScheme.onSecondaryContainer,
+                                ),
+                                onPressed: _isBusy ? null : _confirmClearAll,
+                                icon: const AppIcon(
+                                  Icons.delete_sweep_outlined,
+                                ),
+                                label: Text(context.l10n.cacheClearAll),
+                              ),
+                              AppActionButton(
+                                outlined: true,
+                                glass: false,
+                                onPressed: _isBusy || _isLoading
+                                    ? null
+                                    : _refreshOverview,
+                                icon: const AppIcon(Icons.refresh),
+                                label: Text(context.l10n.cacheRefreshStats),
+                              ),
+                            ],
                           ),
-                          AppActionButton(
-                            outlined: true,
-                            glass: false,
-                            onPressed: _isBusy ? null : _refreshOverview,
-                            icon: const AppIcon(Icons.refresh),
-                            label: Text(context.l10n.cacheRefreshStats),
-                          ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
 
               ...settingsSectionSlivers(
                 title: context.l10n.cacheSectionStorage,
@@ -568,8 +669,7 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
                   SettingsItem(
                     icon: Icons.cleaning_services_outlined,
                     title: context.l10n.cacheCleanupUnused,
-                    subtitle:
-                        '${context.l10n.cacheCleanupUnusedDesc}\n${context.l10n.cacheCleanupUnusedSubtitle}',
+                    subtitle: context.l10n.cacheCleanupUnusedDesc,
                     trailing: _buildClearTrailing(
                       'cleanup_unused',
                       _cleanupUnusedData,
@@ -618,6 +718,8 @@ class _CacheOverview {
         (tempStats?.totalSizeBytes ?? 0) +
         coverStats.totalSizeBytes +
         libraryCoverStats.totalSizeBytes +
+        audioAnalysisStats.totalSizeBytes +
+        motionStats.totalSizeBytes +
         exploreCacheBytes;
   }
 }

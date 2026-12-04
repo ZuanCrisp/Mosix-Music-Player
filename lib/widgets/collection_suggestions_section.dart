@@ -11,6 +11,7 @@ import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/desktop/track_list_table.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
@@ -82,13 +83,12 @@ class _CollectionSuggestionsSliverState
         ref.read(libraryCollectionsProvider).playlistById(playlistId)?.name ??
         '';
     final l10n = context.l10n;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          added
-              ? l10n.collectionAddedToPlaylist(name)
-              : l10n.collectionAlreadyInPlaylist(name),
-        ),
+    showAppSnackBar(
+      context,
+      content: Text(
+        added
+            ? l10n.collectionAddedToPlaylist(name)
+            : l10n.collectionAlreadyInPlaylist(name),
       ),
     );
   }
@@ -317,6 +317,7 @@ class _SuggestionRow extends ConsumerWidget {
         context,
         ref,
         track,
+        held: true,
       ),
     );
   }

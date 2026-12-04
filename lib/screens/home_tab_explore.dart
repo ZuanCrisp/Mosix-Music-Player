@@ -148,13 +148,17 @@ extension _HomeTabExploreUI on _HomeTabState {
     const itemsPerPage = 5;
     final totalPages = (section.items.length / itemsPerPage).ceil();
 
-    return _QuickPicksPageView(
-      section: section,
-      colorScheme: colorScheme,
-      itemsPerPage: itemsPerPage,
-      totalPages: totalPages,
-      onItemTap: _navigateToExploreItem,
-      onItemMenu: _showTrackBottomSheet,
+    // Same column as the other sections' titles on tablets and desktop.
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: homeContentInset(context)),
+      child: _QuickPicksPageView(
+        section: section,
+        colorScheme: colorScheme,
+        itemsPerPage: itemsPerPage,
+        totalPages: totalPages,
+        onItemTap: _navigateToExploreItem,
+        onItemMenu: _showTrackBottomSheet,
+      ),
     );
   }
 
@@ -299,8 +303,9 @@ extension _HomeTabExploreUI on _HomeTabState {
   }
 
   void _showMissingExploreProviderMessage() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.l10n.extensionsNoHomeFeedExtensions)),
+    showAppSnackBar(
+      context,
+      content: Text(context.l10n.extensionsNoHomeFeedExtensions),
     );
   }
 
@@ -562,8 +567,9 @@ extension _HomeTabExploreUI on _HomeTabState {
         extensionState,
       );
       if (service.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.extensionsNoDownloadProvider)),
+        showAppSnackBar(
+          context,
+          content: Text(context.l10n.extensionsNoDownloadProvider),
         );
         return;
       }
@@ -581,8 +587,28 @@ extension _HomeTabExploreUI on _HomeTabState {
             .watch(exploreProvider.select((s) => s.sections))
             .where((section) => section.items.isNotEmpty)
             .toList();
+        final inset = 16 + homeContentInset(context);
         if (sections.isEmpty) {
-          return const SliverToBoxAdapter(child: SizedBox.shrink());
+          // A failed feed says so where its tiles would be; desktop has no
+          // pull to refresh.
+          final failed =
+              ref.watch(homeFeedExtensionProvider) != null &&
+              ref.watch(
+                exploreProvider.select((s) => s.error != null && !s.isLoading),
+              );
+          if (!failed) {
+            return const SliverToBoxAdapter(child: SizedBox.shrink());
+          }
+          return SliverPadding(
+            padding: EdgeInsets.fromLTRB(inset, 16, inset, 12),
+            sliver: SliverToBoxAdapter(
+              child: ErrorCard(
+                error: context.l10n.searchFeedLoadFailed,
+                colorScheme: Theme.of(context).colorScheme,
+                onRetry: () => ref.read(exploreProvider.notifier).refresh(),
+              ),
+            ),
+          );
         }
         // Sections often lead with the same playlist; each tile shows a cover
         // no earlier tile used. Square covers come first, since the tile
@@ -597,7 +623,6 @@ extension _HomeTabExploreUI on _HomeTabState {
                 .where((url) => url.isNotEmpty)
                 .firstWhere(used.add, orElse: () => ''),
         ];
-        final inset = 16 + homeContentInset(context);
         return SliverMainAxisGroup(
           slivers: [
             SliverPadding(
@@ -759,8 +784,9 @@ extension _HomeTabExploreUI on _HomeTabState {
         ),
       );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.homeAlbumInfoUnavailable)),
+      showAppSnackBar(
+        context,
+        content: Text(context.l10n.homeAlbumInfoUnavailable),
       );
     }
   }

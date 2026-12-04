@@ -863,6 +863,7 @@
   "@aboutSpecialThanks": {
     "description": "Section for special thanks"
   },
+  "aboutRadioBrowserDesc": "Каталог радіостанцій із прямим ефіром, який підтримує спільнота.",
   "aboutLinks": "Посилання",
   "@aboutLinks": {
     "description": "Section for external links"
@@ -2145,6 +2146,8 @@
   "@trackDiscNumber": {
     "description": "Metadata label - disc number"
   },
+  "albumTrackFormatSetting": "Показувати формат файлу в альбомах",
+  "albumTrackDurationSetting": "Тривалість треків в альбомах",
   "trackDuration": "Тривалість",
   "@trackDuration": {
     "description": "Metadata label - track length"
@@ -2181,7 +2184,7 @@
   "@trackGenre": {
     "description": "Metadata label - music genre"
   },
-  "trackLabel": "Обкладинка",
+  "trackLabel": "Лейбл",
   "@trackLabel": {
     "description": "Metadata label - record label"
   },
@@ -5301,7 +5304,7 @@
   "@editMetadataFieldIsrc": {
     "description": "Chip label for ISRC field in auto-fill selector"
   },
-  "editMetadataFieldLabel": "Обкладинка",
+  "editMetadataFieldLabel": "Лейбл",
   "@editMetadataFieldLabel": {
     "description": "Chip label for label field in auto-fill selector"
   },

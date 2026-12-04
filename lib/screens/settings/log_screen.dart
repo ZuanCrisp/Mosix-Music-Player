@@ -14,12 +14,15 @@ import 'package:mosix/providers/runtime_profile_provider.dart'
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
+import 'package:mosix/widgets/settings_form.dart';
+import 'package:mosix/widgets/settings_form_choice.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_menu_button.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/app_search_field.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 import 'package:mosix/utils/ordered_range_selection.dart';
 
@@ -43,6 +46,11 @@ class _LogScreenState extends State<LogScreen> {
   LogEntry? _selectionAnchor;
   int? _logUpdateFrame;
   int _scrollGeneration = 0;
+
+  /// Whether the reader scrolled away from the newest row: more than
+  /// [_readingFrom] of the list is below the screen.
+  bool _reading = false;
+  static const double _readingFrom = 24;
 
   final List<String> _levels = ['ALL', 'DEBUG', 'INFO', 'WARN', 'ERROR'];
 
@@ -85,17 +93,27 @@ class _LogScreenState extends State<LogScreen> {
         }
       }
       setState(() {});
-      if (_autoScroll && _scrollController.hasClients) {
+      if (_autoScroll && !_reading && _scrollController.hasClients) {
         _scrollToLatest(++_scrollGeneration);
       }
     });
   }
 
   void _onScroll() {
-    if (_scrollController.position.userScrollDirection !=
-        ScrollDirection.idle) {
-      _scrollGeneration++;
-    }
+    final position = _scrollController.position;
+    if (position.userScrollDirection == ScrollDirection.idle) return;
+    _scrollGeneration++;
+    // A reader who scrolled away from the newest row is left there; the
+    // page follows again once they are back at it.
+    _reading = position.extentAfter > _readingFrom;
+  }
+
+  /// Turning it on takes the reader back to the newest row at once.
+  void _toggleAutoScroll() {
+    setState(() => _autoScroll = !_autoScroll);
+    if (!_autoScroll) return;
+    _reading = false;
+    if (_scrollController.hasClients) _scrollToLatest(++_scrollGeneration);
   }
 
   Future<void> _scrollToLatest(int generation) async {
@@ -105,6 +123,7 @@ class _LogScreenState extends State<LogScreen> {
     while (mounted &&
         generation == _scrollGeneration &&
         _autoScroll &&
+        !_reading &&
         !_selectionMode &&
         _scrollController.hasClients) {
       final position = _scrollController.position;
@@ -142,15 +161,10 @@ class _LogScreenState extends State<LogScreen> {
     final logs = await _exportLogs();
     Clipboard.setData(ClipboardData(text: logs));
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.logCopied),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-          duration: const Duration(seconds: 2),
-        ),
+      showAppSnackBar(
+        context,
+        content: Text(context.l10n.logCopied),
+        duration: const Duration(seconds: 2),
       );
     }
   }
@@ -223,18 +237,15 @@ class _LogScreenState extends State<LogScreen> {
     );
     if (!mounted) return;
     _exitSelectionMode();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(context.l10n.logCopied),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        duration: const Duration(seconds: 2),
-      ),
+    showAppSnackBar(
+      context,
+      content: Text(context.l10n.logCopied),
+      duration: const Duration(seconds: 2),
     );
   }
 
   void _shareLogs() async {
-    final subject = '${context.l10n.appName} Logs';
+    final subject = context.l10n.logShareSubject(context.l10n.appName);
     final logs = await _exportLogs();
     SharePlus.instance.share(ShareParams(text: logs, subject: subject));
   }
@@ -245,7 +256,7 @@ class _LogScreenState extends State<LogScreen> {
     SharePlus.instance.share(
       ShareParams(
         text: formatLogEntries(selectedInUserOrder),
-        subject: '${context.l10n.appName} Logs',
+        subject: context.l10n.logShareSubject(context.l10n.appName),
       ),
     );
   }
@@ -267,7 +278,6 @@ class _LogScreenState extends State<LogScreen> {
   }
 
   Future<void> _showLevelPicker(BuildContext context) async {
-    final colorScheme = Theme.of(context).colorScheme;
     final level = await showAppBottomSheet<String>(
       context: context,
       title: context.l10n.logFilterLevel,
@@ -277,11 +287,9 @@ class _LogScreenState extends State<LogScreen> {
           children: [
             for (final level in _levels)
               SettingsItem(
-                title: level,
+                title: _levelLabel(context, level),
                 selected: level == _selectedLevel,
-                trailing: level == _selectedLevel
-                    ? AppIcon(Icons.check, color: colorScheme.primary)
-                    : null,
+                trailing: SettingsChoiceMark(selected: level == _selectedLevel),
                 showDivider: level != _levels.last,
                 onTap: () => Navigator.pop(sheetContext, level),
               ),
@@ -291,6 +299,10 @@ class _LogScreenState extends State<LogScreen> {
     );
     if (level != null && mounted) setState(() => _selectedLevel = level);
   }
+
+  // Level names stay as the entries print them; only "all" is a word.
+  String _levelLabel(BuildContext context, String level) =>
+      level == 'ALL' ? context.l10n.logLevelAll : level;
 
   Color _getLevelColor(String level, ColorScheme colorScheme) {
     switch (level) {
@@ -311,6 +323,7 @@ class _LogScreenState extends State<LogScreen> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final logs = _filteredLogs;
+    final isFiltered = _selectedLevel != 'ALL' || _searchQuery.isNotEmpty;
 
     return MosixSettingsTheme(
       child: PopScope(
@@ -331,7 +344,7 @@ class _LogScreenState extends State<LogScreen> {
                         tooltip: MaterialLocalizations.of(
                           context,
                         ).closeButtonTooltip,
-                        icon: const AppIcon(Icons.close),
+                        icon: const AppIcon.adaptive(Icons.close),
                         onPressed: _exitSelectionMode,
                       )
                     : null,
@@ -352,14 +365,14 @@ class _LogScreenState extends State<LogScreen> {
                           onPressed: _toggleSelectAllVisible,
                         ),
                         AppIconButton(
-                          icon: const AppIcon(Icons.copy),
+                          icon: const AppIcon.adaptive(Icons.copy),
                           tooltip: context.l10n.logCopyLogs,
                           onPressed: _selectedEntries.isEmpty
                               ? null
                               : _copySelectedLogs,
                         ),
                         AppIconButton(
-                          icon: const AppIcon(Icons.share),
+                          icon: const AppIcon.adaptive(Icons.share),
                           tooltip: context.l10n.logShareLogs,
                           onPressed: _selectedEntries.isEmpty
                               ? null
@@ -368,7 +381,7 @@ class _LogScreenState extends State<LogScreen> {
                       ]
                     : [
                         AppIconButton(
-                          icon: AppIcon(
+                          icon: AppIcon.adaptive(
                             _autoScroll
                                 ? Icons.vertical_align_bottom
                                 : Icons.vertical_align_center,
@@ -376,16 +389,15 @@ class _LogScreenState extends State<LogScreen> {
                           tooltip: _autoScroll
                               ? context.l10n.logAutoScrollOn
                               : context.l10n.logAutoScrollOff,
-                          onPressed: () =>
-                              setState(() => _autoScroll = !_autoScroll),
+                          onPressed: _toggleAutoScroll,
                         ),
                         AppIconButton(
-                          icon: const AppIcon(Icons.copy),
+                          icon: const AppIcon.adaptive(Icons.copy),
                           tooltip: context.l10n.logCopyLogs,
                           onPressed: _copyLogs,
                         ),
                         AppMenuButton<String>(
-                          icon: const AppIcon(Icons.more_vert),
+                          icon: const AppIcon.adaptive(Icons.more_vert),
                           tooltip: MaterialLocalizations.of(
                             context,
                           ).showMenuTooltip,
@@ -403,12 +415,14 @@ class _LogScreenState extends State<LogScreen> {
                             AppMenuItem(
                               value: 'share',
                               label: context.l10n.logShareLogs,
-                              leading: const AppIcon(Icons.share),
+                              leading: const AppIcon.adaptive(Icons.share),
                             ),
                             AppMenuItem(
                               value: 'clear',
                               label: context.l10n.logClearLogs,
-                              leading: const AppIcon(Icons.delete_outline),
+                              leading: const AppIcon.adaptive(
+                                Icons.delete_outline,
+                              ),
                             ),
                           ],
                         ),
@@ -419,59 +433,77 @@ class _LogScreenState extends State<LogScreen> {
               ...settingsSectionSlivers(
                 title: context.l10n.logFilterSection,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 12,
-                    ),
-                    child: Row(
-                      children: [
-                        AppIcon(
-                          Icons.filter_list,
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                context.l10n.logFilterLevel,
-                                style: Theme.of(context).textTheme.bodyLarge,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                context.l10n.logFilterBySeverity,
-                                style: Theme.of(context).textTheme.bodyMedium
-                                    ?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
-                                    ),
-                              ),
-                            ],
+                  if (MosixSettingsForm.of(context))
+                    SettingsFormChoiceRow(
+                      title: context.l10n.logFilterLevel,
+                      labels: [
+                        for (final level in _levels)
+                          _levelLabel(context, level),
+                      ],
+                      selectedIndex: _levels.indexOf(_selectedLevel),
+                      onChanged: (index) =>
+                          setState(() => _selectedLevel = _levels[index]),
+                      note: context.l10n.logFilterBySeverity,
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          AppIcon(
+                            Icons.filter_list,
+                            color: colorScheme.onSurfaceVariant,
                           ),
-                        ),
-                        ExpressiveButton(
-                          tonal: true,
-                          onPressed: () => _showLevelPicker(context),
-                          icon: const Icon(Icons.arrow_drop_down, size: 20),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 40),
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                          ),
-                          child: Text(
-                            _selectedLevel,
-                            style: TextStyle(
-                              color: _selectedLevel == 'ALL'
-                                  ? null
-                                  : _getLevelColor(_selectedLevel, colorScheme),
-                              fontWeight: FontWeight.w600,
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  context.l10n.logFilterLevel,
+                                  style: Theme.of(context).textTheme.bodyLarge,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  context.l10n.logFilterBySeverity,
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(
+                                        color: colorScheme.onSurfaceVariant,
+                                      ),
+                                ),
+                              ],
                             ),
                           ),
-                        ),
-                      ],
+                          ExpressiveButton(
+                            tonal: true,
+                            onPressed: () => _showLevelPicker(context),
+                            icon: const Icon(Icons.arrow_drop_down, size: 20),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 40),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                            ),
+                            child: Text(
+                              _levelLabel(context, _selectedLevel),
+                              style: TextStyle(
+                                color: _selectedLevel == 'ALL'
+                                    ? null
+                                    : _getLevelColor(
+                                        _selectedLevel,
+                                        colorScheme,
+                                      ),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  if (context.isMosix)
+                  if (context.isMosix && !MosixSettingsForm.of(context))
                     Divider(
                       height: 1,
                       indent: 56,
@@ -479,11 +511,12 @@ class _LogScreenState extends State<LogScreen> {
                       color: colorScheme.outlineVariant.withValues(alpha: 0.3),
                     ),
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 12,
+                    padding: settingsRowPadding(
+                      context,
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                     ),
                     child: AppSearchField(
+                      compact: MosixSettingsForm.of(context),
                       controller: _searchController,
                       hintText: context.l10n.logSearchHint,
                       clearTooltip: context.l10n.logClearSearch,
@@ -497,7 +530,7 @@ class _LogScreenState extends State<LogScreen> {
 
               SliverToBoxAdapter(
                 child: SettingsSectionHeader(
-                  title: _selectedLevel != 'ALL' || _searchQuery.isNotEmpty
+                  title: isFiltered
                       ? context.l10n.logEntriesFiltered(logs.length)
                       : context.l10n.logEntries(logs.length),
                 ),
@@ -507,7 +540,18 @@ class _LogScreenState extends State<LogScreen> {
                 child: _LogSummaryCard(logs: LogBuffer().entries),
               ),
 
-              logs.isEmpty
+              // The desktop Settings form says it as a note on its column.
+              logs.isEmpty && MosixSettingsForm.of(context)
+                  ? SliverToBoxAdapter(
+                      child: SettingsInfoCard(
+                        icon: Icons.article_outlined,
+                        title: isFiltered ? null : context.l10n.logNoLogsYet,
+                        message: isFiltered
+                            ? context.l10n.logNoFilterMatches
+                            : context.l10n.logNoLogsYetSubtitle,
+                      ),
+                    )
+                  : logs.isEmpty
                   ? SliverToBoxAdapter(
                       child: SettingsGroup(
                         children: [
@@ -524,21 +568,28 @@ class _LogScreenState extends State<LogScreen> {
                                 ),
                                 const SizedBox(height: 16),
                                 Text(
-                                  context.l10n.logNoLogsYet,
+                                  isFiltered
+                                      ? context.l10n.logNoFilterMatches
+                                      : context.l10n.logNoLogsYet,
+                                  textAlign: TextAlign.center,
                                   style: Theme.of(context).textTheme.bodyLarge
                                       ?.copyWith(
                                         color: colorScheme.onSurfaceVariant,
                                       ),
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  context.l10n.logNoLogsYetSubtitle,
-                                  style: Theme.of(context).textTheme.bodyMedium
-                                      ?.copyWith(
-                                        color: colorScheme.onSurfaceVariant
-                                            .withValues(alpha: 0.7),
-                                      ),
-                                ),
+                                if (!isFiltered) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    context.l10n.logNoLogsYetSubtitle,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                          color: colorScheme.onSurfaceVariant
+                                              .withValues(alpha: 0.7),
+                                        ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -548,10 +599,22 @@ class _LogScreenState extends State<LogScreen> {
                   : SliverLayoutInfoBuilder<double>(
                       select: (constraints) => constraints.crossAxisExtent,
                       builder: (context, width) => SliverSettingsGroup(
-                        margin: EdgeInsets.symmetric(
-                          horizontal: settingsHorizontalInset(context, width),
-                          vertical: 4,
-                        ),
+                        // In the desktop form the rows' text starts on the
+                        // control column, under the section header.
+                        margin: MosixSettingsForm.of(context)
+                            ? EdgeInsetsDirectional.fromSTEB(
+                                settingsFormColumn(width).controls - 8,
+                                4,
+                                settingsFormColumn(width).right - 8,
+                                4,
+                              )
+                            : EdgeInsets.symmetric(
+                                horizontal: settingsHorizontalInset(
+                                  context,
+                                  width,
+                                ),
+                                vertical: 4,
+                              ),
                         itemCount: logs.length,
                         itemBuilder: (context, index) {
                           final log = logs[index];

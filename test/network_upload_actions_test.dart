@@ -12,6 +12,7 @@ import 'package:mosix/services/network_storage_service.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/header_toolbar_actions.dart';
 import 'package:mosix/widgets/library_selection_playback_actions.dart';
+import 'package:mosix/widgets/mosix_chrome.dart' show MosixGlassPanel;
 import 'package:mosix/widgets/network_upload_actions.dart';
 
 import 'support/tooltip_finder.dart';
@@ -118,10 +119,21 @@ void main() {
       Navigator.of(tester.element(find.text('Second song'))).pop();
       await settle(tester);
       expect(find.text('Second song'), findsNothing);
-      expect(
-        find.text('The upload continues. Network storage shows its progress.'),
-        findsOneWidget,
+      final message = find.text(
+        'The upload continues. Network storage shows its progress.',
       );
+      expect(message, findsOneWidget);
+      if (mosix) {
+        expect(
+          find.ancestor(of: message, matching: find.byType(MosixGlassPanel)),
+          findsOneWidget,
+        );
+      } else {
+        expect(
+          tester.widget<SnackBar>(find.byType(SnackBar)).showCloseIcon,
+          isTrue,
+        );
+      }
       await tester.tap(find.text('View'));
       await settle(tester);
       expect(find.text('Second song'), findsOneWidget);

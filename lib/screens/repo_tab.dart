@@ -8,11 +8,14 @@ import 'package:mosix/widgets/app_refresh_indicator.dart';
 import 'package:mosix/widgets/extension_row.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/widgets/app_search_field.dart';
+import 'package:mosix/widgets/album_detail_header.dart' show HeaderCircleButton;
 import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/profile_avatar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/animation_utils.dart';
@@ -149,28 +152,53 @@ class _RepoTabState extends ConsumerState<RepoTab> {
         ? _desktopGridColumns(MediaQuery.sizeOf(context).width - edge * 2)
         : 1;
 
+    final repositories = hasRegistryUrl
+        ? AppIconButton(
+            icon: Icon(context.isMosix ? CupertinoIcons.link : Icons.link),
+            tooltip: context.l10n.storeRepositoriesTitle,
+            onPressed: () => pushPage<void>(
+              context,
+              (context) => const RepositoriesScreen(),
+            ),
+          )
+        : null;
+    final onTitleLine = context.isMosix && !isDesktopPlatform;
+    // The profile ends the title's line on every Mosix tab, so it is found
+    // in the same place whichever tab is open.
+    final titleTrailing = !onTitleLine
+        ? null
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasRegistryUrl) ...[
+                HeaderCircleButton(
+                  icon: Icons.link,
+                  tooltip: context.l10n.storeRepositoriesTitle,
+                  onPressed: () => pushPage<void>(
+                    context,
+                    (context) => const RepositoriesScreen(),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              const HomeProfileButton(),
+            ],
+          );
+
     return Scaffold(
       body: AppRefreshIndicator(
-        onRefresh: () =>
-            ref.read(repoProvider.notifier).refresh(forceRefresh: true),
+        onRefresh: _refreshStore,
         child: CustomScrollView(
           slivers: [
             AppSliverHeader.tabRoot(
               alignToContent: true,
               title: context.l10n.storeTitle,
-              actions: [
-                if (hasRegistryUrl)
-                  AppIconButton(
-                    icon: Icon(
-                      context.isMosix ? CupertinoIcons.link : Icons.link,
-                    ),
-                    tooltip: context.l10n.storeRepositoriesTitle,
-                    onPressed: () => pushPage<void>(
-                      context,
-                      (context) => const RepositoriesScreen(),
-                    ),
-                  ),
-              ],
+              // On a Mosix phone the buttons end the title's line, so the
+              // title needs no toolbar row above it.
+              titleTrailing: titleTrailing,
+              // A 48 pt button, a 6 pt gap and the 56 pt avatar.
+              titleTrailingWidth: onTitleLine && hasRegistryUrl ? 110 : null,
+              actions: [if (!onTitleLine) ?repositories],
             ),
             AppRefreshIndicator.sliver(),
 
@@ -266,11 +294,12 @@ class _RepoTabState extends ConsumerState<RepoTab> {
                   Builder(
                     builder: (context) {
                       final buttonWidth = _storeButtonWidth(context);
+                      // Plain rows on the page, as a store lists what it
+                      // offers; their text starts at the page's edge.
                       return SliverToBoxAdapter(
-                        child: ExtensionRepoCard(
-                          margin: EdgeInsets.symmetric(
-                            horizontal: edge,
-                            vertical: 4,
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: edge - context.tokens.gapLg,
                           ),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
@@ -425,6 +454,10 @@ class _RepoTabState extends ConsumerState<RepoTab> {
               const SizedBox(height: 32),
               AppTextField(
                 controller: _repoUrlController,
+                // The error was about the address as it was.
+                onChanged: (_) {
+                  if (_setupError != null) setState(() => _setupError = null);
+                },
                 outlined: true,
                 label: context.l10n.storeRepoUrlLabel,
                 hint: context.l10n.storeRepoUrlHint,
@@ -432,6 +465,10 @@ class _RepoTabState extends ConsumerState<RepoTab> {
                 decoration: InputDecoration(
                   hintText: context.l10n.storeRepoUrlHint,
                   labelText: context.l10n.storeRepoUrlLabel,
+                  // Mosix draws no outline for a raised label to sit on.
+                  floatingLabelBehavior: context.isMosix
+                      ? FloatingLabelBehavior.never
+                      : null,
                   prefixIcon: const Icon(Icons.link),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(28),
@@ -516,7 +553,11 @@ class _RepoTabState extends ConsumerState<RepoTab> {
 
   Future<void> _submitRepoUrl() async {
     final url = _repoUrlController.text.trim();
-    if (url.isEmpty || ref.read(repoProvider).isAddingRepository) return;
+    if (ref.read(repoProvider).isAddingRepository) return;
+    if (url.isEmpty) {
+      setState(() => _setupError = context.l10n.storeRepoUrlEmpty);
+      return;
+    }
     setState(() => _setupError = null);
     final result = await ref.read(repoProvider.notifier).addRegistryUrl(url);
     if (!mounted) return;
@@ -524,7 +565,7 @@ class _RepoTabState extends ConsumerState<RepoTab> {
       _setupError = switch (result.status) {
         RepoAddStatus.added => null,
         RepoAddStatus.duplicate => context.l10n.storeRepoAlreadyAdded,
-        RepoAddStatus.failed => result.error,
+        RepoAddStatus.failed => repoAddFailureMessage(context, result.error),
       };
     });
   }
@@ -619,7 +660,9 @@ class _RepoTabState extends ConsumerState<RepoTab> {
         content: Text(
           success
               ? context.l10n.snackbarExtensionInstalledEnable(ext.displayName)
-              : context.l10n.snackbarFailedToInstallNamed(ext.displayName),
+              : _failureMessage(
+                  context.l10n.snackbarFailedToInstallNamed(ext.displayName),
+                ),
         ),
         behavior: SnackBarBehavior.floating,
       );
@@ -640,11 +683,43 @@ class _RepoTabState extends ConsumerState<RepoTab> {
                   ext.displayName,
                   ext.version,
                 )
-              : context.l10n.snackbarFailedToUpdateNamed(ext.displayName),
+              : _failureMessage(
+                  context.l10n.snackbarFailedToUpdateNamed(ext.displayName),
+                ),
         ),
         behavior: SnackBarBehavior.floating,
       );
     }
+  }
+
+  /// Pull to refresh. A failure with the old list still on screen would
+  /// otherwise change nothing visible, so it says so.
+  Future<void> _refreshStore() async {
+    await ref.read(repoProvider.notifier).refresh(forceRefresh: true);
+    final state = ref.read(repoProvider);
+    final error = state.error;
+    if (!mounted || error == null || state.extensions.isEmpty) return;
+    showAppSnackBar(
+      context,
+      content: Text(
+        context.l10n.storeActionFailedReason(
+          context.l10n.storeLoadError,
+          context.friendlyError(error),
+        ),
+      ),
+      behavior: SnackBarBehavior.floating,
+    );
+  }
+
+  /// [failed] with the reason the store or the extension system kept.
+  String _failureMessage(String failed) {
+    final error =
+        ref.read(repoProvider).error ?? ref.read(extensionProvider).error;
+    if (error == null || error.trim().isEmpty) return failed;
+    return context.l10n.storeActionFailedReason(
+      failed,
+      context.friendlyError(error),
+    );
   }
 }
 
@@ -689,12 +764,8 @@ class _CategoryChip extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (context.isMosix) {
-      return MosixFilterChip(
-        label: label,
-        selected: isSelected,
-        icon: mosixIconFor(icon),
-        onTap: onTap,
-      );
+      // Label only, as the filter rows of the other Mosix pages.
+      return MosixFilterChip(label: label, selected: isSelected, onTap: onTap);
     }
     return AppChoiceChip(
       label: Text(label),
@@ -788,8 +859,13 @@ class _RepoListSkeleton extends StatelessWidget {
         ),
     ];
     if (context.isMosix) {
-      return ExtensionRepoCard(
-        margin: EdgeInsets.fromLTRB(edge, 12, edge, 4),
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          edge - tokens.gapLg,
+          12,
+          edge - tokens.gapLg,
+          4,
+        ),
         child: Column(mainAxisSize: MainAxisSize.min, children: rows),
       );
     }
@@ -920,19 +996,21 @@ class _ExtensionItem extends StatelessWidget {
       title: Row(
         children: [
           Expanded(child: Text(extension.displayName)),
-          Container(
-            padding: tokens.badgePadding,
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest,
-              borderRadius: tokens.borderRadiusBadge,
-            ),
-            child: Text(
-              'v${extension.version}',
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
+          // Mosix sets the version under the row's button.
+          if (!context.isMosix)
+            Container(
+              padding: tokens.badgePadding,
+              decoration: BoxDecoration(
+                color: colorScheme.surfaceContainerHighest,
+                borderRadius: tokens.borderRadiusBadge,
+              ),
+              child: Text(
+                'v${extension.version}',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
-          ),
         ],
       ),
       subtitle: _withRepository(
@@ -972,53 +1050,64 @@ class _ExtensionItem extends StatelessWidget {
                     : context.l10n.storeInstall,
               ),
             )
-          : extension.hasUpdate
-          ? FilledButton.tonal(
-              onPressed: onUpdate,
-              style: FilledButton.styleFrom(
-                shape: context.isMosix ? const StadiumBorder() : null,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                minimumSize: Size(0, context.tokens.minTouchTarget),
+          : _mosixAction(context),
+    );
+  }
+
+  /// Mosix's end of a row: a small capsule that installs or updates, or a
+  /// quiet Installed, and the version as a caption under it.
+  Widget _mosixAction(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final l10n = context.l10n;
+    final settled = extension.isInstalled && !extension.hasUpdate;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (settled)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                CupertinoIcons.check_mark,
+                size: 13,
+                color: colorScheme.onSurfaceVariant,
               ),
-              child: Text(context.l10n.storeUpdate),
-            )
-          : extension.isInstalled
-          ? OutlinedButton(
-              onPressed: null,
-              style: OutlinedButton.styleFrom(
-                shape: context.isMosix ? const StadiumBorder() : null,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                minimumSize: Size(0, context.tokens.minTouchTarget),
+              SizedBox(width: context.tokens.gapXs),
+              Text(
+                l10n.storeInstalled,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    context.isMosix ? CupertinoIcons.check_mark : Icons.check,
-                    size: 16,
-                    color: colorScheme.outline,
-                  ),
-                  SizedBox(width: tokens.gapXs),
-                  Text(
-                    context.l10n.storeInstalled,
-                    style: TextStyle(color: colorScheme.outline),
-                  ),
-                ],
+            ],
+          )
+        else
+          FilledButton(
+            onPressed: extension.hasUpdate ? onUpdate : onInstall,
+            style: FilledButton.styleFrom(
+              shape: const StadiumBorder(),
+              backgroundColor: MosixTheme.controlFill(context),
+              foregroundColor: colorScheme.primary,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              minimumSize: const Size(72, 30),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
               ),
-            )
-          : FilledButton(
-              onPressed: onInstall,
-              style: FilledButton.styleFrom(
-                shape: context.isMosix ? const StadiumBorder() : null,
-                backgroundColor: context.isMosix
-                    ? colorScheme.primary.withValues(alpha: 0.12)
-                    : null,
-                foregroundColor: context.isMosix ? colorScheme.primary : null,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                minimumSize: Size(0, context.tokens.minTouchTarget),
-              ),
-              child: Text(context.l10n.storeInstall),
             ),
+            child: Text(
+              extension.hasUpdate ? l10n.storeUpdate : l10n.storeInstall,
+            ),
+          ),
+        const SizedBox(height: 3),
+        Text(
+          'v${extension.version}',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
     );
   }
 }

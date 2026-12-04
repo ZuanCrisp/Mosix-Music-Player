@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:mosix/models/settings.dart';
+import 'package:mosix/models/album_track_time.dart';
 import 'package:mosix/models/home_layout.dart';
+import 'package:mosix/models/library_layout.dart';
 import 'package:mosix/models/home_shortcut.dart';
 import 'package:mosix/models/metadata_separators.dart';
 import 'package:mosix/models/automix_options.dart';
@@ -755,6 +757,32 @@ class SettingsNotifier extends Notifier<AppSettings> {
   void setPlaybackPitch(double semitones) =>
       _commit(state.copyWith(playbackPitch: playbackPitchFromJson(semitones)));
 
+  void setSkipBackSeconds(int seconds) => _commit(
+    state.copyWith(skipBackSeconds: skipBackSecondsFromJson(seconds)),
+  );
+
+  void setSkipForwardSeconds(int seconds) => _commit(
+    state.copyWith(skipForwardSeconds: skipForwardSecondsFromJson(seconds)),
+  );
+
+  void setResumeRewind(bool enabled) =>
+      _commit(state.copyWith(resumeRewind: enabled));
+
+  void setShowRadioTab(bool enabled) =>
+      _commit(state.copyWith(showRadioTab: enabled));
+
+  void setPodcastAutoRefresh(bool enabled) =>
+      _commit(state.copyWith(podcastAutoRefresh: enabled));
+
+  void setPodcastNewEpisodeNotice(bool enabled) =>
+      _commit(state.copyWith(podcastNewEpisodeNotice: enabled));
+
+  void setPodcastAutoDownload(bool enabled) =>
+      _commit(state.copyWith(podcastAutoDownload: enabled));
+
+  void setPodcastRemovePlayedDownloads(bool enabled) =>
+      _commit(state.copyWith(podcastRemovePlayedDownloads: enabled));
+
   void resetPlaybackTempo() => _commit(
     state.copyWith(playbackSpeed: 1, playbackKeepPitch: true, playbackPitch: 0),
   );
@@ -797,6 +825,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
 
   void setPlayerCoverWhole(bool whole) =>
       _commit(state.copyWith(playerCoverWhole: whole));
+
+  void setPlayerMovingBackground(bool enabled) =>
+      _commit(state.copyWith(playerMovingBackground: enabled));
+
+  void setPlayerCoverSize(double size) =>
+      _commit(state.copyWith(playerCoverSize: playerCoverSizeFromJson(size)));
 
   void setLandscapeLyricsArtwork(bool enabled) =>
       _commit(state.copyWith(landscapeLyricsArtwork: enabled));
@@ -842,6 +876,9 @@ class SettingsNotifier extends Notifier<AppSettings> {
 
   void setSpatialAudio(bool enabled) =>
       _commit(state.copyWith(spatialAudio: enabled));
+
+  void setWindowsDolbyEngine(bool enabled) =>
+      _commit(state.copyWith(windowsDolbyEngine: enabled));
 
   void setQueueNoDuplicates(bool enabled) =>
       _commit(state.copyWith(queueNoDuplicates: enabled));
@@ -896,8 +933,20 @@ class SettingsNotifier extends Notifier<AppSettings> {
   void setLockScreenLyricsKeepTitle(bool keep) =>
       _commit(state.copyWith(lockScreenLyricsKeepTitle: keep));
 
+  void setLockScreenLyricsInNotification(bool enabled) =>
+      _commit(state.copyWith(lockScreenLyricsInNotification: enabled));
+
+  void setLockScreenLyricsInWidget(bool enabled) =>
+      _commit(state.copyWith(lockScreenLyricsInWidget: enabled));
+
   void setMotionArtworkEnabled(bool enabled) =>
       _commit(state.copyWith(motionArtworkEnabled: enabled));
+
+  void setFullScreenMotionArtwork(bool enabled) =>
+      _commit(state.copyWith(fullScreenMotionArtwork: enabled));
+
+  void setHideStatusBarInFullScreenMotion(bool enabled) =>
+      _commit(state.copyWith(hideStatusBarInFullScreenMotion: enabled));
 
   void setSaveMotionArtworkFile(bool enabled) =>
       _commit(state.copyWith(saveMotionArtworkFile: enabled));
@@ -1147,6 +1196,10 @@ class SettingsNotifier extends Notifier<AppSettings> {
     ),
   );
 
+  /// The Mosix Library overview's row order and the rows unchecked.
+  void setLibraryLayout(LibraryLayout layout) =>
+      _commit(state.copyWith(libraryLayout: layout));
+
   void setDefaultLibraryView(String view) => _commit(
     state.copyWith(defaultLibraryView: _normalizeDefaultLibraryView(view)),
   );
@@ -1159,6 +1212,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
 
   void setSwipeToQueue(bool enabled) =>
       _commit(state.copyWith(swipeToQueue: enabled));
+
+  void setShowAlbumTrackFormat(bool show) =>
+      _commit(state.copyWith(showAlbumTrackFormat: show));
+
+  void setAlbumTrackTime(AlbumTrackTime mode) =>
+      _commit(state.copyWith(albumTrackTime: mode));
 
   void setLibrarySongTap(String mode) => _commit(
     state.copyWith(
@@ -1197,6 +1256,9 @@ class SettingsNotifier extends Notifier<AppSettings> {
 
   void setAlbumFolderStructure(String structure) =>
       _commit(state.copyWith(albumFolderStructure: structure));
+
+  Future<void> setStartupTab(StartupTab tab) =>
+      _commit(state.copyWith(startupTab: tab));
 
   void setShowExtensionStore(bool enabled) =>
       _commit(state.copyWith(showExtensionStore: enabled));

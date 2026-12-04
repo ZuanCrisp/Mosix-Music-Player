@@ -117,6 +117,7 @@ extension _ArtistScreenSections on _ArtistScreenState {
     }
 
     if (context.isMosix) {
+      final showPlayer = ref.watch(playerUiEnabledProvider);
       final artwork = hasValidImage
           ? DownloadableCover(
               coverUrl: imageUrl,
@@ -180,7 +181,10 @@ extension _ArtistScreenSections on _ArtistScreenState {
             ? const []
             : [
                 // Balances the star, keeping the larger button centered.
-                if (_isLoadingDiscography || hasDiscography)
+                // Shuffle plays here, so another player keeps only the space.
+                if ((_isLoadingDiscography || hasDiscography) && !showPlayer)
+                  const SizedBox.square(dimension: 50)
+                else if (_isLoadingDiscography || hasDiscography)
                   HeaderCircleButton(
                     icon: CupertinoIcons.shuffle,
                     buttonSize: 50,
@@ -665,9 +669,7 @@ extension _ArtistScreenSections on _ArtistScreenState {
         .read(musicPlayerControllerProvider)
         .shuffleLibrary(artist: widget.artistName);
     if (shuffled || !context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(context.l10n.artistShuffleEmpty)));
+    showAppSnackBar(context, content: Text(context.l10n.artistShuffleEmpty));
   }
 
   void _showShareSheet(BuildContext context) {
@@ -1001,6 +1003,7 @@ extension _ArtistScreenSections on _ArtistScreenState {
                   context,
                   ref,
                   track,
+                  held: true,
                   hasLocalPlaybackCandidate: isInHistory || isInLocalLibrary,
                 ),
             child: Padding(
@@ -1221,8 +1224,9 @@ extension _ArtistScreenSections on _ArtistScreenState {
       extensionState,
     );
     if (service.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.extensionsNoDownloadProvider)),
+      showAppSnackBar(
+        context,
+        content: Text(context.l10n.extensionsNoDownloadProvider),
       );
       return;
     }

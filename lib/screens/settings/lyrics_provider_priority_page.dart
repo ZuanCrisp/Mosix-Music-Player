@@ -1,15 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
-import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/widgets/discard_changes_dialog.dart';
 import 'package:mosix/widgets/priority_settings_scaffold.dart';
 import 'package:mosix/widgets/reorderable_priority_item.dart';
-import 'package:mosix/widgets/scaled_drag_proxy.dart';
+import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/constants/music_services.dart';
 
@@ -78,6 +78,7 @@ class _LyricsProviderPriorityPageState
     final disabled = allProviderIds
         .where((id) => !_enabledProviders.contains(id))
         .toList();
+    final form = MosixSettingsForm.of(context);
 
     return PrioritySettingsScaffold(
       hasChanges: _hasChanges,
@@ -99,12 +100,9 @@ class _LyricsProviderPriorityPageState
             ),
           ),
         if (_enabledProviders.isNotEmpty)
-          SliverPadding(
-            padding: EdgeInsets.symmetric(
-              horizontal: 16 + wideListInset(context),
-            ),
+          SliverPriorityPadding(
             sliver: SliverReorderableList(
-              proxyDecorator: ScaledDragProxy.plain,
+              proxyDecorator: priorityDragProxy(context),
               itemCount: _enabledProviders.length,
               itemBuilder: (context, index) {
                 final id = _enabledProviders[index];
@@ -127,6 +125,8 @@ class _LyricsProviderPriorityPageState
                     semanticLabel: info.name,
                     onChanged: (_) => _disableProvider(id),
                   ),
+                  form: form,
+                  onChecked: (_) => _disableProvider(id),
                 );
               },
               onReorderItem: (oldIndex, newIndex) {
@@ -147,10 +147,7 @@ class _LyricsProviderPriorityPageState
             ),
           ),
         if (disabled.isNotEmpty)
-          SliverPadding(
-            padding: EdgeInsets.symmetric(
-              horizontal: 16 + wideListInset(context),
-            ),
+          SliverPriorityPadding(
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate((context, index) {
                 final id = disabled[index];
@@ -159,6 +156,14 @@ class _LyricsProviderPriorityPageState
                   context,
                   extensionNames[id],
                 );
+                if (form) {
+                  return FormPriorityOffRow(
+                    key: ValueKey(id),
+                    name: info.name,
+                    subtitle: info.description,
+                    onChecked: (_) => _enableProvider(id),
+                  );
+                }
                 return _DisabledProviderItem(
                   key: ValueKey(id),
                   info: info,
@@ -180,8 +185,9 @@ class _LyricsProviderPriorityPageState
 
   void _disableProvider(String id) {
     if (_enabledProviders.length <= 1) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.lyricsProvidersAtLeastOne)),
+      showAppSnackBar(
+        context,
+        content: Text(context.l10n.lyricsProvidersAtLeastOne),
       );
       return;
     }
@@ -198,9 +204,7 @@ class _LyricsProviderPriorityPageState
       _initialProviders = List.from(_enabledProviders);
       _hasChanges = false;
     });
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(context.l10n.lyricsProvidersSaved)));
+    showAppSnackBar(context, content: Text(context.l10n.lyricsProvidersSaved));
   }
 
   static _LyricsProviderInfo _getLyricsProviderInfo(
@@ -248,31 +252,31 @@ class _LyricsProviderPriorityPageState
       case MusicServices.spotify:
         return _LyricsProviderInfo(
           name: 'Spotify',
-          description: context.l10n.lyricsProviderExtensionDesc,
+          description: context.l10n.lyricsProviderBuiltInProxyDesc,
           icon: Icons.graphic_eq,
         );
       case MusicServices.deezer:
         return _LyricsProviderInfo(
           name: 'Deezer',
-          description: context.l10n.lyricsProviderExtensionDesc,
+          description: context.l10n.lyricsProviderBuiltInProxyDesc,
           icon: Icons.album_outlined,
         );
       case 'youtube':
         return _LyricsProviderInfo(
           name: 'YouTube',
-          description: context.l10n.lyricsProviderExtensionDesc,
+          description: context.l10n.lyricsProviderBuiltInProxyDesc,
           icon: Icons.smart_display_outlined,
         );
       case 'kugou':
         return _LyricsProviderInfo(
           name: 'Kugou',
-          description: context.l10n.lyricsProviderExtensionDesc,
+          description: context.l10n.lyricsProviderLineSyncedDirectDesc,
           icon: Icons.library_music_outlined,
         );
       case 'genius':
         return _LyricsProviderInfo(
           name: 'Genius',
-          description: context.l10n.lyricsProviderExtensionDesc,
+          description: context.l10n.lyricsProviderPlainDirectDesc,
           icon: Icons.auto_awesome_outlined,
         );
       case 'lyricsplus':

@@ -261,7 +261,10 @@ extension _TrackMetadataCards on _TrackMetadataScreenState {
           '${dimensions.width} × ${dimensions.height} px',
         ),
       _MetadataItem(l10n.trackMetadataService, _service.toUpperCase()),
-      _MetadataItem(l10n.trackDownloaded, _formatFullDate(_addedAt)),
+      _MetadataItem(
+        _isLocalItem ? l10n.trackAddedToLibrary : l10n.trackDownloaded,
+        _formatFullDate(context, _addedAt),
+      ),
     ];
 
     return (
@@ -445,10 +448,9 @@ extension _TrackMetadataCards on _TrackMetadataScreenState {
       } catch (_) {
         if (context.mounted) {
           _copyToClipboard(context, webUrl);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(context.l10n.snackbarUrlCopied(serviceName)),
-            ),
+          showAppSnackBar(
+            context,
+            content: Text(context.l10n.snackbarUrlCopied(serviceName)),
           );
         }
       }

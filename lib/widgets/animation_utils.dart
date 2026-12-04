@@ -14,6 +14,7 @@ import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/decorative_phase.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/loaded_sliver_fade_in.dart';
+import 'package:mosix/widgets/repainting_shader_mask.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/track_card.dart';
 
@@ -196,27 +197,21 @@ class _ShimmerLoadingState extends State<ShimmerLoading>
     // Outer RepaintBoundary keeps 30Hz shimmer ticks from dirtying enclosing
     // grids/lists; inner RepaintBoundary keeps the static skeleton cached.
     return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: _phase,
-        builder: (context, child) {
+      child: RepaintingShaderMask(
+        repaint: _phase,
+        blendMode: BlendMode.srcATop,
+        shaderCallback: (bounds) {
           final phase = _phase.value;
-          return ShaderMask(
-            shaderCallback: (bounds) {
-              return LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [baseColor, highlightColor, baseColor],
-                stops: [
-                  (phase - 0.3).clamp(0.0, 1.0),
-                  phase,
-                  (phase + 0.3).clamp(0.0, 1.0),
-                ],
-                tileMode: TileMode.clamp,
-              ).createShader(bounds);
-            },
-            blendMode: BlendMode.srcATop,
-            child: child,
-          );
+          return LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [baseColor, highlightColor, baseColor],
+            stops: [
+              (phase - 0.3).clamp(0.0, 1.0),
+              phase,
+              (phase + 0.3).clamp(0.0, 1.0),
+            ],
+          ).createShader(bounds);
         },
         // The mask moves every frame; the skeleton beneath it does not.
         child: RepaintBoundary(child: content),
@@ -452,6 +447,8 @@ class _MaterialTrackSkeleton extends StatelessWidget {
 class AlbumTrackListSkeleton extends StatelessWidget {
   final int itemCount;
   final bool showQuality;
+  final bool showArtistLine;
+  final bool showDuration;
 
   /// Mosix only; Material loading screens show the real header.
   final bool showCoverHeader;
@@ -461,6 +458,8 @@ class AlbumTrackListSkeleton extends StatelessWidget {
     this.itemCount = 10,
     this.showCoverHeader = false,
     this.showQuality = false,
+    this.showArtistLine = false,
+    this.showDuration = true,
   });
 
   @override
@@ -469,7 +468,9 @@ class AlbumTrackListSkeleton extends StatelessWidget {
       return _DesktopTrackListSkeleton(
         itemCount: itemCount,
         albumLayout: context.isMosix,
+        showArtistLine: showArtistLine,
         showQuality: showQuality,
+        showDuration: showDuration,
       );
     }
     if (context.isMosix) {
@@ -509,28 +510,42 @@ class _DesktopTrackListSkeleton extends StatelessWidget {
     required this.itemCount,
     this.showArtwork = false,
     this.albumLayout = false,
+    this.showArtistLine = false,
     this.showQuality = false,
+    this.showDuration = true,
   });
 
   final int itemCount;
   final bool showArtwork;
   final bool albumLayout;
+  final bool showArtistLine;
   final bool showQuality;
+  final bool showDuration;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final scaler = MediaQuery.textScalerOf(context);
-    final style = Theme.of(context).textTheme.bodyMedium;
+    final textTheme = Theme.of(context).textTheme;
     final lineHeight =
-        scaler.scale(style?.fontSize ?? 14) * (style?.height ?? 1.4);
+        scaler.scale(textTheme.bodyMedium?.fontSize ?? 14) *
+        (textTheme.bodyMedium?.height ?? 1.4);
+    // Album rows set their titles at 13 pt; text lines lay out at whole
+    // points.
+    final albumLineHeight =
+        (scaler.scale(13) * (textTheme.bodyMedium?.height ?? 1.4))
+            .roundToDouble();
+    final artistLineHeight =
+        (scaler.scale(textTheme.bodySmall?.fontSize ?? 12) *
+                (textTheme.bodySmall?.height ?? 1.4))
+            .roundToDouble();
     final columns = [
       TrackTableColumn.number,
       TrackTableColumn.title,
       TrackTableColumn.artist,
       if (showArtwork) TrackTableColumn.album,
       if (showQuality) TrackTableColumn.quality,
-      TrackTableColumn.duration,
+      if (showDuration) TrackTableColumn.duration,
     ];
 
     Widget bar(double fraction, {bool end = false}) => Align(
@@ -574,43 +589,71 @@ class _DesktopTrackListSkeleton extends StatelessWidget {
       if (albumLayout) {
         return Padding(
           key: ValueKey('track-table-skeleton-row-$index'),
-          padding: EdgeInsetsDirectional.only(start: tokens.gapXs),
+          padding: const EdgeInsetsDirectional.only(
+            start: TrackTableLayout.albumListInset,
+            end:
+                TrackTableLayout.albumListInset +
+                TrackTableLayout.albumSeparatorEnd,
+          ),
           child: Row(
             children: [
               SizedBox(
                 width: TrackTableLayout.albumNumber,
                 child: bar(0.4, end: true),
               ),
-              const SizedBox(width: TrackTableLayout.albumTitleGap),
+              const SizedBox(
+                width:
+                    TrackTableLayout.albumTitleGap -
+                    TrackTableLayout.albumSeparatorLead,
+              ),
               Expanded(
                 child: Container(
                   constraints: const BoxConstraints(
                     minHeight: TrackTableLayout.albumRowHeight,
                   ),
-                  decoration: index == itemCount - 1
+                  // Drawn over the row, as the loaded separator takes no
+                  // height of its own.
+                  foregroundDecoration: index == itemCount - 1
                       ? null
                       : BoxDecoration(
                           border: Border(
-                            bottom: BorderSide(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .outlineVariant
-                                  .withValues(alpha: 0.6),
-                              width: 0.5,
+                            bottom: albumSeparatorSide(
+                              Theme.of(context).colorScheme,
                             ),
                           ),
                         ),
                   child: Row(
                     children: [
+                      const SizedBox(
+                        width: TrackTableLayout.albumSeparatorLead,
+                      ),
                       Expanded(
-                        child: SizedBox(height: lineHeight, child: bar(0.6)),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(height: albumLineHeight, child: bar(0.6)),
+                            if (showArtistLine)
+                              SizedBox(
+                                height: artistLineHeight,
+                                child: bar(0.4),
+                              ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(width: 12),
-                      SizedBox(
-                        width: scaler.scale(32),
-                        child: bar(1, end: true),
+                      if (showDuration) ...[
+                        const SizedBox(width: 12),
+                        SizedBox(
+                          width: scaler.scale(32),
+                          child: bar(1, end: true),
+                        ),
+                      ],
+                      const SizedBox(
+                        width:
+                            8 +
+                            TrackTableLayout.albumMore +
+                            TrackTableLayout.albumMoreEnd -
+                            TrackTableLayout.albumSeparatorEnd,
                       ),
-                      SizedBox(width: 8 + 32 + tokens.gapXs),
                     ],
                   ),
                 ),

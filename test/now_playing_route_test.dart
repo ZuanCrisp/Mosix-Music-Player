@@ -1347,6 +1347,94 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a Mosix player dragged shut lands past the mini player and '
+      'returns; one closed without a drag stops on it', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(() => NowPlayingRoute.landingDip.value = 0);
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        theme: MosixTheme.build(Brightness.dark),
+        home: const SizedBox(),
+      ),
+    );
+
+    /// The dips of one close, frame by frame, and where the surface ended.
+    Future<List<double>> close({required bool dragged}) async {
+      // The bar draws itself lower by the dip, as the app's does.
+      final route = _TestPlayerRoute(
+        miniPlayerGeometry: () => (
+          surface: Rect.fromLTWH(
+            20,
+            700 + NowPlayingRoute.landingDip.value,
+            360,
+            64,
+          ),
+          artwork: Rect.fromLTWH(
+            28,
+            710 + NowPlayingRoute.landingDip.value,
+            44,
+            44,
+          ),
+        ),
+      );
+      navigator.currentState!.push(route);
+      await tester.pumpAndSettle();
+      if (dragged) {
+        route.startDrag();
+        route.updateDrag(
+          DragUpdateDetails(
+            globalPosition: const Offset(0, 320),
+            primaryDelta: 320,
+            delta: const Offset(0, 320),
+          ),
+          800,
+        );
+        await tester.pump();
+        route.endDrag(
+          DragEndDetails(velocity: Velocity.zero, primaryVelocity: 0),
+          800,
+        );
+      } else {
+        navigator.currentState!.pop();
+      }
+      await tester.pump();
+      final dips = <double>[];
+      while (find.byKey(_sheet).evaluate().isNotEmpty) {
+        await tester.pump(const Duration(milliseconds: 16));
+        final dip = NowPlayingRoute.landingDip.value;
+        dips.add(dip);
+        // The surface rides the bar while the bar is down.
+        if (dip > 0) {
+          expect(tester.getTopLeft(find.byKey(_surface)).dy, 700 + dip);
+        }
+        expect(dips.length, lessThan(200));
+      }
+      expect(NowPlayingRoute.landingDip.value, 0);
+      return dips;
+    }
+
+    final plain = await close(dragged: false);
+    expect(plain.every((dip) => dip == 0), isTrue);
+
+    final dips = await close(dragged: true);
+    final deepest = dips.reduce((a, b) => a > b ? a : b);
+    expect(deepest, inInclusiveRange(4, 16));
+    // Down once and back: it never dips a second time.
+    final down = dips.indexWhere((dip) => dip > 0);
+    final back = dips.indexWhere((dip) => dip == 0, down);
+    expect(dips.skip(back).every((dip) => dip == 0), isTrue);
+    // A fraction of a second, with no step a frame could show as a jump.
+    expect((back - down) * 16, lessThan(450));
+    for (var i = 1; i < dips.length; i++) {
+      expect((dips[i] - dips[i - 1]).abs(), lessThan(4));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a closing player lands on a mini player that moved', (
     tester,
   ) async {
@@ -1422,6 +1510,68 @@ void main() {
     expect(find.byKey(const ValueKey('player-minimize-artwork')), findsNothing);
     expect(NowPlayingRoute.coverLanding.value, isFalse);
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a full bleed cover comes in as its page fades out, and a '
+      'card cover takes its page\'s place at once', (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navigator,
+        theme: MosixTheme.build(Brightness.dark),
+        home: const Text('Home'),
+      ),
+    );
+    const cover = ValueKey('player-minimize-artwork');
+
+    // The landing cover's opacity on each frame of a close.
+    Future<List<double>> close({required bool fullBleed}) async {
+      final route = _TestPlayerRoute(
+        miniPlayerGeometry: () => (
+          surface: const Rect.fromLTWH(16, 480, 300, 56),
+          artwork: const Rect.fromLTWH(24, 488, 40, 40),
+        ),
+      );
+      navigator.currentState!.push(route);
+      await tester.pumpAndSettle();
+      route.readArtwork = () => (
+        bounds: const Rect.fromLTWH(0, 0, 360, 360),
+        child: const ColoredBox(color: Colors.red),
+        fullBleed: fullBleed,
+      );
+      navigator.currentState!.pop();
+      await tester.pump();
+      expect(route.pageArtworkOpacity, fullBleed ? 1 : 0);
+      final seen = <double>[];
+      for (var i = 0; i < 200 && find.byKey(cover).evaluate().isNotEmpty; i++) {
+        final fades = find.descendant(
+          of: find.byKey(cover),
+          matching: find.byType(Opacity),
+        );
+        seen.add(
+          fades.evaluate().isEmpty
+              ? 1
+              : tester.widget<Opacity>(fades.first).opacity,
+        );
+        // The page's own cover leaves as the copy comes in.
+        if (fullBleed) {
+          expect(route.pageArtworkOpacity, moreOrLessEquals(1 - seen.last));
+        }
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      return seen;
+    }
+
+    final fullBleed = await close(fullBleed: true);
+    // Nothing of it shows while the page, with its own cover, is solid.
+    expect(fullBleed.first, 0);
+    expect(fullBleed.last, 1);
+    for (var i = 1; i < fullBleed.length; i++) {
+      expect(fullBleed[i], greaterThanOrEqualTo(fullBleed[i - 1]));
+    }
+    expect(await close(fullBleed: false), everyElement(1));
     expect(tester.takeException(), isNull);
   });
 
@@ -1577,4 +1727,151 @@ void main() {
       }
     }
   });
+
+  testWidgets('a drag back up to fully open keeps following the finger', (
+    tester,
+  ) async {
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(navigatorKey: navigator, home: const SizedBox()),
+    );
+    // The Material page eases its slide when no finger moves it.
+    final route = _TestPlayerRoute(
+      morph: const AppMotionSpec(Duration(milliseconds: 400), Curves.linear),
+    );
+    navigator.currentState!.push(route);
+    await tester.pumpAndSettle();
+    final height = tester.getSize(find.byKey(_sheet)).height;
+    DragUpdateDetails by(double fraction) => DragUpdateDetails(
+      globalPosition: Offset.zero,
+      primaryDelta: height * fraction,
+      delta: Offset(0, height * fraction),
+    );
+
+    route.startDrag();
+    route.updateDrag(by(0.3), height);
+    await tester.pump();
+    expect(tester.getTopLeft(find.byKey(_sheet)).dy, closeTo(height * 0.3, 1));
+    // Back at the top the controller reports the open as finished.
+    route.updateDrag(by(-0.3), height);
+    await tester.pump();
+    route.updateDrag(by(0.4), height);
+    await tester.pump();
+    expect(tester.getTopLeft(find.byKey(_sheet)).dy, closeTo(height * 0.4, 1));
+    route.cancelDrag();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Material handover bar rides the growing surface edge and clears at rest',
+    (tester) async {
+      final navigator = GlobalKey<NavigatorState>();
+      const mini = Rect.fromLTWH(0, 700, 400, 64);
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: AppTheme.light(),
+          home: const SizedBox(),
+        ),
+      );
+      NowPlayingRoute player({double from = 0}) => NowPlayingRoute(
+        child: const SizedBox.expand(),
+        initialOpenProgress: from,
+        miniPlayerGeometry: () =>
+            (surface: mini, artwork: const Rect.fromLTWH(12, 710, 44, 44)),
+        miniPlayerHeader: (_) =>
+            const SizedBox(key: ValueKey('handover-bar-content'), height: 64),
+        morph: const AppMotionSpec(Duration(milliseconds: 400), Curves.linear),
+      );
+      final handover = find.byKey(const ValueKey('player-mini-handover'));
+
+      // A tap opens over the real bar, which shows through the surface: a
+      // copy on top would draw its lines twice.
+      final tapped = player();
+      navigator.currentState!.push(tapped);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(handover, findsNothing);
+      await tester.pumpAndSettle();
+      navigator.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(handover, findsNothing);
+      await tester.pumpAndSettle();
+
+      // A drag hands over a solid surface that already carries the copy.
+      navigator.currentState!.push(player(from: 0.1));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(handover, findsOneWidget);
+      expect(
+        tester
+            .widget<Opacity>(
+              find
+                  .descendant(
+                    of: find.byKey(_surface),
+                    matching: find.byType(Opacity),
+                  )
+                  .first,
+            )
+            .opacity,
+        1,
+      );
+      final surfaceTop = tester.getRect(find.byKey(_surface)).top;
+      expect(
+        tester.getRect(handover).top,
+        moreOrLessEquals(surfaceTop, epsilon: 1),
+      );
+      final opacity = tester.widget<Opacity>(handover).opacity;
+      expect(opacity, greaterThan(0));
+      expect(opacity, lessThan(1));
+
+      await tester.pumpAndSettle();
+      expect(handover, findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'initialOpenProgress handoff continues from finger progress and velocity',
+    (tester) async {
+      Future<double> topAfter(double velocity) async {
+        final navigator = GlobalKey<NavigatorState>();
+        const mini = Rect.fromLTWH(0, 700, 400, 64);
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: navigator,
+            theme: AppTheme.light(),
+            home: const SizedBox(),
+          ),
+        );
+        final route = NowPlayingRoute(
+          child: const SizedBox.expand(),
+          initialOpenProgress: 0.4,
+          initialOpenVelocity: velocity,
+          miniPlayerGeometry: () =>
+              (surface: mini, artwork: const Rect.fromLTWH(12, 710, 44, 44)),
+          morph: const AppMotionSpec(
+            Duration(milliseconds: 400),
+            Curves.linear,
+          ),
+        );
+        navigator.currentState!.push(route);
+        await tester.pump();
+        await tester.pump();
+        final startTop = tester.getRect(find.byKey(_surface)).top;
+        // Starts already ~40% open from mini.top (700 -> ~420), never at 700.
+        expect(startTop, lessThan(500));
+        await tester.pump(const Duration(milliseconds: 50));
+        final movedTop = tester.getRect(find.byKey(_surface)).top;
+        await tester.pumpAndSettle();
+        return movedTop;
+      }
+
+      final calmTop = await topAfter(0);
+      final flungTop = await topAfter(4.0);
+      expect(flungTop, lessThan(calmTop));
+    },
+  );
 }

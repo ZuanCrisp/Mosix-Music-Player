@@ -25,6 +25,7 @@ import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/track_card.dart';
 import 'package:mosix/widgets/track_collection_action_policy.dart';
@@ -47,12 +48,14 @@ class TrackCollectionQuickActions extends ConsumerWidget {
   /// Track options: a bottom sheet (Material) or popover (Mosix) on phones
   /// and tablets, a context menu at [position] or under [context] on
   /// desktop. [onAction] hears the options that show interest in the song.
+  /// [held] is for a long press: Mosix then shows the song over its menu.
   static void showTrackOptionsSheet(
     BuildContext context,
     WidgetRef ref,
     Track track, {
     bool hasLocalPlaybackCandidate = false,
     Offset? position,
+    bool held = false,
     ValueChanged<SuggestionAction>? onAction,
   }) {
     if (isDesktopPlatform) {
@@ -76,6 +79,22 @@ class TrackCollectionQuickActions extends ConsumerWidget {
     if (context.isMosix) {
       showMosixContextMenu<void>(
         context: context,
+        preview: held
+            ? MosixMenuPreview(
+                cover: PlayerArtwork(
+                  artUri: track.coverUrl,
+                  colorScheme: Theme.of(context).colorScheme,
+                  cacheWidth:
+                      (MosixMenuPreview.coverSize *
+                              MediaQuery.devicePixelRatioOf(context))
+                          .round(),
+                  iconSize: 32,
+                ),
+                title: track.name,
+                subtitle: track.artistName,
+                caption: track.albumName,
+              )
+            : null,
         builder: (_) => _TrackOptionsSheet(
           track: track,
           hasLocalPlaybackCandidate: hasLocalPlaybackCandidate,
@@ -575,27 +594,8 @@ class _TrackOptionsSheet extends ConsumerWidget {
                     title: isLoved
                         ? context.l10n.trackOptionRemoveFromLoved
                         : context.l10n.trackOptionAddToLoved,
-                    onTap: () async {
-                      Navigator.pop(context);
-                      if (!isLoved) onAction?.call(SuggestionAction.loved);
-                      final added = await ref
-                          .read(libraryCollectionsProvider.notifier)
-                          .toggleLoved(track);
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            added
-                                ? context.l10n.collectionAddedToLoved(
-                                    track.name,
-                                  )
-                                : context.l10n.collectionRemovedFromLoved(
-                                    track.name,
-                                  ),
-                          ),
-                        ),
-                      );
-                    },
+                    onTap: () =>
+                        _toggleCollection(context, ref, wishlist: false),
                   ),
                   SettingsItem(
                     icon: isInWishlist
@@ -605,29 +605,8 @@ class _TrackOptionsSheet extends ConsumerWidget {
                     title: isInWishlist
                         ? context.l10n.trackOptionRemoveFromWishlist
                         : context.l10n.trackOptionAddToWishlist,
-                    onTap: () async {
-                      Navigator.pop(context);
-                      if (!isInWishlist) {
-                        onAction?.call(SuggestionAction.wishlisted);
-                      }
-                      final added = await ref
-                          .read(libraryCollectionsProvider.notifier)
-                          .toggleWishlist(track);
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            added
-                                ? context.l10n.collectionAddedToWishlist(
-                                    track.name,
-                                  )
-                                : context.l10n.collectionRemovedFromWishlist(
-                                    track.name,
-                                  ),
-                          ),
-                        ),
-                      );
-                    },
+                    onTap: () =>
+                        _toggleCollection(context, ref, wishlist: true),
                   ),
                   SettingsItem(
                     icon: Icons.playlist_add,
@@ -670,6 +649,7 @@ class _TrackOptionsSheet extends ConsumerWidget {
     WidgetRef ref, {
     required bool wishlist,
   }) async {
+    // The menu is gone before a slow save ends; the message needs the root.
     final root = Navigator.of(context, rootNavigator: true).context;
     final notifier = ref.read(libraryCollectionsProvider.notifier);
     final collections = ref.read(libraryCollectionsProvider);
@@ -693,7 +673,7 @@ class _TrackOptionsSheet extends ConsumerWidget {
         : (added
               ? l10n.collectionAddedToLoved(track.name)
               : l10n.collectionRemovedFromLoved(track.name));
-    ScaffoldMessenger.of(root).showSnackBar(SnackBar(content: Text(message)));
+    showAppSnackBar(root, content: Text(message));
   }
 
   void _copyText(BuildContext context, String text) {
@@ -706,10 +686,9 @@ class _TrackOptionsSheet extends ConsumerWidget {
     final rootContext = Navigator.of(context, rootNavigator: true).context;
     Navigator.pop(context);
     Clipboard.setData(ClipboardData(text: link.webUrl));
-    ScaffoldMessenger.of(rootContext).showSnackBar(
-      SnackBar(
-        content: Text(rootContext.l10n.snackbarUrlCopied(link.serviceName)),
-      ),
+    showAppSnackBar(
+      rootContext,
+      content: Text(rootContext.l10n.snackbarUrlCopied(link.serviceName)),
     );
   }
 
@@ -728,8 +707,9 @@ class _TrackOptionsSheet extends ConsumerWidget {
     Navigator.pop(context);
     final played = await playLocalIfAvailable(rootContext, ref, track);
     if (!played && rootContext.mounted) {
-      ScaffoldMessenger.of(rootContext).showSnackBar(
-        SnackBar(content: Text(rootContext.l10n.snackbarFileNotFound)),
+      showAppSnackBar(
+        rootContext,
+        content: Text(rootContext.l10n.snackbarFileNotFound),
       );
     }
   }

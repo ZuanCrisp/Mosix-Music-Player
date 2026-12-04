@@ -17,12 +17,31 @@ internal var safScanProgress = MainActivity.SafScanProgress()
 @Volatile internal var safScanPaused = false
 @Volatile internal var safScanActive = false
 
+// ThreadLocal.withInitial needs API 26; a subclass works on every version.
+private val sha1Digest = object : ThreadLocal<MessageDigest>() {
+    override fun initialValue(): MessageDigest = MessageDigest.getInstance("SHA-1")
+}
+private val hexChars = charArrayOf(
+    '0', '1', '2', '3', '4', '5', '6', '7',
+    '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+)
+
 internal fun MainActivity.buildStableLibraryId(filePath: String): String {
-        val digest = MessageDigest.getInstance("SHA-1")
-        val bytes = digest.digest(filePath.toByteArray(Charsets.UTF_8))
-        val hex = bytes.joinToString("") { "%02x".format(it) }
-        return "lib_$hex"
+    val digest = sha1Digest.get()!!
+    digest.reset()
+    val bytes = digest.digest(filePath.toByteArray(Charsets.UTF_8))
+    val chars = CharArray(4 + bytes.size * 2)
+    chars[0] = 'l'
+    chars[1] = 'i'
+    chars[2] = 'b'
+    chars[3] = '_'
+    for (i in bytes.indices) {
+        val v = bytes[i].toInt() and 0xff
+        chars[4 + i * 2] = hexChars[v ushr 4]
+        chars[5 + i * 2] = hexChars[v and 0x0f]
     }
+    return String(chars)
+}
 
 internal fun MainActivity.resetSafScanProgress() {
         synchronized(safScanLock) {
@@ -105,6 +124,7 @@ internal fun MainActivity.loadExistingFilesFromSnapshot(snapshotPath: String): M
     // CUE files are handled separately.
     private val libraryScanAudioExtensions = setOf(
         ".flac", ".m4a", ".mp4", ".aac", ".mp3", ".opus", ".ogg",
+        ".ac3", ".ec3", ".eac3", ".ac4",
         ".ape", ".wv", ".mpc", ".wav", ".aiff", ".aif", ".dsf", ".dff"
     )
 
@@ -282,12 +302,7 @@ internal fun MainActivity.scanSafTree(
             val outputFile = File(requireNotNull(outputPath))
             val checkpointFile = File(checkpointPath)
             outputFile.parentFile?.mkdirs()
-            // Discard stale output that has no checkpoint.
-            if (outputFile.exists() && !checkpointFile.exists()) {
-                try { outputFile.delete() } catch (_: Exception) {}
-            } else if (!outputFile.exists() && checkpointFile.exists()) {
-                try { checkpointFile.delete() } catch (_: Exception) {}
-            }
+            prepareSafScanCheckpoint(outputFile, checkpointFile)
             repairSafScanOutput(outputFile.absolutePath)
             reconcileSafScanCheckpoint(
                 outputFile.absolutePath,
@@ -491,7 +506,9 @@ internal fun MainActivity.scanSafTree(
                     error = e.message ?: e.javaClass.simpleName
                     null
                 }
-                metadata?.let { folderCovers.fill(it, audio.folderImage) }
+                if (metadata != null && !metadata.optBoolean("isVideo")) {
+                    folderCovers.fill(metadata, audio.folderImage)
+                }
                 SafAudioScanOutcome(stableUri, name, lastModified, metadata, error)
             },
         ) { audio, result ->
@@ -506,7 +523,7 @@ internal fun MainActivity.scanSafTree(
                 if (metadataObj == null) {
                     errors++
                     reportLibraryScanError(outcome.uri, "Read metadata", outcome.error ?: "No readable audio metadata for ${outcome.name}")
-                } else {
+                } else if (!metadataObj.optBoolean("isVideo")) {
                     try {
                         metadataObj.put("id", buildStableLibraryId(outcome.uri))
                         metadataObj.put("filePath", outcome.uri)
@@ -904,7 +921,9 @@ internal fun MainActivity.scanSafTreeIncremental(
                     onFailure = { message ->
                         reportLibraryScanError(audio.doc.uri.toString(), "Read metadata", message)
                     },
-                )?.also { folderCovers.fill(it, audio.folderImage) }
+                )?.also {
+                    if (!it.optBoolean("isVideo")) folderCovers.fill(it, audio.folderImage)
+                }
             },
         ) { audio, result ->
             updateSafScanProgress { it.currentFile = audio.name }
@@ -917,6 +936,8 @@ internal fun MainActivity.scanSafTreeIncremental(
             }
             if (metadataObj == null) {
                 errors++
+            } else if (metadataObj.optBoolean("isVideo")) {
+                currentUris.remove(audio.doc.uri.toString())
             } else {
                 try {
                     val stableUri = audio.doc.uri.toString()

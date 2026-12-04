@@ -13,6 +13,7 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/app_slider.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/beta_badge.dart';
 import 'package:mosix/widgets/download_state_switcher.dart';
 import 'package:mosix/widgets/settings_group.dart';
@@ -21,12 +22,14 @@ import 'package:mosix/widgets/slider_value_header.dart';
 /// The Play together choice of the Devices sheet, a [SettingsItem] so it
 /// joins the device choices' group: [check]ed while it runs, a spinner while
 /// it starts, and its trailing control switches like a download row's.
+/// [reason] replaces the subtitle while it cannot start.
 SettingsItem linkPlayTogetherItem(
   BuildContext context, {
   required LinkTogetherState together,
   required String name,
   required Widget check,
   required VoidCallback? onTap,
+  String? reason,
 }) {
   final colorScheme = Theme.of(context).colorScheme;
   final (state, trailing) = switch (together.phase) {
@@ -54,7 +57,9 @@ SettingsItem linkPlayTogetherItem(
     icon: Icons.devices,
     title: context.l10n.linkPlayTogether,
     titleTrailing: const BetaBadge(),
-    subtitle: context.l10n.linkPlayTogetherSubtitle(name),
+    subtitle: state == 'unavailable' && reason != null
+        ? reason
+        : context.l10n.linkPlayTogetherSubtitle(name),
     trailing: DownloadStateSwitcher(state: state, child: trailing),
     selected: together.phase == LinkTogetherPhase.active,
     onTap: together.active ? null : onTap,
@@ -69,7 +74,7 @@ Future<void> linkStartPlayTogether(BuildContext context, WidgetRef ref) async {
   final client = ref.read(linkPhoneClientProvider);
   if (client == null) return;
   final together = ref.read(linkPlayTogetherProvider.notifier);
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final root = Navigator.of(context, rootNavigator: true).context;
   final l10n = context.l10n;
   final name = linkDesktopName(client);
   final outcome = await together.start();
@@ -81,7 +86,7 @@ Future<void> linkStartPlayTogether(BuildContext context, WidgetRef ref) async {
   };
   if (message == null) return;
   if (context.mounted) Navigator.pop(context);
-  messenger?.showSnackBar(SnackBar(content: Text(message)));
+  if (root.mounted) showAppSnackBar(root, content: Text(message));
 }
 
 /// The phone timing as the slider shows it: signed with a real minus sign,

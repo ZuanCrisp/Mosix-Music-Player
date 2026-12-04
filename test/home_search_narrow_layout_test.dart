@@ -55,8 +55,10 @@ String _paintFingerprint(WidgetTester tester) {
 /// toolbar, the Material desktop value when Home took M3's 24dp window
 /// margin, the Mosix values when blue became the default accent, and all
 /// values after Search became its own tab and Mosix search rows and filter
-/// chips dropped content-layer Liquid Glass. A narrow layout must paint
-/// exactly these.
+/// chips dropped content-layer Liquid Glass. Re-recorded when a short window
+/// kept its title in the toolbar (landscape phones), Mosix tab titles moved
+/// under the status bar and the desktop search bar cleared the title bar.
+/// A narrow layout must paint exactly these.
 /// A deliberate change to
 /// the phone rows records new values; the failure prints the fingerprint.
 const _baseFingerprints = {

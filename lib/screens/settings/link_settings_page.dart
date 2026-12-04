@@ -13,6 +13,8 @@ import 'package:mosix/services/link/desktop/link_desktop_host.dart';
 import 'package:mosix/services/link/features/link_phone_client.dart';
 import 'package:mosix/services/link/features/link_phone_options.dart';
 import 'package:mosix/services/link/link_client_api.dart';
+import 'package:mosix/services/link/sync/link_app_settings_sync.dart';
+import 'package:mosix/services/link/sync/link_profile_sync.dart';
 import 'package:mosix/services/link/sync/link_sound_sync_runner.dart';
 import 'package:mosix/services/local_network_access.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -22,6 +24,7 @@ import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/link/link_metadata_update_page.dart';
 import 'package:mosix/widgets/link/link_row_action.dart';
 import 'package:mosix/widgets/link/link_transfers_view.dart';
@@ -59,9 +62,7 @@ class _LinkSettingsPageState extends ConsumerState<LinkSettingsPage> {
 
   void _showMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    showAppSnackBar(context, content: Text(message));
   }
 
   Future<void> _showCertificateWarning() => showAppDialog<void>(
@@ -171,6 +172,8 @@ class _LinkSettingsPageState extends ConsumerState<LinkSettingsPage> {
   Future<void> _addManually() async {
     final address = await showAppDialog<({String host, int port})>(
       context: context,
+      // A stray tap beside the dialog would drop the typed address.
+      barrierDismissible: false,
       builder: (_) => const LinkManualAddDialog(),
     );
     if (address == null || !mounted) return;
@@ -184,6 +187,7 @@ class _LinkSettingsPageState extends ConsumerState<LinkSettingsPage> {
     );
     if (removeLibrary == null || !mounted) return;
     await _controller.forget(record.serverId, removeLibrary: removeLibrary);
+    if (mounted) _showMessage(context.l10n.linkForgotten(record.name));
   }
 
   Future<void> _allowLocalNetwork() async {
@@ -318,6 +322,8 @@ class _LinkSettingsPageState extends ConsumerState<LinkSettingsPage> {
       settingsProvider.select((s) => s.linkHideDisconnectedSongs),
     );
     final soundSync = ref.watch(linkSoundSyncOptionProvider);
+    final profileSync = ref.watch(linkProfileSyncOptionProvider);
+    final settingsSync = ref.watch(linkAppSettingsSyncOptionProvider);
     // A shared phone finds itself on the network; leave it out.
     final ownServerId = ref.watch(
       linkDesktopHostProvider.select((host) => host.server?.serverId),
@@ -377,7 +383,9 @@ class _LinkSettingsPageState extends ConsumerState<LinkSettingsPage> {
                   SettingsSwitchItem(
                     icon: Icons.visibility_off,
                     title: l10n.linkHideDisconnectedTitle,
-                    subtitle: l10n.linkHideDisconnectedSubtitle,
+                    subtitle: options.showComputerSongs
+                        ? l10n.linkHideDisconnectedSubtitle
+                        : l10n.linkHideDisconnectedNeedsSongs,
                     value: hideDisconnected,
                     onChanged: options.showComputerSongs
                         ? ref
@@ -394,6 +402,14 @@ class _LinkSettingsPageState extends ConsumerState<LinkSettingsPage> {
                         ? optionsNotifier.setShareSongs
                         : null,
                   ),
+                  // Always on, so a row to read, not a switch.
+                  SettingsItem(
+                    key: const ValueKey('link-sync-library'),
+                    icon: Icons.sync,
+                    showIconInMosix: true,
+                    title: l10n.linkSyncLibraryTitle,
+                    subtitle: l10n.linkSyncLibrarySubtitle,
+                  ),
                   SettingsSwitchItem(
                     icon: Icons.equalizer,
                     title: l10n.linkSyncSoundTitle,
@@ -402,6 +418,28 @@ class _LinkSettingsPageState extends ConsumerState<LinkSettingsPage> {
                     onChanged: soundSync.loaded
                         ? ref
                               .read(linkSoundSyncOptionProvider.notifier)
+                              .setEnabled
+                        : null,
+                  ),
+                  SettingsSwitchItem(
+                    icon: Icons.account_circle_outlined,
+                    title: l10n.linkSyncProfileTitle,
+                    subtitle: l10n.linkSyncProfileSubtitle,
+                    value: profileSync.enabled,
+                    onChanged: profileSync.loaded
+                        ? ref
+                              .read(linkProfileSyncOptionProvider.notifier)
+                              .setEnabled
+                        : null,
+                  ),
+                  SettingsSwitchItem(
+                    icon: Icons.tune,
+                    title: l10n.linkSyncSettingsTitle,
+                    subtitle: l10n.linkSyncSettingsSubtitle,
+                    value: settingsSync.enabled,
+                    onChanged: settingsSync.loaded
+                        ? ref
+                              .read(linkAppSettingsSyncOptionProvider.notifier)
                               .setEnabled
                         : null,
                   ),

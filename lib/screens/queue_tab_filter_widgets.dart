@@ -243,6 +243,13 @@ extension _QueueTabFilterWidgets on _QueueTabState {
         : const <_CollectionEntry>[];
     // Material lists group rows under pinned sections.
     final sectioned = rootLibrary && !context.isMosix;
+    // The striped table keeps its tools in the toolbar.
+    final songsTable = _songsTableLayout(context, filterMode);
+    final stripedTable =
+        songsTable &&
+        (filteredUnifiedItems.isNotEmpty ||
+            leadCount > 0 ||
+            collectionCount > 0);
 
     // Indexes into collectionState.playlists, name-filtered by the search
     // query, for the 'playlists' view.
@@ -390,8 +397,7 @@ extension _QueueTabFilterWidgets on _QueueTabState {
                 onSelect: () => _selectDraggedTrack(item, filteredUnifiedItems),
                 onDragStarted: _startLibraryTrackDrag,
                 onDragEnd: _endLibraryTrackDrag,
-                feedbackBuilder: (context) =>
-                    _buildDragFeedback(context, item, colorScheme),
+                feedbackBuilder: (_) => _buildDragFeedback(item),
                 child: tile,
               ),
       );
@@ -459,12 +465,16 @@ extension _QueueTabFilterWidgets on _QueueTabState {
             ),
           ),
 
-        if (totalTrackCount > 0 && showShuffle && context.isMosix)
+        if (totalTrackCount > 0 &&
+            showShuffle &&
+            context.isMosix &&
+            !songsTable)
           SliverToBoxAdapter(
             child: _buildLibraryShuffleButton(context, onPressed: shuffleSongs),
           ),
 
-        if (totalTrackCount > 0 && filterMode == 'all') trackCountHeader(),
+        if (totalTrackCount > 0 && filterMode == 'all' && !songsTable)
+          trackCountHeader(),
 
         if ((filteredGroupedAlbums.isNotEmpty ||
                 filteredGroupedLocalAlbums.isNotEmpty) &&
@@ -499,6 +509,7 @@ extension _QueueTabFilterWidgets on _QueueTabState {
           ),
 
         if ((filterMode == 'all' || filterMode == 'singles') &&
+            !songsTable &&
             totalTrackCount == 0 &&
             !showFilteringIndicator &&
             (_activeFilterCount > 0 || unifiedItems.isNotEmpty))
@@ -578,10 +589,22 @@ extension _QueueTabFilterWidgets on _QueueTabState {
           SliverToBoxAdapter(
             child: _countHeaderRow(
               context,
-              context.l10n.queuePlaylistCount(playlistIndexes.length),
+              // With Loved and Wishlist leading the grid, count every tile as
+              // the tab does.
+              specialEntries.isEmpty
+                  ? context.l10n.queuePlaylistCount(playlistIndexes.length)
+                  : context.l10n.itemCount(
+                      specialEntries.length + playlistIndexes.length,
+                    ),
               [
-                if (!_isPlaylistSelectionMode)
-                  ExpressiveButton(
+                // Hidden while selecting, but its room stays: the cards
+                // under the row do not jump up.
+                Visibility(
+                  visible: !_isPlaylistSelectionMode,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: ExpressiveButton(
                     text: true,
                     onPressed: () => _showCreatePlaylistDialog(context),
                     icon: const Icon(Icons.add, size: 20),
@@ -590,6 +613,7 @@ extension _QueueTabFilterWidgets on _QueueTabState {
                     ),
                     child: Text(context.l10n.collectionCreatePlaylist),
                   ),
+                ),
               ],
             ),
           ),
@@ -637,7 +661,7 @@ extension _QueueTabFilterWidgets on _QueueTabState {
         ],
 
         if (filterMode == 'singles') ...[
-          trackCountHeader(),
+          if (totalTrackCount > 0 && !songsTable) trackCountHeader(),
           _buildQueueHeaderSliver(context, colorScheme),
         ],
 
@@ -772,7 +796,8 @@ extension _QueueTabFilterWidgets on _QueueTabState {
             hasScrollBody: false,
             child: _buildEmptyState(context, colorScheme, filterMode),
           )
-        else if (isPageLoading)
+        // A spinner would break the stripes; more rows simply follow.
+        else if (isPageLoading && !stripedTable)
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(edge, 12, edge, 8),
@@ -786,17 +811,28 @@ extension _QueueTabFilterWidgets on _QueueTabState {
             ),
           ),
 
-        if (hasQueueItems ||
-            totalTrackCount > 0 ||
-            (filterMode == 'albums' &&
-                (filteredGroupedAlbums.isNotEmpty ||
-                    filteredGroupedLocalAlbums.isNotEmpty)) ||
-            (filterMode == 'playlists' &&
-                (playlistIndexes.isNotEmpty || specialEntries.isNotEmpty)))
-          SliverToBoxAdapter(
-            child: SizedBox(height: _isSelectionMode ? 100 : 16),
-          ),
-        const NavBarSliverSpacer(),
+        // Empty stripes run on below the table's last song.
+        if (stripedTable)
+          Builder(
+            builder: (context) => SliverTrackTableFill(
+              rowCount: filteredUnifiedItems.length,
+              minExtent:
+                  (_isSelectionMode ? 100 : 16) + context.navBarBottomInset,
+            ),
+          )
+        else ...[
+          if (hasQueueItems ||
+              totalTrackCount > 0 ||
+              (filterMode == 'albums' &&
+                  (filteredGroupedAlbums.isNotEmpty ||
+                      filteredGroupedLocalAlbums.isNotEmpty)) ||
+              (filterMode == 'playlists' &&
+                  (playlistIndexes.isNotEmpty || specialEntries.isNotEmpty)))
+            SliverToBoxAdapter(
+              child: SizedBox(height: _isSelectionMode ? 100 : 16),
+            ),
+          const NavBarSliverSpacer(),
+        ],
       ],
     );
 
@@ -897,6 +933,86 @@ extension _QueueTabFilterWidgets on _QueueTabState {
     ColorScheme colorScheme,
     String filterMode,
   ) {
+    // Filters that hide everything say so, whatever the Library holds.
+    if (filterMode != 'playlists' && _activeFilterCount > 0) {
+      return EmptyState(
+        icon: Icons.filter_list,
+        title: context.l10n.libraryFiltersNoMatch,
+        message: context.l10n.libraryFiltersNoMatchMessage,
+        action: ExpressiveButton(
+          onPressed: _clearFilters,
+          child: Text(context.l10n.libraryClearFilters),
+        ),
+      );
+    }
+
+    final nothingYet = _buildNothingYetState(context, filterMode);
+    if (filterMode == 'playlists' ||
+        !ref.read(settingsProvider).localLibraryEnabled) {
+      return nothingYet;
+    }
+    // A first scan, or a failed one, explains a Library with no songs.
+    return Consumer(
+      builder: (context, ref, _) {
+        final historyEmpty = ref.watch(
+          downloadHistoryProvider.select((s) => s.totalCount == 0),
+        );
+        final scan = ref.watch(
+          localLibraryProvider.select(
+            (s) => (
+              empty: s.totalCount == 0,
+              scanning: s.isScanning,
+              finalizing: s.scanIsFinalizing,
+              paused: s.scanIsPaused,
+              progress: s.scanProgress.round(),
+              total: s.scanTotalFiles,
+              scanned: s.scannedFiles,
+              failed: s.sources.any(
+                (source) =>
+                    source.enabled &&
+                    (source.lastScanError?.trim().isNotEmpty ?? false),
+              ),
+            ),
+          ),
+        );
+        if (!historyEmpty || !scan.empty) return nothingYet;
+        if (scan.scanning) {
+          return EmptyState(
+            icon: Icons.sync,
+            title: context.l10n.libraryScanning,
+            message: scan.finalizing
+                ? context.l10n.libraryScanFinalizing
+                : scan.total > 0
+                ? context.l10n.libraryScanProgress(
+                    '${scan.progress}',
+                    scan.total,
+                  )
+                : scan.paused
+                ? context.l10n.libraryScanPaused
+                : scan.scanned > 0
+                ? '${scan.scanned} ${context.l10n.libraryFilesUnit(scan.scanned)}'
+                : null,
+          );
+        }
+        if (scan.failed) {
+          return EmptyState(
+            icon: Icons.error_outline,
+            title: context.l10n.libraryScanFailedEmpty,
+            message: context.l10n.libraryScanFailedEmptyMessage,
+            action: ExpressiveButton(
+              onPressed: () =>
+                  pushPage<void>(context, (_) => const LibrarySettingsPage()),
+              child: Text(context.l10n.libraryOpenSettings),
+            ),
+          );
+        }
+        return nothingYet;
+      },
+    );
+  }
+
+  /// The empty page of a Library with nothing of [filterMode]'s kind.
+  Widget _buildNothingYetState(BuildContext context, String filterMode) {
     String message;
     String subtitle;
     IconData icon;
@@ -928,13 +1044,20 @@ extension _QueueTabFilterWidgets on _QueueTabState {
         icon: icon,
         title: message,
         message: subtitle,
-        // Every empty branch here means "you have not downloaded anything of
-        // this kind yet", so the way forward is always search.
-        action: ExpressiveButton(
-          onPressed: () => ShellNavigationService.requestTab(ShellTab.search),
-          icon: const Icon(Icons.search),
-          child: Text(context.l10n.mosixSearch),
-        ),
+        // No playlists: create the first one. Otherwise nothing of this kind
+        // is downloaded yet, so the way forward is search.
+        action: filterMode == 'playlists'
+            ? ExpressiveButton(
+                onPressed: () => _showCreatePlaylistDialog(context),
+                icon: const Icon(Icons.add),
+                child: Text(context.l10n.collectionCreatePlaylist),
+              )
+            : ExpressiveButton(
+                onPressed: () =>
+                    ShellNavigationService.requestTab(ShellTab.search),
+                icon: const Icon(Icons.search),
+                child: Text(context.l10n.mosixSearch),
+              ),
       );
     }
 

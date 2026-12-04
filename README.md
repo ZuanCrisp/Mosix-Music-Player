@@ -46,6 +46,7 @@
 | **Equalizer and loudness** | A graphic equalizer with presets and a parametric equalizer with up to 20 filters, importable from AutoEQ-style lists. Volume normalization and EBU R128 ReplayGain scanning for tracks or whole selections. |
 | **Lyrics** | Synced lyrics with word-by-word timing, translation and romanization lines, a reorderable chain of lyrics providers, online search for files without lyrics, and shareable lyric cards. |
 | **Local library** | Scan your music folders and browse songs, albums, artists and playlists. Review duplicates, edit tags and artwork, sort by file size, create a playlist from a folder, filter playlists by title, artist or album, and export collections as M3U8. |
+| **Radio, podcasts and audiobooks** | Play live radio stations, follow podcasts with new episodes on Home, and play audiobooks from your folders with chapters and bookmarks. Albums kept as one file with a `.cue` sheet play track by track. |
 | **Network storage** | Play music from SMB, WebDAV, HTTP / HTTPS and Subsonic / OpenSubsonic servers. HTTPS connections can trust a single approved certificate fingerprint. |
 | **Made for you** | A personal Home with mixes, recommendations and shortcuts you can pin and reorder, Rewind recaps, a full listener profile, personalized autoplay that learns on your device, and upcoming concerts on artist pages. |
 | **Cast and Link** | Cast your queue to Google Cast, DLNA / UPnP and FCast devices. Mosix Link connects your phone and computer on the local network. |
@@ -67,7 +68,7 @@ page. The phone release is tagged `vX.Y.Z`; the desktop one is tagged
 | iOS | `vX.Y.Z` | `Mosix-vX.Y.Z-ios-unsigned.ipa` |
 | macOS | `vX.Y.Z-desktop` | `.dmg` for Apple silicon, Intel, or universal |
 | Windows | `vX.Y.Z-desktop` | Installer and portable ZIP, for x64 and ARM64 |
-| Linux | `vX.Y.Z-desktop` | AppImage and `.deb`, for x86_64 and aarch64 |
+| Linux | `vX.Y.Z-desktop` | AppImage, `.deb` and Flatpak, for x86_64 and aarch64 |
 
 `SHA256SUMS.txt` in each release lists the SHA-256 of every file.
 
@@ -119,6 +120,8 @@ run `mosix.exe`. If SmartScreen shows "Windows protected your PC", click
 
 AppImage: `chmod +x Mosix-*.AppImage` and run it; it updates itself. Debian and
 Ubuntu: `sudo apt install ./Mosix-vX.Y.Z-linux-amd64.deb` (or the arm64 file).
+Flatpak: `flatpak install --user ./Mosix-vX.Y.Z-linux-x86_64.flatpak` (or the
+aarch64 file), then open Mosix from the application menu.
 If choosing a folder does nothing, install `xdg-desktop-portal` and the portal
 for your desktop (`xdg-desktop-portal-gtk` or `-kde`).
 

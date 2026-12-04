@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_sliver_header.dart';
 
 void main() {
   tearDown(() => debugDesktopPlatformOverride = null);
@@ -48,4 +49,51 @@ void main() {
       expect(theme().tooltipTheme.waitDuration, isNull);
     });
   }
+
+  testWidgets('Mosix desktop toolbar buttons show no tooltip on a hover but '
+      'keep it for screen readers', (tester) async {
+    debugDesktopPlatformOverride = true;
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: MosixTheme.build(Brightness.dark),
+        home: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              AppSliverHeader.page(
+                title: 'Songs',
+                actions: [
+                  IconButton(
+                    tooltip: 'Filters',
+                    icon: const Icon(Icons.filter_list),
+                    onPressed: () {},
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(find.byIcon(Icons.filter_list)));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('Filters'), findsNothing);
+    expect(
+      tester.getSemantics(
+        find.ancestor(
+          of: find.byIcon(Icons.filter_list),
+          matching: find.byType(IconButton),
+        ),
+      ),
+      isSemantics(tooltip: 'Filters'),
+    );
+
+    await mouse.moveTo(Offset.zero);
+    await tester.pumpAndSettle();
+    semantics.dispose();
+  });
 }

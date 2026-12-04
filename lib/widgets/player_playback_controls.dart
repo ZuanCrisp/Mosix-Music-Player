@@ -13,6 +13,7 @@ import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/audio_quality_badge_policy.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/app_icon.dart';
@@ -23,14 +24,27 @@ import 'package:mosix/widgets/automix_status_badge.dart';
 import 'package:mosix/widgets/expressive_button_group.dart';
 import 'package:mosix/widgets/expressive_icon_button.dart';
 import 'package:mosix/widgets/expressive_playback_transport.dart';
+import 'package:mosix/widgets/lossless_mark.dart';
 import 'package:mosix/widgets/mosix_playback_button.dart';
 import 'package:mosix/widgets/mosix_playback_time.dart';
 import 'package:mosix/widgets/mosix_player_slider.dart';
 import 'package:mosix/widgets/playback_seek_slider.dart';
 import 'package:mosix/widgets/playback_tempo_sheet.dart';
 import 'package:mosix/widgets/playback_time_builder.dart';
+import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
+import 'package:mosix/widgets/player_kinds/player_kind_widgets.dart';
+import 'package:mosix/widgets/player_timeline_pill.dart';
 
 const _mosixTimelinePadding = 28.0;
+
+/// Shuffle and repeat in the desktop player, drawn as large as the
+/// reference app's.
+const _desktopModeIconSize = 24.0;
+
+/// Mosix's times drop to the plate's text line, except beside the
+/// desktop's plain label.
+Widget _mosixClock(Widget time, {required bool plain}) =>
+    plain ? time : MosixTimelineText(child: time);
 
 class PlayerPlaybackControls extends ConsumerWidget {
   final String mediaId;
@@ -60,7 +74,13 @@ class PlayerPlaybackControls extends ConsumerWidget {
     this.transportTopPadding = 16,
     this.edgeAligned = false,
     this.showPlaybackModes = true,
+    this.kind = MediaKind.song,
   });
+
+  /// What plays. A station shows a Live mark in place of the timeline and
+  /// changes station with previous and next; an episode or audiobook file
+  /// skips by seconds beside play, with previous and next at the ends.
+  final MediaKind kind;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -68,19 +88,35 @@ class PlayerPlaybackControls extends ConsumerWidget {
     final mosix = context.isMosix;
     final isPlaying = ref.watch(playbackPlayingProvider);
     final isLoading = ref.watch(playbackLoadingProvider);
+    final l10n = context.l10n;
+    final live = kind.isLive;
+    final spoken = kind.isSpoken;
+    final chapters = spoken && ref.watch(playerChaptersProvider).isNotEmpty;
+    final skip = spoken ? watchSkipSeconds(ref) : null;
+    final previousTooltip = playerPreviousTooltip(
+      l10n,
+      kind,
+      chapters: chapters,
+    );
+    final nextTooltip = playerNextTooltip(l10n, kind, chapters: chapters);
     // Mosix's desktop player keeps a compact transport, with shuffle
     // and repeat at the timeline's ends; its phone player has them in the queue.
     final desktopMosix = mosix && edgeAligned;
-    final showModes = showPlaybackModes && (!mosix || edgeAligned);
+    final showModes =
+        kind.isSong && showPlaybackModes && (!mosix || edgeAligned);
     final skipSize = desktopMosix ? 30.0 : 40.0;
     final playPauseSize = desktopMosix
         ? (isPlaying ? 34.0 : 32.0)
         : compact
         ? (isPlaying ? 44.0 : 40.0)
         : (isPlaying ? 60.0 : 54.0);
-    final timeStyle = Theme.of(
-      context,
-    ).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant);
+    // The desktop times are faint, white at 31% in the reference app.
+    final timeStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
+      fontSize: desktopMosix ? 10 : null,
+      color: desktopMosix
+          ? colorScheme.onSurface.withValues(alpha: 0.31)
+          : colorScheme.onSurfaceVariant,
+    );
     // Time runs left to right in every language: the timeline and the
     // transport keep their order in right-to-left layouts, as Material and
     // Apple's guidelines ask for media controls.
@@ -88,138 +124,270 @@ class PlayerPlaybackControls extends ConsumerWidget {
       textDirection: TextDirection.ltr,
       child: Column(
         children: [
-          // Position ticks repaint only the timeline.
-          RepaintBoundary(
-            child: ValueListenableBuilder<Duration?>(
-              valueListenable: seekPreview,
-              builder: (context, preview, _) => Consumer(
-                builder: (context, ref, quality) {
-                  final visible = TickerMode.valuesOf(context).enabled;
-                  final position = visible
-                      ? ref.watch(playbackPositionProvider)
-                      : ref.read(playbackPositionProvider);
-                  final playback = visible
-                      ? ref.watch(playbackStateProvider).value
-                      : ref.read(playbackStateProvider).value;
-                  return Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: edgeAligned
-                          ? 0
-                          : mosix
-                          ? _mosixTimelinePadding
-                          : 16,
-                    ),
-                    child: Column(
-                      children: [
-                        SliderTheme(
-                          data: SliderThemeData(
-                            trackHeight: 4,
-                            activeTrackColor: mosix
-                                ? colorScheme.onSurface
-                                : colorScheme.primary,
-                            // Material matches the volume slider's M3 inactive
-                            // track below it.
-                            inactiveTrackColor: mosix
-                                ? colorScheme.onSurface.withValues(alpha: 0.18)
-                                : colorScheme.secondaryContainer,
-                            thumbColor: mosix
-                                ? colorScheme.onSurface
-                                : colorScheme.primary,
-                            // A 7dp thumb was hard to grab; 10dp with a 24dp overlay
-                            // gives the drag gesture a full-size target.
-                            thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 10,
+          // A station has no length to seek in or count down.
+          if (live)
+            SizedBox(
+              key: const ValueKey('player-live-row'),
+              height: mosix ? 44 : 56,
+              child: Center(
+                child: PlayerLiveMark(color: colorScheme.onSurfaceVariant),
+              ),
+            )
+          else
+            // Position ticks repaint only the timeline.
+            RepaintBoundary(
+              child: ValueListenableBuilder<Duration?>(
+                valueListenable: seekPreview,
+                builder: (context, preview, _) => Consumer(
+                  builder: (context, ref, quality) {
+                    final visible = TickerMode.valuesOf(context).enabled;
+                    final position = visible
+                        ? ref.watch(playbackPositionProvider)
+                        : ref.read(playbackPositionProvider);
+                    final playback = visible
+                        ? ref.watch(playbackStateProvider).value
+                        : ref.read(playbackStateProvider).value;
+                    return Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: edgeAligned
+                            ? 0
+                            : mosix
+                            ? _mosixTimelinePadding
+                            : 16,
+                      ),
+                      child: Column(
+                        children: [
+                          SliderTheme(
+                            data: SliderThemeData(
+                              trackHeight: 4,
+                              activeTrackColor: mosix
+                                  ? colorScheme.onSurface
+                                  : colorScheme.primary,
+                              // Material matches the volume slider's M3 inactive
+                              // track below it.
+                              inactiveTrackColor: mosix
+                                  ? colorScheme.onSurface.withValues(
+                                      alpha: 0.18,
+                                    )
+                                  : colorScheme.secondaryContainer,
+                              thumbColor: mosix
+                                  ? colorScheme.onSurface
+                                  : colorScheme.primary,
+                              // A 7dp thumb was hard to grab; 10dp with a 24dp overlay
+                              // gives the drag gesture a full-size target.
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 10,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 24,
+                              ),
                             ),
-                            overlayShape: const RoundSliderOverlayShape(
-                              overlayRadius: 24,
+                            child: PlaybackSeekSlider(
+                              key: ValueKey(mediaId),
+                              position: position,
+                              duration: duration,
+                              onSeek: controller.seek,
+                              preview: seekPreview,
+                              playing: isPlaying && !isLoading,
+                              edgeAligned: edgeAligned,
                             ),
                           ),
-                          child: PlaybackSeekSlider(
-                            key: ValueKey(mediaId),
-                            position: position,
-                            duration: duration,
-                            onSeek: controller.seek,
-                            preview: seekPreview,
-                            playing: isPlaying && !isLoading,
-                            edgeAligned: edgeAligned,
+                          if (!mosix) const SizedBox(height: 8),
+                          // Mosix sets the times and the pill between them
+                          // close under the track, inside its touch band.
+                          Transform.translate(
+                            offset: Offset(
+                              0,
+                              mosix ? -mosixTimelineLineLift : 0,
+                            ),
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: edgeAligned
+                                    ? 0
+                                    : mosix
+                                    ? MosixPlayerSlider.horizontalInset
+                                    : 12,
+                              ),
+                              child: PlaybackTimeBuilder(
+                                key: ValueKey(mediaId),
+                                position: position,
+                                duration: duration,
+                                playback: playback,
+                                preview: preview,
+                                builder: (context, elapsedSeconds) => Row(
+                                  crossAxisAlignment: mosix
+                                      ? CrossAxisAlignment.start
+                                      : CrossAxisAlignment.center,
+                                  children: [
+                                    if (mosix)
+                                      _mosixClock(
+                                        plain: desktopMosix,
+                                        MosixPlaybackTime(
+                                          key: ValueKey('elapsed:$mediaId'),
+                                          seconds: elapsedSeconds,
+                                          style: timeStyle,
+                                          hours: spoken,
+                                        ),
+                                      )
+                                    else
+                                      Text(
+                                        spoken
+                                            ? formatPlayerClock(elapsedSeconds)
+                                            : formatClock(elapsedSeconds),
+                                        style: timeStyle,
+                                      ),
+                                    Expanded(child: Center(child: quality)),
+                                    if (mosix)
+                                      _mosixClock(
+                                        plain: desktopMosix,
+                                        MosixPlaybackTime(
+                                          key: ValueKey('remaining:$mediaId'),
+                                          // Subtract whole seconds so both labels roll together,
+                                          // even when the track duration includes milliseconds.
+                                          seconds:
+                                              (duration.inSeconds -
+                                                      elapsedSeconds)
+                                                  .clamp(0, duration.inSeconds),
+                                          remaining: true,
+                                          style: timeStyle,
+                                          hours: spoken,
+                                        ),
+                                      )
+                                    else
+                                      Text(
+                                        spoken
+                                            ? formatPlayerClock(
+                                                duration.inSeconds,
+                                              )
+                                            : formatClock(duration.inSeconds),
+                                        style: timeStyle,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                        if (!mosix) const SizedBox(height: 8),
-                        Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: edgeAligned
-                                ? 0
-                                : mosix
-                                ? MosixPlayerSlider.horizontalInset
-                                : 12,
-                          ),
-                          child: PlaybackTimeBuilder(
-                            key: ValueKey(mediaId),
-                            position: position,
-                            duration: duration,
-                            playback: playback,
-                            preview: preview,
-                            builder: (context, elapsedSeconds) => Row(
+                        ],
+                      ),
+                    );
+                  },
+                  // Talk has no audio format to show here and no AutoMix; its
+                  // speed takes the place, always in reach.
+                  child: spoken
+                      ? PlayerSpeedChip(colorScheme: colorScheme)
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (mosix)
-                                  MosixPlaybackTime(
-                                    key: ValueKey('elapsed:$mediaId'),
-                                    seconds: elapsedSeconds,
-                                    style: timeStyle,
-                                  )
-                                else
-                                  Text(
-                                    formatClock(elapsedSeconds),
-                                    style: timeStyle,
+                                Flexible(
+                                  child: _QualityBadge(
+                                    metadata: metadata,
+                                    colorScheme: colorScheme,
+                                    plain: desktopMosix,
                                   ),
-                                Expanded(child: Center(child: quality)),
-                                if (mosix)
-                                  MosixPlaybackTime(
-                                    key: ValueKey('remaining:$mediaId'),
-                                    // Subtract whole seconds so both labels roll together,
-                                    // even when the track duration includes milliseconds.
-                                    seconds:
-                                        (duration.inSeconds - elapsedSeconds)
-                                            .clamp(0, duration.inSeconds),
-                                    remaining: true,
-                                    style: timeStyle,
-                                  )
-                                else
-                                  Text(
-                                    formatClock(duration.inSeconds),
-                                    style: timeStyle,
-                                  ),
+                                ),
+                                PlaybackTempoBadge(colorScheme: colorScheme),
                               ],
                             ),
-                          ),
+                            // Mosix's pills sit at the top of their touch
+                            // target: the status goes right under them.
+                            Transform.translate(
+                              offset: Offset(
+                                0,
+                                mosix ? mosixTimelineLineHeight - 44 : 0,
+                              ),
+                              child: const AutoMixStatusBadge(),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                  );
-                },
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: _QualityBadge(
-                            metadata: metadata,
-                            colorScheme: colorScheme,
-                          ),
-                        ),
-                        PlaybackTempoBadge(colorScheme: colorScheme),
-                      ],
-                    ),
-                    const AutoMixStatusBadge(),
-                  ],
                 ),
               ),
             ),
+          SizedBox(
+            height: desktopMosix
+                ? 0
+                : compact
+                ? 8
+                : transportTopPadding + (mosix ? 0 : 8),
           ),
-          SizedBox(height: compact ? 8 : transportTopPadding + (mosix ? 0 : 8)),
-          if (!mosix && materialExpressiveEnabled(context))
+          // The reference app sets previous and next 87 pt either side of
+          // play, whatever the timeline's width, with the modes' glyphs
+          // 5 pt inside its ends.
+          if (desktopMosix && showModes && !spoken)
+            // The buttons' glyphs hang from their top padding, so the row
+            // moves up rather than shrinking.
+            Transform.translate(
+              offset: const Offset(0, -3.5),
+              child: SizedBox(
+                height: 37,
+                child: Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Transform.translate(
+                        offset: const Offset(-7, 0),
+                        child: PlayerPlaybackModeButton(
+                          mode: PlayerPlaybackMode.shuffle,
+                          colorScheme: colorScheme,
+                          mosixIconSize: _desktopModeIconSize,
+                          dimWhenOff: true,
+                        ),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Transform.translate(
+                        offset: const Offset(6.5, 0),
+                        child: PlayerPlaybackModeButton(
+                          mode: PlayerPlaybackMode.repeat,
+                          colorScheme: colorScheme,
+                          mosixIconSize: _desktopModeIconSize,
+                          dimWhenOff: true,
+                        ),
+                      ),
+                    ),
+                    Transform.translate(
+                      offset: const Offset(-87, 0),
+                      child: MosixPlaybackButton(
+                        icon: CupertinoIcons.backward_fill,
+                        color: colorScheme.onSurface,
+                        iconSize: skipSize,
+                        tooltip: previousTooltip,
+                        onPressed: controller.previous,
+                      ),
+                    ),
+                    MosixPlaybackButton(
+                      icon: isPlaying
+                          ? CupertinoIcons.pause_fill
+                          : CupertinoIcons.play_fill,
+                      tooltip: isPlaying
+                          ? context.l10n.actionPause
+                          : context.l10n.tooltipPlay,
+                      color: colorScheme.onSurface,
+                      iconSize: playPauseSize,
+                      padding: EdgeInsets.all((44 - playPauseSize) / 2),
+                      loading: isLoading,
+                      onPressed: () => controller.togglePlayPause(isPlaying),
+                    ),
+                    Transform.translate(
+                      offset: const Offset(87, 0),
+                      child: MosixPlaybackButton(
+                        icon: CupertinoIcons.forward_fill,
+                        color: colorScheme.onSurface,
+                        iconSize: skipSize,
+                        tooltip: nextTooltip,
+                        onPressed: controller.next,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (!mosix && materialExpressiveEnabled(context))
             Padding(
               padding: EdgeInsets.symmetric(horizontal: edgeAligned ? 0 : 16),
               child: ExpressivePlaybackTransport(
@@ -229,25 +397,51 @@ class PlayerPlaybackControls extends ConsumerWidget {
                 compact: compact,
                 // Shuffle and repeat line up with the timeline's ends. Without
                 // them, the full-size transport spans the timeline alone.
-                fill: edgeAligned || (!showPlaybackModes && !compact),
+                fill:
+                    edgeAligned ||
+                    ((!showPlaybackModes || !kind.isSong) && !compact),
                 playTooltip: isPlaying
                     ? context.l10n.actionPause
                     : context.l10n.tooltipPlay,
-                previousTooltip: context.l10n.nowPlayingPreviousTrack,
-                nextTooltip: context.l10n.nowPlayingNextTrack,
+                previousTooltip: skip == null
+                    ? previousTooltip
+                    : l10n.playerSkipBack(skip.back),
+                nextTooltip: skip == null
+                    ? nextTooltip
+                    : l10n.playerSkipForward(skip.forward),
                 onPlayPause: () => controller.togglePlayPause(isPlaying),
-                onPrevious: controller.previous,
-                onNext: controller.next,
-                leading: showPlaybackModes
+                onPrevious: spoken ? controller.skipBack : controller.previous,
+                onNext: spoken ? controller.skipForward : controller.next,
+                previousIcon: skip == null
+                    ? null
+                    : SkipSecondsIcon(seconds: skip.back, forward: false),
+                nextIcon: skip == null
+                    ? null
+                    : SkipSecondsIcon(seconds: skip.forward, forward: true),
+                leading: showModes
                     ? PlayerPlaybackModeButton(
                         mode: PlayerPlaybackMode.shuffle,
                         colorScheme: colorScheme,
                       )
+                    : spoken
+                    ? ExpressiveIconButton(
+                        foregroundColor: colorScheme.onSurfaceVariant,
+                        tooltip: previousTooltip,
+                        icon: const Icon(Icons.skip_previous),
+                        onPressed: controller.previous,
+                      )
                     : null,
-                trailing: showPlaybackModes
+                trailing: showModes
                     ? PlayerPlaybackModeButton(
                         mode: PlayerPlaybackMode.repeat,
                         colorScheme: colorScheme,
+                      )
+                    : spoken
+                    ? ExpressiveIconButton(
+                        foregroundColor: colorScheme.onSurfaceVariant,
+                        tooltip: nextTooltip,
+                        icon: const Icon(Icons.skip_next),
+                        onPressed: controller.next,
                       )
                     : null,
               ),
@@ -269,19 +463,55 @@ class PlayerPlaybackControls extends ConsumerWidget {
                       mode: PlayerPlaybackMode.shuffle,
                       colorScheme: colorScheme,
                     ),
-                  if (mosix)
+                  // Previous and next stay at the row's ends, smaller, and
+                  // move by chapter when the item has chapters.
+                  if (spoken && mosix)
+                    MosixPlaybackButton(
+                      icon: CupertinoIcons.backward_fill,
+                      color: colorScheme.onSurfaceVariant,
+                      iconSize: skipSize * 0.6,
+                      tooltip: previousTooltip,
+                      onPressed: controller.previous,
+                    )
+                  else if (spoken)
+                    ExpressiveIconButton(
+                      foregroundColor: colorScheme.onSurfaceVariant,
+                      tooltip: previousTooltip,
+                      icon: const Icon(Icons.skip_previous),
+                      onPressed: controller.previous,
+                    ),
+                  if (skip != null && mosix)
+                    MosixPlaybackButton(
+                      icon: SkipSecondsIcon.cupertinoGlyph(
+                        skip.back,
+                        forward: false,
+                      ),
+                      color: colorScheme.onSurface,
+                      iconSize: skipSize * 0.85,
+                      tooltip: l10n.playerSkipBack(skip.back),
+                      onPressed: controller.skipBack,
+                    )
+                  else if (skip != null)
+                    ExpressiveIconButton(
+                      iconSize: 40,
+                      foregroundColor: colorScheme.onSurface,
+                      tooltip: l10n.playerSkipBack(skip.back),
+                      icon: SkipSecondsIcon(seconds: skip.back, forward: false),
+                      onPressed: controller.skipBack,
+                    )
+                  else if (mosix)
                     MosixPlaybackButton(
                       icon: CupertinoIcons.backward_fill,
                       color: colorScheme.onSurface,
                       iconSize: skipSize,
-                      tooltip: context.l10n.nowPlayingPreviousTrack,
+                      tooltip: previousTooltip,
                       onPressed: controller.previous,
                     )
                   else
                     ExpressiveIconButton(
                       iconSize: 44,
                       foregroundColor: colorScheme.onSurface,
-                      tooltip: context.l10n.nowPlayingPreviousTrack,
+                      tooltip: previousTooltip,
                       icon: const Icon(Icons.skip_previous),
                       onPressed: controller.previous,
                     ),
@@ -320,19 +550,56 @@ class PlayerPlaybackControls extends ConsumerWidget {
                           ? null
                           : () => controller.togglePlayPause(isPlaying),
                     ),
-                  if (mosix)
+                  if (skip != null && mosix)
+                    MosixPlaybackButton(
+                      icon: SkipSecondsIcon.cupertinoGlyph(
+                        skip.forward,
+                        forward: true,
+                      ),
+                      color: colorScheme.onSurface,
+                      iconSize: skipSize * 0.85,
+                      tooltip: l10n.playerSkipForward(skip.forward),
+                      onPressed: controller.skipForward,
+                    )
+                  else if (skip != null)
+                    ExpressiveIconButton(
+                      iconSize: 40,
+                      foregroundColor: colorScheme.onSurface,
+                      tooltip: l10n.playerSkipForward(skip.forward),
+                      icon: SkipSecondsIcon(
+                        seconds: skip.forward,
+                        forward: true,
+                      ),
+                      onPressed: controller.skipForward,
+                    )
+                  else if (mosix)
                     MosixPlaybackButton(
                       icon: CupertinoIcons.forward_fill,
                       color: colorScheme.onSurface,
                       iconSize: skipSize,
-                      tooltip: context.l10n.nowPlayingNextTrack,
+                      tooltip: nextTooltip,
                       onPressed: controller.next,
                     )
                   else
                     ExpressiveIconButton(
                       iconSize: 44,
                       foregroundColor: colorScheme.onSurface,
-                      tooltip: context.l10n.nowPlayingNextTrack,
+                      tooltip: nextTooltip,
+                      icon: const Icon(Icons.skip_next),
+                      onPressed: controller.next,
+                    ),
+                  if (spoken && mosix)
+                    MosixPlaybackButton(
+                      icon: CupertinoIcons.forward_fill,
+                      color: colorScheme.onSurfaceVariant,
+                      iconSize: skipSize * 0.6,
+                      tooltip: nextTooltip,
+                      onPressed: controller.next,
+                    )
+                  else if (spoken)
+                    ExpressiveIconButton(
+                      foregroundColor: colorScheme.onSurfaceVariant,
+                      tooltip: nextTooltip,
                       icon: const Icon(Icons.skip_next),
                       onPressed: controller.next,
                     ),
@@ -422,6 +689,8 @@ class PlayerPlaybackModeButton extends ConsumerWidget {
     this.secondary = false,
     this.size = 48,
     this.iconSize = 24,
+    this.mosixIconSize = 20,
+    this.dimWhenOff = false,
     this.enabled = true,
   });
 
@@ -432,6 +701,13 @@ class PlayerPlaybackModeButton extends ConsumerWidget {
   /// Material only: the button's height and width.
   final double size;
   final double iconSize;
+
+  /// The glyph's size in Mosix, which keeps the plain icon button.
+  final double mosixIconSize;
+
+  /// Mosix only: an off mode draws at 55%, as the reference app's desktop
+  /// player draws it.
+  final bool dimWhenOff;
   final bool enabled;
 
   @override
@@ -449,9 +725,11 @@ class PlayerPlaybackModeButton extends ConsumerWidget {
         toggled: selected,
         child: AppIconButton(
           tooltip: tooltip,
-          iconSize: 20,
+          iconSize: mosixIconSize,
           isSelected: selected,
-          color: colorScheme.onSurface,
+          color: dimWhenOff && !selected
+              ? colorScheme.onSurface.withValues(alpha: 0.55)
+              : colorScheme.onSurface,
           style: selected
               ? IconButton.styleFrom(
                   backgroundColor: colorScheme.onSurface.withValues(
@@ -632,7 +910,14 @@ class _QualityBadge extends ConsumerWidget {
   final PlayerMetadataController metadata;
   final ColorScheme colorScheme;
 
-  const _QualityBadge({required this.metadata, required this.colorScheme});
+  /// The desktop player's plain 10 pt label, with no plate behind it.
+  final bool plain;
+
+  const _QualityBadge({
+    required this.metadata,
+    required this.colorScheme,
+    this.plain = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -650,29 +935,54 @@ class _QualityBadge extends ConsumerWidget {
   }
 
   Widget _buildBadge(BuildContext context, {required bool simple}) {
-    final text = simple ? metadata.simpleQualityLabel : metadata.qualityLabel;
-    if (text == null || text.isEmpty) return const SizedBox.shrink();
     final mosix = context.isMosix;
-    final radius = BorderRadius.circular(20);
+    // Mosix names a lossless tier in a small plate (Lossless, Hi-Res
+    // Lossless); its bit depth and sample rate are one tap away in the Audio
+    // info sheet. Any other format keeps its figures.
+    final word = metadata.simpleQualityLabel;
+    final tier = word == simpleQualityLossless || word == simpleQualityHiRes;
+    final text = mosix && tier
+        ? playerQualityBadgeLabel(word)
+        : simple
+        ? word
+        : metadata.qualityLabel;
+    if (text == null || text.isEmpty) return const SizedBox.shrink();
+    final radius = BorderRadius.circular(mosix ? 6 : 20);
     final badge = Container(
       padding: EdgeInsets.symmetric(
-        horizontal: mosix ? 8 : 10,
-        vertical: mosix ? 2 : 5,
+        horizontal: plain
+            ? 4
+            : mosix
+            ? 8
+            : 10,
+        vertical: plain
+            ? 0
+            : mosix
+            ? 3
+            : 5,
       ),
-      decoration: mosix
-          ? null
-          : BoxDecoration(
-              color: colorScheme.surfaceContainerHigh,
-              borderRadius: radius,
-            ),
+      decoration: BoxDecoration(
+        color: plain
+            ? null
+            : mosix
+            ? colorScheme.onSurface.withValues(alpha: 0.10)
+            : colorScheme.surfaceContainerHigh,
+        borderRadius: radius,
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          AppIcon.adaptive(
-            Icons.graphic_eq,
-            size: mosix ? 12 : 14,
-            color: colorScheme.onSurfaceVariant,
-          ),
+          if (mosix && tier)
+            LosslessMark(
+              size: plain ? 10 : 11,
+              color: colorScheme.onSurfaceVariant,
+            )
+          else
+            AppIcon.adaptive(
+              Icons.graphic_eq,
+              size: mosix ? 13 : 14,
+              color: colorScheme.onSurfaceVariant,
+            ),
           SizedBox(width: mosix ? 5 : 6),
           Flexible(
             child: Text(
@@ -680,7 +990,8 @@ class _QualityBadge extends ConsumerWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontSize: mosix ? 11 : 12,
+                fontSize: plain ? 10 : 12,
+                fontWeight: mosix ? FontWeight.w500 : null,
                 color: colorScheme.onSurfaceVariant,
                 letterSpacing: 0.2,
               ),
@@ -708,13 +1019,8 @@ class _QualityBadge extends ConsumerWidget {
                 listen: false,
               ).read(linkSourceNamesProvider),
             ),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: mosix ? 44 : 48,
-                minWidth: mosix ? 44 : 48,
-              ),
-              child: Center(widthFactor: 1, child: badge),
-            ),
+            // A pointer needs no 44 pt band; the plain label stays on its line.
+            child: plain ? badge : PlayerTimelinePillBox(child: badge),
           ),
         ),
       ),

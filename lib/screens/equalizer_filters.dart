@@ -58,7 +58,10 @@ class _ModePicker extends ConsumerWidget {
     final l10n = context.l10n;
     final tokens = context.tokens;
     return Padding(
-      padding: EdgeInsets.fromLTRB(tokens.gapLg, tokens.gapLg, tokens.gapLg, 0),
+      padding: settingsRowPadding(
+        context,
+        EdgeInsets.fromLTRB(tokens.gapLg, tokens.gapLg, tokens.gapLg, 0),
+      ),
       child: _Segments(
         labels: [l10n.equalizerModeGraphic, l10n.equalizerModeParametric],
         selected: parametric ? 1 : 0,
@@ -159,6 +162,20 @@ class _FilterList extends ConsumerWidget {
           ),
         for (var index = 0; index < filterCount; index++)
           _FilterRow(index: index, onEdit: () => _edit(context, index)),
+        // Says why Add filter below is off.
+        if (full)
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: tokens.rowPaddingH,
+              vertical: tokens.gapMd,
+            ),
+            child: Text(
+              l10n.equalizerFiltersFull(EqualizerSettings.maxFilters),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
         if (mosix)
           _ActionRow(
             label: l10n.equalizerAddFilter,
@@ -513,9 +530,13 @@ class _NumberDialog extends StatefulWidget {
 }
 
 class _NumberDialogState extends State<_NumberDialog> {
-  late final _controller = TextEditingController(
-    text: widget.value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), ''),
-  );
+  static String _plain(double value) =>
+      value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+
+  late final _controller = TextEditingController(text: _plain(widget.value));
+
+  /// Shown after Save on text that is not a number, until the next edit.
+  String? _error;
 
   @override
   void dispose() {
@@ -526,7 +547,15 @@ class _NumberDialogState extends State<_NumberDialog> {
   void _submit() {
     // A decimal comma is what many keyboards offer.
     final value = double.tryParse(_controller.text.trim().replaceAll(',', '.'));
-    if (value == null || !value.isFinite) return;
+    if (value == null || !value.isFinite) {
+      setState(
+        () => _error = context.l10n.equalizerValueInvalid(
+          _plain(widget.min),
+          _plain(widget.max),
+        ),
+      );
+      return;
+    }
     Navigator.pop(context, value.clamp(widget.min, widget.max));
   }
 
@@ -538,11 +567,15 @@ class _NumberDialogState extends State<_NumberDialog> {
       label: widget.unit.isEmpty
           ? widget.title
           : '${widget.title} (${widget.unit})',
+      errorText: _error,
       keyboardType: const TextInputType.numberWithOptions(
         decimal: true,
         signed: true,
       ),
       autofocus: true,
+      onChanged: (_) {
+        if (_error != null) setState(() => _error = null);
+      },
       onSubmitted: (_) => _submit(),
     ),
     actions: [

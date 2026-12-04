@@ -8,6 +8,7 @@ import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/string_utils.dart';
+import 'package:mosix/utils/user_facing_error.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
@@ -140,7 +141,7 @@ class _HiResBatchCheckState extends State<HiResBatchCheck> {
       } on StateError catch (e) {
         entry.error = e.message;
       } catch (e) {
-        entry.error = e.toString();
+        entry.error = userFacingErrorMessage(e);
       }
       if (!mounted) return;
       setState(() => _current++);

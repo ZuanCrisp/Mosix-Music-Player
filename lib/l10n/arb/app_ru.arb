@@ -863,6 +863,7 @@
   "@aboutSpecialThanks": {
     "description": "Section for special thanks"
   },
+  "aboutRadioBrowserDesc": "Каталог радиостанций с прямым эфиром, который поддерживает сообщество.",
   "aboutLinks": "Ссылки",
   "@aboutLinks": {
     "description": "Section for external links"
@@ -2145,6 +2146,8 @@
   "@trackDiscNumber": {
     "description": "Metadata label - disc number"
   },
+  "albumTrackFormatSetting": "Показывать формат файла в альбомах",
+  "albumTrackDurationSetting": "Длительность треков в альбомах",
   "trackDuration": "Продолжительность",
   "@trackDuration": {
     "description": "Metadata label - track length"
@@ -2181,7 +2184,7 @@
   "@trackGenre": {
     "description": "Metadata label - music genre"
   },
-  "trackLabel": "Заголовок",
+  "trackLabel": "Лейбл",
   "@trackLabel": {
     "description": "Metadata label - record label"
   },
@@ -5301,7 +5304,7 @@
   "@editMetadataFieldIsrc": {
     "description": "Chip label for ISRC field in auto-fill selector"
   },
-  "editMetadataFieldLabel": "Заголовок",
+  "editMetadataFieldLabel": "Лейбл",
   "@editMetadataFieldLabel": {
     "description": "Chip label for label field in auto-fill selector"
   },

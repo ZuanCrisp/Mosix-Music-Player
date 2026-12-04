@@ -1,6 +1,8 @@
 [bindings.kotlin]
 package_name = "com.mosix.backend"
 cdylib_name = "mosix_mobile"
+# Android minSdk is 24; UniFFI's Java 9 code paths need 28.
+java_8_compatible = true
 
 [bindings.swift]
 module_name = "MosixBackend"

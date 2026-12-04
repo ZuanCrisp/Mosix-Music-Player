@@ -21,13 +21,17 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/widgets/app_action_button.dart';
+import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
+import 'package:mosix/widgets/discard_changes_dialog.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/expressive_icon_button.dart';
 import 'package:mosix/widgets/link/link_transfer_tile.dart';
 import 'package:mosix/widgets/network_upload_actions.dart';
+import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
 class NetworkStorageScreen extends ConsumerStatefulWidget {
@@ -67,6 +71,9 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
   bool _selectingDestination = false;
   int _loadGeneration = 0;
   final _search = TextEditingController();
+
+  /// Whether [_entries] are search results rather than a folder.
+  bool _searched = false;
   bool get _subsonic => widget.connection?.protocol == NetworkProtocol.subsonic;
 
   @override
@@ -99,11 +106,10 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
           );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '${context.l10n.networkDownloadAccessFailed} ${_networkErrorMessage(context, classifyNetworkStorageError(error))}',
-            ),
+        showAppSnackBar(
+          context,
+          content: Text(
+            '${context.l10n.networkDownloadAccessFailed} ${_networkErrorMessage(context, classifyNetworkStorageError(error), protocol: connection.protocol)}',
           ),
         );
       }
@@ -122,11 +128,10 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
       if (mounted) Navigator.of(context).pop(source);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '${context.l10n.networkDownloadAccessFailed} ${_networkErrorMessage(context, classifyNetworkStorageError(error))}',
-            ),
+        showAppSnackBar(
+          context,
+          content: Text(
+            '${context.l10n.networkDownloadAccessFailed} ${_networkErrorMessage(context, classifyNetworkStorageError(error), protocol: connection.protocol)}',
           ),
         );
       }
@@ -142,7 +147,10 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
     try {
       final library = ref.read(localLibraryProvider.notifier);
       if (ref.read(localLibraryProvider).isScanning) {
-        showAppSnackBar(context, content: Text(context.l10n.libraryScanning));
+        showAppSnackBar(
+          context,
+          content: Text(context.l10n.networkAddWhileScanning),
+        );
         return;
       }
       final folder = widget.path
@@ -164,7 +172,11 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
         showAppSnackBar(
           context,
           content: Text(
-            _networkErrorMessage(context, classifyNetworkStorageError(error)),
+            _networkErrorMessage(
+              context,
+              classifyNetworkStorageError(error),
+              protocol: connection.protocol,
+            ),
           ),
         );
       }
@@ -203,10 +215,14 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
         final connections = await service.connections();
         if (isCurrent()) _connections = connections;
       } else {
-        final entries = _subsonic && _search.text.trim().isNotEmpty
+        final searching = _subsonic && _search.text.trim().isNotEmpty;
+        final entries = searching
             ? await service.searchSubsonic(connection, _search.text)
             : await service.list(connection, widget.path);
-        if (isCurrent()) _entries = entries;
+        if (isCurrent()) {
+          _entries = entries;
+          _searched = searching;
+        }
       }
     } catch (error) {
       if (isCurrent()) {
@@ -321,7 +337,11 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
         showAppSnackBar(
           context,
           content: Text(
-            _networkErrorMessage(context, classifyNetworkStorageError(error)),
+            _networkErrorMessage(
+              context,
+              classifyNetworkStorageError(error),
+              protocol: widget.connection?.protocol,
+            ),
           ),
         );
       }
@@ -337,6 +357,23 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
         connection != null &&
         ref.watch(settingsProvider.select((s) => s.networkDownloadFolder)) ==
             NetworkStorageService.source(connection.id, widget.path);
+    // A folder added before, on an earlier visit, reads as added too.
+    final added =
+        _added ||
+        connection != null &&
+            ref.watch(
+              localLibraryProvider.select(
+                (s) => s.sources.any(
+                  (source) =>
+                      source.enabled &&
+                      source.path ==
+                          NetworkStorageService.source(
+                            connection.id,
+                            widget.path,
+                          ),
+                ),
+              ),
+            );
     final title = connection == null
         ? context.l10n.networkStorage
         : widget.path.isEmpty
@@ -371,9 +408,14 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
                 ),
               ],
             ),
-            // Centered at the reading width on tablets, under the title.
+            // Centered at the reading width on tablets, under the title. The
+            // form's groups find their column themselves.
             SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
+              padding: EdgeInsets.symmetric(
+                horizontal: MosixSettingsForm.of(context)
+                    ? 0
+                    : wideListInset(context),
+              ),
               sliver: SliverMainAxisGroup(
                 slivers: [
                   if (_subsonic && widget.path.isEmpty)
@@ -438,16 +480,16 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             AppActionButton(
-                              onPressed: _adding || _added
+                              onPressed: _adding || added
                                   ? null
                                   : _addToLibrary,
                               icon: Icon(
-                                _added
+                                added
                                     ? Icons.check
                                     : Icons.library_add_outlined,
                               ),
                               label: Text(
-                                _added
+                                added
                                     ? (_subsonic
                                           ? context.l10n.subsonicLibraryAdded
                                           : context.l10n.networkLibraryAdded)
@@ -507,7 +549,11 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
                         icon: context.isMosix
                             ? CupertinoIcons.wifi_exclamationmark
                             : Icons.wifi_off_rounded,
-                        message: _networkErrorMessage(context, _failure),
+                        message: _networkErrorMessage(
+                          context,
+                          _failure,
+                          protocol: connection?.protocol,
+                        ),
                         action: AppActionButton(
                           onPressed: _load,
                           icon: const Icon(Icons.refresh),
@@ -593,10 +639,17 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
                     if (visible.isEmpty)
                       SliverToBoxAdapter(
                         child: _NetworkMessage(
-                          icon: context.isMosix
-                              ? CupertinoIcons.folder
-                              : Icons.folder_open_rounded,
-                          message: context.l10n.networkNoFiles,
+                          icon: switch ((_searched, context.isMosix)) {
+                            (true, true) => CupertinoIcons.search,
+                            (true, false) => Icons.search_off_rounded,
+                            (false, true) => CupertinoIcons.folder,
+                            (false, false) => Icons.folder_open_rounded,
+                          },
+                          message: _searched
+                              ? context.l10n.searchNoResults
+                              : widget.pickUploadFolder
+                              ? context.l10n.networkUploadNoFolders
+                              : context.l10n.networkNoFiles,
                         ),
                       ),
                     SliverList.builder(
@@ -705,16 +758,44 @@ class _NetworkConnectionFormState extends State<_NetworkConnectionForm> {
   bool _failed = false;
   NetworkStorageError _failure = NetworkStorageError.unknown;
 
+  /// The form as it opened, so a back press can ask before losing edits.
+  late final String _initial;
+  bool _changedShown = false;
+
+  List<TextEditingController> get _controllers => [
+    _name,
+    _address,
+    _user,
+    _password,
+    _domain,
+    _apiKey,
+  ];
+
+  String _snapshot() => [
+    for (final controller in _controllers) controller.text,
+    _protocol.name,
+    _auth.name,
+    _smbEncrypt,
+  ].join('\u0000');
+
+  bool get _changed => _snapshot() != _initial;
+
+  void _onEdited() {
+    if (_changed != _changedShown) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _initial = _snapshot();
+    for (final controller in _controllers) {
+      controller.addListener(_onEdited);
+    }
+  }
+
   @override
   void dispose() {
-    for (final controller in [
-      _name,
-      _address,
-      _user,
-      _password,
-      _domain,
-      _apiKey,
-    ]) {
+    for (final controller in _controllers) {
       controller.dispose();
     }
     super.dispose();
@@ -761,6 +842,8 @@ class _NetworkConnectionFormState extends State<_NetworkConnectionForm> {
       );
       c.validate();
       await widget.service.verify(c);
+      // Left with Discard while it connected: keep nothing.
+      if (!mounted) return;
       saving = true;
       await widget.service.save(c);
       if (mounted) Navigator.pop(context);
@@ -785,6 +868,16 @@ class _NetworkConnectionFormState extends State<_NetworkConnectionForm> {
   }
 
   Future<void> _remove() async {
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: context.l10n.networkRemoveConnection,
+      message: context.l10n.networkRemoveConnectionMessage,
+      confirmLabel: context.l10n.dialogRemove,
+      cancelIsDefault: true,
+      destructive: true,
+      errorConfirm: true,
+    );
+    if (!confirmed || !mounted) return;
     setState(() => _busy = true);
     try {
       await widget.service.remove(widget.connection!.id);
@@ -904,14 +997,33 @@ class _NetworkConnectionFormState extends State<_NetworkConnectionForm> {
     );
   }
 
+  Future<void> _leave() async {
+    if (await showDiscardChangesDialog(context) && mounted) {
+      Navigator.pop(context);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    _changedShown = _changed;
+    return PopScope(
+      canPop: !_changedShown,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
+      },
+      child: _buildPage(context),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) => Scaffold(
     body: CustomScrollView(
       slivers: [
         AppSliverHeader.page(
           title: widget.connection == null
               ? context.l10n.networkAddConnection
               : context.l10n.networkEditConnection,
+          // The arrow asks like the system back does.
+          onBack: _changedShown ? _leave : null,
         ),
         SliverPadding(
           // Centered at the reading width on tablets, under the title.
@@ -1054,7 +1166,11 @@ class _NetworkConnectionFormState extends State<_NetworkConnectionForm> {
                           '${context.l10n.networkCertificatePrompt}\n\n'
                               '${certificate.origin}\nSHA-256:\n'
                               '${certificate.fingerprint}',
-                        null => _networkErrorMessage(context, _failure),
+                        null => _networkErrorMessage(
+                          context,
+                          _failure,
+                          protocol: _protocol,
+                        ),
                       },
                     ),
                   if (_pendingCertificate != null)
@@ -1148,24 +1264,31 @@ String _kindLabel(NetworkConnection connection, Map<String, String> links) =>
     ? 'Mosix Link'
     : _protocolLabel(connection.protocol);
 
-String _networkErrorMessage(BuildContext context, NetworkStorageError error) =>
-    switch (error) {
-      NetworkStorageError.unreachable => context.l10n.networkErrorUnreachable,
-      NetworkStorageError.timeout => context.l10n.networkErrorTimeout,
-      NetworkStorageError.authentication =>
-        context.l10n.networkErrorAuthentication,
-      NetworkStorageError.permission => context.l10n.networkErrorPermission,
-      NetworkStorageError.localNetworkPermission =>
-        context.l10n.networkErrorLocalPermission,
-      NetworkStorageError.missingShare => context.l10n.networkErrorShare,
-      NetworkStorageError.incompatible => context.l10n.networkErrorProtocol,
-      NetworkStorageError.invalidAddress => context.l10n.networkErrorAddress,
-      NetworkStorageError.certificate => context.l10n.networkErrorCertificate,
-      NetworkStorageError.serverApi => context.l10n.subsonicErrorApi,
-      NetworkStorageError.listing => context.l10n.networkErrorListing,
-      NetworkStorageError.storage => context.l10n.networkErrorStorage,
-      NetworkStorageError.unknown => context.l10n.networkConnectionError,
-    };
+/// Why [error] happened. Only SMB has a domain, so only its sign-in error
+/// mentions one.
+String _networkErrorMessage(
+  BuildContext context,
+  NetworkStorageError error, {
+  NetworkProtocol? protocol,
+}) => switch (error) {
+  NetworkStorageError.unreachable => context.l10n.networkErrorUnreachable,
+  NetworkStorageError.timeout => context.l10n.networkErrorTimeout,
+  NetworkStorageError.authentication =>
+    protocol == null || protocol == NetworkProtocol.smb
+        ? context.l10n.networkErrorAuthentication
+        : context.l10n.networkErrorAuthenticationNoDomain,
+  NetworkStorageError.permission => context.l10n.networkErrorPermission,
+  NetworkStorageError.localNetworkPermission =>
+    context.l10n.networkErrorLocalPermission,
+  NetworkStorageError.missingShare => context.l10n.networkErrorShare,
+  NetworkStorageError.incompatible => context.l10n.networkErrorProtocol,
+  NetworkStorageError.invalidAddress => context.l10n.networkErrorAddress,
+  NetworkStorageError.certificate => context.l10n.networkErrorCertificate,
+  NetworkStorageError.serverApi => context.l10n.subsonicErrorApi,
+  NetworkStorageError.listing => context.l10n.networkErrorListing,
+  NetworkStorageError.storage => context.l10n.networkErrorStorage,
+  NetworkStorageError.unknown => context.l10n.networkConnectionError,
+};
 
 class _NetworkIconAction extends StatelessWidget {
   const _NetworkIconAction({
@@ -1180,7 +1303,14 @@ class _NetworkIconAction extends StatelessWidget {
   final VoidCallback? onPressed;
 
   @override
-  Widget build(BuildContext context) => context.isMosix
+  Widget build(BuildContext context) => MosixSettingsForm.of(context)
+      // The form's 22 pt glyph button, sized by its button theme.
+      ? AppIconButton(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          icon: AppIcon.adaptive(icon),
+        )
+      : context.isMosix
       ? Tooltip(
           message: tooltip,
           child: CupertinoButton(
@@ -1278,6 +1408,24 @@ class _NetworkMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final action = this.action;
+    // The form shows the message as a note with its button, no glyph tile.
+    if (MosixSettingsForm.of(context)) {
+      return SettingsGroup(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(message, style: Theme.of(context).textTheme.bodyMedium),
+                if (action != null) ...[const SizedBox(height: 8), action],
+              ],
+            ),
+          ),
+        ],
+      );
+    }
     return SettingsGroup(
       children: [
         Padding(
@@ -1316,7 +1464,7 @@ class _NetworkMessage extends StatelessWidget {
                   height: 1.45,
                 ),
               ),
-              if (action != null) ...[const SizedBox(height: 24), action!],
+              if (action != null) ...[const SizedBox(height: 24), action],
             ],
           ),
         ),

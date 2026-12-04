@@ -37,7 +37,7 @@ extension _HomeTabCsvImport on _HomeTabState {
                             currentProgress,
                             totalTracks,
                           )
-                        : context.l10n.progressReadingCsv,
+                        : context.l10n.playlistImportReading,
                   ),
                 ],
               ),
@@ -71,6 +71,8 @@ extension _HomeTabCsvImport on _HomeTabState {
       final List<Track> tracks;
       try {
         final parsed = await CsvImportService.pickAndParseCsv(
+          // Reading and the first lookups can take seconds.
+          onPicked: showProgressDialog,
           onProgress: (current, total) {
             currentProgress = current;
             totalTracks = total;
@@ -212,13 +214,7 @@ extension _HomeTabCsvImport on _HomeTabState {
 
         if (tracksToQueue.isEmpty) {
           if (mounted) {
-            ScaffoldMessenger.of(this.context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  l10n.discographySkippedDownloaded(0, skippedDownloadedCount),
-                ),
-              ),
-            );
+            showQueuedSnackbar(this.context, 0, skippedDownloadedCount);
           }
           return;
         }
@@ -236,7 +232,7 @@ extension _HomeTabCsvImport on _HomeTabState {
             settings.allowQualityVariants) {
           DownloadServicePicker.show(
             this.context,
-            trackName: l10n.csvImportTracks(tracksToQueue.length),
+            trackName: l10n.tracksCount(tracksToQueue.length),
             artistName: l10n.dialogImportPlaylistTitle,
             onSelect: (quality, service) {
               ref

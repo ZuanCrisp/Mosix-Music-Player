@@ -79,6 +79,7 @@ void main() {
             .join('\n');
         final destinations = desktopDestinationTabs(
           showStore: const AppSettings().showExtensionStore,
+          showRadio: const AppSettings().showsRadioTab,
         ).length;
         final bound = desktopShortcutBindings(platform).keys;
         for (final activator in bound.cast<SingleActivator>()) {

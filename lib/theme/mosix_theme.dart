@@ -5,6 +5,9 @@ import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/mosix_page_sheet.dart'
+    show MosixPageSheetScope, mosixPageSheetColor;
+import 'package:mosix/widgets/settings_form.dart' show MosixSettingsForm;
 
 /// Flutter counterpart of Mosix's iPhone visual system. Reference values come
 /// from AccentColor.colorset, Components.swift, PlayerViews.swift and Motion.md
@@ -30,6 +33,11 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
   static double glassClarityOf(BuildContext context) =>
       Theme.of(context).extension<MosixTheme>()?.glassClarity ??
       kDefaultMosixGlassClarity;
+
+  // The offscreen glass panel has a MediaQuery but no ancestor View.
+  static bool glassReduceMotionOf(BuildContext context) =>
+      MediaQuery.disableAnimationsOf(context) ||
+      MediaQuery.reduceMotionOf(context);
 
   static bool glassOutlinesOf(BuildContext context) =>
       Theme.of(context).extension<MosixTheme>()?.glassOutlines ?? true;
@@ -252,8 +260,22 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
     final dark = brightness == Brightness.dark;
     final accent = accentColor(selectedAccent, brightness);
     final foreground = dark ? Colors.white : Colors.black;
-    final surface = dark ? Colors.black : Colors.white;
-    final grouped = dark ? const Color(0xff1c1c1e) : const Color(0xfff2f2f7);
+    // Dark desktop windows use the reference app's graphite, not black, so
+    // grouped surfaces step lighter than the page instead of darker.
+    final desktopDark = dark && isDesktopPlatform;
+    // There, text and glyphs take the system label color, white at 85%
+    // (221 on the page); the sidebar's rows stay fully white.
+    final label = desktopDark ? const Color(0xd9ffffff) : foreground;
+    final surface = desktopDark
+        ? const Color(0xff232323)
+        : dark
+        ? Colors.black
+        : Colors.white;
+    final grouped = desktopDark
+        ? const Color(0xff2c2c2c)
+        : dark
+        ? const Color(0xff1c1c1e)
+        : const Color(0xfff2f2f7);
     final secondary = dark ? const Color(0xff98989f) : const Color(0xff6c6c70);
     final scheme =
         ColorScheme.fromSeed(
@@ -273,12 +295,18 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
           secondaryContainer: grouped,
           onSecondaryContainer: foreground,
           surface: surface,
-          onSurface: foreground,
+          onSurface: label,
           surfaceContainerLowest: surface,
           surfaceContainerLow: grouped,
           surfaceContainer: grouped,
-          surfaceContainerHigh: dark ? const Color(0xff2c2c2e) : grouped,
-          surfaceContainerHighest: dark
+          surfaceContainerHigh: desktopDark
+              ? const Color(0xff363636)
+              : dark
+              ? const Color(0xff2c2c2e)
+              : grouped,
+          surfaceContainerHighest: desktopDark
+              ? const Color(0xff404040)
+              : dark
               ? const Color(0xff3a3a3c)
               : const Color(0xffe5e5ea),
           onSurfaceVariant: secondary,
@@ -296,14 +324,14 @@ class MosixTheme extends ThemeExtension<MosixTheme> {
     final type = CupertinoThemeData(brightness: brightness).textTheme;
     final text = type.textStyle.copyWith(
       inherit: true,
-      color: foreground,
+      color: label,
       fontFamily:
           fontFamily ??
           (apple || useSystemFont ? type.textStyle.fontFamily : 'Inter'),
     );
     final display = type.navLargeTitleTextStyle.copyWith(
       inherit: true,
-      color: foreground,
+      color: label,
       fontFamily:
           fontFamily ??
           (apple || useSystemFont
@@ -519,16 +547,27 @@ class MosixSettingsTheme extends StatelessWidget {
 
   // Reusing the derived theme keeps rebuilds from notifying the whole page.
   static final _themes = Expando<ThemeData>();
+  static final _sheetThemes = Expando<ThemeData>();
 
   @override
   Widget build(BuildContext context) {
-    if (!context.isMosix) return child;
+    // The desktop Settings form keeps the window's plain background.
+    if (!context.isMosix || MosixSettingsForm.of(context)) return child;
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    final background = dark ? Colors.black : const Color(0xfff2f2f7);
-    final group = dark ? const Color(0xff1c1c1e) : Colors.white;
+    // A page sheet sits one level up, so its groups take the next fill.
+    final inSheet = MosixPageSheetScope.maybeOf(context) != null;
+    final background = inSheet
+        ? mosixPageSheetColor(context)
+        : dark
+        ? Colors.black
+        : const Color(0xfff2f2f7);
+    final group = dark
+        ? (inSheet ? const Color(0xff2c2c2e) : const Color(0xff1c1c1e))
+        : Colors.white;
+    final themes = inSheet ? _sheetThemes : _themes;
     return Theme(
-      data: _themes[theme] ??= theme.copyWith(
+      data: themes[theme] ??= theme.copyWith(
         scaffoldBackgroundColor: background,
         extensions: [
           for (final extension in theme.extensions.values)

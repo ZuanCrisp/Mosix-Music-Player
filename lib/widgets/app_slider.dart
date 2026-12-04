@@ -3,10 +3,11 @@ import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/mosix_slider.dart';
+import 'package:mosix/widgets/settings_form.dart';
 
 /// Settings slider with the Material 3 Expressive track and handle.
-/// Mosix draws its iOS slider ([MosixSlider]); Material under reduced
-/// motion keeps the standard [Slider].
+/// Mosix draws its iOS slider ([MosixSlider]), or the small form slider in
+/// the desktop Settings pane; Material under reduced motion keeps [Slider].
 class AppSlider extends StatelessWidget {
   const AppSlider({
     super.key,
@@ -63,6 +64,18 @@ class AppSlider extends StatelessWidget {
   }
 
   Widget _buildSlider(BuildContext context) {
+    if (!vertical && MosixSettingsForm.of(context)) {
+      return SettingsFormSlider(
+        value: value,
+        min: min,
+        max: max,
+        divisions: divisions,
+        centered: centered,
+        semanticFormatterCallback: semanticFormatterCallback,
+        onChanged: onChanged,
+        onChangeEnd: onChangeEnd,
+      );
+    }
     if (context.isMosix) {
       return MosixSlider(
         value: value,

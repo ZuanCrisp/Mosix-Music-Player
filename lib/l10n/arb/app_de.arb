@@ -863,6 +863,7 @@
   "@aboutSpecialThanks": {
     "description": "Section for special thanks"
   },
+  "aboutRadioBrowserDesc": "Von der Community gepflegtes Verzeichnis für Live-Radiosender.",
   "aboutLinks": "Links",
   "@aboutLinks": {
     "description": "Section for external links"
@@ -2145,6 +2146,8 @@
   "@trackDiscNumber": {
     "description": "Metadata label - disc number"
   },
+  "albumTrackFormatSetting": "Dateiformat in Alben anzeigen",
+  "albumTrackDurationSetting": "Titeldauer in Alben",
   "trackDuration": "Länge",
   "@trackDuration": {
     "description": "Metadata label - track length"

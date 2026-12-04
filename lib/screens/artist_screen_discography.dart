@@ -121,6 +121,7 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
               ),
               child: MosixGlassPanel(
                 tintOpacity: 0.78,
+                refracts: false,
                 child: Builder(builder: buildSheet),
               ),
             )
@@ -142,7 +143,20 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
         },
       );
     } else {
-      _fetchAndQueueAlbums(albums, settings.defaultService, null);
+      // With no service chosen in Settings the first one installed takes
+      // the songs, as it does for a single song or album.
+      final service = resolveEffectiveDownloadService(
+        settings.defaultService,
+        ref.read(extensionProvider),
+      );
+      if (service.isEmpty) {
+        showAppSnackBar(
+          context,
+          content: Text(context.l10n.extensionsNoDownloadProvider),
+        );
+        return;
+      }
+      _fetchAndQueueAlbums(albums, service, null);
     }
   }
 
@@ -228,22 +242,25 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
       Navigator.of(context, rootNavigator: true).pop();
     }
 
-    if (failedCount > 0 && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.discographyFailedToFetch)),
-      );
-    }
-
     if (allTracks.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.discographyNoAlbums)),
+        showAppSnackBar(
+          context,
+          content: Text(
+            discographyFetchMessage(context.l10n, failedAlbums: failedCount),
+          ),
         );
       }
       return;
     }
 
     if (addToPlaylist) {
+      if (failedCount > 0 && mounted) {
+        showAppSnackBar(
+          context,
+          content: Text(context.l10n.discographyFailedToFetch),
+        );
+      }
       await showAddTracksToPlaylistSheet(context, ref, allTracks);
       return;
     }
@@ -252,7 +269,7 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
     final skipExisting =
         settings.deduplicateDownloads && !settings.allowQualityVariants;
     final historyLookups = allTracks
-        .map(historyLookupForTrack)
+        .map((track) => historyLookupForTrack(track, matchAlbum: true))
         .toList(growable: false);
     final existingHistoryKeys = skipExisting
         ? await ref.read(
@@ -279,10 +296,13 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
 
     if (tracksToQueue.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              context.l10n.discographySkippedDownloaded(0, skippedCount),
+        showAppSnackBar(
+          context,
+          content: Text(
+            discographyFetchMessage(
+              context.l10n,
+              failedAlbums: failedCount,
+              outcome: context.l10n.snackbarAllAlreadyQueued(skippedCount),
             ),
           ),
         );
@@ -304,11 +324,17 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
               tracksToQueue.length,
               skippedCount,
             )
-          : context.l10n.discographyAddedToQueue(tracksToQueue.length);
+          : context.l10n.snackbarAddedTracksToQueue(tracksToQueue.length);
 
       showAppSnackBar(
         context,
-        content: Text(message),
+        content: Text(
+          discographyFetchMessage(
+            context.l10n,
+            failedAlbums: failedCount,
+            outcome: message,
+          ),
+        ),
         action: buildViewQueueSnackBarAction(context),
       );
     }
@@ -354,6 +380,24 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
     }
     return [];
   }
+}
+
+/// The message after fetching an artist's albums: [outcome] carries the note
+/// that some albums failed, and without songs it says why there are none.
+@visibleForTesting
+String discographyFetchMessage(
+  AppLocalizations l10n, {
+  required int failedAlbums,
+  String? outcome,
+}) {
+  if (outcome == null) {
+    return failedAlbums > 0
+        ? l10n.discographyFetchFailedAll
+        : l10n.discographyNoAlbums;
+  }
+  return failedAlbums > 0
+      ? '$outcome\n${l10n.discographyFailedToFetch}'
+      : outcome;
 }
 
 /// The options as Mosix's plain list or as one Material connected group.

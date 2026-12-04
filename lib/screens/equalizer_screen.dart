@@ -24,6 +24,7 @@ import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_menu_button.dart';
 import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:mosix/widgets/app_text_field.dart';
 import 'package:mosix/widgets/beta_badge.dart';
@@ -32,6 +33,8 @@ import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/expressive_icon_button.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/mosix_level_slider.dart';
+import 'package:mosix/widgets/settings_form.dart';
+import 'package:mosix/widgets/settings_form_choice.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/slider_value_header.dart';
 
@@ -55,9 +58,8 @@ final _selectedEqualizerPresetProvider = Provider<EqualizerPreset?>(
 class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
   bool _busy = false;
 
-  void _message(String message) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(message)));
+  void _message(String message) =>
+      showAppSnackBar(context, content: Text(message));
 
   Future<void> _savePreset() async {
     final name = await showAppDialog<String>(
@@ -65,9 +67,23 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
       builder: (context) => const _PresetNameDialog(),
     );
     if (!mounted || name == null) return;
+    // A taken name replaces that preset, so it asks first.
+    if (ref.read(equalizerProvider).presets.any((p) => p.name == name)) {
+      final replace = await showAppConfirmDialog(
+        context,
+        title: context.l10n.equalizerReplacePresetTitle(name),
+        message: context.l10n.equalizerReplacePresetMessage,
+        confirmLabel: context.l10n.equalizerReplacePreset,
+      );
+      if (!mounted || !replace) return;
+    }
     try {
       ref.read(equalizerProvider.notifier).savePreset(name);
       _message(context.l10n.equalizerSaved);
+    } on EqualizerPresetLimit {
+      _message(
+        context.l10n.equalizerPresetLimit(EqualizerController.maxPresets),
+      );
     } on FormatException catch (error) {
       _message(error.message);
     }
@@ -86,10 +102,18 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
       if (!mounted) return;
       final skipped = ref.read(equalizerProvider.notifier).importFile(source);
       _message(
-        skipped == 0
+        skipped != 0
+            ? context.l10n.equalizerImportSkipped(skipped)
+            : EqualizerController.isPresetFile(source)
             ? context.l10n.equalizerSaved
-            : context.l10n.equalizerImportSkipped(skipped),
+            : context.l10n.equalizerFiltersImported,
       );
+    } on EqualizerPresetLimit {
+      if (mounted) {
+        _message(
+          context.l10n.equalizerPresetLimit(EqualizerController.maxPresets),
+        );
+      }
     } catch (_) {
       if (mounted) _message(context.l10n.equalizerImportInvalid);
     } finally {
@@ -101,9 +125,13 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
   /// list of the parametric filters that other tools read.
   Future<void> _export({bool filters = false}) async {
     final notifier = ref.read(equalizerProvider.notifier);
+    // The file carries the preset's own name, as the overview shows it.
     final source = filters
         ? notifier.exportFilters()
-        : notifier.exportPreset('Custom EQ');
+        : notifier.exportPreset(
+            ref.read(_selectedEqualizerPresetProvider)?.name ??
+                context.l10n.equalizerCustom,
+          );
     final box = context.findRenderObject() as RenderBox?;
     try {
       await SharePlus.instance.share(
@@ -173,9 +201,21 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
                                   IconButton(
                                     tooltip: context.l10n.equalizerDeletePreset,
                                     icon: const AppIcon(Icons.delete_outline),
-                                    onPressed: () => ref
-                                        .read(equalizerProvider.notifier)
-                                        .deletePreset(preset.name),
+                                    onPressed: () async {
+                                      final delete = await showAppConfirmDialog(
+                                        context,
+                                        title: context.l10n
+                                            .equalizerDeletePresetTitle(
+                                              preset.name,
+                                            ),
+                                        confirmLabel: context.l10n.dialogDelete,
+                                        destructive: true,
+                                      );
+                                      if (!delete) return;
+                                      ref
+                                          .read(equalizerProvider.notifier)
+                                          .deletePreset(preset.name);
+                                    },
                                   ),
                               ],
                             )
@@ -251,6 +291,8 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
     final notifier = ref.read(equalizerProvider.notifier);
     final l10n = context.l10n;
     final mosix = context.isMosix;
+    // The desktop form's group lines already part the groups.
+    final groupGap = MosixSettingsForm.of(context) ? 0.0 : 28.0;
     void update(EqualizerSettings next) => notifier.update(next);
     void setEnabled(bool v) =>
         update(ref.read(equalizerProvider).settings.copyWith(enabled: v));
@@ -294,20 +336,23 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
             error,
             section(SettingsGroup(children: [const _EqualizerOverview()])),
             // The value cell names the group, so it needs no header.
-            const SliverToBoxAdapter(child: SizedBox(height: 28)),
+            SliverToBoxAdapter(child: SizedBox(height: groupGap)),
             section(
               SettingsGroup(
                 children: [
-                  SettingsItem(
-                    title: l10n.equalizerPresets,
-                    trailing: Consumer(
-                      builder: (context, ref, _) => _DetailValue(
-                        ref.watch(_selectedEqualizerPresetProvider)?.name ??
-                            context.l10n.equalizerCustom,
+                  if (MosixSettingsForm.of(context))
+                    _FormPresetRow(onManage: _presets)
+                  else
+                    SettingsItem(
+                      title: l10n.equalizerPresets,
+                      trailing: Consumer(
+                        builder: (context, ref, _) => _DetailValue(
+                          ref.watch(_selectedEqualizerPresetProvider)?.name ??
+                              context.l10n.equalizerCustom,
+                        ),
                       ),
+                      onTap: _presets,
                     ),
-                    onTap: _presets,
-                  ),
                   _ActionRow(
                     label: l10n.equalizerSavePreset,
                     onTap: _savePreset,
@@ -521,7 +566,7 @@ class _EqualizerScreenState extends ConsumerState<EqualizerScreen> {
           ),
           if (mosix) ...[
             // iOS keeps a destructive command in its own group at the end.
-            const SliverToBoxAdapter(child: SizedBox(height: 28)),
+            SliverToBoxAdapter(child: SizedBox(height: groupGap)),
             section(
               SettingsGroup(
                 children: [

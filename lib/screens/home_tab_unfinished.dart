@@ -40,6 +40,12 @@ class _HomeUnfinishedSection extends ConsumerWidget {
               showIconInMosix: true,
               title: l10n.homeUnfinishedAlbums(count),
               showDivider: index < rows.length - 1,
+              trailing: AppIconButton(
+                key: const ValueKey('home-unfinished-fill-albums'),
+                onPressed: () => showAlbumGapFill(context, ref),
+                icon: const AppIcon.adaptive(Icons.download),
+                tooltip: l10n.albumGapsDownload,
+              ),
               onTap: () => open(const _HomeIncompleteAlbumsPage()),
             ),
             HomeUnfinishedRow.recognized => SettingsItem(
@@ -98,7 +104,7 @@ class _HomeUnfinishedSection extends ConsumerWidget {
       (_) => const MusicRecognitionScreen(listenOnOpen: false),
     );
     if (query != null && query.trim().isNotEmpty) {
-      ShellNavigationService.requestSearch();
+      ShellNavigationService.requestSearch(query: query);
     }
   }
 }
@@ -145,14 +151,55 @@ class _HomeIncompleteAlbumsPage extends ConsumerWidget {
           },
           child: CustomScrollView(
             slivers: [
-              AppSliverHeader.page(title: l10n.libraryFilterIncompleteAlbums),
-              const SliverToBoxAdapter(child: SizedBox(height: 8)),
-              SliverSettingsGroup(
-                margin: EdgeInsets.symmetric(horizontal: inset),
-                itemCount: entries.length,
-                itemBuilder: (context, index) =>
-                    _HomeIncompleteAlbumRow(album: entries[index]),
+              AppSliverHeader.page(
+                title: l10n.libraryFilterIncompleteAlbums,
+                actions: [
+                  if (entries.isNotEmpty)
+                    HeaderToolbarActions(
+                      actions: (context, ref) => [
+                        ContextMenuAction(
+                          icon: Icons.download,
+                          label: l10n.albumGapsDownload,
+                          onSelected: () => showAlbumGapFill(context, ref),
+                        ),
+                      ],
+                    ),
+                ],
               ),
+              const SliverToBoxAdapter(child: SizedBox(height: 8)),
+              if (!albums.hasValue && !albums.isLoading && albums.hasError)
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: inset),
+                  sliver: SliverToBoxAdapter(
+                    child: ErrorCard(
+                      error: '${albums.error}',
+                      colorScheme: Theme.of(context).colorScheme,
+                      onRetry: () => ref.invalidate(
+                        libraryBrowseProvider(_homeIncompleteAlbumsRequest),
+                      ),
+                    ),
+                  ),
+                )
+              else if (!albums.hasValue)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(child: AppLoadingIndicator()),
+                )
+              else if (entries.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: EmptyState(
+                    icon: Icons.rule,
+                    title: l10n.homeUnfinishedAlbumsNone,
+                  ),
+                )
+              else
+                SliverSettingsGroup(
+                  margin: EdgeInsets.symmetric(horizontal: inset),
+                  itemCount: entries.length,
+                  itemBuilder: (context, index) =>
+                      _HomeIncompleteAlbumRow(album: entries[index]),
+                ),
               const NavBarSliverSpacer(),
             ],
           ),

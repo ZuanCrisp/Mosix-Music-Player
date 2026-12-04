@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/settings.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/weekly_releases_provider.dart';
 import 'package:mosix/screens/listening_statistics_screen.dart';
@@ -9,6 +11,7 @@ import 'package:mosix/screens/weekly_releases_screen.dart';
 import 'package:mosix/services/listening_statistics.dart';
 import 'package:mosix/services/weekly_releases.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 
 import 'support/fixed_settings.dart';
@@ -71,6 +74,59 @@ void main() {
         expect(
           tester.widget<PlayerArtwork>(artistArtwork).artUri,
           '/covers/album.jpg',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a period with no listening shows no empty top lists ($mosix)',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsProvider.overrideWith(FixedSettingsNotifier.new),
+              listeningSummaryProvider.overrideWith(
+                (ref, period) async => const ListeningSummary(),
+              ),
+            ],
+            child: app(const ListeningStatisticsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Play music with the built-in player'),
+          findsOneWidget,
+        );
+        expect(find.text('Top artists'), findsNothing);
+        expect(find.text('Top tracks'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'a period with no listening says when recording is off ($mosix)',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsProvider.overrideWith(
+                () => FixedSettingsNotifier(
+                  const AppSettings(listeningStatisticsEnabled: false),
+                ),
+              ),
+              listeningSummaryProvider.overrideWith(
+                (ref, period) async => const ListeningSummary(),
+              ),
+            ],
+            child: app(const ListeningStatisticsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Record listening is off'), findsOneWidget);
+        expect(
+          find.textContaining('Play music with the built-in player'),
+          findsNothing,
         );
         expect(tester.takeException(), isNull);
       },
@@ -171,5 +227,57 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'new releases without favorite artists says how to add one ($mosix)',
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              weeklyReleasesProvider.overrideWith(
+                (ref, refresh) async => const WeeklyReleaseFeed([]),
+              ),
+              libraryCollectionsProvider.overrideWith(_NoFavorites.new),
+            ],
+            child: app(const WeeklyReleasesScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('No favorite artists yet'), findsOneWidget);
+        expect(find.textContaining('Tap the heart'), findsOneWidget);
+        expect(find.textContaining('try a longer period'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
+
+  testWidgets('a failed check on desktop asks for Retry, not a pull', (
+    tester,
+  ) async {
+    debugDesktopPlatformOverride = true;
+    addTearDown(() => debugDesktopPlatformOverride = null);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          weeklyReleasesProvider.overrideWith(
+            (ref, refresh) async => throw StateError('offline'),
+          ),
+        ],
+        child: const MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: WeeklyReleasesScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Could not check new releases.'), findsOneWidget);
+    expect(find.textContaining('Pull to refresh'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+}
+
+class _NoFavorites extends LibraryCollectionsNotifier {
+  @override
+  LibraryCollectionsState build() => LibraryCollectionsState(isLoaded: true);
 }

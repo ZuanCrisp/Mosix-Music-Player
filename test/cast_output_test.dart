@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/services/cast_output.dart';
+import 'package:mosix/utils/logger.dart';
 import 'package:mosix/widgets/cast_device_picker.dart';
 
 /// Records every call; closed by the test that made it.
@@ -147,6 +148,50 @@ void main() {
       // Older platforms send no kind: Google Cast.
       transport.sent.add({'connected': true, 'deviceId': 'tv'});
       expect(output.kind, CastKind.cast);
+    });
+
+    test('the reason a session ended goes to the app log', () async {
+      final logging = LogBuffer.loggingEnabled;
+      LogBuffer.loggingEnabled = true;
+      addTearDown(() => LogBuffer.loggingEnabled = logging);
+      await output.initialize();
+      transport.sent.add({'connected': true, 'deviceId': 'dlna:a'});
+      transport.sent.add({
+        'connected': false,
+        'kind': 'dlna',
+        'reason': 'Kitchen stopped answering (9 status requests failed)',
+      });
+      expect(
+        LogBuffer().entries.where((entry) => entry.tag == 'CastOutput').last,
+        isA<LogEntry>().having(
+          (entry) => entry.message,
+          'message',
+          endsWith(
+            'Cast session ended: '
+            'Kitchen stopped answering (9 status requests failed)',
+          ),
+        ),
+      );
+    });
+
+    test('log lines go to the app log and leave the session alone', () async {
+      final logging = LogBuffer.loggingEnabled;
+      LogBuffer.loggingEnabled = true;
+      addTearDown(() => LogBuffer.loggingEnabled = logging);
+      await output.initialize();
+      transport.sent.add({'connected': true, 'deviceId': 'dlna:a'});
+      final updates = <Map<Object?, Object?>>[];
+      final subscription = output.updates.listen(updates.add);
+      addTearDown(subscription.cancel);
+      transport.sent.add({
+        'castLog': {'level': 'warn', 'message': 'DLNA Play got no answer'},
+      });
+      expect(output.connected, isTrue);
+      expect(updates, isEmpty);
+      final entry = LogBuffer().entries.last;
+      expect(entry.tag, 'CastOutput');
+      expect(entry.level, 'WARN');
+      expect(entry.message, endsWith('DLNA Play got no answer'));
     });
 
     test('device lists carry each receiver kind', () async {

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/decorative_phase.dart';
+import 'package:mosix/widgets/player_kinds/player_kind_state.dart'
+    show formatPlayerClock;
 
 /// Rolls only the changed digits, keeping the timeline labels steady in width.
 ///
@@ -14,11 +16,15 @@ class MosixPlaybackTime extends StatefulWidget {
     required this.seconds,
     required this.style,
     this.remaining = false,
+    this.hours = false,
   });
 
   final int seconds;
   final TextStyle? style;
   final bool remaining;
+
+  /// Counts hours past the first, as long episodes and books run.
+  final bool hours;
 
   @override
   State<MosixPlaybackTime> createState() => _MosixPlaybackTimeState();
@@ -86,7 +92,9 @@ class _MosixPlaybackTimeState extends State<MosixPlaybackTime> {
     super.dispose();
   }
 
-  String get _label => formatClock(widget.seconds);
+  String get _label => widget.hours
+      ? formatPlayerClock(widget.seconds)
+      : formatClock(widget.seconds);
 
   /// Roll time since [start] in multiples of [_roll].
   double _rollsSince(double start) =>

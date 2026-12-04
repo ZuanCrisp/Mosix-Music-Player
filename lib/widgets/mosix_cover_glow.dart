@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/services/cover_store.dart';
 import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/utils/raster_snapshots.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/mosix_artwork_contrast.dart'
     show mosixLabelBackgroundLuminance;
@@ -114,7 +115,7 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
     });
   }
 
-  /// The previous cover's glow, kept under the new one while it fades in.
+  /// The previous cover's glow, which gives way to the new one ([_GlowChange]).
   _Glow? _outgoing;
   late final _fade = AnimationController(vsync: this, value: 1)
     ..addStatusListener((status) {
@@ -128,7 +129,17 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    RasterSnapshots.readiness.addListener(_snapshotsChanged);
     _resolve();
+  }
+
+  bool _redrawOnSurface = false;
+
+  void _snapshotsChanged() {
+    if (!RasterSnapshots.ready || !mounted) return;
+    final redraw = _redrawOnSurface;
+    _redrawOnSurface = false;
+    setState(redraw ? _dropGlow : () {});
   }
 
   @override
@@ -139,18 +150,25 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // A hidden surface may lose its GPU context. Draw the glow again.
+    // A hidden surface may lose its GPU context. Draw the glow again, once a
+    // surface shows the app; until then the old glow stays.
     if (state != AppLifecycleState.resumed || !mounted) return;
-    setState(() {
-      _resizeSettle?.cancel();
-      _dropOutgoing();
-      _glow?.image.dispose();
-      _glow = null;
-      _glowArt = null;
-      _glowPage = null;
-      _glowFadeStart = null;
-      _glowDpr = null;
-    });
+    if (RasterSnapshots.ready) {
+      setState(_dropGlow);
+    } else {
+      _redrawOnSurface = true;
+    }
+  }
+
+  void _dropGlow() {
+    _resizeSettle?.cancel();
+    _dropOutgoing();
+    _glow?.image.dispose();
+    _glow = null;
+    _glowArt = null;
+    _glowPage = null;
+    _glowFadeStart = null;
+    _glowDpr = null;
   }
 
   /// Requests the decode the mini player already holds: the glow shows
@@ -208,7 +226,7 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
     );
   }
 
-  /// Moves the shown glow under the next one, which fades in over it.
+  /// Makes the shown glow the outgoing one, which the next one replaces.
   void _replaceGlow() {
     _resizeSettle?.cancel();
     final previous = _glow;
@@ -239,6 +257,7 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    RasterSnapshots.readiness.removeListener(_snapshotsChanged);
     _resizeSettle?.cancel();
     _stream?.removeListener(_listener);
     _fade.dispose();
@@ -415,7 +434,9 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
           _glowArtworkShape != artworkShape ||
           drawnPage == null ||
           !_stretches(drawnPage, page);
-      if (needsRender) {
+      if (needsRender && !RasterSnapshots.ready) {
+        // Drawn when the surface shows the app again (_snapshotsChanged).
+      } else if (needsRender) {
         _resizeSettle?.cancel();
         _glow?.image.dispose();
         _glow = (
@@ -465,14 +486,57 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Under a new glow the previous one stays whole; with no cover
-            // after it, it leaves on its own.
-            if (outgoing != null)
-              _layer(outgoing, glow == null ? ReverseAnimation(fade) : null),
-            if (glow != null) _layer(glow, fade),
+            if (outgoing != null && glow != null)
+              CustomPaint(painter: _GlowChange(outgoing, glow, fade))
+            // With no cover after it, the previous glow leaves on its own.
+            else if (outgoing != null)
+              _layer(outgoing, ReverseAnimation(fade))
+            else if (glow != null)
+              _layer(glow, fade),
           ],
         ),
       ),
     );
   }
+}
+
+/// One glow giving way to the next. A glow is clear where its cover shows
+/// through, so the old one left whole under the new one would keep its upper
+/// edge to the end and then cut: the two are mixed pixel by pixel instead.
+class _GlowChange extends CustomPainter {
+  _GlowChange(this.from, this.to, this.progress) : super(repaint: progress);
+
+  final _Glow from;
+  final _Glow to;
+  final Animation<double> progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final change = progress.value.clamp(0.0, 1.0);
+    void draw(_Glow glow, double opacity, BlendMode blendMode) {
+      final image = glow.image;
+      canvas.drawImageRect(
+        image,
+        Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+        Rect.fromLTWH(0, glow.top, size.width, glow.height),
+        Paint()
+          ..color = Color.fromRGBO(0, 0, 0, opacity)
+          ..blendMode = blendMode
+          ..filterQuality = FilterQuality.low,
+      );
+    }
+
+    final top = math.min(from.top, to.top);
+    canvas.saveLayer(Rect.fromLTRB(0, top, size.width, size.height), Paint());
+    draw(from, 1 - change, BlendMode.srcOver);
+    // Adds up to the weighted mix of the two, colour and coverage alike.
+    draw(to, change, BlendMode.plus);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_GlowChange oldDelegate) =>
+      oldDelegate.from != from ||
+      oldDelegate.to != to ||
+      oldDelegate.progress != progress;
 }

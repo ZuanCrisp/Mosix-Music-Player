@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, RenderViewport;
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +13,8 @@ import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/mosix_page_sheet.dart';
+import 'package:mosix/widgets/output_waves_glyph.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 
@@ -235,6 +239,16 @@ class _AppScrollableSheetState extends State<AppScrollableSheet> {
   late double _initialSize = widget.initialSize;
   late double _maxSize = widget.maxSize;
   bool _fitScheduled = false;
+  bool _hasInitialFit = false;
+
+  // The list under a finger. One replaced mid-drag sends no end of scroll,
+  // and must not stop the sheet from fitting for the rest of its life.
+  BuildContext? _dragged;
+  bool get _userDragging {
+    if (_dragged?.mounted ?? false) return true;
+    _dragged = null;
+    return false;
+  }
 
   /// The height a list leaves empty when it fills the sheet with fewer rows
   /// than fit; a shrink-wrapped or single-child body leaves none.
@@ -292,6 +306,8 @@ class _AppScrollableSheetState extends State<AppScrollableSheet> {
       final contentFraction = contentHeight / _availableHeight;
       final initial = contentFraction.clamp(0.01, widget.initialSize);
       final maximum = contentFraction.clamp(initial, widget.maxSize);
+      final wasInitialFit = !_hasInitialFit;
+      _hasInitialFit = true;
       if ((initial - _initialSize).abs() * _availableHeight < 1 &&
           (maximum - _maxSize).abs() * _availableHeight < 1) {
         return;
@@ -303,10 +319,26 @@ class _AppScrollableSheetState extends State<AppScrollableSheet> {
       });
       // A field or search result can change after the user has dragged. The
       // framework otherwise preserves that old extent when content grows.
-      if (resize) {
+      // Fit immediately on the first measurement; animate later content
+      // changes smoothly on the surface spring instead of snapping.
+      if (resize && !_userDragging) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _sheetController.isAttached) {
+          if (!mounted || !_sheetController.isAttached || _userDragging) return;
+          if (wasInitialFit) {
             _sheetController.jumpTo(_initialSize);
+            return;
+          }
+          final motion = AppMotion.surface(context);
+          if (motion.duration == Duration.zero) {
+            _sheetController.jumpTo(_initialSize);
+          } else {
+            unawaited(
+              _sheetController.animateTo(
+                _initialSize,
+                duration: motion.duration,
+                curve: motion.curve,
+              ),
+            );
           }
         });
       }
@@ -324,34 +356,47 @@ class _AppScrollableSheetState extends State<AppScrollableSheet> {
     builder: (context, constraints) {
       _availableHeight = constraints.maxHeight;
       _scheduleFit();
-      return NotificationListener<ScrollMetricsNotification>(
+      return NotificationListener<ScrollNotification>(
         onNotification: (notification) {
-          if (notification.depth == 0) _scheduleFit();
+          if (notification.depth == 0) {
+            if (notification is ScrollStartNotification &&
+                notification.dragDetails != null) {
+              _dragged = notification.context;
+            } else if (notification is ScrollEndNotification) {
+              _dragged = null;
+            }
+          }
           return false;
         },
-        child: NotificationListener<SizeChangedLayoutNotification>(
-          onNotification: (_) {
-            _scheduleFit();
+        child: NotificationListener<ScrollMetricsNotification>(
+          onNotification: (notification) {
+            if (notification.depth == 0) _scheduleFit();
             return false;
           },
-          child: DraggableScrollableSheet(
-            controller: _sheetController,
-            expand: false,
-            initialChildSize: _initialSize,
-            minChildSize: (_initialSize * 0.6).clamp(0.0, 0.5),
-            maxChildSize: _maxSize,
-            snap: true,
-            snapSizes: [_initialSize],
-            builder: (context, controller) {
-              _scrollController = controller;
-              return Align(
-                alignment: Alignment.bottomCenter,
-                child: SizeChangedLayoutNotifier(
-                  key: _contentKey,
-                  child: widget.builder(context, controller),
-                ),
-              );
+          child: NotificationListener<SizeChangedLayoutNotification>(
+            onNotification: (_) {
+              _scheduleFit();
+              return false;
             },
+            child: DraggableScrollableSheet(
+              controller: _sheetController,
+              expand: false,
+              initialChildSize: _initialSize,
+              minChildSize: (_initialSize * 0.6).clamp(0.0, 0.5),
+              maxChildSize: _maxSize,
+              snap: true,
+              snapSizes: [_initialSize],
+              builder: (context, controller) {
+                _scrollController = controller;
+                return Align(
+                  alignment: Alignment.bottomCenter,
+                  child: SizeChangedLayoutNotifier(
+                    key: _contentKey,
+                    child: widget.builder(context, controller),
+                  ),
+                );
+              },
+            ),
           ),
         ),
       );
@@ -472,7 +517,9 @@ Future<T?> showAppModalBottomSheet<T>({
     isScrollControlled: isScrollControlled,
     isDismissible: isDismissible,
     enableDrag: enableDrag,
-    useRootNavigator: useRootNavigator,
+    // From a page sheet, a sheet covers the whole screen, not the page sheet.
+    useRootNavigator:
+        useRootNavigator || MosixPageSheetScope.maybeOf(context) != null,
     useSafeArea: useSafeArea,
     showDragHandle: showDragHandle,
     constraints: constraints,
@@ -481,8 +528,12 @@ Future<T?> showAppModalBottomSheet<T>({
         ? CupertinoDynamicColor.resolve(kCupertinoModalBarrierColor, context)
         : null,
     elevation: mosix ? 0 : null,
+    // A sheet can cover the screen, so its glass is the blur, not the lens.
     builder: (context) => mosix && mosixGlass
-        ? MosixGlassPanel.overlay(child: Builder(builder: builder))
+        ? MosixGlassPanel.overlay(
+            refracts: false,
+            child: Builder(builder: builder),
+          )
         : builder(context),
   );
 }
@@ -727,6 +778,13 @@ class AppSheetOption extends StatelessWidget {
       if (icon != null) {
         return Icon(
           mosixIconFor(icon),
+          size: size,
+          color: enabled ? color ?? scheme.primary : theme.disabledColor,
+        );
+      }
+      // A drawn glyph takes the row's size and color as an icon does.
+      if (widget case OutputWavesGlyph(:final color)) {
+        return OutputWavesGlyph(
           size: size,
           color: enabled ? color ?? scheme.primary : theme.disabledColor,
         );

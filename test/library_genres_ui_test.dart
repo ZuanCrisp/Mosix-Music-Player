@@ -72,6 +72,7 @@ class _Player implements MusicPlayerController {
   Future<void> playAll(
     List<PlayableMedia> items, {
     int initialIndex = 0,
+    Duration? initialPosition,
   }) async {
     queues.add([for (final media in items) media.source]);
     starts.add(initialIndex);
@@ -152,7 +153,8 @@ void main() {
       await tester.tap(row);
       await _settle(tester);
       expect(find.text('Rock'), findsOneWidget);
-      expect(find.text('3 tracks'), findsOneWidget);
+      // Desktop rows carry the name only.
+      expect(find.text('3 tracks'), desktop ? findsNothing : findsOneWidget);
       expect(find.text('Jazz'), findsOneWidget);
       // The page keeps the order the query sorts them in.
       expect(

@@ -24,6 +24,7 @@ import 'package:go_router/go_router.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:mosix/services/link/client/link_client_controller.dart';
 import 'package:mosix/services/local_network_access.dart';
+import 'package:mosix/services/saf_migration_prompt_store.dart';
 import 'package:mosix/services/setup_progress_store.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -303,8 +304,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen>
         if (!mounted) return;
         setState(() => _storagePermissionGranted = allGranted);
         if (!allGranted && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(context.l10n.setupPermissionDeniedMessage)),
+          showAppSnackBar(
+            context,
+            content: Text(context.l10n.setupPermissionDeniedMessage),
           );
         }
       } else {
@@ -451,7 +453,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen>
             final useDefault = await showAppConfirmDialog(
               context,
               title: context.l10n.setupUseDefaultFolder,
-              message: '${context.l10n.setupNoFolderSelected}\n\n$defaultDir',
+              message: '${context.l10n.setupNoFolderUseDefault}\n\n$defaultDir',
               confirmLabel: context.l10n.setupUseDefault,
             );
             if (useDefault) {
@@ -572,10 +574,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen>
 
                     if (picked == null) {
                       if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(context.l10n.setupNoFolderSelected),
-                          ),
+                        showAppSnackBar(
+                          context,
+                          content: Text(context.l10n.setupNoFolderPicked),
                         );
                       }
                       return;
@@ -676,16 +677,20 @@ class _SetupScreenState extends ConsumerState<SetupScreen>
             );
       }
 
+      // The folder was just chosen: the one-time prompt for older installs
+      // must not ask a new one again on its first Home.
+      if (_platform == TargetPlatform.android) {
+        await const SafMigrationPromptStore().markShown();
+      }
       await ref.read(settingsProvider.notifier).setFirstLaunchComplete();
       await _progressStore.clear();
 
       if (mounted) context.go('/tutorial');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(context.l10n.snackbarError(context.friendlyError(e))),
-          ),
+        showAppSnackBar(
+          context,
+          content: Text(context.l10n.snackbarError(context.friendlyError(e))),
         );
       }
     } finally {
@@ -803,7 +808,10 @@ class _SetupScreenState extends ConsumerState<SetupScreen>
             icon: const SizedBox.shrink(), // Custom layout
           )
         : FloatingActionButton.extended(
-            onPressed: _isLoading ? null : _completeSetup,
+            // Like Next, it waits for this step: no folder, nothing to save.
+            onPressed: _isLoading || _selectedDirectory == null
+                ? null
+                : _completeSetup,
             label: _isLoading
                 ? AppLoadingIndicator(size: 20, color: colorScheme.onPrimary)
                 : Text(context.l10n.setupGetStarted),
@@ -906,10 +914,18 @@ class _SetupScreenState extends ConsumerState<SetupScreen>
       );
     }
 
-    final scaffold = Scaffold(
-      backgroundColor: colorScheme.surface,
-      body: SafeArea(child: content),
-      floatingActionButton: _isDesktop ? null : nextButton,
+    // System back goes to the previous step, as the on-screen arrow does;
+    // the first step still leaves normally.
+    final scaffold = PopScope(
+      canPop: _currentStep == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _prevPage();
+      },
+      child: Scaffold(
+        backgroundColor: colorScheme.surface,
+        body: SafeArea(child: content),
+        floatingActionButton: _isDesktop ? null : nextButton,
+      ),
     );
     if (!_isDesktop) return scaffold;
     // Enter moves on, as the default button of a desktop window would.

@@ -1,5 +1,26 @@
 part of 'queue_tab.dart';
 
+final _libraryRowDateFormats = <String, DateFormat>{};
+
+/// The striped desktop Songs table's columns, before any are hidden.
+const _stripedSongColumns = [
+  TrackTableColumn.title,
+  TrackTableColumn.duration,
+  TrackTableColumn.artist,
+  TrackTableColumn.album,
+  TrackTableColumn.genre,
+  TrackTableColumn.favorite,
+  TrackTableColumn.quality,
+];
+
+/// "May 5, 14:30" in the app language, for the date on a Library row.
+String libraryRowDate(BuildContext context, DateTime date) {
+  final locale = Localizations.localeOf(context).toLanguageTag();
+  return _libraryRowDateFormats
+      .putIfAbsent(locale, () => DateFormat.MMMd(locale).addPattern('Hm', ', '))
+      .format(date);
+}
+
 extension _QueueTabItemWidgets on _QueueTabState {
   Widget _buildSelectionBottomBar(
     BuildContext context,
@@ -7,10 +28,11 @@ extension _QueueTabItemWidgets on _QueueTabState {
     List<UnifiedLibraryItem> unifiedItems,
     double bottomPadding,
   ) {
-    final selectedCount = _selectedIds.length;
+    // Count the selected songs this page lists, the ones the actions reach.
+    final selectedItems = _selectedItemsFromAll(unifiedItems);
+    final selectedCount = selectedItems.length;
     final allSelected =
         selectedCount == unifiedItems.length && unifiedItems.isNotEmpty;
-    final selectedItems = _selectedItemsFromAll(unifiedItems);
     final localOnlySelection =
         selectedItems.isNotEmpty &&
         selectedItems.every((item) => item.localItem != null);
@@ -241,6 +263,11 @@ extension _QueueTabItemWidgets on _QueueTabState {
     if (raw == downloadFolderAccessLostErrorMessage) {
       return context.l10n.downloadErrorFolderAccessLost;
     }
+    if (raw.startsWith(notFoundOnProviderPrefix)) {
+      return context.l10n.downloadErrorNotFoundOnProvider(
+        raw.substring(notFoundOnProviderPrefix.length),
+      );
+    }
     return context.friendlyError(
       raw,
       fallback: context.l10n.updateDownloadFailed,
@@ -407,18 +434,24 @@ extension _QueueTabItemWidgets on _QueueTabState {
     final track = item.track;
     final root = Navigator.of(context, rootNavigator: true).context;
     final isQueued = item.status == DownloadStatus.queued;
+    final waiting = ref.read(downloadQueueProvider).queuedItems;
+    // A lone waiting download has nowhere to move, and the next one in line
+    // is already next.
+    final canMove = isQueued && waiting.skip(1).isNotEmpty;
+    final isNext = waiting.firstOrNull?.id == item.id;
     if (position != null && isDesktopPlatform) {
       return showContextMenu(
         context,
         position: position,
         groups: [
-          if (isQueued)
+          if (canMove)
             [
-              ContextMenuAction(
-                icon: Icons.skip_next,
-                label: context.l10n.queueDownloadNext,
-                onSelected: () => notifier.downloadNext(item.id),
-              ),
+              if (!isNext)
+                ContextMenuAction(
+                  icon: Icons.skip_next,
+                  label: context.l10n.queueDownloadNext,
+                  onSelected: () => notifier.downloadNext(item.id),
+                ),
               ContextMenuAction(
                 icon: Icons.arrow_upward,
                 label: context.l10n.queueMoveUp,
@@ -461,16 +494,17 @@ extension _QueueTabItemWidgets on _QueueTabState {
         padding: EdgeInsets.only(bottom: ctx.tokens.gapLg),
         child: SettingsGroup(
           children: [
-            if (isQueued) ...[
-              SettingsItem(
-                icon: Icons.skip_next,
-                showIconInMosix: true,
-                title: context.l10n.queueDownloadNext,
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  notifier.downloadNext(item.id);
-                },
-              ),
+            if (canMove) ...[
+              if (!isNext)
+                SettingsItem(
+                  icon: Icons.skip_next,
+                  showIconInMosix: true,
+                  title: context.l10n.queueDownloadNext,
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    notifier.downloadNext(item.id);
+                  },
+                ),
               SettingsItem(
                 icon: Icons.arrow_upward,
                 showIconInMosix: true,
@@ -544,33 +578,46 @@ extension _QueueTabItemWidgets on _QueueTabState {
   ) {
     switch (item.status) {
       case DownloadStatus.queued:
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppIconButton(
-              onPressed: () => ref
-                  .read(downloadQueueProvider.notifier)
-                  .downloadNext(item.id),
-              icon: Icon(
-                Icons.skip_next,
-                color: colorScheme.onPrimaryContainer,
+        return Consumer(
+          builder: (context, ref, _) {
+            // The download next in line has no Download next to offer.
+            final isNext = ref.watch(
+              downloadQueueProvider.select(
+                (state) => state.queuedItems.firstOrNull?.id == item.id,
               ),
-              tooltip: context.l10n.queueDownloadNext,
-              style: IconButton.styleFrom(
-                backgroundColor: colorScheme.primaryContainer,
-              ),
-            ),
-            const SizedBox(width: 4),
-            AppIconButton(
-              onPressed: () =>
-                  ref.read(downloadQueueProvider.notifier).cancelItem(item.id),
-              icon: Icon(Icons.close, color: colorScheme.onErrorContainer),
-              tooltip: context.l10n.dialogCancel,
-              style: IconButton.styleFrom(
-                backgroundColor: colorScheme.errorContainer,
-              ),
-            ),
-          ],
+            );
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!isNext) ...[
+                  AppIconButton(
+                    onPressed: () => ref
+                        .read(downloadQueueProvider.notifier)
+                        .downloadNext(item.id),
+                    icon: Icon(
+                      Icons.skip_next,
+                      color: colorScheme.onPrimaryContainer,
+                    ),
+                    tooltip: context.l10n.queueDownloadNext,
+                    style: IconButton.styleFrom(
+                      backgroundColor: colorScheme.primaryContainer,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                AppIconButton(
+                  onPressed: () => ref
+                      .read(downloadQueueProvider.notifier)
+                      .cancelItem(item.id),
+                  icon: Icon(Icons.close, color: colorScheme.onErrorContainer),
+                  tooltip: context.l10n.dialogCancel,
+                  style: IconButton.styleFrom(
+                    backgroundColor: colorScheme.errorContainer,
+                  ),
+                ),
+              ],
+            );
+          },
         );
       case DownloadStatus.downloading:
         return AppIconButton(
@@ -961,6 +1008,38 @@ extension _QueueTabItemWidgets on _QueueTabState {
     );
   }
 
+  /// The striped Songs header's menu, as the reference app's: every column
+  /// but Title by name, checked while shown; a choice shows or hides it.
+  void _showSongColumnsMenu(
+    BuildContext context,
+    Offset position,
+    Set<String> hidden,
+  ) {
+    final columns = [
+      for (final column in _stripedSongColumns)
+        if (column != TrackTableColumn.title)
+          (column: column, label: trackTableColumnLabel(context, column)),
+    ]..sort((a, b) => a.label.compareTo(b.label));
+    showContextMenu(
+      context,
+      position: position,
+      groups: [
+        [
+          for (final (:column, :label) in columns)
+            ContextMenuAction(
+              icon: Icons.view_column_outlined,
+              label: label,
+              checked: !hidden.contains(column.name),
+              onSelected: () => setDesktopSongsColumnHidden(
+                column.name,
+                !hidden.contains(column.name),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
   /// The desktop Songs table, after the [leadCount] active downloads. Songs
   /// load in pages already sorted, so the header sorts through the Library
   /// sort modes.
@@ -988,7 +1067,11 @@ extension _QueueTabItemWidgets on _QueueTabState {
       'album-desc' => (column: TrackTableColumn.album, ascending: false),
       _ => null,
     };
-    final inset = EdgeInsets.symmetric(horizontal: wideListInset(context));
+    // The striped table spans the pane, as a native table does.
+    final striped = _songsTableLayout(context, filterMode);
+    final inset = EdgeInsets.symmetric(
+      horizontal: striped ? 0 : wideListInset(context),
+    );
     return SliverMainAxisGroup(
       slivers: [
         if (leadCount > 0)
@@ -1001,69 +1084,80 @@ extension _QueueTabItemWidgets on _QueueTabState {
           ),
         SliverPadding(
           padding: inset,
-          sliver: SliverTrackTable(
-            rows: table.rows,
-            uniformRowHeight: true,
-            columns: const [
-              TrackTableColumn.title,
-              TrackTableColumn.artist,
-              TrackTableColumn.album,
-              TrackTableColumn.quality,
-              TrackTableColumn.duration,
-            ],
-            selectedIds: _selectedIds,
-            onSelect: _applyDesktopClick,
-            // A click does what a tap does on a phone: by the Library song
-            // tap setting, plays as the row's button does or opens the
-            // details.
-            onActivate: (id) {
-              final item = byId[id];
-              if (item == null) return;
-              songRowTap(
-                ref,
-                path: item.filePath,
-                openDetails: openAction(item),
-                play: () => _LibraryPlaybackButton.run(
+          sliver: ValueListenableBuilder<Set<String>>(
+            valueListenable: desktopSongsHiddenColumns,
+            builder: (context, hidden, _) => SliverTrackTable(
+              rows: table.rows,
+              uniformRowHeight: true,
+              libraryLayout: striped,
+              // The striped table shows quality last, as nothing else on the
+              // page does.
+              columns: striped
+                  ? [
+                      for (final column in _stripedSongColumns)
+                        if (!hidden.contains(column.name)) column,
+                    ]
+                  : const [
+                      TrackTableColumn.title,
+                      TrackTableColumn.artist,
+                      TrackTableColumn.album,
+                      TrackTableColumn.quality,
+                      TrackTableColumn.duration,
+                    ],
+              selectedIds: _selectedIds,
+              onSelect: _applyDesktopClick,
+              // A click does what a tap does on a phone, by the song tap
+              // setting; the striped table plays on a double click or Enter.
+              onActivate: (id) {
+                final item = byId[id];
+                if (item == null) return;
+                void play() => _LibraryPlaybackButton.run(
                   ref,
                   _libraryPlaybackKey(item),
                   () => _playLibraryItem(item, items),
-                ),
-              )();
-            },
-            onContextMenu: (id, position) {
-              final item = byId[id];
-              if (item == null) return;
-              _showLibraryItemMenu(
-                context,
-                item,
-                items,
-                position,
-                onOpenDetails: openAction(item),
-              );
-            },
-            sort: sort,
-            sortableColumns: const {
-              TrackTableColumn.title,
-              TrackTableColumn.artist,
-              TrackTableColumn.album,
-            },
-            onSort: (next) {
-              final mode = switch (next) {
-                null => 'latest',
-                (column: TrackTableColumn.title, ascending: true) => 'a-z',
-                (column: TrackTableColumn.title, ascending: false) => 'z-a',
-                (column: TrackTableColumn.artist, ascending: true) =>
-                  'artist-asc',
-                (column: TrackTableColumn.artist, ascending: false) =>
-                  'artist-desc',
-                (column: TrackTableColumn.album, ascending: true) =>
-                  'album-asc',
-                (column: TrackTableColumn.album, ascending: false) =>
-                  'album-desc',
-                _ => _sortMode,
-              };
-              _setSortMode(mode);
-            },
+                );
+                if (striped) return play();
+                songRowTap(ref, openDetails: openAction(item), play: play)();
+              },
+              onContextMenu: (id, position) {
+                final item = byId[id];
+                if (item == null) return;
+                _showLibraryItemMenu(
+                  context,
+                  item,
+                  items,
+                  position,
+                  onOpenDetails: openAction(item),
+                );
+              },
+              onHeaderContextMenu: striped
+                  ? (position) =>
+                        _showSongColumnsMenu(context, position, hidden)
+                  : null,
+              sort: sort,
+              sortableColumns: const {
+                TrackTableColumn.title,
+                TrackTableColumn.artist,
+                TrackTableColumn.album,
+              },
+              onSort: (next) {
+                final mode = switch (next) {
+                  null => 'latest',
+                  (column: TrackTableColumn.title, ascending: true) => 'a-z',
+                  (column: TrackTableColumn.title, ascending: false) => 'z-a',
+                  (column: TrackTableColumn.artist, ascending: true) =>
+                    'artist-asc',
+                  (column: TrackTableColumn.artist, ascending: false) =>
+                    'artist-desc',
+                  (column: TrackTableColumn.album, ascending: true) =>
+                    'album-asc',
+                  (column: TrackTableColumn.album, ascending: false) =>
+                    'album-desc',
+                  _ => _sortMode,
+                };
+                _setSortMode(mode);
+              },
+            ),
           ),
         ),
       ],
@@ -1126,10 +1220,18 @@ extension _QueueTabItemWidgets on _QueueTabState {
                     (_songTableByMode[filterMode]?.openAction ?? openAction)(
                       item,
                     )(),
-                path: item.filePath,
               ),
             ),
             playback: mediaItemPlaybackUiProvider(_libraryPlaybackKey(item)),
+            genre: item.historyItem?.genre ?? item.localItem?.genre,
+            favorite: libraryCollectionsProvider.select(
+              (state) => state.containsLovedKey(item.collectionKey),
+            ),
+            onToggleFavorite: () => ref
+                .read(libraryCollectionsProvider.notifier)
+                .toggleLoved(item.toTrack()),
+            explicit:
+                item.localItem?.explicit ?? item.historyItem?.explicit ?? false,
           );
       rows.add(row);
       rowByItem[item] = row;
@@ -1160,9 +1262,7 @@ extension _QueueTabItemWidgets on _QueueTabState {
   }) {
     final fileExistsListenable = _fileExistsListenable(item.filePath);
     final isSelected = _selectedIds.contains(item.id);
-    final date = item.addedAt;
-    final dateStr =
-        '${shortMonthNames[date.month - 1]} ${date.day}, ${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+    final dateStr = libraryRowDate(context, item.addedAt);
 
     final isDownloaded = item.source == LibraryItemSource.downloaded;
     final quality = item.qualityForMode(_libraryQualityLabelMode);
@@ -1269,7 +1369,6 @@ extension _QueueTabItemWidgets on _QueueTabState {
     // A song whose file is missing has no play action and keeps opening.
     final tap = songRowTap(
       ref,
-      path: item.filePath,
       openDetails: open,
       play: () => fileExistsListenable.value
           ? _LibraryPlaybackButton.run(ref, playbackKey, play)
@@ -1289,7 +1388,6 @@ extension _QueueTabItemWidgets on _QueueTabState {
               onPlay: play,
             ),
             onOpenDetails: open,
-            path: item.filePath,
           );
         }
         return Tooltip(
@@ -1379,7 +1477,6 @@ extension _QueueTabItemWidgets on _QueueTabState {
     // A song whose file is missing has no play action and keeps opening.
     final tap = songRowTap(
       ref,
-      path: item.filePath,
       openDetails: open,
       play: () => fileExistsListenable.value
           ? _LibraryPlaybackButton.run(ref, playbackKey, play)
@@ -1460,7 +1557,6 @@ extension _QueueTabItemWidgets on _QueueTabState {
                     ),
                     onOpenDetails: open,
                     size: SongRowButtonSize.grid,
-                    path: item.filePath,
                   );
                 }
                 return Tooltip(

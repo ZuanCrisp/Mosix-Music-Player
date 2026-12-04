@@ -13,12 +13,16 @@ import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/download_history_provider.dart';
 import 'package:mosix/providers/explore_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
+import 'package:mosix/providers/home_context_provider.dart';
 import 'package:mosix/providers/home_recommendations_provider.dart';
 import 'package:mosix/providers/home_top_picks_provider.dart';
 import 'package:mosix/providers/home_unfinished_provider.dart';
 import 'package:mosix/providers/library_browse_provider.dart';
 import 'package:mosix/providers/library_mixes_provider.dart';
+import 'package:mosix/providers/audiobook_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/podcast_provider.dart';
+import 'package:mosix/providers/radio_provider.dart';
 import 'package:mosix/providers/recent_access_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/weekly_releases_provider.dart';
@@ -56,8 +60,13 @@ Widget _home({
   ),
   List<String>? reads,
   Future<List<LibraryBrowseEntry>> Function()? libraryAlbums,
+  bool player = true,
 }) => ProviderScope(
   overrides: [
+    homeLinkDeviceProvider.overrideWith((ref) {
+      reads?.add('link');
+      return null;
+    }),
     homeRecommendationsProvider.overrideWith((ref) async => recommended),
     homeNewReleasesProvider.overrideWith((ref) {
       reads?.add('newReleases');
@@ -100,7 +109,11 @@ Widget _home({
       return 0;
     }),
     homeQuickSongsProvider.overrideWith((ref) async => const []),
-    playerUiEnabledProvider.overrideWithValue(true),
+    podcastInProgressProvider.overrideWith((ref) async => const []),
+    podcastLatestProvider.overrideWith((ref) async => const []),
+    audiobooksInProgressProvider.overrideWith((ref) async => const []),
+    radioProvider.overrideWith(_Radio.new),
+    playerUiEnabledProvider.overrideWithValue(player),
     currentMediaItemProvider.overrideWithBuild(
       (ref, notifier) => Stream<MediaItem?>.value(null),
     ),
@@ -307,6 +320,7 @@ void main() {
       final reads = <String>[];
       var layout = const HomeLayout();
       for (final section in [
+        HomeSection.link,
         HomeSection.newReleases,
         HomeSection.mixes,
         HomeSection.topPicks,
@@ -354,6 +368,50 @@ void main() {
       expect(reads, contains('libraryAlbums'));
       expect(find.text('From your Library'), findsNothing);
       expect(find.text(_title), findsNothing);
+      expect(find.text('Edit Home'), findsOneWidget);
+      // Material still has its Shortcuts, so Home is not empty there.
+      expect(find.text('Home is empty'), mosix ? findsOneWidget : findsNothing);
+    });
+
+    testWidgets('an empty Home with another app playing does not promise '
+        'played songs ($style)', (tester) async {
+      await _open(tester, _home(mosix: mosix, player: false));
+      expect(tester.takeException(), isNull);
+
+      expect(find.text(_title), findsOneWidget);
+      expect(
+        find.text('Songs you add to your Library show up here.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a Home with every section turned off says so ($style)', (
+      tester,
+    ) async {
+      var layout = const HomeLayout();
+      for (final section in HomeSection.values) {
+        layout = layout.withVisible(section, false);
+      }
+      await _open(
+        tester,
+        _home(
+          mosix: mosix,
+          added: added,
+          settings: AppSettings(homeFeedProvider: off, homeLayout: layout),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+
+      expect(find.text('Recently added'), findsNothing);
+      expect(find.text('Shortcuts'), findsNothing);
+      expect(find.text(_title), findsNothing);
+      expect(find.byType(EmptyState), findsOneWidget);
+      expect(find.text('Home is empty'), findsOneWidget);
+      expect(
+        find.text('The sections with something to show are turned off.'),
+        findsOneWidget,
+      );
+      // One way back to the page that turns them on again.
       expect(find.text('Edit Home'), findsOneWidget);
     });
 
@@ -412,4 +470,9 @@ class _History extends DownloadHistoryNotifier {
 class _Recent extends RecentAccessNotifier {
   @override
   RecentAccessState build() => const RecentAccessState(isLoaded: true);
+}
+
+class _Radio extends RadioNotifier {
+  @override
+  RadioState build() => RadioState(isLoaded: true);
 }

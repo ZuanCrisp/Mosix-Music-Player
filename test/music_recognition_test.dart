@@ -565,6 +565,7 @@ void main() {
       Future<(FakeMicrophone, FakeRecognizer, List<String?>)> open(
         WidgetTester tester, {
         RecognitionLibrary? library,
+        bool builtInPlayer = true,
       }) async {
         SharedPreferences.setMockInitialValues({});
         tester.view.physicalSize = const Size(393, 1400);
@@ -582,6 +583,8 @@ void main() {
                 library ?? FakeLibrary(),
               ),
               playbackPlayingProvider.overrideWith((ref) => false),
+              if (!builtInPlayer)
+                playerUiEnabledProvider.overrideWithValue(false),
             ],
             child: MaterialApp(
               theme: style == 'mosix'
@@ -672,6 +675,24 @@ void main() {
         expect(find.text('Search in Mosix'), findsNothing);
       });
 
+      testWidgets('with another player the button only says Play ($name)', (
+        tester,
+      ) async {
+        final (mic, recognizer, _) = await open(
+          tester,
+          library: FakeLibrary(isrcs: {'USX1': '/music/song.flac'}),
+          builtInPlayer: false,
+        );
+        await tester.tap(find.bySemanticsLabel('Start listening'));
+        await settle(tester);
+        mic.feed(4);
+        await settle(tester);
+        recognizer.reply(RecognitionMatched(song(isrc: 'USX1')));
+        await settle(tester);
+        expect(find.text('Play'), findsOneWidget);
+        expect(find.text('Play in Mosix'), findsNothing);
+      });
+
       testWidgets('shows no match, then cancel returns to idle ($name)', (
         tester,
       ) async {
@@ -703,6 +724,37 @@ void main() {
         await tester.tap(find.text('Open Settings'));
         await settle(tester);
         expect(mic.settingsOpened, isTrue);
+
+        // Coming back with access turned on listens instead of still
+        // saying access is off.
+        mic.access = MicrophoneAccess.granted;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await settle(tester);
+        expect(find.text('Microphone access is off'), findsNothing);
+        expect(find.text('Listening…'), findsOneWidget);
+      });
+
+      testWidgets('coming back without settings leaves access off ($name)', (
+        tester,
+      ) async {
+        final (mic, _, _) = await open(tester);
+        mic.access = MicrophoneAccess.blocked;
+        await tester.tap(find.bySemanticsLabel('Start listening'));
+        await settle(tester);
+        mic.access = MicrophoneAccess.granted;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await settle(tester);
+        expect(find.text('Microphone access is off'), findsOneWidget);
       });
     }
   });

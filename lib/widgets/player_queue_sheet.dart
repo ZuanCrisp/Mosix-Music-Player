@@ -14,6 +14,7 @@ import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/expressive_icon_button.dart';
 import 'package:mosix/widgets/now_playing_indicator.dart';
 import 'package:mosix/widgets/player_playback_controls.dart';
+import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
 import 'package:mosix/widgets/player_queue_artwork.dart';
 import 'package:mosix/widgets/player_queue_dismissible.dart';
 import 'package:mosix/widgets/queue_save_playlist.dart';
@@ -127,6 +128,8 @@ class _PlayerQueueSheetState extends ConsumerState<PlayerQueueSheet> {
       currentMediaItemProvider.select((s) => s.value?.id),
     );
     if (queue.isNotEmpty && currentId != null) _openAtPlayingSong();
+    // By position: a song queued twice has two rows with one id.
+    final currentIndex = ref.watch(currentQueueIndexProvider);
     // A queue that got shorter leaves room its sheet gives back.
     ref.listen(playQueueProvider.select((state) => state.value?.length), (
       _,
@@ -137,6 +140,7 @@ class _PlayerQueueSheetState extends ConsumerState<PlayerQueueSheet> {
     final controller = ref.read(musicPlayerControllerProvider);
     // Locked: no reordering or swiping songs away here; adding still works.
     final locked = ref.watch(settingsProvider.select((s) => s.queueLocked));
+    final songs = ref.watch(playerMediaKindProvider).isSong;
     final swipeToPlayNext = queueEntrySwipeEnabled(ref);
     final textTheme = Theme.of(context).textTheme;
     final expressive = materialExpressiveEnabled(context);
@@ -162,15 +166,18 @@ class _PlayerQueueSheetState extends ConsumerState<PlayerQueueSheet> {
                         ),
                       ),
               ),
-              ExpressiveIconButton(
-                tooltip: context.l10n.queueSaveAsPlaylist,
-                icon: const Icon(Icons.playlist_add),
-                foregroundColor: colorScheme.onSurfaceVariant,
-                onPressed: queue.isEmpty
-                    ? null
-                    : () => saveQueueAsPlaylist(context, ref),
-              ),
-              const SizedBox(width: 4),
+              // Playlists, autoplay, repeat and shuffle are for songs.
+              if (songs) ...[
+                ExpressiveIconButton(
+                  tooltip: context.l10n.queueSaveAsPlaylist,
+                  icon: const Icon(Icons.playlist_add),
+                  foregroundColor: colorScheme.onSurfaceVariant,
+                  onPressed: queue.isEmpty
+                      ? null
+                      : () => saveQueueAsPlaylist(context, ref),
+                ),
+                const SizedBox(width: 4),
+              ],
               ExpressiveIconButton(
                 selected: locked,
                 tooltip: locked
@@ -184,24 +191,26 @@ class _PlayerQueueSheetState extends ConsumerState<PlayerQueueSheet> {
                 onPressed: () =>
                     ref.read(settingsProvider.notifier).setQueueLocked(!locked),
               ),
-              const SizedBox(width: 4),
-              PlayerPlaybackModeButton(
-                mode: PlayerPlaybackMode.autoplay,
-                colorScheme: colorScheme,
-                secondary: true,
-              ),
-              const SizedBox(width: 4),
-              PlayerPlaybackModeButton(
-                mode: PlayerPlaybackMode.repeat,
-                colorScheme: colorScheme,
-                secondary: true,
-              ),
-              const SizedBox(width: 4),
-              PlayerPlaybackModeButton(
-                mode: PlayerPlaybackMode.shuffle,
-                colorScheme: colorScheme,
-                secondary: true,
-              ),
+              if (songs) ...[
+                const SizedBox(width: 4),
+                PlayerPlaybackModeButton(
+                  mode: PlayerPlaybackMode.autoplay,
+                  colorScheme: colorScheme,
+                  secondary: true,
+                ),
+                const SizedBox(width: 4),
+                PlayerPlaybackModeButton(
+                  mode: PlayerPlaybackMode.repeat,
+                  colorScheme: colorScheme,
+                  secondary: true,
+                ),
+                const SizedBox(width: 4),
+                PlayerPlaybackModeButton(
+                  mode: PlayerPlaybackMode.shuffle,
+                  colorScheme: colorScheme,
+                  secondary: true,
+                ),
+              ],
             ],
           ),
         ),
@@ -255,6 +264,7 @@ class _PlayerQueueSheetState extends ConsumerState<PlayerQueueSheet> {
                           final t = _liftSpring.transform(animation.value);
                           return Transform.scale(
                             scale: 1 + 0.03 * t,
+                            filterQuality: t != 0 ? FilterQuality.low : null,
                             child: Material(
                               elevation: 6 * t.clamp(0.0, 1.0),
                               color: rowColor,
@@ -276,7 +286,7 @@ class _PlayerQueueSheetState extends ConsumerState<PlayerQueueSheet> {
                     height: _passedRowHeight,
                   );
                 }
-                final isCurrent = currentId == item.id;
+                final isCurrent = i == currentIndex;
                 final radius = connectedRowRadius(
                   context,
                   first: i == 0,
@@ -356,7 +366,7 @@ class _PlayerQueueSheetState extends ConsumerState<PlayerQueueSheet> {
                           ),
                         ),
                         subtitle: Text(
-                          item.artist ?? '',
+                          playerQueueSubtitle(context.l10n, ref, item),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: textTheme.bodySmall?.copyWith(
@@ -397,8 +407,9 @@ class _PlayerQueueSheetState extends ConsumerState<PlayerQueueSheet> {
     try {
       if (!await controller.shuffleLibrary()) {
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.nowPlayingLibraryEmpty)),
+        showAppSnackBar(
+          context,
+          content: Text(context.l10n.nowPlayingLibraryEmpty),
         );
         return;
       }
@@ -407,13 +418,10 @@ class _PlayerQueueSheetState extends ConsumerState<PlayerQueueSheet> {
       }
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.l10n.nowPlayingShuffleLibraryFailed(
-              context.friendlyError(e),
-            ),
-          ),
+      showAppSnackBar(
+        context,
+        content: Text(
+          context.l10n.nowPlayingShuffleLibraryFailed(context.friendlyError(e)),
         ),
       );
     }

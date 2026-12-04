@@ -3,6 +3,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -159,6 +160,51 @@ void main() {
         await tester.pumpAndSettle();
         expect(selection, ('${qualityCount - 1}', 'example'));
         expect(find.byType(DownloadServicePicker), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final mosix in [false, true]) {
+    testWidgets(
+      'a provider without quality choices still downloads (Mosix=$mosix)',
+      (tester) async {
+        (String, String)? selection;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              extensionProvider.overrideWith(() => _Extensions(0)),
+              settingsProvider.overrideWith(FixedSettingsNotifier.new),
+            ],
+            child: MaterialApp(
+              theme: mosix ? MosixTheme.build(Brightness.dark) : null,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => DownloadServicePicker.show(
+                      context,
+                      trackName: 'Example track',
+                      onSelect: (quality, service) =>
+                          selection = (quality, service),
+                    ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('This provider has no quality choices'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Download'));
+        await tester.pumpAndSettle();
+        expect(selection, (const AppSettings().audioQuality, 'example'));
         expect(tester.takeException(), isNull);
       },
     );

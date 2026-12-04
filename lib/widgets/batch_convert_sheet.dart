@@ -349,7 +349,9 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
 
   Widget _sheetSurface({required Widget child}) {
     final content = SafeArea(child: child);
-    return context.isMosix ? MosixGlassPanel.overlay(child: content) : content;
+    return context.isMosix
+        ? MosixGlassPanel.overlay(refracts: false, child: content)
+        : content;
   }
 
   /// Which TPDF Smart dither adds: plain or high-pass.

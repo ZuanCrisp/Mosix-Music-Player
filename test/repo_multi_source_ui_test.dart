@@ -3,12 +3,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/screens/repo/extension_details_screen.dart';
 import 'package:mosix/screens/repo/repositories_screen.dart';
 import 'package:mosix/screens/repo_tab.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/extension_repo_card.dart';
+import 'package:mosix/widgets/extension_row.dart';
+import 'package:mosix/widgets/profile_avatar.dart';
 
 import 'support/tooltip_finder.dart';
 
@@ -97,6 +101,12 @@ class _Repo extends RepoNotifier {
     if (state.registryUrls.contains(url)) {
       return RepoAddResult(RepoAddStatus.duplicate, registryUrl: url);
     }
+    if (!url.startsWith('https://')) {
+      return RepoAddResult(
+        RepoAddStatus.failed,
+        error: 'registry URL is invalid: $url',
+      );
+    }
     added.add(url);
     state = state.copyWith(registryUrls: [...state.registryUrls, url]);
     return RepoAddResult(RepoAddStatus.added, registryUrl: url);
@@ -105,6 +115,23 @@ class _Repo extends RepoNotifier {
   @override
   Future<void> changeExtensionSource(String id, String url) async {
     moved.add((id, url));
+  }
+}
+
+class _RemovingExtensions extends ExtensionNotifier {
+  _RemovingExtensions({required this.succeeds});
+
+  final bool succeeds;
+  final removed = <String>[];
+
+  @override
+  ExtensionState build() => const ExtensionState(isInitialized: true);
+
+  @override
+  Future<bool> removeExtension(String extensionId) async {
+    removed.add(extensionId);
+    if (!succeeds) state = state.copyWith(error: 'Package is locked');
+    return succeeds;
   }
 }
 
@@ -181,9 +208,30 @@ void main() {
 
         await tester.tap(find.byKey(const ValueKey('repository-add')));
         await _settle(tester);
+        await submit('');
+        expect(find.text('Enter the repository address first'), findsOneWidget);
+        await submit('example');
+        expect(
+          find.textContaining('This is not a repository address'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('registry URL'), findsNothing);
+        expect(repo.added, isEmpty);
+
         await submit(_first);
         expect(find.text('This repository is already added'), findsOneWidget);
         expect(repo.added, isEmpty);
+
+        // Editing the address answers the error, which leaves at once.
+        await tester.enterText(
+          find.descendant(
+            of: find.byKey(const ValueKey('repository-url-field')),
+            matching: find.byType(EditableText),
+          ),
+          _third,
+        );
+        await tester.pump();
+        expect(find.text('This repository is already added'), findsNothing);
 
         await submit(_third);
         expect(repo.added, [_third]);
@@ -226,6 +274,64 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
+    for (final succeeds in [true, false]) {
+      testWidgets('$style store page uninstall '
+          '${succeeds ? 'says so and closes' : 'failure stays open'}', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(800, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final extensions = _RemovingExtensions(succeeds: succeeds);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              repoProvider.overrideWith(_Repo.new),
+              extensionProvider.overrideWith(() => extensions),
+            ],
+            child: MaterialApp(
+              theme: mosix
+                  ? MosixTheme.build(Brightness.light)
+                  : AppTheme.light(),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            ExtensionDetailsScreen(extension: _sources.first),
+                      ),
+                    ),
+                    child: const Text('Open store page'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open store page'));
+        await _settle(tester);
+        await tester.tap(findByTooltip('Uninstall'));
+        await _settle(tester);
+        await tester.tap(find.text('Uninstall').last);
+        await _settle(tester);
+        expect(extensions.removed, ['ext-a']);
+        if (succeeds) {
+          expect(find.text('Example extension removed'), findsOneWidget);
+          expect(find.byType(ExtensionDetailsScreen), findsNothing);
+        } else {
+          expect(
+            find.text("Couldn't remove Example extension: Package is locked"),
+            findsOneWidget,
+          );
+          expect(find.byType(ExtensionDetailsScreen), findsOneWidget);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+
     testWidgets('$style store page explains a repository that dropped the '
         'extension', (tester) async {
       tester.view.physicalSize = const Size(800, 1600);
@@ -245,6 +351,39 @@ void main() {
         find.descendant(of: row, matching: find.text('Example Three')),
         findsOneWidget,
       );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('$style first repository form says why nothing was added', (
+      tester,
+    ) async {
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        paths,
+        (_) async => '/tmp/mosix-repo-test',
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+      final repo = _Repo(urls: const []);
+      await tester.pumpWidget(app(repo, const RepoTab()));
+      await _settle(tester);
+
+      await tester.tap(find.text('Add Repository'));
+      await _settle(tester);
+      expect(find.text('Enter the repository address first'), findsOneWidget);
+
+      // Typing an address answers the error, which leaves at once.
+      await tester.enterText(find.byType(EditableText), 'example');
+      await tester.pump();
+      expect(find.text('Enter the repository address first'), findsNothing);
+      await tester.tap(find.text('Add Repository'));
+      await _settle(tester);
+      expect(
+        find.textContaining('This is not a repository address'),
+        findsOneWidget,
+      );
+      expect(repo.added, isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
@@ -270,6 +409,36 @@ void main() {
           find.text('Example One'),
           urls.length > 1 ? findsOne : findsNothing,
         );
+        // The row says its version and that it is installed in both
+        // styles; Mosix lists it on the page, with no card or outline.
+        final row = find.ancestor(
+          of: find.text('Example extension'),
+          matching: find.byType(ExtensionRow),
+        );
+        expect(
+          find.descendant(of: row, matching: find.text('v1.0.0')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: row, matching: find.text('Installed')),
+          findsOneWidget,
+        );
+        if (mosix) {
+          expect(find.byType(ExtensionRepoCard), findsNothing);
+          expect(find.byType(OutlinedButton), findsNothing);
+        }
+        // Mosix ends the title's line with the profile, as on every tab,
+        // and the repositories button sits before it.
+        final profile = find.byType(HomeProfileButton);
+        expect(profile, mosix ? findsOneWidget : findsNothing);
+        if (mosix) {
+          final repositories = findByTooltip('Repositories');
+          expect(repositories, findsOneWidget);
+          expect(
+            tester.getCenter(repositories).dx,
+            lessThan(tester.getTopLeft(profile).dx),
+          );
+        }
         await tester.pumpWidget(const SizedBox.shrink());
       });
     }

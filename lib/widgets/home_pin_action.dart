@@ -1,9 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/home_layout.dart';
 import 'package:mosix/models/home_pin.dart';
 import 'package:mosix/providers/home_pins_provider.dart';
 import 'package:mosix/providers/library_browse_provider.dart';
+import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/screens/settings/home_layout_page.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/utils/home_sections.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 
@@ -55,11 +62,42 @@ ContextMenuAction homePinMenuAction(
     icon: Icons.push_pin_outlined,
     label: l10n.homePinAdd,
     onSelected: () {
-      if (pins.add(pin) || !context.mounted) return;
-      showAppSnackBar(
-        context,
-        content: Text(l10n.homePinLimit(HomePinsNotifier.limit)),
-      );
+      final added = pins.add(pin);
+      if (!context.mounted) return;
+      if (!added) {
+        showAppSnackBar(
+          context,
+          content: Text(l10n.homePinLimit(HomePinsNotifier.limit)),
+        );
+        return;
+      }
+      _sayWhenPinsHidden(context, ref);
     },
+  );
+}
+
+/// A pin only shows in the Pinned section, or among the Shortcuts on
+/// Material phones and tablets. While that section is off, say so.
+void _sayWhenPinsHidden(BuildContext context, WidgetRef ref) {
+  final section =
+      HomeSection.pins.availableIn(
+        mosix: context.isMosix,
+        desktop: isDesktopPlatform,
+      )
+      ? HomeSection.pins
+      : HomeSection.shortcuts;
+  if (ref.read(settingsProvider).homeShows(section)) return;
+  final l10n = context.l10n;
+  showAppSnackBar(
+    context,
+    content: Text(l10n.homePinSectionOff(homeSectionName(l10n, section))),
+    action: SnackBarAction(
+      label: l10n.homeEdit,
+      onPressed: () {
+        if (context.mounted) {
+          pushPage<void>(context, (_) => const HomeLayoutPage());
+        }
+      },
+    ),
   );
 }

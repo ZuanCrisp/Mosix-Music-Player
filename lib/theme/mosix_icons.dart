@@ -71,6 +71,8 @@ IconData _cupertinoFor(IconData icon) {
     // The filled pin marks Unpin, as the slashed pin does in Mosix.
     Icons.push_pin => CupertinoIcons.pin_slash,
     Icons.vertical_align_top => CupertinoIcons.arrow_up_to_line,
+    Icons.vertical_align_bottom => CupertinoIcons.arrow_down_to_line,
+    Icons.vertical_align_center => CupertinoIcons.arrow_up_arrow_down,
     Icons.arrow_back || Icons.chevron_left => CupertinoIcons.back,
     Icons.chevron_right => CupertinoIcons.forward,
     Icons.arrow_forward || Icons.arrow_forward_rounded => mosixArrowForward,
@@ -243,7 +245,8 @@ IconData _cupertinoFor(IconData icon) {
     Icons.refresh ||
     Icons.refresh_rounded ||
     Icons.update ||
-    Icons.system_update => CupertinoIcons.arrow_clockwise,
+    Icons.system_update ||
+    Icons.system_update_outlined => CupertinoIcons.arrow_clockwise,
     Icons.undo => CupertinoIcons.arrow_uturn_left,
     Icons.content_copy_outlined ||
     Icons.content_copy_rounded ||
@@ -295,7 +298,11 @@ IconData _cupertinoFor(IconData icon) {
     Icons.video_library ||
     Icons.video_library_outlined ||
     Icons.smart_display_outlined => CupertinoIcons.play_rectangle,
-    Icons.podcasts => CupertinoIcons.mic,
+    // Artists already take the microphone.
+    Icons.podcasts => CupertinoIcons.antenna_radiowaves_left_right,
+    Icons.radio ||
+    Icons.radio_outlined => CupertinoIcons.dot_radiowaves_left_right,
+    Icons.auto_stories_outlined || Icons.menu_book => CupertinoIcons.book,
     Icons.monitor_heart_outlined => CupertinoIcons.waveform_path_ecg,
     Icons.warning_amber_rounded ||
     Icons.warning_amber_outlined => CupertinoIcons.exclamationmark_triangle,

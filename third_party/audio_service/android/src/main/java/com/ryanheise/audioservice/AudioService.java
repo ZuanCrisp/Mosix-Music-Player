@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.text.TextUtils;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -73,6 +74,9 @@ public class AudioService extends MediaBrowserServiceCompat {
     public static final int KEYCODE_BYPASS_PLAY = KeyEvent.KEYCODE_MUTE;
     public static final int KEYCODE_BYPASS_PAUSE = KeyEvent.KEYCODE_MEDIA_RECORD;
     public static final int MAX_COMPACT_ACTIONS = 3;
+    // Matches Android's conventional window for a headset's double/triple
+    // press gesture without making a normal play/pause press feel sluggish.
+    private static final long HEADSET_MULTI_CLICK_TIMEOUT_MS = 300L;
     private static final int ART_CACHE_ENTRIES = 3;
     private static final String NOTIFICATION_ART = "notification";
     private static final long AUTO_ENABLED_ACTIONS = PlaybackStateCompat.ACTION_STOP
@@ -104,6 +108,13 @@ public class AudioService extends MediaBrowserServiceCompat {
 
     static volatile AudioService instance;
     private volatile boolean destroyed;
+    private boolean channelCreated;
+    private PendingIntent cachedDeleteIntent;
+    private PendingIntent cachedStopIntent;
+    private boolean sessionModesSent;
+    private int lastSentRepeatMode = -1;
+    private int lastSentShuffleMode = -1;
+    private boolean lastSentCaptioningEnabled;
     private static PendingIntent contentIntent;
     private static ServiceListener listener;
     private static volatile List<MediaSessionCompat.QueueItem> queue = Collections.emptyList();
@@ -418,6 +429,7 @@ public class AudioService extends MediaBrowserServiceCompat {
     public void configure(AudioServiceConfig config) {
         this.config = config;
         controlsConfigured = false;
+        channelCreated = false;
         notificationChannelId = (config.androidNotificationChannelId != null)
             ? config.androidNotificationChannelId
             : getApplication().getPackageName() + ".channel";
@@ -618,9 +630,19 @@ public class AudioService extends MediaBrowserServiceCompat {
         }
 
         mediaSession.setPlaybackState(stateBuilder.build());
-        mediaSession.setRepeatMode(repeatMode);
-        mediaSession.setShuffleMode(shuffleMode);
-        mediaSession.setCaptioningEnabled(captioningEnabled);
+        if (!sessionModesSent || repeatMode != lastSentRepeatMode) {
+            mediaSession.setRepeatMode(repeatMode);
+            lastSentRepeatMode = repeatMode;
+        }
+        if (!sessionModesSent || shuffleMode != lastSentShuffleMode) {
+            mediaSession.setShuffleMode(shuffleMode);
+            lastSentShuffleMode = shuffleMode;
+        }
+        if (!sessionModesSent || captioningEnabled != lastSentCaptioningEnabled) {
+            mediaSession.setCaptioningEnabled(captioningEnabled);
+            lastSentCaptioningEnabled = captioningEnabled;
+        }
+        sessionModesSent = true;
 
         if (!wasPlaying && playing) {
             enterPlayingState();
@@ -695,7 +717,7 @@ public class AudioService extends MediaBrowserServiceCompat {
                 builder.setLargeIcon(MediaArtwork.copy(artBitmap, 256, artCopies, NOTIFICATION_ART));
         }
         if (config.androidNotificationClickStartsActivity)
-            builder.setContentIntent(mediaSession.getController().getSessionActivity());
+            builder.setContentIntent(contentIntent != null ? contentIntent : mediaSession.getController().getSessionActivity());
         // TODO: Look at setColorized
         if (config.notificationColor != -1)
             builder.setColor(config.notificationColor);
@@ -709,7 +731,10 @@ public class AudioService extends MediaBrowserServiceCompat {
         }
         if (config.androidNotificationOngoing) {
             style.setShowCancelButton(true);
-            style.setCancelButtonIntent(buildMediaButtonPendingIntent(PlaybackStateCompat.ACTION_STOP));
+            if (cachedStopIntent == null) {
+                cachedStopIntent = buildMediaButtonPendingIntent(PlaybackStateCompat.ACTION_STOP);
+            }
+            style.setCancelButtonIntent(cachedStopIntent);
             builder.setOngoing(true);
         }
         builder.setStyle(style);
@@ -728,12 +753,15 @@ public class AudioService extends MediaBrowserServiceCompat {
         // a new notification.
         NotificationCompat.Builder notificationBuilder = null;
         if (notificationBuilder == null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !channelCreated)
                 createChannel();
+            if (cachedDeleteIntent == null) {
+                cachedDeleteIntent = buildDeletePendingIntent();
+            }
             notificationBuilder = new NotificationCompat.Builder(this, notificationChannelId)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setShowWhen(false)
-                    .setDeleteIntent(buildDeletePendingIntent())
+                    .setDeleteIntent(cachedDeleteIntent)
             ;
         }
         int iconId = getResourceId(config.androidNotificationIcon);
@@ -758,6 +786,7 @@ public class AudioService extends MediaBrowserServiceCompat {
                 channel.setDescription(config.androidNotificationChannelDescription);
             notificationManager.createNotificationChannel(channel);
         }
+        channelCreated = true;
     }
 
     private void updateNotification() {
@@ -817,6 +846,9 @@ public class AudioService extends MediaBrowserServiceCompat {
 
     private void releaseMediaSession() {
         if (mediaSession == null) return;
+        if (mediaSessionCallback != null) {
+            mediaSessionCallback.cancelPendingHeadsetClick();
+        }
         deactivateMediaSession();
         mediaSession.release();
         mediaSession = null;
@@ -900,6 +932,10 @@ public class AudioService extends MediaBrowserServiceCompat {
         synchronized (mediaMetadataCache) {
             mediaMetadataCache.setCurrent(mediaMetadata.getString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID), mediaMetadata);
         }
+        MediaDescriptionCompat previous = this.mediaMetadata != null
+                ? this.mediaMetadata.getDescription()
+                : null;
+        Bitmap previousArt = artBitmap;
         this.mediaMetadata = mediaMetadata;
         artBitmap = bitmap != null && !bitmap.isRecycled() ? bitmap : null;
         PlaybackStateCompat state = mediaSession.getController().getPlaybackState();
@@ -910,7 +946,18 @@ public class AudioService extends MediaBrowserServiceCompat {
             extras.putString(MediaConstants.PLAYBACK_STATE_EXTRAS_KEY_MEDIA_ID, mediaId);
             mediaSession.setPlaybackState(new PlaybackStateCompat.Builder(state).setExtras(extras).build());
         }
-        updateNotification();
+        // The notification carries its own title, text and cover, which watches
+        // and some lock screens read, so only a publish that changes none of
+        // them skips the notify call.
+        MediaDescriptionCompat current = mediaMetadata.getDescription();
+        boolean sameContent = previous != null
+                && previousArt == artBitmap
+                && TextUtils.equals(previous.getTitle(), current.getTitle())
+                && TextUtils.equals(previous.getSubtitle(), current.getSubtitle())
+                && TextUtils.equals(previous.getDescription(), current.getDescription());
+        if (Build.VERSION.SDK_INT < 33 || !notificationCreated || !sameContent) {
+            updateNotification();
+        }
     }
 
     private static boolean hasMediaId(PlaybackStateCompat state, String mediaId) {
@@ -979,6 +1026,12 @@ public class AudioService extends MediaBrowserServiceCompat {
     }
 
     public class MediaSessionCallback extends MediaSessionCompat.Callback {
+        private final HeadsetClickTracker headsetClickTracker = new HeadsetClickTracker();
+        private final Runnable dispatchHeadsetClick = () -> {
+            final MediaButton button = headsetClickTracker.consumeButton();
+            if (listener != null) listener.onClick(button);
+        };
+
         @Override
         public void onAddQueueItem(MediaDescriptionCompat description) {
             if (listener == null) return;
@@ -1091,11 +1144,46 @@ public class AudioService extends MediaBrowserServiceCompat {
                     // These are the "genuine" media button click events
                 case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
                 case KeyEvent.KEYCODE_HEADSETHOOK:
-                    listener.onClick(eventToButton(event));
+                    if (MediaKeyCommand.isHeldRepeat(event.getKeyCode(), event.getRepeatCount())) {
+                        break;
+                    }
+                    if (isMultiPressHeadsetButton(event)) {
+                        registerHeadsetClick();
+                        break;
+                    }
+                    switch (MediaKeyCommand.of(event.getKeyCode())) {
+                    case play:
+                        onPlay();
+                        break;
+                    case pause:
+                        onPause();
+                        break;
+                    default:
+                        listener.onClick(eventToButton(event));
+                        break;
+                    }
                     break;
                 }
             }
             return true;
+        }
+
+        private boolean isMultiPressHeadsetButton(KeyEvent event) {
+            final int keyCode = event.getKeyCode();
+            return event.getRepeatCount() == 0 &&
+                (keyCode == KeyEvent.KEYCODE_HEADSETHOOK ||
+                    keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+        }
+
+        private void registerHeadsetClick() {
+            headsetClickTracker.addClick();
+            handler.removeCallbacks(dispatchHeadsetClick);
+            handler.postDelayed(dispatchHeadsetClick, HEADSET_MULTI_CLICK_TIMEOUT_MS);
+        }
+
+        void cancelPendingHeadsetClick() {
+            handler.removeCallbacks(dispatchHeadsetClick);
+            headsetClickTracker.clear();
         }
 
         private MediaButton eventToButton(KeyEvent event) {

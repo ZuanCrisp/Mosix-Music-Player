@@ -272,7 +272,72 @@ void main() {
     },
   );
 
+  test('a full preset list refuses an import with its own error', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final notifier = container.read(equalizerProvider.notifier);
+    await notifier.ensureLoaded();
+    final preset = notifier.exportPreset('One more');
+    expect(EqualizerController.isPresetFile(preset), isTrue);
+    expect(EqualizerController.isPresetFile('Filter 1: ON PK'), isFalse);
+    notifier.replacePresets([
+      for (var i = 0; i < EqualizerController.maxPresets; i++)
+        EqualizerPreset('Preset $i', const EqualizerSettings()),
+    ]);
+    expect(
+      () => notifier.importFile(preset),
+      throwsA(isA<EqualizerPresetLimit>()),
+    );
+    expect(
+      () => notifier.savePreset('Another'),
+      throwsA(isA<EqualizerPresetLimit>()),
+    );
+  });
+
   for (final mosix in [false, true]) {
+    testWidgets('a full filter list says why Add filter is off '
+        '(Mosix=$mosix)', (tester) async {
+      tester.view.physicalSize = const Size(420, 4000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: mosix
+                ? MosixTheme.build(Brightness.light)
+                : AppTheme.light(),
+            locale: const Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const EqualizerScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final notifier = container.read(equalizerProvider.notifier);
+      notifier.update(
+        const EqualizerSettings(parametric: true, filters: [EqualizerFilter()]),
+      );
+      await tester.pumpAndSettle();
+      const note = 'Up to 20 filters. Remove one to add another.';
+      expect(find.text(note), findsNothing);
+      notifier.update(
+        EqualizerSettings(
+          parametric: true,
+          filters: [
+            for (var i = 0; i < EqualizerSettings.maxFilters; i++)
+              const EqualizerFilter(),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(note), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('the page edits filters (Mosix=$mosix)', (tester) async {
       tester.view.physicalSize = const Size(420, 2600);
       tester.view.devicePixelRatio = 1;
@@ -340,6 +405,19 @@ void main() {
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(settings().filters.single.gain, -24);
+      // Text that is not a number keeps the dialog open and says why.
+      await tester.tap(find.byTooltip('Type the value: Gain'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText), '-');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a number from -24 to 24'), findsOneWidget);
+      expect(settings().filters.single.gain, -24);
+      await tester.enterText(find.byType(EditableText), '-99');
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a number from -24 to 24'), findsNothing);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
       expect(find.text('105.5 Hz'), findsWidgets);
 
       await tester.tapAt(const Offset(10, 10));

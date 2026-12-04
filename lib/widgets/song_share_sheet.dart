@@ -1,5 +1,8 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/track.dart';
+import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/cross_extension_share_sheet.dart';
@@ -12,12 +15,52 @@ String songShareText(String title, String artist) {
   return by.isEmpty ? name : '$name - $by';
 }
 
+/// The most songs a shared playlist lists, so the message stays sendable.
+const playlistShareSongLimit = 200;
+
+/// The text a playlist is shared as: its name, then its songs in order.
+/// [more] words the line for the songs past [playlistShareSongLimit].
+String playlistShareText(
+  String name,
+  List<Track> tracks, {
+  required String Function(int count) more,
+}) {
+  final listed = tracks.take(playlistShareSongLimit).toList();
+  return [
+    name.trim(),
+    '',
+    for (final (index, track) in listed.indexed)
+      '${index + 1}. ${songShareText(track.name, track.artistName)}',
+    if (tracks.length > listed.length) more(tracks.length - listed.length),
+  ].join('\n');
+}
+
+/// Shares a playlist as text out of [button]: a playlist has no link of
+/// its own, and its songs are what the other person can look up.
+Future<void> sharePlaylist(
+  BuildContext button, {
+  required String name,
+  required List<Track> tracks,
+}) => SharePlus.instance.share(
+  ShareParams(
+    text: playlistShareText(
+      name,
+      tracks,
+      more: button.l10n.reorganizeLibraryMoreChanges,
+    ),
+    subject: name.trim(),
+    sharePositionOrigin: shareOriginOf(button),
+  ),
+);
+
 /// Share for a song: its name as text, or its link on one of the person's
-/// services, which are searched for it when Share link is picked.
+/// services, which are searched for it when Share link is picked. An album
+/// is shared the same way with [album] set.
 Future<void> showSongShare(
   BuildContext context, {
   required String title,
   required String artist,
+  bool album = false,
 }) {
   final root = Navigator.of(context, rootNavigator: true).context;
   final text = songShareText(title, artist);
@@ -46,23 +89,44 @@ Future<void> showSongShare(
               },
             ),
           ),
-          AppSheetOption(
-            key: const ValueKey('song-share-link'),
-            leading: const AppIcon(Icons.link_rounded),
-            title: Text(sheetContext.l10n.shareSongLink),
-            subtitle: Text(sheetContext.l10n.shareSongLinkSubtitle),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              // The opener's own theme, as the player has, while it lasts.
-              final host = context.mounted ? context : root;
-              if (!host.mounted) return;
-              CrossExtensionShareSheet.show(
-                host,
-                name: title.trim(),
-                artists: artist.trim(),
-                type: 'track',
-                sourceExtensionId: '',
-                share: true,
+          Consumer(
+            builder: (rowContext, ref, _) {
+              // Greyed with its reason while no service can look a song up.
+              final canLookUp = ref.watch(
+                extensionProvider.select(
+                  (state) =>
+                      !state.isInitialized ||
+                      state.extensions.any(
+                        (ext) => ext.enabled && ext.hasMetadataProvider,
+                      ),
+                ),
+              );
+              return AppSheetOption(
+                key: const ValueKey('song-share-link'),
+                leading: const AppIcon(Icons.link_rounded),
+                title: Text(rowContext.l10n.shareSongLink),
+                subtitle: Text(
+                  !canLookUp
+                      ? rowContext.l10n.shareSongLinkNoServices
+                      : album
+                      ? rowContext.l10n.shareAlbumLinkSubtitle
+                      : rowContext.l10n.shareSongLinkSubtitle,
+                ),
+                enabled: canLookUp,
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  // The opener's own theme, as the player has, while it lasts.
+                  final host = context.mounted ? context : root;
+                  if (!host.mounted) return;
+                  CrossExtensionShareSheet.show(
+                    host,
+                    name: title.trim(),
+                    artists: artist.trim(),
+                    type: album ? 'album' : 'track',
+                    sourceExtensionId: '',
+                    share: true,
+                  );
+                },
               );
             },
           ),

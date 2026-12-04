@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,6 +19,7 @@ import 'package:mosix/widgets/desktop/desktop_shortcuts.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart';
 import 'package:mosix/widgets/desktop/desktop_window_controls.dart';
 
+import 'support/app_icon_finder.dart';
 import 'support/tooltip_finder.dart';
 
 const _channel = MethodChannel('com.zuancrisp.mosix/window');
@@ -307,6 +309,30 @@ void main() {
         await tester.pumpAndSettle();
         expect(desktopWindowFullScreen.value, isTrue);
         expect(find.text('content'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'the window mode sheet marks the current mode (Mosix: $mosix)',
+      (tester) async {
+        await pumpApp(
+          tester,
+          mosix: mosix,
+          home: const Scaffold(body: DesktopWindowModeSetting()),
+        );
+        await tester.tap(find.text('Window mode'));
+        await tester.pumpAndSettle();
+        final check = findAppIcon(Icons.check);
+        expect(check, findsOneWidget);
+        expect(
+          tester.getCenter(check).dy,
+          closeTo(tester.getCenter(find.text('Windowed').last).dy, 2),
+        );
+        // Only the setting row behind the sheet opens something.
+        expect(
+          findAppIcon(mosix ? CupertinoIcons.forward : Icons.chevron_right),
+          findsOneWidget,
+        );
       },
     );
 

@@ -21,14 +21,16 @@ import 'package:mosix/services/local_track_redownload_service.dart';
 import 'package:mosix/services/playable_media.dart' show PlayableMedia;
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
+import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/utils/desktop_platform.dart';
-import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/widgets/app_choice_chip.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/hover_play_button.dart';
 import 'package:mosix/widgets/desktop/library_track_menu.dart';
+import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/library_track_selection_bar.dart';
 import 'package:mosix/widgets/library_selection_playback_actions.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
@@ -164,6 +166,7 @@ class _LibrarySearchResultsState extends ConsumerState<LibrarySearchResults> {
   void _finishSelectionAction() {
     _exitSelection();
     ref.invalidate(librarySearchProvider);
+    ref.invalidate(libraryTypoSearchProvider);
   }
 
   void _hideSelectionBar() {
@@ -424,9 +427,7 @@ class _LibrarySearchResultsState extends ConsumerState<LibrarySearchResults> {
       }
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.snackbarCannotOpenFile('$error'))),
-      );
+      showCannotOpenFileSnackBar(context, error);
     }
   }
 
@@ -452,8 +453,7 @@ class _LibrarySearchResultsState extends ConsumerState<LibrarySearchResults> {
               .where(
                 (song) =>
                     identical(song, placed.item) ||
-                    (song.filePath.trim().isNotEmpty &&
-                        !isCueVirtualPath(song.filePath)),
+                    song.filePath.trim().isNotEmpty,
               )
               .toList(growable: false);
     final start = placed == null ? 0 : songs.indexOf(placed.item);
@@ -532,7 +532,6 @@ class _LibrarySearchResultsState extends ConsumerState<LibrarySearchResults> {
                     onPressed: play(playback),
                   ),
                   onOpenDetails: () => _open(hit),
-                  path: hit.samplePath,
                 )
               : const Icon(Icons.chevron_right),
           // Long-press selects songs for the Library batch actions; while
@@ -543,7 +542,6 @@ class _LibrarySearchResultsState extends ConsumerState<LibrarySearchResults> {
               ? song
                     ? songRowTap(
                         ref,
-                        path: hit.samplePath,
                         openDetails: () => _open(hit),
                         play: play(playback),
                       )
@@ -672,90 +670,96 @@ class _LibrarySearchResultsState extends ConsumerState<LibrarySearchResults> {
     return SizedBox(
       key: ValueKey('${hit.kind.name}:${hit.source}:${hit.id}'),
       width: size,
-      child: GestureDetector(
-        onSecondaryTapUp: (details) =>
-            _showHitMenu(hit, details.globalPosition),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          // While selecting, song taps toggle and other results stay inert.
-          onTap: !_selecting
-              ? () => _open(hit)
-              : song
-              ? () => _toggleSelection(hit)
-              : null,
-          onLongPress: song ? () => _toggleSelection(hit) : null,
-          child: Column(
-            crossAxisAlignment: artist
-                ? CrossAxisAlignment.center
-                : CrossAxisAlignment.start,
-            children: [
-              SizedBox.square(
-                dimension: size,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ClipRRect(
-                      borderRadius: radius,
-                      child: hit.cover?.isNotEmpty == true
-                          ? LocalOrNetworkCoverImage(
-                              url: hit.cover!,
-                              placeholder: fallback,
-                              songFile: hit.samplePath,
-                            )
-                          : fallback(context),
-                    ),
-                    if (selected) ...[
+      // On a computer the shared region opens the menu (on the press in
+      // Mosix) and takes the menu key.
+      child: DesktopContextMenuRegion(
+        onContextMenu: (position) => _showHitMenu(hit, position),
+        child: GestureDetector(
+          onSecondaryTapUp: isDesktopPlatform || isAndroidTv
+              ? null
+              : (details) => _showHitMenu(hit, details.globalPosition),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            // While selecting, song taps toggle and other results stay inert.
+            onTap: !_selecting
+                ? () => _open(hit)
+                : song
+                ? () => _toggleSelection(hit)
+                : null,
+            onLongPress: song ? () => _toggleSelection(hit) : null,
+            child: Column(
+              crossAxisAlignment: artist
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
+              children: [
+                SizedBox.square(
+                  dimension: size,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
                       ClipRRect(
                         borderRadius: radius,
-                        child: ColoredBox(
-                          color: colorScheme.primary.withValues(alpha: 0.35),
-                        ),
+                        child: hit.cover?.isNotEmpty == true
+                            ? LocalOrNetworkCoverImage(
+                                url: hit.cover!,
+                                placeholder: fallback,
+                                songFile: hit.samplePath,
+                              )
+                            : fallback(context),
                       ),
-                      PositionedDirectional(
-                        top: 8,
-                        end: 8,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: colorScheme.primary,
-                            shape: BoxShape.circle,
-                          ),
-                          padding: const EdgeInsets.all(2),
-                          child: Icon(
-                            Icons.check,
-                            size: 18,
-                            color: colorScheme.onPrimary,
+                      if (selected) ...[
+                        ClipRRect(
+                          borderRadius: radius,
+                          child: ColoredBox(
+                            color: colorScheme.primary.withValues(alpha: 0.35),
                           ),
                         ),
-                      ),
+                        PositionedDirectional(
+                          top: 8,
+                          end: 8,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: colorScheme.primary,
+                              shape: BoxShape.circle,
+                            ),
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(
+                              Icons.check,
+                              size: 18,
+                              color: colorScheme.onPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (song && !_selecting)
+                        DesktopHoverPlayButton(
+                          tooltip: context.l10n.tooltipPlay,
+                          onPlay: () => _open(hit, play: true),
+                        ),
                     ],
-                    if (song && !_selecting)
-                      DesktopHoverPlayButton(
-                        tooltip: context.l10n.tooltipPlay,
-                        onPlay: () => _open(hit, play: true),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                hit.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: artist ? TextAlign.center : TextAlign.start,
-                style: textTheme.bodyLarge,
-              ),
-              if (!artist)
-                Text(
-                  hit.kind == LibrarySearchKind.playlists
-                      ? context.l10n.queueTrackCount(hit.trackCount)
-                      : hit.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
                   ),
                 ),
-            ],
+                const SizedBox(height: 8),
+                Text(
+                  hit.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: artist ? TextAlign.center : TextAlign.start,
+                  style: textTheme.bodyLarge,
+                ),
+                if (!artist)
+                  Text(
+                    hit.kind == LibrarySearchKind.playlists
+                        ? context.l10n.queueTrackCount(hit.trackCount)
+                        : hit.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -926,7 +930,29 @@ class _LibrarySearchResultsState extends ConsumerState<LibrarySearchResults> {
             LibrarySearchKind.playlists,
           ]
         : LibrarySearchKind.values;
+    // An exact hit in any visible section wins. Use page zero to keep that
+    // decision stable when the user asks for more songs or artists.
+    final useTypos =
+        !_lyricsSearch &&
+        kinds.any((kind) => kind.supportsTypos) &&
+        LibrarySearchQuery(widget.query).allowsTypos &&
+        kinds.every((kind) {
+          final first = ref.watch(
+            librarySearchProvider((
+              query: widget.query,
+              kind: kind,
+              limit: (_kind == null ? _overviewPageLimit : 40) + 1,
+              offset: 0,
+            )),
+          );
+          return !first.isLoading &&
+              !first.hasError &&
+              first.value?.isEmpty == true;
+        });
     for (final kind in kinds) {
+      final metadataProvider = useTypos && kind.supportsTypos
+          ? libraryTypoSearchProvider
+          : librarySearchProvider;
       // In the cover layout songs take a shelf too, as every other kind.
       final shelf = shelves && (cover || kind != LibrarySearchKind.songs);
       // A filtered kind's pages fill one grid, so rows run on across pages.
@@ -953,7 +979,7 @@ class _LibrarySearchResultsState extends ConsumerState<LibrarySearchResults> {
         final result = ref.watch(
           _lyricsSearch
               ? libraryLyricsSearchProvider(request)
-              : librarySearchProvider(request),
+              : metadataProvider(request),
         );
         loading |= result.isLoading;
         failed |= result.hasError;
@@ -1037,7 +1063,7 @@ class _LibrarySearchResultsState extends ConsumerState<LibrarySearchResults> {
                       ref.invalidate(libraryLyricsIndexProvider);
                       ref.invalidate(libraryLyricsSearchProvider(request));
                     } else {
-                      ref.invalidate(librarySearchProvider(request));
+                      ref.invalidate(metadataProvider(request));
                     }
                   },
                   child: Text('${_label(kind)} · ${context.l10n.dialogRetry}'),
@@ -1053,7 +1079,7 @@ class _LibrarySearchResultsState extends ConsumerState<LibrarySearchResults> {
           SliverToBoxAdapter(
             child: Center(
               child: AppIconButton(
-                tooltip: _label(kind),
+                tooltip: context.l10n.librarySearchShowMore,
                 icon: const Icon(Icons.expand_more),
                 onPressed: () => setState(() => _pages++),
               ),
@@ -1072,14 +1098,13 @@ class _LibrarySearchResultsState extends ConsumerState<LibrarySearchResults> {
         ),
       );
     } else if (!hasResults && !failed) {
+      // Titled like the online search's empty result.
       slivers.add(
         SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.all(32),
-            child: Text(
-              context.l10n.searchEmptyResultSubtitle,
-              textAlign: TextAlign.center,
-            ),
+          child: EmptyState(
+            icon: Icons.manage_search,
+            title: context.l10n.searchNoResults,
+            message: context.l10n.searchEmptyResultSubtitle,
           ),
         ),
       );

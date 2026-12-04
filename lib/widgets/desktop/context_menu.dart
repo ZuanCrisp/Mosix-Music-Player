@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart' show kPrimaryButton;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kPrimaryButton, kSecondaryButton;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_menu_button.dart';
+import 'package:mosix/widgets/desktop/compact_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
 
@@ -55,48 +57,73 @@ const double _mosixMenuWidth = 280;
 /// with whether a row was chosen.
 ///
 /// The Mosix menu opens out of [origin], the control that asked for it,
-/// or else out of [position].
+/// or else out of [position]. It shows [quickActions] as a row of
+/// shortcuts above the groups; Material lists them as its first group.
+/// [roundControl] is as in [showMosixContextMenu]. On desktop Mosix opens
+/// the compact [CompactMenu] at [position] instead, with [quickActions] as
+/// its first group.
 Future<bool> showContextMenu(
   BuildContext context, {
   required Offset position,
   required List<List<ContextMenuAction>> groups,
+  List<ContextMenuAction> quickActions = const [],
   Offset? origin,
+  bool roundControl = false,
 }) async {
+  final mosix = context.isMosix;
   final visible = [
+    if (!mosix && quickActions.isNotEmpty) quickActions,
     for (final group in groups)
       if (group.isNotEmpty) group,
   ];
-  if (visible.isEmpty) return false;
+  if (visible.isEmpty && quickActions.isEmpty) return false;
   final navigator = Navigator.of(context, rootNavigator: true);
   final themes = InheritedTheme.capture(from: context, to: navigator.context);
-  if (context.isMosix) {
-    final chosen = await showMosixContextMenu<ContextMenuAction>(
-      context: context,
-      // The layout aligns the menu's trailing edge with the anchor's, so a
-      // menu-wide anchor puts its leading edge at the pointer.
-      anchor: Rect.fromLTWH(position.dx, position.dy - 8, _mosixMenuWidth, 0),
-      // That anchor is as wide as the menu, so its center is not the control.
-      origin: origin ?? position,
-      maxWidth: _mosixMenuWidth,
-      builder: (menuContext) => MosixContextMenu(
-        dense: true,
-        groups: [
-          for (final group in visible)
-            [
-              for (final action in group)
-                MosixMenuAction(
-                  icon: mosixIconFor(action.icon),
-                  label: action.label,
-                  selected: action.checked,
-                  destructive: action.destructive,
-                  onPressed: action.onSelected == null
-                      ? null
-                      : () => Navigator.pop(menuContext, action),
-                ),
-            ],
-        ],
-      ),
+  if (mosix) {
+    MosixMenuAction row(BuildContext menuContext, ContextMenuAction action) =>
+        MosixMenuAction(
+          icon: mosixIconFor(action.icon),
+          label: action.label,
+          selected: action.checked,
+          destructive: action.destructive,
+          onPressed: action.onSelected == null
+              ? null
+              : () => Navigator.pop(menuContext, action),
+        );
+    Widget menu(BuildContext menuContext) => MosixContextMenu(
+      dense: true,
+      quickActions: [
+        for (final action in quickActions) row(menuContext, action),
+      ],
+      groups: [
+        for (final group in visible)
+          [for (final action in group) row(menuContext, action)],
+      ],
     );
+    final chosen = isDesktopPlatform
+        // The compact desktop menu opens with its corner at the pointer.
+        ? await showCompactMenu<ContextMenuAction>(
+            context: context,
+            anchor: position & Size.zero,
+            builder: menu,
+          )
+        : await showMosixContextMenu<ContextMenuAction>(
+            context: context,
+            // The layout aligns the menu's trailing edge with the anchor's,
+            // so a menu-wide anchor puts its leading edge at the pointer.
+            anchor: Rect.fromLTWH(
+              position.dx,
+              position.dy - 8,
+              _mosixMenuWidth,
+              0,
+            ),
+            // That anchor is as wide as the menu, so its center is not the
+            // control.
+            origin: origin ?? position,
+            roundControl: roundControl,
+            maxWidth: _mosixMenuWidth,
+            builder: menu,
+          );
     chosen?.onSelected?.call();
     return chosen != null;
   }
@@ -276,6 +303,9 @@ class _DesktopContextMenuRegionState extends State<DesktopContextMenuRegion>
     if (origin != null) widget.onContextMenu?.call(origin);
   }
 
+  /// The press a region nearer the pointer already opened a menu for.
+  static int? _openedFor;
+
   void _handlePointerDown(PointerDownEvent event) {
     DesktopListScope.markCurrent(context, this);
     final controlClick =
@@ -283,6 +313,15 @@ class _DesktopContextMenuRegionState extends State<DesktopContextMenuRegion>
         event.buttons == kPrimaryButton &&
         HardwareKeyboard.instance.isControlPressed;
     if (controlClick) widget.onContextMenu?.call(event.position);
+    // As in the reference app, a Mosix menu opens on the right press
+    // itself, from the innermost region under it.
+    if (context.isMosix &&
+        event.kind == PointerDeviceKind.mouse &&
+        event.buttons == kSecondaryButton &&
+        _openedFor != event.pointer) {
+      _openedFor = event.pointer;
+      widget.onContextMenu?.call(event.position);
+    }
   }
 
   @override
@@ -309,7 +348,9 @@ class _DesktopContextMenuRegionState extends State<DesktopContextMenuRegion>
       child: Listener(
         onPointerDown: _handlePointerDown,
         child: GestureDetector(
-          onSecondaryTapUp: (details) => onContextMenu(details.globalPosition),
+          onSecondaryTapUp: context.isMosix
+              ? null
+              : (details) => onContextMenu(details.globalPosition),
           child: widget.child,
         ),
       ),

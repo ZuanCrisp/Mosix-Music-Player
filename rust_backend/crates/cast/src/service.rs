@@ -1,6 +1,7 @@
 //! The one object the app talks to, through `call(method, args)` with JSON
-//! arguments and results, and two events: `castStatus` (the session snapshot,
-//! in the Android plugin's shape) and `castDevices` (`{"devices": [...]}`).
+//! arguments and results, and three events: `castStatus` (the session
+//! snapshot, in the Android plugin's shape), `castDevices`
+//! (`{"devices": [...]}`) and `castLog` (`{"castLog": {"level","message"}}`).
 //!
 //! | method       | arguments                          | result            |
 //! |--------------|------------------------------------|-------------------|
@@ -24,7 +25,7 @@
 
 use crate::discovery::{Device, Discovery, Kind, Registry};
 use crate::media::{MediaServer, local_address_towards};
-use crate::sender::Emit;
+use crate::sender::{self, Emit};
 use crate::session::{self, Control, Item, Session};
 use crate::status::Status;
 use serde_json::{Value, json};
@@ -33,6 +34,10 @@ use std::future::Future;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// The backstop for one method, above every session limit
+/// ([`session::LOAD_LIMIT`]) and below the app's own for a load (65 s).
+const WAIT_LIMIT: Duration = Duration::from_secs(60);
 
 pub struct CastService {
     runtime: tokio::runtime::Runtime,
@@ -104,7 +109,6 @@ impl CastService {
                     .get(&id)
                     .cloned()
                     .ok_or_else(|| gone(&id))?;
-                let kind = device.kind;
                 let (slot, status, emit) = (
                     Arc::clone(&self.session),
                     Arc::clone(&self.status),
@@ -121,7 +125,7 @@ impl CastService {
                 if result.is_ok()
                     && let Some(server) = self.media.lock().expect("cast media").as_ref()
                 {
-                    server.set_dlna(kind == Kind::Dlna);
+                    server.set_dlna(self.dlna_sink().as_deref());
                 }
                 result
             }
@@ -156,13 +160,7 @@ impl CastService {
                 let failed =
                     |error: std::io::Error| format!("Could not share audio with the TV: {error}");
                 let local = local_address_towards(host).map_err(failed)?;
-                // Only a live DLNA session; an ended one says nothing of
-                // the receiver the app serves now.
-                let dlna = {
-                    let status = self.status.lock().expect("cast status");
-                    status.connected
-                        && status.device.as_ref().map(|device| device.kind) == Some(Kind::Dlna)
-                };
+                let dlna = self.dlna_sink();
                 // This device's address changes with its network; a server
                 // kept on the old one would answer nobody.
                 let bound = self.media.lock().expect("cast media");
@@ -170,14 +168,18 @@ impl CastService {
                     .as_ref()
                     .filter(|server| server.address().ip() == local)
                 {
-                    server.set_dlna(dlna);
+                    server.set_dlna(dlna.as_deref());
                     return Ok(Value::Null);
                 }
                 drop(bound);
                 let media = Arc::clone(&self.media);
+                let emit = Arc::clone(&self.emit);
                 self.wait(async move {
                     let server = MediaServer::bind(local).await.map_err(failed)?;
-                    server.set_dlna(dlna);
+                    server.set_dlna(dlna.as_deref());
+                    server.set_log(Arc::new(move |level, message| {
+                        sender::log(&emit, level, message);
+                    }));
                     *media.lock().expect("cast media") = Some(server);
                     Ok(Value::Null)
                 })
@@ -204,6 +206,15 @@ impl CastService {
             }
             _ => Err(format!("Unknown Cast method {method}")),
         }
+    }
+
+    /// The `SinkProtocolInfo` of a live DLNA session; an ended one says
+    /// nothing of the receiver the app serves now.
+    fn dlna_sink(&self) -> Option<String> {
+        let status = self.status.lock().expect("cast status");
+        let dlna = status.connected
+            && status.device.as_ref().map(|device| device.kind) == Some(Kind::Dlna);
+        dlna.then(|| status.sink.clone().unwrap_or_default())
     }
 
     /// The kind of the session's receiver, also after it disconnected.
@@ -239,7 +250,7 @@ impl CastService {
             let _ = reply.send(work.await);
         });
         answer
-            .recv_timeout(Duration::from_secs(40))
+            .recv_timeout(WAIT_LIMIT)
             .map_err(|_| "Cast did not answer".to_owned())?
     }
 }
@@ -304,6 +315,16 @@ mod tests {
         assert_eq!(service.call("devices", &Value::Null), Ok(json!([])));
         let off = json!({"on": false});
         assert_eq!(service.call("discover", &off), Ok(Value::Null));
+    }
+
+    #[test]
+    fn each_limit_is_above_the_one_it_waits_on() {
+        let timing = crate::dlna::Timing::default();
+        // A first try always gets its full time after the stop before it.
+        assert!(timing.call + timing.load <= timing.load_budget);
+        assert!(timing.load_budget < session::LOAD_LIMIT);
+        assert!(session::COMMAND_LIMIT < session::LOAD_LIMIT);
+        assert!(session::LOAD_LIMIT < WAIT_LIMIT);
     }
 
     #[test]

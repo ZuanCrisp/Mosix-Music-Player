@@ -12,6 +12,7 @@ import 'package:mosix/services/audio_route_info.dart';
 import 'package:mosix/services/music_playback_deck.dart';
 import 'package:mosix/services/playback_deck.dart';
 import 'package:mosix/services/playback_equalizer.dart';
+import 'package:mosix/services/saf_siblings.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/audio_info_sheet.dart';
 
@@ -26,6 +27,8 @@ void main() {
     playbackExclusiveOutput.value = false;
     playbackOutputVolume.value = 1;
     playbackEqualizer.value = const EqualizerSettings();
+    // A listing cached by an earlier test belongs to its finished fake zone.
+    SafSiblings.instance.forget();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_route, null);
   });
@@ -579,6 +582,67 @@ void main() {
     expect(find.text('Studio Mac via Mosix Link'), findsOneWidget);
     expect(find.text('Network storage'), findsNothing);
   });
+
+  for (final mosix in [false, true]) {
+    testWidgets('Copy report confirms on its button (Mosix=$mosix)', (
+      tester,
+    ) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_route, (call) async => null);
+      final copied = <Object?>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') copied.add(call.arguments);
+            return null;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final metadata = PlayerMetadataController(
+        readMetadata: (_) async => const {'format': 'mp3'},
+      );
+      addTearDown(metadata.dispose);
+      await metadata.load(
+        const MediaItem(
+          id: 'track',
+          title: 'Track',
+          extras: {'source': 'https://example.test/song.mp3'},
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : null,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () =>
+                    showAudioInfoSheet(context, metadata: metadata),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Copy report'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.tap(find.text('Copy report'));
+      await tester.pump();
+      expect(copied, hasLength(1));
+      expect(find.text('Audio info copied'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('Copy report'), findsOneWidget);
+    });
+  }
 
   for (final mosix in [false, true]) {
     testWidgets(

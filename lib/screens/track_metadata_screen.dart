@@ -20,6 +20,7 @@ import 'package:mosix/widgets/re_enrich_candidate_sheet.dart';
 import 'package:mosix/widgets/re_enrich_review_sheet.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:mosix/services/file_access_check.dart';
 import 'package:mosix/services/network_file_editor.dart';
 import 'package:mosix/services/network_storage_service.dart';
@@ -91,6 +92,8 @@ import 'package:mosix/widgets/album_detail_header.dart'
         HeaderCircleButton,
         HeaderFilledButton;
 import 'package:mosix/widgets/desktop/context_menu.dart';
+import 'package:mosix/utils/reveal_in_file_manager.dart';
+import 'package:mosix/widgets/desktop/reveal_action.dart';
 import 'package:mosix/widgets/desktop/detail_header.dart'
     show desktopDetailSubtitleStyle;
 import 'package:mosix/widgets/error_card.dart';
@@ -455,7 +458,7 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
           sourcePath != cleanFilePath) {
         return;
       }
-      if (metadata['error'] != null) {
+      if (metadata['error'] != null || metadata['isVideo'] == true) {
         return;
       }
 
@@ -476,11 +479,7 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
       final formatChanged =
           resolvedFormat != null &&
           resolvedFormat != normalizeAudioFormatValue(storedFormat);
-      // Lossless files carry an average bitrate too (computed by the backend
-      // from file size / duration) — useful for spotting fake 24-bit rips.
-      final resolvedBitrate = _readPlausibleBitrateKbps(
-        metadata['bitrate'] ?? metadata['bit_rate'],
-      );
+      final resolvedBitrate = audioMetadataBitrateKbps(metadata);
       final resolvedDuration = readPositiveInt(metadata['duration']);
       final resolvedAlbum = metadata['album']?.toString();
       final resolvedCover = normalizeOptionalString(
@@ -882,8 +881,9 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
 
   Future<void> _enqueueThis(WidgetRef ref, {required bool playNext}) async {
     final controller = ref.read(musicPlayerControllerProvider);
-    final item = widget.item;
-    final localItem = widget.localItem;
+    // The song on screen, which a swipe may have changed.
+    final item = _downloadItem;
+    final localItem = _localLibraryItem;
     if (item != null) {
       if (playNext) {
         await controller.playNextHistory(item);
@@ -898,13 +898,12 @@ class _TrackMetadataScreenState extends ConsumerState<TrackMetadataScreen>
       }
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          playNext
-              ? context.l10n.snackbarPlayingNext
-              : context.l10n.snackbarAddedToQueueGeneric,
-        ),
+    showAppSnackBar(
+      context,
+      content: Text(
+        playNext
+            ? context.l10n.snackbarPlayingNext
+            : context.l10n.snackbarAddedToQueueGeneric,
       ),
     );
   }

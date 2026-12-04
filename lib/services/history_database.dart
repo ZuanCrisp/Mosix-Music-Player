@@ -23,17 +23,21 @@ class HistoryLookupRequest {
   final String? isrc;
   final String trackName;
   final String artistName;
+  final String? albumName;
 
   const HistoryLookupRequest({
     required this.spotifyId,
     this.isrc,
     required this.trackName,
     required this.artistName,
+    this.albumName,
   });
 
-  String get lookupKey =>
-      '${spotifyId.trim()}|${HistoryDatabase.normalizeIsrc(isrc)}|'
-      '${HistoryDatabase.matchKeyFor(trackName, artistName)}';
+  String get lookupKey => sqlite.albumLookupKey(
+    '${spotifyId.trim()}|${HistoryDatabase.normalizeIsrc(isrc)}|'
+    '${HistoryDatabase.matchKeyFor(trackName, artistName)}',
+    albumName,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -42,10 +46,12 @@ class HistoryLookupRequest {
           spotifyId == other.spotifyId &&
           isrc == other.isrc &&
           trackName == other.trackName &&
-          artistName == other.artistName;
+          artistName == other.artistName &&
+          albumName == other.albumName;
 
   @override
-  int get hashCode => Object.hash(spotifyId, isrc, trackName, artistName);
+  int get hashCode =>
+      Object.hash(spotifyId, isrc, trackName, artistName, albumName);
 }
 
 class HistoryBatchLookupRequest {
@@ -106,7 +112,7 @@ class HistoryDatabase {
   // the existing schema migration. The background native writer shares
   // history.db and must accept the same schema contract and
   // user_version without depending on FTS5.
-  static const int schemaVersion = 18;
+  static const int schemaVersion = 19;
   static const String searchFtsTable = 'history_search_fts';
   static final HistoryDatabase instance = HistoryDatabase._init();
   static final sqlite.SingleFlightInitializer<Database> _database =
@@ -384,6 +390,18 @@ class HistoryDatabase {
     return rows.map(_dbRowToJson).toList();
   }
 
+  /// The place each download of an album holds and the totals its tags
+  /// give: `disc`, `track_number`, `total_tracks` and `total_discs`.
+  Future<List<Map<String, Object?>>> getAlbumSlotRows(String albumKey) async {
+    final db = await database;
+    return db.rawQuery(
+      'SELECT COALESCE(NULLIF(disc_number, 0), 1) AS disc, track_number, '
+      'total_tracks, total_discs FROM history '
+      'WHERE album_key = ? AND track_number > 0',
+      [albumKey],
+    );
+  }
+
   Future<List<Map<String, dynamic>>> getAlbumTracks(
     String albumName,
     String artistName,
@@ -447,8 +465,15 @@ class HistoryDatabase {
     return rows;
   }
 
-  Future<Map<String, dynamic>?> findByFilePath(String filePath) async {
-    final pathKeys = buildPathMatchKeys(filePath).toList(growable: false);
+  Future<Map<String, dynamic>?> findByFilePath(String filePath) =>
+      _findByPathKeys(buildPathMatchKeys(filePath).toList(growable: false));
+
+  Future<Map<String, dynamic>?> findByPhysicalFilePath(String filePath) =>
+      _findByPathKeys(
+        buildPhysicalPathMatchKeys(filePath).toList(growable: false),
+      );
+
+  Future<Map<String, dynamic>?> _findByPathKeys(List<String> pathKeys) async {
     if (pathKeys.isEmpty) return null;
 
     final db = await database;
@@ -463,6 +488,62 @@ class HistoryDatabase {
       ''', pathKeys);
     if (rows.isEmpty) return null;
     return _dbRowToJson(rows.first);
+  }
+
+  /// Resolves many file paths in chunked indexed lookups on `history_path_keys`,
+  /// preserving the newest matching history row per input path.
+  Future<Map<String, Map<String, dynamic>>> findByFilePaths(
+    Iterable<String> filePaths,
+  ) async {
+    final paths = filePaths.toSet().toList(growable: false);
+    if (paths.isEmpty) return const {};
+    final keyToPaths = <String, List<String>>{};
+    for (final path in paths) {
+      for (final key in buildPathMatchKeys(path)) {
+        (keyToPaths[key] ??= <String>[]).add(path);
+      }
+    }
+    if (keyToPaths.isEmpty) return const {};
+    final allKeys = keyToPaths.keys.toList(growable: false);
+    final db = await database;
+    final matched = <String, Map<String, dynamic>>{};
+    // One path's keys can fall in two chunks: the newer row still wins.
+    final newest = <String, (int, String)>{};
+    const chunkSize = 450;
+    for (var start = 0; start < allKeys.length; start += chunkSize) {
+      final chunk = allKeys.sublist(
+        start,
+        (start + chunkSize).clamp(0, allKeys.length),
+      );
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await db.rawQuery('''
+        SELECT hpk.path_key AS matched_path_key, h.*
+        FROM history h
+        JOIN history_path_keys hpk ON hpk.item_id = h.id
+        WHERE hpk.path_key IN ($placeholders)
+        ORDER BY h.sort_added DESC, h.id DESC
+      ''', chunk);
+      for (final row in rows) {
+        final key = row['matched_path_key'] as String?;
+        if (key == null) continue;
+        final targets = keyToPaths[key];
+        if (targets == null) continue;
+        final age = ((row['sort_added'] as num?)?.toInt() ?? 0, '${row['id']}');
+        Map<String, dynamic>? decoded;
+        for (final path in targets) {
+          final held = newest[path];
+          if (held != null &&
+              (held.$1 > age.$1 ||
+                  (held.$1 == age.$1 && held.$2.compareTo(age.$2) >= 0))) {
+            continue;
+          }
+          decoded ??= _dbRowToJson(row);
+          matched[path] = decoded;
+          newest[path] = age;
+        }
+      }
+    }
+    return matched;
   }
 
   Future<List<String>> getPhysicalFileIds(Iterable<String> filePaths) async =>
@@ -484,32 +565,34 @@ class HistoryDatabase {
     List<String>? columns,
   }) async {
     final db = await database;
+    final album = normalizeLookupText(request.albumName);
+    Future<Map<String, dynamic>?> first(String where, List<Object?> args) =>
+        _firstRow(db, album.isEmpty ? where : '($where) AND sort_album = ?', [
+          ...args,
+          if (album.isNotEmpty) album,
+        ], columns: columns);
     final spotifyCandidates = spotifyLookupCandidates(request.spotifyId);
     if (spotifyCandidates.isNotEmpty) {
       final placeholders = List.filled(spotifyCandidates.length, '?').join(',');
       final normalized = spotifyCandidates
           .map(HistoryRowMapper.normalizeSpotifyId)
           .toList();
-      final row = await _firstRow(
-        db,
+      final row = await first(
         'spotify_id IN ($placeholders) OR spotify_id_norm IN ($placeholders)',
         [...spotifyCandidates, ...normalized],
-        columns: columns,
       );
       if (row != null) return row;
     }
 
     final isrcNorm = normalizeIsrc(request.isrc);
     if (isrcNorm.isNotEmpty) {
-      final row = await _firstRow(db, 'isrc_norm = ?', [
-        isrcNorm,
-      ], columns: columns);
+      final row = await first('isrc_norm = ?', [isrcNorm]);
       if (row != null) return row;
     }
 
     final matchKey = matchKeyFor(request.trackName, request.artistName);
     if (matchKey.isEmpty) return null;
-    return _firstRow(db, 'match_key = ?', [matchKey], columns: columns);
+    return first('match_key = ?', [matchKey]);
   }
 
   /// Batch variant used by playlist playback and bulk existence checks. A
@@ -581,41 +664,51 @@ class HistoryDatabase {
         );
       }
       if (candidateRows.isEmpty) continue;
+      final albums = [
+        for (final request in chunk) normalizeLookupText(request.albumName),
+      ];
+      final albumColumn = albums.any((album) => album.isNotEmpty)
+          ? ', sort_album'
+          : '';
 
       final rows = await db.rawQuery('''
         WITH candidates(request_index, priority, lookup_kind, lookup_value) AS (
           VALUES ${candidateRows.join(', ')}
         ), matches AS (
           SELECT c.request_index, c.priority, h.id, h.file_path,
-                 h.sort_added
+                 h.sort_added $albumColumn
           FROM candidates c
           JOIN history h ON h.spotify_id = c.lookup_value
           WHERE c.lookup_kind = 'spotify_id'
           UNION ALL
           SELECT c.request_index, c.priority, h.id, h.file_path,
-                 h.sort_added
+                 h.sort_added $albumColumn
           FROM candidates c
           JOIN history h ON h.spotify_id_norm = c.lookup_value
           WHERE c.lookup_kind = 'spotify_id_norm'
           UNION ALL
           SELECT c.request_index, c.priority, h.id, h.file_path,
-                 h.sort_added
+                 h.sort_added $albumColumn
           FROM candidates c
           JOIN history h ON h.isrc_norm = c.lookup_value
           WHERE c.lookup_kind = 'isrc_norm'
           UNION ALL
           SELECT c.request_index, c.priority, h.id, h.file_path,
-                 h.sort_added
+                 h.sort_added $albumColumn
           FROM candidates c
           JOIN history h ON h.match_key = c.lookup_value
           WHERE c.lookup_kind = 'match_key'
         )
-        SELECT request_index, id, file_path
+        SELECT request_index, id, file_path $albumColumn
         FROM matches
         ORDER BY request_index, priority, sort_added DESC, id DESC
       ''', args);
       for (final row in rows) {
         final localIndex = (row['request_index'] as num).toInt();
+        if (albums[localIndex].isNotEmpty &&
+            albums[localIndex] != row['sort_album']) {
+          continue;
+        }
         final resultIndex = chunkStart + localIndex;
         results[resultIndex] ??= {
           'id': row['id'],

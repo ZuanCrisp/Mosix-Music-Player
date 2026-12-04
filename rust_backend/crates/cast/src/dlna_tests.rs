@@ -52,6 +52,14 @@ struct Fake {
     silent: bool,
     /// Accepts play and stays stopped, as one that cannot fetch the song.
     stuck: bool,
+    /// Accepts play and stays transitioning, as one that cannot decode it.
+    transitioning: bool,
+    /// Closes every connection unanswered, as a busy one can.
+    hang_up: bool,
+    hung_up: usize,
+    /// Faults a `SetAVTransportURI` that carries metadata.
+    refuse_metadata: bool,
+    set_uri_delay: Duration,
 }
 
 impl Fake {
@@ -66,6 +74,11 @@ impl Fake {
             autoplay: false,
             silent: false,
             stuck: false,
+            transitioning: false,
+            hang_up: false,
+            hung_up: 0,
+            refuse_metadata: false,
+            set_uri_delay: Duration::ZERO,
         }))
     }
 
@@ -122,12 +135,17 @@ fn act(fake: &mut Fake, action: &str, arguments: &BTreeMap<String, String>) -> (
             if argument("CurrentURIMetaData").contains("audio/x-bad") {
                 return fault(714);
             }
+            if fake.refuse_metadata && !argument("CurrentURIMetaData").is_empty() {
+                return fault(402);
+            }
             fake.transport = if fake.autoplay { "PLAYING" } else { "STOPPED" };
             fake.position = 0.0;
             String::new()
         }
         "Play" => {
-            if !fake.stuck {
+            if fake.transitioning {
+                fake.transport = "TRANSITIONING";
+            } else if !fake.stuck {
                 fake.transport = "PLAYING";
             }
             String::new()
@@ -208,6 +226,13 @@ async fn answer(mut stream: TcpStream, fake: Arc<Mutex<Fake>>) {
         tokio::time::sleep(Duration::from_secs(10)).await;
         return;
     }
+    {
+        let mut fake = fake.lock().unwrap();
+        if fake.hang_up {
+            fake.hung_up += 1;
+            return;
+        }
+    }
     let body = String::from_utf8_lossy(&raw[split + 4..]).into_owned();
     let path = head
         .split_whitespace()
@@ -237,6 +262,10 @@ async fn answer(mut stream: TcpStream, fake: Arc<Mutex<Fake>>) {
                         .collect()
                 })
                 .unwrap_or_default();
+            let delay = fake.lock().unwrap().set_uri_delay;
+            if action == "SetAVTransportURI" {
+                tokio::time::sleep(delay).await;
+            }
             let mut fake = fake.lock().unwrap();
             fake.actions.push((action.clone(), arguments.clone()));
             act(&mut fake, &action, &arguments)
@@ -283,7 +312,9 @@ fn timing() -> Timing {
         call: Duration::from_secs(1),
         poll_timeout: Duration::from_millis(300),
         load: Duration::from_secs(1),
+        load_budget: Duration::from_secs(3),
         give_up: 3,
+        give_up_after: Duration::from_millis(400),
         start_limit: Duration::from_millis(500),
     }
 }
@@ -291,22 +322,43 @@ fn timing() -> Timing {
 type Events = Arc<Mutex<Vec<Value>>>;
 
 async fn session(fake: &Arc<Mutex<Fake>>) -> (Remote, Arc<Mutex<Status>>, Events) {
+    session_with(fake, timing()).await
+}
+
+async fn session_with(
+    fake: &Arc<Mutex<Fake>>,
+    timing: Timing,
+) -> (Remote, Arc<Mutex<Status>>, Events) {
+    let (remote, status, events, _) = logged_session(fake, timing).await;
+    (remote, status, events)
+}
+
+/// A session, with its status snapshots and its log lines apart.
+async fn logged_session(
+    fake: &Arc<Mutex<Fake>>,
+    timing: Timing,
+) -> (Remote, Arc<Mutex<Status>>, Events, Arc<Mutex<Vec<String>>>) {
     let port = renderer(Arc::clone(fake)).await;
     let events = Events::default();
-    let log = Arc::clone(&events);
+    let logs = Arc::<Mutex<Vec<String>>>::default();
+    let (statuses, lines) = (Arc::clone(&events), Arc::clone(&logs));
     let status = Arc::new(Mutex::new(Status::default()));
     let remote = dlna::connect_with(
         device(port),
         Arc::clone(&status),
-        Arc::new(move |name: &str, payload: Value| {
-            assert_eq!(name, "castStatus");
-            log.lock().unwrap().push(payload);
+        Arc::new(move |name: &str, payload: Value| match name {
+            "castStatus" => statuses.lock().unwrap().push(payload),
+            "castLog" => {
+                let message = payload["castLog"]["message"].as_str().unwrap();
+                lines.lock().unwrap().push(message.to_owned());
+            }
+            _ => panic!("unexpected event {name}"),
         }),
-        timing(),
+        timing,
     )
     .await
     .unwrap();
-    (remote, status, events)
+    (remote, status, events, logs)
 }
 
 fn item(token: i64, mime: &str) -> Box<Item> {
@@ -340,6 +392,8 @@ async fn a_renderer_loads_plays_seeks_and_tells_a_natural_end_from_a_stop() {
     assert_eq!(connected["kind"], "dlna");
     assert_eq!(connected["deviceId"], "dlna:uuid:renderer-1");
     assert_eq!(connected["volume"], 0.5, "30 of a 60 step volume");
+    let sink = status.lock().unwrap().sink.clone().unwrap();
+    assert!(sink.starts_with("http-get:*:audio/x-flac:*"), "{sink}");
 
     remote
         .ask(Control::Load(item(42, "audio/flac")))
@@ -511,10 +565,39 @@ async fn quirky_renderers_are_held_resumed_and_failed() {
     })
     .await;
 
-    // A renderer that stops answering ends the session.
+    // A renderer that stops answering ends the session, and says why.
     fake.lock().unwrap().silent = true;
     until(&status, "disconnected", |s| s["connected"] == false).await;
+    let reason = status.lock().unwrap().snapshot()["reason"].clone();
+    assert!(
+        reason
+            .as_str()
+            .is_some_and(|reason| reason.starts_with("Living Room & Hall stopped answering")),
+        "{reason}"
+    );
     assert!(remote.ask(Control::Play).await.is_err());
+}
+
+#[tokio::test]
+async fn a_renderer_busy_for_a_moment_keeps_the_session() {
+    let fake = Fake::new();
+    let (remote, status, _) = session(&fake).await;
+    remote
+        .ask(Control::Load(item(4, "audio/flac")))
+        .await
+        .unwrap();
+    // Many polls fail in a row, but for less than the give-up time.
+    let answered = |fake: &Arc<Mutex<Fake>>| fake.lock().unwrap().actions.len();
+    fake.lock().unwrap().hang_up = true;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    fake.lock().unwrap().hang_up = false;
+    assert!(fake.lock().unwrap().hung_up > 3, "more than three failed");
+    let before = answered(&fake);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(answered(&fake) > before, "polled again");
+    assert_eq!(status.lock().unwrap().snapshot()["connected"], true);
+    remote.ask(Control::Play).await.unwrap();
+    until(&status, "playing", |s| s["state"] == 2).await;
 }
 
 #[tokio::test]
@@ -529,6 +612,150 @@ async fn a_renderer_that_never_starts_fails_the_song() {
     remote.ask(Control::Play).await.unwrap();
     until(&status, "buffering", |s| s["state"] == 4).await;
     until(&status, "failed", |s| s["failed"] == true).await;
+    assert_eq!(status.lock().unwrap().snapshot()["finished"], false);
+}
+
+#[tokio::test]
+async fn a_load_and_its_bare_retry_fit_one_budget() {
+    let fake = Fake::new();
+    let set_uris = |fake: &Arc<Mutex<Fake>>| fake.lock().unwrap().actions("SetAVTransportURI");
+    {
+        let mut fake = fake.lock().unwrap();
+        fake.refuse_metadata = true;
+        fake.set_uri_delay = Duration::from_millis(400);
+    }
+    // With time left, a renderer refusing the metadata gets the bare URL.
+    let (remote, _, _) = session(&fake).await;
+    remote
+        .ask(Control::Load(item(10, "audio/flac")))
+        .await
+        .unwrap();
+    let tries = set_uris(&fake);
+    assert_eq!(tries.len(), 2);
+    assert_eq!(tries[1]["CurrentURIMetaData"], "");
+
+    // A slow first answer that leaves too little time is the answer.
+    let short = Timing {
+        load_budget: Duration::from_millis(500),
+        ..timing()
+    };
+    let fake = Fake::new();
+    {
+        let mut fake = fake.lock().unwrap();
+        fake.refuse_metadata = true;
+        fake.set_uri_delay = Duration::from_millis(400);
+    }
+    let (remote, _, _) = session_with(&fake, short).await;
+    let refused = remote.ask(Control::Load(item(11, "audio/flac"))).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        "Living Room & Hall could not load the song (error 402)"
+    );
+    assert_eq!(set_uris(&fake).len(), 1);
+}
+
+#[tokio::test]
+async fn the_log_tells_what_the_renderer_did() {
+    let fake = Fake::new();
+    let (remote, status, _, logs) = logged_session(&fake, timing()).await;
+    let has = |text: &str| logs.lock().unwrap().iter().any(|line| line.contains(text));
+    assert!(
+        has("DLNA Living Room & Hall (Renderer 9) connected; it plays audio/x-flac, audio/mpeg"),
+        "{:?}",
+        logs.lock().unwrap()
+    );
+
+    let refused = remote.ask(Control::Load(item(12, "audio/x-bad"))).await;
+    assert!(refused.is_err());
+    assert!(has(
+        "DLNA SetAVTransportURI refused with error 714 (Refused)"
+    ));
+
+    remote
+        .ask(Control::Load(item(13, "audio/flac")))
+        .await
+        .unwrap();
+    remote.ask(Control::Play).await.unwrap();
+    until(&status, "playing", |s| s["state"] == 2).await;
+    fake.lock().unwrap().position = 60.0;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    fake.lock().unwrap().transport = "STOPPED";
+    until(&status, "stopped", |s| s["state"] == 1).await;
+    assert!(has("DLNA transport PLAYING (OK) at "));
+    assert!(has("DLNA song stopped on the device at 0:01:00 of 0:03:00"));
+
+    // A failure repeated every poll is logged once.
+    fake.lock().unwrap().silent = true;
+    until(&status, "disconnected", |s| s["connected"] == false).await;
+    let unanswered = logs
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|line| line.starts_with("DLNA GetTransportInfo got no usable answer"))
+        .count();
+    assert_eq!(unanswered, 1);
+    let lines = logs.lock().unwrap().join("\n");
+    assert!(!lines.contains("192.0.2.1"), "no song URLs: {lines}");
+}
+
+#[tokio::test]
+async fn a_renderer_stuck_transitioning_fails_the_song() {
+    let fake = Fake::new();
+    let (remote, status, _) = session(&fake).await;
+    fake.lock().unwrap().transitioning = true;
+    remote
+        .ask(Control::Load(item(6, "audio/flac")))
+        .await
+        .unwrap();
+    remote.ask(Control::Play).await.unwrap();
+    until(&status, "buffering", |s| s["state"] == 4).await;
+    until(&status, "failed", |s| s["failed"] == true).await;
+    assert_eq!(status.lock().unwrap().snapshot()["finished"], false);
+}
+
+#[tokio::test]
+async fn songs_ending_paused_finish_and_a_stop_on_the_device_does_not() {
+    let fake = Fake::new();
+    let (remote, status, _) = session(&fake).await;
+    let play = async |token| {
+        remote
+            .ask(Control::Load(item(token, "audio/flac")))
+            .await
+            .unwrap();
+        remote.ask(Control::Play).await.unwrap();
+        until(&status, "playing", |s| {
+            s["state"] == 2 && s["token"] == token
+        })
+        .await;
+    };
+
+    // Paused by the renderer within the variable bit rate slack of the end.
+    play(7).await;
+    fake.lock().unwrap().position = 165.0;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    fake.lock().unwrap().transport = "PAUSED_PLAYBACK";
+    until(&status, "finished paused", |s| s["finished"] == true).await;
+
+    // Stopped on the device's own remote mid-song: idle, not finished.
+    play(8).await;
+    fake.lock().unwrap().position = 60.0;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    fake.lock().unwrap().transport = "STOPPED";
+    until(&status, "stopped", |s| s["state"] == 1).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let snapshot = status.lock().unwrap().snapshot();
+    assert_eq!(
+        (snapshot["finished"].clone(), snapshot["failed"].clone()),
+        (json!(false), json!(false))
+    );
+
+    // Paused on the device mid-song stays paused.
+    play(9).await;
+    fake.lock().unwrap().position = 60.0;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    fake.lock().unwrap().transport = "PAUSED_PLAYBACK";
+    until(&status, "paused", |s| s["state"] == 3).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(status.lock().unwrap().snapshot()["finished"], false);
 }
 

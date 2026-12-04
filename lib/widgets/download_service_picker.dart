@@ -77,7 +77,7 @@ class DownloadServicePicker extends ConsumerStatefulWidget {
         if (isDesktopPlatform) return content;
         return Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: MosixGlassPanel.overlay(child: content),
+          child: MosixGlassPanel.overlay(refracts: false, child: content),
         );
       },
     );
@@ -170,6 +170,21 @@ class _DownloadServicePickerState extends ConsumerState<DownloadServicePicker> {
               widget.onSelect(quality.id, _selectedService);
             },
           ),
+      // A provider without quality choices downloads at the saved quality,
+      // as it does when the app does not ask.
+      if (qualityOptions.isEmpty && hasProviders)
+        _QualityOption(
+          title: context.l10n.dialogDownload,
+          subtitle: context.l10n.downloadNoQualityChoices,
+          icon: Icons.download,
+          onTap: () {
+            Navigator.pop(context);
+            widget.onSelect(
+              ref.read(settingsProvider).audioQuality,
+              _selectedService,
+            );
+          },
+        ),
     ];
 
     return SafeArea(

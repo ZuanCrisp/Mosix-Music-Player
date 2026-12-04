@@ -1,12 +1,18 @@
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
+import 'package:mosix/widgets/desktop/desktop_window.dart'
+    show desktopWindowActive;
+import 'package:mosix/widgets/mosix_page_sheet.dart';
+import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/app_bar_layout.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 
 /// The collapsing header used by every top-level tab and every settings-style
 /// sub-page.
@@ -20,9 +26,12 @@ class AppSliverHeader extends StatelessWidget {
     required this.title,
     this.actions,
     this.titleTrailing,
+    this.titleTrailingWidth,
     this.alignToContent = false,
     this.contentInset,
   }) : leading = null,
+       onBack = null,
+       desktopBand = false,
        _showLeading = false;
 
   /// A pushed page: shows [leading] (a back button by default) and slides the
@@ -32,9 +41,12 @@ class AppSliverHeader extends StatelessWidget {
     required this.title,
     this.actions,
     this.leading,
+    this.onBack,
     this.alignToContent = true,
+    this.desktopBand = false,
   }) : contentInset = null,
        titleTrailing = null,
+       titleTrailingWidth = null,
        _showLeading = true;
 
   final String title;
@@ -43,11 +55,24 @@ class AppSliverHeader extends StatelessWidget {
   /// One button on the title's line at its trailing end, such as Home's
   /// account avatar, as beside iOS large titles. It follows the title as the
   /// header collapses and ends centered in the bar; [actions] stay in the top
-  /// row. It must fit a [_titleTrailingExtent] square.
+  /// row. It must fit a [_titleTrailingExtent] square, or a slot of
+  /// [titleTrailingWidth] at that height, where it sits at the trailing end.
   final Widget? titleTrailing;
+
+  /// Widens the [titleTrailing] slot for a group of controls; the title
+  /// ellipsizes before it.
+  final double? titleTrailingWidth;
 
   /// Overrides the default back button. Only used by the page variant.
   final Widget? leading;
+
+  /// What the default back button does, in place of popping the page.
+  final VoidCallback? onBack;
+
+  /// Mosix desktop: sets the toolbar on a lighter band with a hairline
+  /// under it, as the reference app's album grid does. Other pages keep the
+  /// page color.
+  final bool desktopBand;
 
   /// Lines the expanded title up with content centered by [wideListInset] on
   /// tablets. Full-bleed pages (carousels, grids) keep it at the screen edge.
@@ -67,6 +92,16 @@ class AppSliverHeader extends StatelessWidget {
 
   /// Square slot for [titleTrailing]: a 44pt avatar in a 56pt touch target.
   static const double _titleTrailingExtent = 56;
+
+  /// Air between the status bar and a Mosix tab root's large title.
+  static const double _tabRootTopGap = 6;
+
+  /// Air between the Settings tab band and its form, as measured.
+  static const double _formTopGap = 20;
+
+  /// How much higher a Mosix desktop tab root sets its large title, to sit
+  /// where the reference app's does.
+  static const double _mosixDesktopRootLift = 11.5;
 
   static final _titleLineHeightCache = <Object, double>{};
 
@@ -100,6 +135,22 @@ class AppSliverHeader extends StatelessWidget {
     return height;
   }
 
+  /// The form's glyph buttons are 22 pt, 4 pt apart, not phone touch
+  /// targets.
+  static Widget _formGlyphButtons(BuildContext context, Widget child) =>
+      IconButtonTheme(
+        data: IconButtonThemeData(
+          style: IconButton.styleFrom(
+            fixedSize: const Size.square(22),
+            minimumSize: const Size.square(22),
+            padding: EdgeInsets.zero,
+            iconSize: 15,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ).merge(IconButtonTheme.of(context).style),
+        ),
+        child: child,
+      );
+
   static bool _isNestedNavigatorRoot(BuildContext context) {
     if (ModalRoute.of(context)?.canPop ?? true) return false;
     final navigator = Navigator.maybeOf(context);
@@ -109,13 +160,114 @@ class AppSliverHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Pages inside a page sheet take its fixed header. A custom [leading]
+    // gives way to the sheet's Back, which still runs the page's PopScope.
+    if (_showLeading && MosixPageSheetScope.maybeOf(context) != null) {
+      return MosixPageSheetHeader(
+        title: title,
+        actions: actions,
+        alignToContent: alignToContent,
+      );
+    }
     final tokens = context.tokens;
     final colorScheme = Theme.of(context).colorScheme;
     final topPadding = normalizedHeaderTopPadding(context);
     // A page at the root of a nested navigator, such as the desktop settings
     // detail pane, has nothing to go back to.
     final showLeading =
-        _showLeading && (leading != null || !_isNestedNavigatorRoot(context));
+        _showLeading &&
+        (leading != null ||
+            (!_isNestedNavigatorRoot(context) && !SidebarRootPage.of(context)));
+    // A Settings form page at its pane's root is named by the tab band above
+    // it; only its actions stay, at the column's trailing end.
+    if (_showLeading &&
+        leading == null &&
+        MosixSettingsForm.of(context) &&
+        _isNestedNavigatorRoot(context)) {
+      final actions = this.actions;
+      return SliverToBoxAdapter(
+        child: actions == null || actions.isEmpty
+            ? const SizedBox(height: _formTopGap)
+            : LayoutBuilder(
+                builder: (context, constraints) => Padding(
+                  padding: EdgeInsetsDirectional.only(
+                    top: 8,
+                    end: settingsFormColumn(constraints.maxWidth).right,
+                  ),
+                  child: _formGlyphButtons(
+                    context,
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      spacing: 4,
+                      children: actions,
+                    ),
+                  ),
+                ),
+              ),
+      );
+    }
+    // A page pushed inside the Settings form keeps the band as its toolbar:
+    // a small back button and its title start the column instead.
+    if (showLeading && leading == null && MosixSettingsForm.of(context)) {
+      final actions = this.actions;
+      return SliverToBoxAdapter(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final column = settingsFormColumn(constraints.maxWidth);
+            return Padding(
+              padding: EdgeInsetsDirectional.fromSTEB(
+                column.left + SettingsFormMetrics.edge,
+                12,
+                column.right,
+                14,
+              ),
+              child: _formGlyphButtons(
+                context,
+                Row(
+                  spacing: 4,
+                  children: [
+                    AppIconButton(
+                      tooltip: MaterialLocalizations.of(
+                        context,
+                      ).backButtonTooltip,
+                      onPressed: onBack ?? () => Navigator.maybePop(context),
+                      icon: const AppIcon.adaptive(Icons.arrow_back),
+                    ),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    ...?actions,
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+    // Mosix desktop pages take a 52pt toolbar with a small title.
+    if (_showLeading && context.isMosix && isDesktopPlatform) {
+      return _MosixDesktopToolbar(
+        title: title,
+        actions: actions,
+        band: desktopBand,
+        leading: showLeading
+            ? leading ??
+                  MosixToolbarDisc(
+                    tooltip: MaterialLocalizations.of(
+                      context,
+                    ).backButtonTooltip,
+                    icon: Icons.arrow_back,
+                    onPressed: onBack ?? () => Navigator.pop(context),
+                  )
+            : null,
+      );
+    }
     // Short landscape windows give the large title less headroom so content
     // starts higher. Portrait phones, even small ones, keep the full header.
     final screenSize = MediaQuery.sizeOf(context);
@@ -124,13 +276,117 @@ class AppSliverHeader extends StatelessWidget {
         ? tokens.headerExpandedHeight - 24
         : tokens.headerExpandedHeight;
     // A back button needs the full phone header: the shorter desktop and
-    // landscape headers left the large title touching it.
-    final expandedHeight = showLeading
+    // landscape headers left the large title touching it. A short window,
+    // as a flip phone's cover screen, keeps the title in the toolbar.
+    final expandedTitleStyle = TextStyle(
+      fontSize: tokens.headerExpandedTitleSize,
+      fontWeight: FontWeight.bold,
+      // A Mosix computer spaces the title as the reference app's (+0.4pt).
+      letterSpacing: !context.isMosix
+          ? null
+          : isDesktopPlatform
+          ? 0.4
+          : -0.7,
+      color: colorScheme.onSurface,
+    );
+    // A Mosix tab root on a phone has nothing in its toolbar row, so the
+    // large title starts right under the status bar, as on iOS.
+    final titleLed =
+        context.isMosix &&
+        !isDesktopPlatform &&
+        !_showLeading &&
+        (actions?.isEmpty ?? true);
+    late final lineHeight = _titleLineHeight(
+      context,
+      title,
+      expandedTitleStyle,
+    );
+    final expandedHeight = isShortWindow(screenSize)
+        ? kToolbarHeight
+        : titleLed
+        ? math.max(kToolbarHeight, _tabRootTopGap + lineHeight + tokens.gapLg)
+        : showLeading
         ? math.max(shortened, AppTokens.standard.headerExpandedHeight)
+        : context.isMosix && isDesktopPlatform
+        ? shortened - _mosixDesktopRootLift
         : shortened;
-    final maxHeight = expandedHeight + topPadding;
+    final maxHeight = expandedHeight + (titleLed ? 0 : topPadding);
+    // A Mosix computer's tab root keeps no bar either: its title leaves
+    // with the page, as on the reference app's Home and Radio.
+    final desktopRoot =
+        context.isMosix &&
+        isDesktopPlatform &&
+        !_showLeading &&
+        (actions?.isEmpty ?? true);
+    // That title is part of its page: it keeps its size and leaves with the
+    // page, and only the status bar's band stays.
+    final scrollsAway = (titleLed || desktopRoot) && !isShortWindow(screenSize);
     final edgeInset = detailHeaderEdgeInset(context);
+    final contentOffset = alignToContent
+        ? contentInset ?? wideListInset(context)
+        : 0.0;
+    final contentMargin = _contentMargin + contentOffset;
+    final trailingInset = edgeInset + contentOffset;
+    final titleEnd = titleTrailing == null
+        ? tokens.gapLg
+        : trailingInset +
+              (titleTrailingWidth ?? _titleTrailingExtent) +
+              tokens.gapSm;
 
+    Widget trailingButton(double scale) => PositionedDirectional(
+      end: trailingInset,
+      bottom: tokens.gapLg + (lineHeight * scale - _titleTrailingExtent) / 2,
+      width: titleTrailingWidth ?? _titleTrailingExtent,
+      height: _titleTrailingExtent,
+      child: Align(
+        alignment: titleTrailingWidth == null
+            ? Alignment.center
+            : AlignmentDirectional.centerEnd,
+        child: titleTrailing,
+      ),
+    );
+    if (scrollsAway) {
+      return SliverAppBar(
+        expandedHeight: maxHeight,
+        toolbarHeight: 0,
+        collapsedHeight: 0,
+        pinned: true,
+        backgroundColor: colorScheme.surface,
+        surfaceTintColor: Colors.transparent,
+        automaticallyImplyLeading: false,
+        flexibleSpace: ClipRect(
+          clipper: _BelowBand(MediaQuery.paddingOf(context).top),
+          child: Stack(
+            children: [
+              PositionedDirectional(
+                start: contentMargin,
+                end: titleEnd,
+                bottom: tokens.gapLg,
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Semantics(
+                    header: true,
+                    namesRoute: switch (Theme.of(context).platform) {
+                      TargetPlatform.iOS || TargetPlatform.macOS => false,
+                      _ => true,
+                    },
+                    child: Text(
+                      title,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.titleLarge!.merge(expandedTitleStyle),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+              if (titleTrailing != null) trailingButton(1),
+            ],
+          ),
+        ),
+      );
+    }
     return SliverAppBar(
       expandedHeight: maxHeight,
       collapsedHeight: kToolbarHeight,
@@ -151,7 +407,7 @@ class AppSliverHeader extends StatelessWidget {
                             context,
                           ).backButtonTooltip,
                           icon: const AppIcon.adaptive(Icons.arrow_back),
-                          onPressed: () => Navigator.pop(context),
+                          onPressed: onBack ?? () => Navigator.pop(context),
                         )
                       // Expressive app bars hold navigation in a tonal circle.
                       : AppIconButton.filledTonal(
@@ -167,7 +423,7 @@ class AppSliverHeader extends StatelessWidget {
                               colorScheme.onSurface,
                             ),
                           ),
-                          onPressed: () => Navigator.pop(context),
+                          onPressed: onBack ?? () => Navigator.pop(context),
                         )),
             )
           : null,
@@ -190,11 +446,6 @@ class AppSliverHeader extends StatelessWidget {
           final expandRatio = extentDelta > 0
               ? ((currentExtent - minExtent) / extentDelta).clamp(0.0, 1.0)
               : 0.0;
-          final contentOffset = alignToContent
-              ? contentInset ?? wideListInset(context)
-              : 0.0;
-          final contentMargin = _contentMargin + contentOffset;
-          final trailingInset = edgeInset + contentOffset;
           final leftPadding = showLeading
               ? (_leadingClearance + edgeInset) -
                     (((_leadingClearance + edgeInset) - contentMargin) *
@@ -205,12 +456,69 @@ class AppSliverHeader extends StatelessWidget {
               (tokens.headerExpandedTitleSize -
                       tokens.headerCollapsedTitleSize) *
                   expandRatio;
-          final titleStyle = TextStyle(
-            fontSize: fontSize,
+          final collapsedTitleStyle = TextStyle(
+            fontSize: tokens.headerCollapsedTitleSize,
             fontWeight: FontWeight.bold,
-            letterSpacing: context.isMosix ? -0.7 * expandRatio : null,
             color: colorScheme.onSurface,
           );
+          // Render crisp native glyphs at both resting states and picture-scale
+          // the expanded title during intermediate collapse frames so scrolling
+          // does not rebuild the GPU glyph atlas at a new font size each frame.
+          final Widget titleWidget;
+          if (expandRatio <= 0.001) {
+            titleWidget = Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: collapsedTitleStyle,
+            );
+          } else if (expandRatio >= 0.999) {
+            titleWidget = Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: expandedTitleStyle,
+            );
+          } else {
+            final scale = fontSize / tokens.headerExpandedTitleSize;
+            // Tracking eases out with the collapse, as drawn after the
+            // scale, so the collapsed style takes over without a jump.
+            final scaledTitleStyle = context.isMosix && scale > 0
+                ? expandedTitleStyle.copyWith(
+                    letterSpacing: -0.7 * expandRatio / scale,
+                  )
+                : expandedTitleStyle;
+            titleWidget = LayoutBuilder(
+              builder: (context, titleConstraints) {
+                final text = Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: scaledTitleStyle,
+                );
+                if (!titleConstraints.maxWidth.isFinite || scale <= 0) {
+                  return Transform.scale(
+                    scale: scale,
+                    alignment: AlignmentDirectional.bottomStart,
+                    filterQuality: FilterQuality.low,
+                    child: text,
+                  );
+                }
+                return Transform.scale(
+                  scale: scale,
+                  alignment: AlignmentDirectional.bottomStart,
+                  filterQuality: FilterQuality.low,
+                  child: OverflowBox(
+                    alignment: AlignmentDirectional.bottomStart,
+                    minWidth: 0,
+                    maxWidth: titleConstraints.maxWidth / scale,
+                    fit: OverflowBoxFit.deferToChild,
+                    child: text,
+                  ),
+                );
+              },
+            );
+          }
 
           final flexibleBar = FlexibleSpaceBar(
             centerTitle: false,
@@ -218,28 +526,10 @@ class AppSliverHeader extends StatelessWidget {
             titlePadding: EdgeInsetsDirectional.only(
               start: leftPadding,
               // A long greeting ellipsizes before it reaches the avatar.
-              end: titleTrailing == null
-                  ? tokens.gapLg
-                  : trailingInset + _titleTrailingExtent + tokens.gapSm,
+              end: titleEnd,
               bottom: tokens.gapLg,
             ),
-            title: Semantics(
-              header: true,
-              child: Text(
-                title,
-                // The title grows as the header expands; without a cap a long
-                // localized title overflowed instead of ellipsizing.
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: titleStyle,
-              ),
-            ),
-          );
-          final expandedTitleStyle = TextStyle(
-            fontSize: tokens.headerExpandedTitleSize,
-            fontWeight: FontWeight.bold,
-            letterSpacing: context.isMosix ? -0.7 : null,
-            color: colorScheme.onSurface,
+            title: Semantics(header: true, child: titleWidget),
           );
           final bar = titleTrailing == null
               ? flexibleBar
@@ -247,24 +537,7 @@ class AppSliverHeader extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     flexibleBar,
-                    PositionedDirectional(
-                      end: trailingInset,
-                      bottom:
-                          tokens.gapLg +
-                          (_titleLineHeight(
-                                        context,
-                                        title,
-                                        expandedTitleStyle,
-                                      ) *
-                                      (fontSize /
-                                          tokens.headerExpandedTitleSize) -
-                                  _titleTrailingExtent) /
-                              2,
-                      child: SizedBox.square(
-                        dimension: _titleTrailingExtent,
-                        child: Center(child: titleTrailing),
-                      ),
-                    ),
+                    trailingButton(fontSize / tokens.headerExpandedTitleSize),
                   ],
                 );
           if (context.isMosix) return bar;
@@ -282,4 +555,201 @@ class AppSliverHeader extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Marks a page that a sidebar link opened in place of its section's root:
+/// its header has nothing to go back to.
+class SidebarRootPage extends InheritedWidget {
+  const SidebarRootPage({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<SidebarRootPage>() != null;
+
+  @override
+  bool updateShouldNotify(SidebarRootPage oldWidget) => false;
+}
+
+/// The Mosix desktop page toolbar, as in the reference app: a pinned 52pt
+/// row, optionally on a band a step lighter than the page with a hairline
+/// under it, a 13pt secondary title and round glass buttons.
+class _MosixDesktopToolbar extends StatelessWidget {
+  const _MosixDesktopToolbar({
+    required this.title,
+    required this.actions,
+    required this.leading,
+    required this.band,
+  });
+
+  static const double height = 52;
+
+  final String title;
+  final List<Widget>? actions;
+  final Widget? leading;
+  final bool band;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: desktopWindowActive,
+    builder: (context, active, _) => _build(context, active),
+  );
+
+  Widget _build(BuildContext context, bool active) {
+    final colorScheme = Theme.of(context).colorScheme;
+    // The reference app's toolbar buttons show no tooltip. A hover delay
+    // that never ends hides them and, unlike TooltipVisibility, keeps their
+    // labels for screen readers.
+    return TooltipTheme(
+      data: TooltipTheme.of(
+        context,
+      ).copyWith(waitDuration: const Duration(days: 1)),
+      child: _bar(context, colorScheme, active),
+    );
+  }
+
+  Widget _bar(BuildContext context, ColorScheme colorScheme, bool active) {
+    return SliverAppBar(
+      pinned: true,
+      toolbarHeight: height,
+      backgroundColor: band
+          ? Color.alphaBlend(
+              colorScheme.onSurface.withValues(alpha: 0.035),
+              colorScheme.surface,
+            )
+          : colorScheme.surface,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+      elevation: 0,
+      automaticallyImplyLeading: false,
+      shape: band
+          ? Border(
+              bottom: BorderSide(
+                color: colorScheme.onSurface.withValues(alpha: 0.07),
+                width: 0.5,
+              ),
+            )
+          : null,
+      leadingWidth: leading == null ? 0 : 8 + MosixToolbarDisc.size + 4,
+      leading: leading == null
+          ? null
+          : Padding(
+              padding: const EdgeInsetsDirectional.only(start: 8, end: 4),
+              child: Center(child: leading),
+            ),
+      centerTitle: false,
+      titleSpacing: leading == null ? 17 : 8,
+      title: Semantics(
+        header: true,
+        child: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: colorScheme.onSurfaceVariant.withValues(
+              alpha: active ? 1 : 0.5,
+            ),
+          ),
+        ),
+      ),
+      actionsPadding: const EdgeInsetsDirectional.only(end: 8),
+      actions: actions == null
+          ? null
+          : [
+              IconButtonTheme(
+                data: IconButtonThemeData(
+                  style: MosixToolbarDisc.style(colorScheme, active: active),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final (index, action) in actions!.indexed) ...[
+                      if (index > 0) const SizedBox(width: 9),
+                      action,
+                    ],
+                  ],
+                ),
+              ),
+            ],
+    );
+  }
+}
+
+/// A round glass toolbar button of the Mosix desktop toolbar.
+class MosixToolbarDisc extends StatelessWidget {
+  const MosixToolbarDisc({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  static const double size = 37;
+
+  /// The disc's look, for icon buttons placed in the toolbar. An inactive
+  /// window ([active] false) flattens the fill and grays the glyph.
+  static ButtonStyle style(ColorScheme colorScheme, {bool active = true}) {
+    final dark = colorScheme.brightness == Brightness.dark;
+    final rest = (dark ? 0.1 : 0.05) * (active ? 1 : 0.7);
+    return IconButton.styleFrom(
+      fixedSize: const Size.square(size),
+      minimumSize: const Size.square(size),
+      padding: EdgeInsets.zero,
+      iconSize: 17,
+      foregroundColor: colorScheme.onSurface.withValues(
+        alpha: active ? 1 : 0.26,
+      ),
+      splashFactory: NoSplash.splashFactory,
+      animationDuration: Duration.zero,
+      shape: CircleBorder(
+        side: BorderSide(
+          color: Colors.black.withValues(alpha: dark ? 0.6 : 0.1),
+          width: 0.5,
+        ),
+      ),
+    ).copyWith(
+      // Hover lights the disc a step in one frame and a press keeps that
+      // look, with no fade.
+      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+      backgroundColor: WidgetStateProperty.resolveWith(
+        (states) => colorScheme.onSurface.withValues(
+          alpha:
+              states.contains(WidgetState.hovered) ||
+                  states.contains(WidgetState.pressed)
+              ? rest + (1 - rest) * 0.1
+              : rest,
+        ),
+      ),
+    );
+  }
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: desktopWindowActive,
+    builder: (context, active, _) => IconButton(
+      tooltip: tooltip,
+      style: style(Theme.of(context).colorScheme, active: active),
+      icon: AppIcon.adaptive(icon),
+      onPressed: onPressed,
+    ),
+  );
+}
+
+/// Everything under a band of [height] at the top.
+class _BelowBand extends CustomClipper<Rect> {
+  const _BelowBand(this.height);
+
+  final double height;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(0, math.min(height, size.height), size.width, size.height);
+
+  @override
+  bool shouldReclip(_BelowBand oldClipper) => height != oldClipper.height;
 }

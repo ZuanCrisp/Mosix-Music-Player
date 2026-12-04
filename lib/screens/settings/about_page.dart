@@ -8,9 +8,11 @@ import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
+import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
@@ -91,37 +93,50 @@ class AboutPage extends StatelessWidget {
                   icon: Icons.swap_horiz_rounded,
                   title: 'UniTune',
                   subtitle: context.l10n.aboutUnituneDesc,
-                  onTap: () =>
-                      _launchUrl('https://github.com/FlazeIGuess/unitune-api'),
+                  onTap: () => _launchUrl(
+                    context,
+                    'https://github.com/FlazeIGuess/unitune-api',
+                  ),
                   showDivider: true,
                 ),
                 _AboutSettingsItem(
                   icon: Icons.library_music_outlined,
                   title: 'MusicBrainz',
                   subtitle: context.l10n.aboutMusicBrainzDesc,
-                  onTap: () => _launchUrl('https://musicbrainz.org'),
+                  onTap: () => _launchUrl(context, 'https://musicbrainz.org'),
+                  showDivider: true,
+                ),
+                _AboutSettingsItem(
+                  icon: Icons.radio_outlined,
+                  title: 'Radio Browser',
+                  subtitle: context.l10n.aboutRadioBrowserDesc,
+                  onTap: () =>
+                      _launchUrl(context, 'https://www.radio-browser.info/'),
                   showDivider: true,
                 ),
                 _AboutSettingsItem(
                   icon: Icons.hub_outlined,
                   title: 'Squigly',
                   subtitle: context.l10n.aboutSquiglyDesc,
-                  onTap: () => _launchUrl('https://squigly.link'),
+                  onTap: () => _launchUrl(context, 'https://squigly.link'),
                   showDivider: true,
                 ),
                 _AboutSettingsItem(
                   icon: Icons.lyrics_outlined,
                   title: 'Zarz-LRC',
                   subtitle: context.l10n.lyricsProviderZarzLrcDesc,
-                  onTap: () =>
-                      _launchUrl('https://api.zarz.moe/apple-music/docs'),
+                  onTap: () => _launchUrl(
+                    context,
+                    'https://api.zarz.moe/apple-music/docs',
+                  ),
                   showDivider: true,
                 ),
                 _AboutSettingsItem(
                   icon: Icons.lyrics_outlined,
                   title: 'Paxsenix',
                   subtitle: context.l10n.aboutPaxsenixSubtitle,
-                  onTap: () => _launchUrl('https://lyrics.paxsenix.org'),
+                  onTap: () =>
+                      _launchUrl(context, 'https://lyrics.paxsenix.org'),
                   showDivider: false,
                 ),
               ],
@@ -135,35 +150,37 @@ class AboutPage extends StatelessWidget {
                   icon: Icons.phone_android,
                   title: context.l10n.aboutMobileSource,
                   subtitle: 'github.com/${AppInfo.githubRepo}',
-                  onTap: () => _launchUrl(AppInfo.githubUrl),
+                  onTap: () => _launchUrl(context, AppInfo.githubUrl),
                   showDivider: true,
                 ),
                 _AboutSettingsItem(
                   icon: Icons.lyrics_outlined,
                   title: context.l10n.aboutLyricsWebsite,
                   subtitle: 'lyrics.zarz.moe',
-                  onTap: () => _launchUrl('https://lyrics.zarz.moe'),
+                  onTap: () => _launchUrl(context, 'https://lyrics.zarz.moe'),
                   showDivider: true,
                 ),
                 _AboutSettingsItem(
                   icon: Icons.monitor_heart_outlined,
                   title: context.l10n.aboutServiceStatus,
                   subtitle: 'status.zarz.moe',
-                  onTap: () => _launchUrl('https://status.zarz.moe'),
+                  onTap: () => _launchUrl(context, 'https://status.zarz.moe'),
                   showDivider: true,
                 ),
                 _AboutSettingsItem(
                   icon: Icons.bug_report_outlined,
                   title: context.l10n.aboutReportIssue,
                   subtitle: context.l10n.aboutReportIssueSubtitle,
-                  onTap: () => _launchUrl('${AppInfo.githubUrl}/issues/new'),
+                  onTap: () =>
+                      _launchUrl(context, '${AppInfo.githubUrl}/issues/new'),
                   showDivider: true,
                 ),
                 _AboutSettingsItem(
                   icon: Icons.lightbulb_outline,
                   title: context.l10n.aboutFeatureRequest,
                   subtitle: context.l10n.aboutFeatureRequestSubtitle,
-                  onTap: () => _launchUrl('${AppInfo.githubUrl}/issues/new'),
+                  onTap: () =>
+                      _launchUrl(context, '${AppInfo.githubUrl}/issues/new'),
                   showDivider: false,
                 ),
               ],
@@ -221,9 +238,20 @@ class AboutPage extends StatelessWidget {
   }
 }
 
-Future<void> _launchUrl(String url) async {
-  final uri = Uri.parse(url);
-  await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
+/// Opens [url]; a link nothing can open says so instead of doing nothing.
+Future<void> _launchUrl(BuildContext context, String url) async {
+  var opened = false;
+  try {
+    opened = await launchUrl(Uri.parse(url), mode: LaunchMode.inAppBrowserView);
+  } on Object {
+    // Reported below.
+  }
+  if (!opened && context.mounted) {
+    showAppSnackBar(
+      context,
+      content: Text(context.l10n.announcementUnableToOpenLink),
+    );
+  }
 }
 
 class _AppHeaderCard extends StatelessWidget {
@@ -351,50 +379,55 @@ class _ContributorItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    void open() => _launchUrl(context, 'https://github.com/$githubUsername');
+    Widget avatar(double size) {
+      final fallback = Container(
+        width: size,
+        height: size,
+        color: colorScheme.surfaceContainerHighest,
+        child: AppIcon(
+          Icons.person,
+          color: colorScheme.onSurfaceVariant,
+          size: size / 2,
+        ),
+      );
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(size * 0.3),
+        child: CachedNetworkImage(
+          imageUrl: 'https://github.com/$githubUsername.png',
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          memCacheWidth: 120,
+          memCacheHeight: 120,
+          cacheManager: CoverCacheManager.instance,
+          placeholder: (context, url) => fallback,
+          errorWidget: (context, url, error) => fallback,
+        ),
+      );
+    }
+
+    if (MosixSettingsForm.of(context)) {
+      return SettingsFormLinkRow(
+        leading: avatar(24),
+        title: name,
+        subtitle: description,
+        onTap: open,
+      );
+    }
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         InkWell(
-          onTap: () => _launchUrl('https://github.com/$githubUsername'),
+          onTap: open,
           splashColor: colorScheme.primary.withValues(alpha: 0.12),
           highlightColor: colorScheme.primary.withValues(alpha: 0.08),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             child: Row(
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: CachedNetworkImage(
-                    imageUrl: 'https://github.com/$githubUsername.png',
-                    width: 40,
-                    height: 40,
-                    fit: BoxFit.cover,
-                    memCacheWidth: 120,
-                    memCacheHeight: 120,
-                    cacheManager: CoverCacheManager.instance,
-                    placeholder: (context, url) => Container(
-                      width: 40,
-                      height: 40,
-                      color: colorScheme.surfaceContainerHighest,
-                      child: AppIcon(
-                        Icons.person,
-                        color: colorScheme.onSurfaceVariant,
-                        size: 20,
-                      ),
-                    ),
-                    errorWidget: (context, url, error) => Container(
-                      width: 40,
-                      height: 40,
-                      color: colorScheme.surfaceContainerHighest,
-                      child: AppIcon(
-                        Icons.person,
-                        color: colorScheme.onSurfaceVariant,
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                ),
+                avatar(40),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Column(
@@ -515,6 +548,34 @@ class _TranslatorsSection extends StatelessWidget {
           )
         : colorScheme.surfaceContainerHighest;
 
+    // The desktop form lists the names in two columns of plain text on its
+    // control column, without a card or chips.
+    if (MosixSettingsForm.of(context)) {
+      return SettingsFormGroup(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 5),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                const gap = 12.0;
+                final width = (constraints.maxWidth - gap) / 2;
+                return Wrap(
+                  spacing: gap,
+                  children: [
+                    for (final translator in _translators)
+                      SizedBox(
+                        width: width,
+                        child: _FormTranslatorName(translator: translator),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Container(
@@ -549,6 +610,7 @@ class _TranslatorChip extends StatelessWidget {
       borderRadius: BorderRadius.circular(20),
       child: InkWell(
         onTap: () => _launchUrl(
+          context,
           'https://crowdin.com/profile/${translator.crowdinUsername}',
         ),
         borderRadius: BorderRadius.circular(20),
@@ -589,6 +651,50 @@ class _TranslatorChip extends StatelessWidget {
   }
 }
 
+/// A translator in the desktop form: the name in 13pt with the flag after
+/// it, lit under the pointer; a click opens the translator's profile.
+class _FormTranslatorName extends StatelessWidget {
+  const _FormTranslatorName({required this.translator});
+
+  final _Translator translator;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Semantics(
+      link: true,
+      child: InkWell(
+        onTap: () => _launchUrl(
+          context,
+          'https://crowdin.com/profile/${translator.crowdinUsername}',
+        ),
+        borderRadius: BorderRadius.circular(6),
+        hoverColor: colors.onSurface.withValues(alpha: 0.05),
+        highlightColor: colors.onSurface.withValues(alpha: 0.08),
+        splashFactory: NoSplash.splashFactory,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  translator.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyLarge,
+                ),
+              ),
+              const SizedBox(width: 5),
+              Text(translator.flag, style: const TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _AboutSettingsItem extends StatelessWidget {
   final IconData icon;
   final String title;
@@ -607,6 +713,22 @@ class _AboutSettingsItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+
+    if (MosixSettingsForm.of(context)) {
+      return SettingsSearchTarget(
+        label: title,
+        child: SettingsFormLinkRow(
+          leading: AppIcon(
+            context.adaptiveIcon(icon),
+            color: colorScheme.primary,
+            size: 18,
+          ),
+          title: title,
+          subtitle: subtitle,
+          onTap: onTap,
+        ),
+      );
+    }
 
     final content = Column(
       mainAxisSize: MainAxisSize.min,

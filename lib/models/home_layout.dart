@@ -12,6 +12,9 @@ enum HomeSection {
   /// Mosix's shelf of albums played lately.
   recentlyPlayed,
   continueListening,
+
+  /// Episodes and audiobooks started and not finished.
+  spokenContinue,
   shortcuts,
 
   /// Nine Library songs as a grid of covers, each one tap from playing.
@@ -30,6 +33,12 @@ enum HomeSection {
   mixes,
   recentlyAdded,
 
+  /// The newest episodes of the followed shows.
+  newEpisodes,
+
+  /// The favorite live radio stations.
+  stations,
+
   /// Loose ends of the collection: wishlist, albums with gaps and the like.
   unfinished,
   recommended,
@@ -39,16 +48,23 @@ enum HomeSection {
   onRepeat;
 
   /// Whether the section exists at all in the style, with the built-in
-  /// [player] or with another app playing.
+  /// [player] or with another app playing, and with the [radio] tab on.
   bool availableIn({
     required bool mosix,
     bool player = true,
+    bool radio = true,
     bool desktop = false,
+    bool ios = false,
   }) => switch (this) {
+    // A DAC or exclusive output plays only through the app's own player,
+    // and iOS has neither.
+    hiRes => player && !ios,
     downloads => !player,
     topPicks => mosix,
     recentlyPlayed => mosix && player,
     continueListening || quickPlay => player,
+    // They are the Radio tab's shelves: without the tab, Home has none.
+    spokenContinue || newEpisodes || stations => player && radio,
     shortcuts => !mosix,
     // Material phones and tablets show the pins among the Shortcuts.
     pins => mosix || desktop,

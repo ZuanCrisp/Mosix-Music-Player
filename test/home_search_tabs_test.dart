@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kDoubleTapTimeout;
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +18,7 @@ import 'package:mosix/providers/recent_access_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/track_provider.dart';
 import 'package:mosix/screens/home_tab.dart';
+import 'package:mosix/screens/settings/extensions_page.dart';
 import 'package:mosix/services/library_search.dart';
 import 'package:mosix/services/music_player_service.dart'
     show PlayableMedia, PlaybackResumePreview;
@@ -23,6 +27,7 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/app_search_field.dart';
+import 'package:mosix/widgets/desktop/desktop_window.dart';
 import 'package:mosix/widgets/lazy_tab_view.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
@@ -339,6 +344,15 @@ void main() {
         find.text('Recently visited artist'),
         showsSetupPrompt ? findsNothing : findsOneWidget,
       );
+      // A failed feed says so above the recents and can be fetched again.
+      final feedError = find.text("Couldn't load the feed");
+      expect(feedError, result == 'feed error' ? findsOneWidget : findsNothing);
+      if (result == 'feed error') {
+        final fetches = explore._fetches;
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        expect(explore._fetches, fetches + 1);
+      }
       expect(tester.takeException(), isNull);
     });
   }
@@ -561,6 +575,94 @@ void main() {
     );
   }
 
+  for (final mosix in [false, true]) {
+    testWidgets('desktop Search keeps typing after clearing the query '
+        '(Mosix: $mosix)', (tester) async {
+      debugDesktopPlatformOverride = true;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _pumpStartupHome(
+        tester,
+        _StartupExtensions(),
+        _StartupExplore(),
+        mode: HomeTabMode.search,
+        mosix: mosix,
+        feedDisabled: true,
+      );
+      final field = find.byType(EditableText);
+      await tester.enterText(field, 'a');
+      await tester.pump();
+      final editor = tester.widget<EditableText>(field);
+      tester.testTextInput.enterText('');
+      await tester.pump();
+      expect(editor.focusNode.hasPrimaryFocus, isTrue);
+      tester.testTextInput.enterText('b');
+      await tester.pump();
+      expect(editor.controller.text, 'b');
+      await tester.tap(findByTooltip('Clear'));
+      await tester.pump();
+      expect(editor.controller.text, isEmpty);
+      expect(editor.focusNode.hasPrimaryFocus, isTrue);
+      tester.testTextInput.enterText('c');
+      await tester.pump();
+      expect(editor.controller.text, 'c');
+    });
+  }
+
+  for (final titleBarInContent in [true, false]) {
+    testWidgets('Mosix search toolbar supports mouse selection '
+        '(native title bar: $titleBarInContent)', (tester) async {
+      debugDesktopPlatformOverride = true;
+      debugDesktopTitleBarInContentOverride = titleBarInContent;
+      addTearDown(() {
+        debugDesktopPlatformOverride = null;
+        debugDesktopTitleBarInContentOverride = null;
+      });
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _pumpStartupHome(
+        tester,
+        _StartupExtensions(),
+        _StartupExplore(),
+        mode: HomeTabMode.search,
+        feedDisabled: true,
+      );
+      // The controls share the 52pt title bar row with the window controls.
+      expect(
+        tester.getRect(find.byType(AppSearchField)).center.dy,
+        desktopTitleBarHeight / 2,
+      );
+      expect(
+        tester.getCenter(find.byKey(const ValueKey('search-scope'))).dy,
+        desktopTitleBarHeight / 2,
+      );
+      final field = find.byType(EditableText);
+      const query = 'two words';
+      await tester.enterText(field, query);
+      await tester.pump();
+      final controller = tester.widget<EditableText>(field).controller;
+      final start = tester.getRect(field).centerLeft + const Offset(6, 0);
+      for (var click = 0; click < 3; click++) {
+        await tester.tapAt(start, kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(controller.selection.textInside(query), query);
+      await tester.pump(kDoubleTapTimeout);
+      await tester.dragFrom(
+        start,
+        const Offset(32, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      expect(
+        controller.selection.textInside(query).length,
+        inInclusiveRange(1, query.length - 1),
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
+
   testWidgets('Material desktop Search runs across a full screen window', (
     tester,
   ) async {
@@ -744,6 +846,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(search._requests, 1);
     expect(find.text('Found artist'), findsNothing);
+    // Typed words, not a link: the card speaks of the search.
+    expect(
+      find.text('Search failed. Check your connection and try again.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('this link'), findsNothing);
 
     await tester.tap(find.byType(TextField));
     await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -752,6 +860,150 @@ void main() {
     expect(find.text('Found artist'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('a two-letter search runs again from a filter chip', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final search = _Search();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(_Settings.new),
+          extensionProvider.overrideWith(_Extensions.new),
+          exploreProvider.overrideWith(_Explore.new),
+          downloadHistoryProvider.overrideWith(_History.new),
+          recentAccessProvider.overrideWith(_Recent.new),
+          trackProvider.overrideWith(() => search),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const _Tabs(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open Search'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Ab');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(search._requests, 1);
+    expect(find.text('Found artist'), findsOneWidget);
+
+    final albums = find.text('Albums').first;
+    await tester.ensureVisible(albums);
+    await tester.tap(albums);
+    await tester.pumpAndSettle();
+    expect(search._requests, 2);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final mosix in [false, true]) {
+    testWidgets('Paste with an empty clipboard says so (Mosix: $mosix)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(430, 932);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final search = _Search();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsProvider.overrideWith(_Settings.new),
+            extensionProvider.overrideWith(_Extensions.new),
+            exploreProvider.overrideWith(_Explore.new),
+            downloadHistoryProvider.overrideWith(_History.new),
+            recentAccessProvider.overrideWith(_Recent.new),
+            trackProvider.overrideWith(() => search),
+          ],
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const _Tabs(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open Search'));
+      await tester.pumpAndSettle();
+      // Material shows Paste once the field has focus.
+      await tester.tap(find.byType(TextField));
+      await tester.pumpAndSettle();
+      await tester.tap(findByTooltip('Paste'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Nothing to paste. Copy a link or a song name first.'),
+        findsOneWidget,
+      );
+      expect(search._requests, 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final withSearchExtension in [true, false]) {
+    testWidgets('an empty search names its cause '
+        '(search extension: $withSearchExtension)', (tester) async {
+      tester.view.physicalSize = const Size(430, 932);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsProvider.overrideWith(_Settings.new),
+            extensionProvider.overrideWith(
+              withSearchExtension ? _Extensions.new : _NoExtensions.new,
+            ),
+            exploreProvider.overrideWith(_Explore.new),
+            downloadHistoryProvider.overrideWith(_History.new),
+            recentAccessProvider.overrideWith(_Recent.new),
+            trackProvider.overrideWith(_EmptySearch.new),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.dark(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const _Tabs(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open Search'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Example');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      if (withSearchExtension) {
+        // A mixed search found nothing of any kind.
+        expect(find.text('No results'), findsOneWidget);
+        expect(find.text('No tracks found'), findsNothing);
+        expect(find.text('Get extensions'), findsNothing);
+      } else {
+        // Nothing could search: the keyword is not the cause.
+        expect(find.text('No search providers yet'), findsOneWidget);
+        expect(find.text('Try another keyword'), findsNothing);
+        await tester.tap(find.text('Get extensions'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ExtensionsPage), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('Search lists collection sections and guards missing sources', (
     tester,
@@ -933,6 +1185,94 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final mosix in [false, true]) {
+    testWidgets('Quick Picks line up with the other feed sections on a '
+        'tablet (Mosix=$mosix)', (tester) async {
+      // Past both styles' centering widths, so the feed takes a side inset.
+      tester.view.physicalSize = const Size(1800, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      ExploreItem item(String type, int index) => ExploreItem(
+        id: '$type-$index',
+        uri: 'example:$type:$index',
+        type: type,
+        name: 'Feed $type $index',
+        artists: 'Feed artist',
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsProvider.overrideWith(_Settings.new),
+            extensionProvider.overrideWith(_Extensions.new),
+            exploreProvider.overrideWith(
+              () => _Explore(
+                sections: [
+                  ExploreSection(
+                    uri: 'example:albums',
+                    title: 'New albums',
+                    items: [for (var i = 0; i < 3; i++) item('album', i)],
+                  ),
+                  ExploreSection(
+                    uri: 'example:songs',
+                    title: 'Quick songs',
+                    isQuickPicks: true,
+                    items: [for (var i = 0; i < 3; i++) item('track', i)],
+                  ),
+                ],
+              ),
+            ),
+            downloadHistoryProvider.overrideWith(_History.new),
+            recentAccessProvider.overrideWith(_Recent.new),
+            trackProvider.overrideWith(_Search.new),
+          ],
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const HomeTab(mode: HomeTabMode.search),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final shelf = tester.getTopLeft(find.text('New albums'));
+      expect(shelf.dx, greaterThan(16));
+      expect(tester.getTopLeft(find.text('Quick songs')).dx, shelf.dx);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a downloaded recent without a source id is found by its file', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final history = _FileHistory();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(_Settings.new),
+          extensionProvider.overrideWith(_Extensions.new),
+          exploreProvider.overrideWith(() => _Explore(sections: const [])),
+          downloadHistoryProvider.overrideWith(() => history),
+          recentAccessProvider.overrideWith(() => _Recent(itemCount: 0)),
+          trackProvider.overrideWith(_Search.new),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const HomeTab(mode: HomeTabMode.search),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sent song'));
+    await tester.pump();
+    expect(history.pathLookups, ['/music/sent.flac']);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Mosix desktop Search centers the field over a row of recent '
       'cards and can search the library instead', (tester) async {
     debugDesktopPlatformOverride = true;
@@ -1043,6 +1383,58 @@ void main() {
     expect(find.text('All'), findsOneWidget);
     expect(find.text('Owned songs song'), findsNothing);
     expect(find.text('Found artist'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Mosix desktop Search says when its feed failed', (tester) async {
+    debugDesktopPlatformOverride = true;
+    addTearDown(() => debugDesktopPlatformOverride = null);
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final extensions = _StartupExtensions();
+    final explore = _StartupExplore();
+    await _pumpStartupHome(
+      tester,
+      extensions,
+      explore,
+      mode: HomeTabMode.search,
+    );
+    extensions.update(
+      const ExtensionState(extensions: [_feedExtension], isInitialized: true),
+    );
+    explore.update(const ExploreState(error: 'Offline'));
+    await tester.pumpAndSettle();
+    expect(find.text('Recently Searched'), findsOneWidget);
+    expect(find.text("Couldn't load the feed"), findsOneWidget);
+    final fetches = explore._fetches;
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    expect(explore._fetches, fetches + 1);
+
+    // A feed that arrives replaces the message with its tiles.
+    explore.update(
+      const ExploreState(
+        sections: [
+          ExploreSection(
+            uri: 'example:new',
+            title: 'New releases',
+            items: [
+              ExploreItem(
+                id: 'album-0',
+                uri: 'example:album:0',
+                type: 'album',
+                name: 'Browse album 0',
+                artists: '',
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't load the feed"), findsNothing);
+    expect(find.text('New releases'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1255,8 +1647,12 @@ class _StartupExplore extends ExploreNotifier {
 
   void update(ExploreState next) => state = next;
 
+  int _fetches = 0;
+
   @override
-  Future<void> fetchHomeFeed({bool forceRefresh = false}) async {}
+  Future<void> fetchHomeFeed({bool forceRefresh = false}) async {
+    _fetches++;
+  }
 }
 
 class _Extensions extends ExtensionNotifier {
@@ -1307,6 +1703,36 @@ class _History extends DownloadHistoryNotifier {
   DownloadHistoryState build() => DownloadHistoryState();
 }
 
+/// One song with no source id, as songs sent over Link arrive.
+class _FileHistory extends DownloadHistoryNotifier {
+  final pathLookups = <String>[];
+
+  @override
+  DownloadHistoryState build() => DownloadHistoryState(
+    items: [
+      DownloadHistoryItem(
+        id: 'history-1',
+        trackName: 'Sent song',
+        artistName: 'Sent artist',
+        albumName: 'Sent album',
+        filePath: '/music/sent.flac',
+        service: 'example-provider',
+        downloadedAt: DateTime(2026, 1, 2),
+      ),
+    ],
+  );
+
+  @override
+  Future<DownloadHistoryItem?> getByFilePathAsync(String filePath) async {
+    pathLookups.add(filePath);
+    return null;
+  }
+
+  @override
+  Future<DownloadHistoryItem?> getBySpotifyIdAsync(String spotifyId) async =>
+      null;
+}
+
 class _Recent extends RecentAccessNotifier {
   _Recent({this.itemCount = 1});
 
@@ -1354,6 +1780,24 @@ class _CollectionSearch extends TrackNotifier {
           ),
       ],
     );
+  }
+}
+
+class _EmptySearch extends TrackNotifier {
+  @override
+  Future<void> search(String query, {String? filterOverride}) async {
+    state = const TrackState(hasSearchText: true);
+  }
+
+  @override
+  Future<void> customSearch(
+    String extensionId,
+    String query, {
+    Map<String, dynamic>? options,
+    String? selectedFilter,
+    bool allowVerificationRetry = true,
+  }) async {
+    state = const TrackState(hasSearchText: true);
   }
 }
 

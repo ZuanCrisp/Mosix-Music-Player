@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/models/settings.dart';
+import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/network_upload_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
@@ -263,6 +265,221 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       });
     }
+    for (final protocol in [NetworkProtocol.smb, NetworkProtocol.webdav]) {
+      testWidgets('sign-in error names a domain only for SMB '
+          '(${protocol.name}, Mosix: $mosix)', (tester) async {
+        final service = _NetworkFixture()..error = 'server returned 401';
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: mosix
+                  ? MosixTheme.build(Brightness.dark)
+                  : ThemeData(useMaterial3: true),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: NetworkStorageScreen(
+                service: service,
+                connection: NetworkConnection(
+                  id: 'nas',
+                  name: 'NAS',
+                  protocol: protocol,
+                  address: protocol == NetworkProtocol.smb
+                      ? 'smb://nas.test/music/'
+                      : 'https://nas.test/music/',
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('The server rejected the sign-in'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('domain'),
+          protocol == NetworkProtocol.smb ? findsOneWidget : findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+    testWidgets('a folder already in Library reads as added (Mosix: $mosix)', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localLibraryProvider.overrideWith(
+              () => _Library(
+                LocalLibraryState(
+                  sources: [
+                    LocalLibrarySource(
+                      id: 'source',
+                      path: NetworkStorageService.source('nas', 'Album'),
+                      displayName: 'NAS / Album',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: mosix
+                ? MosixTheme.build(Brightness.dark)
+                : ThemeData(useMaterial3: true),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: NetworkStorageScreen(
+              service: _CoverFolder(),
+              path: 'Album',
+              connection: const NetworkConnection(
+                id: 'nas',
+                name: 'NAS',
+                protocol: NetworkProtocol.webdav,
+                address: 'https://nas.test/music/',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final added = find.widgetWithText(
+        AppActionButton,
+        'Folder added to Library',
+      );
+      expect(added, findsOneWidget);
+      expect(tester.widget<AppActionButton>(added).onPressed, isNull);
+      expect(find.text('Add folder to Library'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+    testWidgets('adding during a Library scan says to wait (Mosix: $mosix)', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            localLibraryProvider.overrideWith(
+              () => _Library(LocalLibraryState(isScanning: true)),
+            ),
+          ],
+          child: MaterialApp(
+            theme: mosix
+                ? MosixTheme.build(Brightness.dark)
+                : ThemeData(useMaterial3: true),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: NetworkStorageScreen(
+              service: _CoverFolder(),
+              path: 'Album',
+              connection: const NetworkConnection(
+                id: 'nas',
+                name: 'NAS',
+                protocol: NetworkProtocol.webdav,
+                address: 'https://nas.test/music/',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add folder to Library'));
+      await tester.pump();
+      expect(
+        find.textContaining('Try again when the scan finishes'),
+        findsOneWidget,
+      );
+      expect(find.text('Add folder to Library'), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+      expect(tester.takeException(), isNull);
+    });
+    testWidgets('a folder without folders says so while picking an upload '
+        'folder (Mosix: $mosix)', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: mosix
+                ? MosixTheme.build(Brightness.dark)
+                : ThemeData(useMaterial3: true),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: NetworkStorageScreen(
+              service: _CoverFolder(),
+              path: 'Album',
+              pickUploadFolder: true,
+              connection: const NetworkConnection(
+                id: 'nas',
+                name: 'NAS',
+                protocol: NetworkProtocol.webdav,
+                address: 'https://nas.test/music/',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No folders inside this one'), findsOneWidget);
+      expect(find.textContaining('No supported music files'), findsNothing);
+      expect(find.text('Upload to this folder'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+    testWidgets('back asks before losing a typed connection (Mosix: $mosix)', (
+      tester,
+    ) async {
+      final service = _NetworkFixture();
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: mosix
+                ? MosixTheme.build(Brightness.dark)
+                : ThemeData(useMaterial3: true),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: NetworkStorageScreen(service: service),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      // An untouched form closes at once.
+      await tester.tap(findByTooltip('Add connection'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Discard Changes?'), findsNothing);
+      expect(find.byKey(const ValueKey('Name')), findsNothing);
+
+      await tester.tap(findByTooltip('Add connection'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('Name')),
+          matching: find.byType(EditableText),
+        ),
+        'Home music',
+      );
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Discard Changes?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Home music'), findsOneWidget);
+
+      // The header arrow asks too.
+      await tester.tap(findByTooltip('Back').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Discard Changes?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Home music'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('Name')), findsNothing);
+      expect(await service.connections(), isEmpty);
+      expect(tester.takeException(), isNull);
+    });
     testWidgets('local permission denial can be retried (Mosix: $mosix)', (
       tester,
     ) async {
@@ -414,6 +631,49 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+    testWidgets('removing a connection asks first (Mosix: $mosix)', (
+      tester,
+    ) async {
+      final service = _NetworkFixture();
+      await service.save(
+        const NetworkConnection(
+          id: 'nas',
+          name: 'My NAS',
+          protocol: NetworkProtocol.webdav,
+          address: 'https://nas.test/music/',
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: mosix
+                ? MosixTheme.build(Brightness.dark)
+                : ThemeData(useMaterial3: true),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: NetworkStorageScreen(service: service),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(findByTooltip('Edit connection'));
+      await tester.pumpAndSettle();
+      final remove = find.text('Remove connection');
+      await _reveal(tester, remove);
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('go offline in your Library'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await service.connections(), hasLength(1));
+
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+      expect(await service.connections(), isEmpty);
+      expect(tester.takeException(), isNull);
+    });
     testWidgets('the upload stays reachable here (Mosix: $mosix)', (
       tester,
     ) async {
@@ -594,6 +854,14 @@ class _CoverFolder extends NetworkStorageService {
   }
 }
 
+class _Library extends LocalLibraryNotifier {
+  _Library(this.initial);
+  final LocalLibraryState initial;
+
+  @override
+  LocalLibraryState build() => initial;
+}
+
 class _ExternalSettings extends SettingsNotifier {
   @override
   AppSettings build() => const AppSettings(playerMode: 'external');
@@ -613,6 +881,7 @@ class _PlayedController extends MusicPlayerController {
   Future<void> playAll(
     List<PlayableMedia> items, {
     int initialIndex = 0,
+    Duration? initialPosition,
   }) async => played.addAll(items);
 }
 

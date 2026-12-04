@@ -5,6 +5,7 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/expressive_button.dart';
+import 'package:mosix/widgets/settings_form.dart';
 
 /// Shared sheet actions follow the selected design on every platform.
 class AppActionButton extends StatelessWidget {
@@ -34,6 +35,17 @@ class AppActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // The desktop Settings form draws a plain push button with the label's
+    // text; it keeps its own width unless its parent stretches it.
+    final label = this.label;
+    if (label is Text && label.data != null && MosixSettingsForm.of(context)) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        widthFactor: 1,
+        heightFactor: 1,
+        child: SettingsFormPushButton(title: label.data!, onPressed: onPressed),
+      );
+    }
     if (!context.isMosix) {
       final resolvedStyle =
           style ??

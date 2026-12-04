@@ -107,6 +107,9 @@ class _ExtensionPriorityLink extends ConsumerWidget {
               e.enabled &&
               (metadata ? e.hasMetadataProvider : e.hasDownloadProvider),
         );
+    final autoFallbackOff =
+        kind == _PriorityLink.fallback &&
+        !ref.watch(settingsProvider.select((s) => s.autoFallback));
     final (icon, title, subtitle, page) = switch (kind) {
       _PriorityLink.download => (
         Icons.download,
@@ -130,13 +133,16 @@ class _ExtensionPriorityLink extends ConsumerWidget {
 
     // The standard row keeps these links in line with the other settings
     // rows of the group in both styles.
-    return Opacity(
-      opacity: enabled ? 1 : 0.5,
+    return SettingsDimmed(
+      enabled: enabled,
       child: SettingsItem(
         icon: icon,
         title: title,
         subtitle: enabled
-            ? subtitle
+            ? [
+                subtitle,
+                if (autoFallbackOff) l10n.downloadFallbackNeedsAutoFallback,
+              ].join('\n\n')
             : metadata
             ? l10n.extensionsNoMetadataProvider
             : l10n.extensionsNoDownloadProvider,
@@ -172,8 +178,8 @@ class _SearchProviderSelector extends ConsumerWidget {
       currentProviderName = ext?.displayName ?? resolvedProviderId;
     }
 
-    return Opacity(
-      opacity: hasAnyProvider ? 1 : 0.5,
+    return SettingsDimmed(
+      enabled: hasAnyProvider,
       child: SettingsItem(
         icon: Icons.manage_search,
         title: context.l10n.extensionsSearchProvider,

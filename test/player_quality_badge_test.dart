@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,9 +14,13 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
+import 'package:mosix/widgets/lossless_mark.dart';
+import 'package:mosix/widgets/mosix_playback_time.dart';
+import 'package:mosix/widgets/mosix_player_slider.dart';
 import 'package:mosix/widgets/player_playback_controls.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/empty_lyrics_sidecar.dart';
 import 'support/fixed_settings.dart';
 
 void main() {
@@ -25,6 +32,8 @@ void main() {
   }) async {
     SharedPreferences.setMockInitialValues({});
     final metadata = PlayerMetadataController(
+      sidecar: const EmptyLyricsSidecar(),
+      lrcFile: const EmptyLyricsSidecar(),
       readMetadata: (_) async => file,
       parseLyrics: (raw) async => LyricsParser.parse(raw ?? ''),
     );
@@ -69,6 +78,138 @@ void main() {
   }
 
   const opus = {'format': 'opus', 'sample_rate': 48000, 'bitrate': 375};
+  const cd = {'format': 'flac', 'bit_depth': 16, 'sample_rate': 44100};
+  const hiRes = {'format': 'flac', 'bit_depth': 24, 'sample_rate': 96000};
+
+  testWidgets('Mosix names a lossless tier in a plate, whatever the label '
+      'mode', (tester) async {
+    for (final (file, label) in const [
+      (cd, 'Lossless'),
+      (hiRes, 'Hi-Res Lossless'),
+    ]) {
+      await pumpControls(
+        tester,
+        file: file,
+        mode: AppSettings.libraryQualityLabelBitDepthOnly,
+        mosix: true,
+      );
+      expect(find.text(label), findsOneWidget, reason: '$file');
+      expect(find.textContaining('kHz'), findsNothing);
+      final plate = tester.widget<Container>(
+        find.ancestor(of: find.text(label), matching: find.byType(Container)),
+      );
+      final decoration = plate.decoration! as BoxDecoration;
+      expect(decoration.color!.a, closeTo(0.10, 0.01));
+      expect(decoration.borderRadius, BorderRadius.circular(6));
+      // The tier carries the lossless mark, at the picture's own shape.
+      final mark = tester.getSize(find.byType(LosslessMark));
+      expect(mark.height, 11);
+      expect(mark.width, closeTo(11 * 330 / 198, 0.01));
+      final picture = tester.widget<Image>(
+        find.descendant(
+          of: find.byType(LosslessMark),
+          matching: find.byType(Image),
+        ),
+      );
+      final theme = Theme.of(tester.element(find.byType(LosslessMark)));
+      expect(picture.color, theme.colorScheme.onSurfaceVariant);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('only a lossless tier in Mosix carries the mark', (tester) async {
+    for (final (file, mosix) in const [(opus, true), (hiRes, false)]) {
+      await pumpControls(
+        tester,
+        file: file,
+        mode: AppSettings.libraryQualityLabelBitDepthOnly,
+        mosix: mosix,
+      );
+      expect(find.byType(LosslessMark), findsNothing, reason: '$file');
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('the mark\'s picture is in the app and has the shape the '
+      'plate lays out', (tester) async {
+    late ui.Image picture;
+    await tester.runAsync(() async {
+      final data = await rootBundle.load(LosslessMark.asset);
+      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+      picture = (await codec.getNextFrame()).image;
+    });
+    expect(picture.width / picture.height, closeTo(LosslessMark.aspect, 0.01));
+    picture.dispose();
+  });
+
+  testWidgets('Mosix sets the times and the plate close under the track', (
+    tester,
+  ) async {
+    await pumpControls(
+      tester,
+      file: cd,
+      mode: AppSettings.libraryQualityLabelBitDepthOnly,
+      mosix: true,
+    );
+    final track = tester.getRect(find.byType(MosixPlayerSlider)).center.dy;
+    final plate = tester.getRect(
+      find.ancestor(
+        of: find.text('Lossless'),
+        matching: find.byType(Container),
+      ),
+    );
+    // About 21 points from the middle of the track to the middle of the line.
+    expect(plate.center.dy - track, closeTo(21.5, 1));
+    // The times stand on the plate's line.
+    for (final time in tester.widgetList(find.byType(MosixPlaybackTime))) {
+      expect(
+        tester.getRect(find.byWidget(time)).center.dy,
+        closeTo(plate.center.dy, 0.5),
+      );
+    }
+    // The plate's touch target reaches down from it, never up over the track.
+    final target = tester.getRect(
+      find.ancestor(of: find.text('Lossless'), matching: find.byType(InkWell)),
+    );
+    expect(target.top, plate.top);
+    expect(target.height, 44);
+    expect(target.top - track, greaterThan(6));
+
+    await tester.tapAt(plate.center);
+    await tester.pumpAndSettle();
+    expect(find.text('Audio info'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Material centers its pill between the times', (tester) async {
+    await pumpControls(
+      tester,
+      file: cd,
+      mode: AppSettings.libraryQualityLabelBitDepthOnly,
+      mosix: false,
+    );
+    final pill = find.ancestor(
+      of: find.textContaining('FLAC'),
+      matching: find.byType(InkWell),
+    );
+    final target = tester.getRect(pill);
+    expect(target.height, 48);
+    expect(
+      tester.getRect(find.textContaining('FLAC')).center.dy,
+      closeTo(target.center.dy, 0.5),
+    );
+    expect(tester.getRect(find.text('0:00')).center.dy, target.center.dy);
+  });
+
+  testWidgets('Material keeps a lossless song\'s figures', (tester) async {
+    await pumpControls(
+      tester,
+      file: hiRes,
+      mode: AppSettings.libraryQualityLabelBitDepthOnly,
+      mosix: false,
+    );
+    expect(find.text('FLAC  ·  24-bit  ·  96 kHz'), findsOneWidget);
+  });
 
   for (final mosix in [false, true]) {
     testWidgets('the format line keeps its figures (Mosix: $mosix)', (
@@ -86,10 +227,10 @@ void main() {
     testWidgets('the Simple label mode shortens it (Mosix: $mosix)', (
       tester,
     ) async {
-      for (final (file, label) in const [
+      for (final (file, label) in [
         (opus, 'OPUS'),
-        ({'format': 'flac', 'bit_depth': 16, 'sample_rate': 44100}, 'Lossless'),
-        ({'format': 'flac', 'bit_depth': 24, 'sample_rate': 96000}, 'Hi-Res'),
+        (cd, 'Lossless'),
+        (hiRes, mosix ? 'Hi-Res Lossless' : 'Hi-Res'),
         ({'format': 'm4a', 'audio_codec': 'eac3', 'bitrate': 768}, 'Dolby'),
       ]) {
         await pumpControls(

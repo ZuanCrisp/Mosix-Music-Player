@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -7,14 +9,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/library_album_artwork_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/screens/local_album_screen.dart';
+import 'package:mosix/services/library_album_artwork.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/album_track_tile.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
@@ -40,6 +46,19 @@ class _Playback extends PlaybackController {
   }
 }
 
+class _Artwork extends LibraryAlbumArtworkNotifier {
+  final lookup = Completer<AlbumArtworkSummary?>();
+
+  @override
+  bool canLookUp() => true;
+
+  @override
+  Future<AlbumArtworkSummary?> findForAlbum(
+    String albumKey, {
+    required bool motion,
+  }) => lookup.future;
+}
+
 final _tracks = [
   for (final (number, name) in [(1, 'Bravo'), (2, 'Alpha'), (3, 'Charlie')])
     LocalLibraryItem(
@@ -59,6 +78,7 @@ Future<_Playback> _pumpAlbum(
   bool mosix = false,
   String? coverPath,
   double pixelRatio = 1,
+  _Artwork? artwork,
 }) async {
   SharedPreferences.setMockInitialValues({});
   tester.view.physicalSize = const Size(1280, 900) * pixelRatio;
@@ -75,12 +95,20 @@ Future<_Playback> _pumpAlbum(
         playbackPlayingProvider.overrideWith((ref) => false),
         musicPlayerControllerProvider.overrideWithValue(_Player()),
         playbackProvider.overrideWith(() => playback),
+        if (artwork != null) ...[
+          libraryAlbumArtworkProvider.overrideWith(() => artwork),
+          libraryAlbumArtworkForSongProvider.overrideWith(
+            (ref, path) async => (albumKey: 'album', record: null),
+          ),
+        ],
       ],
       child: MaterialApp(
         theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         navigatorKey: navigator,
+        // The app's messenger, where a new message replaces the shown one.
+        builder: (_, child) => AppScaffoldMessenger(child: child!),
         home: const SizedBox(),
       ),
     ),
@@ -133,6 +161,33 @@ void main() {
     }
   });
 
+  for (final mosix in [false, true]) {
+    testWidgets('Find Artwork shows that it runs (mosix: $mosix)', (
+      tester,
+    ) async {
+      debugDesktopPlatformOverride = true;
+      final artwork = _Artwork();
+      await _pumpAlbum(tester, mosix: mosix, artwork: artwork);
+      await tester.tap(find.byType(HeaderMoreButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Find Artwork'));
+      await tester.pump();
+      // A Mosix menu row blinks before its action runs.
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Finding artwork...'), findsOneWidget);
+
+      artwork.lookup.complete(const AlbumArtworkSummary());
+      // The running message gives way to the result.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Finding artwork...'), findsNothing);
+      expect(find.text('No matching album found'), findsOneWidget);
+    });
+  }
+
   testWidgets('phones keep the album track tiles', (tester) async {
     debugDesktopPlatformOverride = false;
     await _pumpAlbum(tester);
@@ -171,10 +226,12 @@ void main() {
       expect(find.byType(SelectionBottomBar), findsNothing);
       expect(find.text('Play next'), findsNothing);
 
-      // A click plays the row, as a tap does on a phone, and the second
-      // click of a double click does not play it again.
+      // Material plays on a click, as a tap does on a phone, and the second
+      // click of a double click does not play it again. Mosix album rows
+      // mark on the first click and play on the second.
       await _click(tester, find.text('Alpha'));
       await tester.pump();
+      expect(playback.started, mosix ? isEmpty : ['2']);
       await _click(tester, find.text('Alpha'));
       await tester.pumpAndSettle();
       expect(playback.started, ['2']);
@@ -257,29 +314,30 @@ void main() {
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       if (mosix) {
-        // Album rows of Apple Music: 46pt, no column headers, the number
-        // turns into a play button under the pointer and "More" shows.
+        // Compact album rows: 46pt, no column headers, "More" always shown,
+        // and the number stays under the pointer; a double click plays.
         expect(find.text('#'), findsNothing);
         expect(tester.getSize(row).height, 46);
-        final more = find.descendant(
-          of: row,
-          matching: find.byType(AnimatedOpacity),
+        expect(
+          find.descendant(
+            of: row,
+            matching: findByTooltip(
+              const DefaultMaterialLocalizations().showMenuTooltip,
+            ),
+          ),
+          findsOne,
         );
-        double opacity() => tester.widget<AnimatedOpacity>(more).opacity;
-        expect(opacity(), 0);
         expect(find.descendant(of: row, matching: find.text('2')), findsOne);
         await mouse.addPointer(location: tester.getCenter(find.text('Alpha')));
         await tester.pumpAndSettle();
-        expect(opacity(), 1);
+        expect(find.descendant(of: row, matching: find.text('2')), findsOne);
         expect(
-          find.descendant(of: row, matching: find.text('2')),
+          find.descendant(of: row, matching: findByTooltip('Play')),
           findsNothing,
         );
-        final rowPlay = find.descendant(
-          of: row,
-          matching: findByTooltip('Play'),
-        );
-        await tester.tap(rowPlay);
+        await tester.tap(find.text('Alpha'), kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.tap(find.text('Alpha'), kind: PointerDeviceKind.mouse);
         await tester.pumpAndSettle();
         expect(playback.started, ['2']);
         return;

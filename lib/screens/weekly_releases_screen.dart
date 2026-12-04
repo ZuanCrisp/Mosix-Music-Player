@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/weekly_releases_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
@@ -41,6 +43,13 @@ class _WeeklyReleasesScreenState extends ConsumerState<WeeklyReleasesScreen> {
       if (mounted) setState(() => _refresh = false);
     }
   }
+
+  /// No period can help then, so the empty page says how to add artists.
+  bool _noFavoriteArtists() => ref.watch(
+    libraryCollectionsProvider.select(
+      (s) => s.isLoaded && s.favoriteArtists.isEmpty,
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -93,7 +102,10 @@ class _WeeklyReleasesScreenState extends ConsumerState<WeeklyReleasesScreen> {
                         child: Padding(
                           padding: const EdgeInsets.all(16),
                           child: ErrorCard(
-                            error: context.l10n.weeklyReleasesLoadError,
+                            // Nothing can be pulled with a mouse; Retry stays.
+                            error: isDesktopPlatform
+                                ? context.l10n.weeklyReleasesLoadErrorNoPull
+                                : context.l10n.weeklyReleasesLoadError,
                             colorScheme: Theme.of(context).colorScheme,
                             onRetry: _reload,
                           ),
@@ -113,7 +125,18 @@ class _WeeklyReleasesScreenState extends ConsumerState<WeeklyReleasesScreen> {
                               ),
                             ),
                           ),
-                        if (releases.isEmpty)
+                        if (releases.isEmpty && _noFavoriteArtists())
+                          SliverToBoxAdapter(
+                            child: EmptyState(
+                              icon: Icons.favorite_border,
+                              title: context
+                                  .l10n
+                                  .collectionFavoriteArtistsEmptyTitle,
+                              message:
+                                  context.l10n.weeklyReleasesNoFavoritesMessage,
+                            ),
+                          )
+                        else if (releases.isEmpty)
                           SliverToBoxAdapter(
                             child: EmptyState(
                               icon: Icons.new_releases_outlined,

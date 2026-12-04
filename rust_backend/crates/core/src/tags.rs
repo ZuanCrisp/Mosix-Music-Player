@@ -11,7 +11,7 @@ mod separators;
 mod write;
 use crate::text::utf8;
 pub(crate) use containers::{ogg_packets, ogg_stream_is_opus};
-pub use file::{file_metadata_extension, read_file_metadata};
+pub use file::{file_metadata_extension, read_file_metadata, read_file_metadata_with_cover};
 pub(crate) use id3::v2_tag_length;
 pub use library::{
     library_extension, library_id, library_metadata, read_library_metadata,
@@ -268,6 +268,16 @@ fn read_tags(
     check: &dyn Fn() -> Result<(), String>,
     cover: Option<&mut Option<CoverArt>>,
 ) -> Result<AudioMetadata, String> {
+    read_tags_with_quality(reader, format, check, cover, None)
+}
+
+fn read_tags_with_quality(
+    reader: &mut (impl Read + Seek),
+    format: &str,
+    check: &dyn Fn() -> Result<(), String>,
+    cover: Option<&mut Option<CoverArt>>,
+    quality: Option<&mut Option<crate::media::AudioQuality>>,
+) -> Result<AudioMetadata, String> {
     check()?;
     reader
         .seek(SeekFrom::Start(0))
@@ -278,10 +288,7 @@ fn read_tags(
     };
     let format = read_container_format(&mut reader, format)?;
     let result = match format {
-        "flac" => match cover {
-            Some(cover) => containers::flac_with_cover(&mut reader, cover),
-            None => containers::flac(&mut reader),
-        },
+        "flac" => containers::flac_with_options(&mut reader, cover, quality),
         "m4a" | "mp4" | "aac" => match cover {
             Some(cover) => mp4::read_with_cover(&mut reader, cover),
             None => mp4::read(&mut reader),
@@ -302,8 +309,8 @@ fn read_tags(
             None => containers::ogg(&mut reader),
         },
         "ape" | "wv" | "mpc" => containers::ape(&mut reader),
-        "wav" => containers::riff(&mut reader, false),
-        "aiff" | "aif" | "aifc" => containers::riff(&mut reader, true),
+        "wav" => containers::riff(&mut reader, false, cover),
+        "aiff" | "aif" | "aifc" => containers::riff(&mut reader, true, cover),
         _ => Err("unsupported audio tag format".into()),
     };
     check()?;
@@ -434,6 +441,71 @@ mod tests {
             body,
         ]
         .concat()
+    }
+
+    #[test]
+    fn mp4_library_filters_movies_and_reads_only_the_audio_bitrate() {
+        fn track(handler: &[u8; 4], codec: &[u8; 4], samples: u32, declared_bps: u32) -> Vec<u8> {
+            let handler = atom(b"hdlr", &[&[0; 8][..], handler].concat());
+            let mut entry = vec![0; 28];
+            entry[24..26].copy_from_slice(&48_000u16.to_be_bytes());
+            if declared_bps != 0 {
+                let rate = [&[0; 8][..], &declared_bps.to_be_bytes()].concat();
+                entry.extend(atom(b"btrt", &rate));
+            }
+            let mut descriptions = vec![0; 8];
+            descriptions[7] = 1;
+            descriptions.extend(atom(codec, &entry));
+            let mut sizes = vec![0; 8];
+            sizes.extend(samples.to_be_bytes());
+            for _ in 0..samples {
+                sizes.extend(15_000u32.to_be_bytes());
+            }
+            let table = [atom(b"stsd", &descriptions), atom(b"stsz", &sizes)].concat();
+            let mut timing = vec![0; 12];
+            timing.extend(1000u32.to_be_bytes());
+            timing.extend(2000u32.to_be_bytes());
+            let media = [
+                handler,
+                atom(b"mdhd", &timing),
+                atom(b"minf", &atom(b"stbl", &table)),
+            ]
+            .concat();
+            atom(b"trak", &atom(b"mdia", &media))
+        }
+        let audio = track(b"soun", b"mp4a", 2, 119_055);
+        let video = track(b"vide", b"avc1", 1, 0);
+        let picture = track(b"vide", b"jpeg", 1, 0);
+        for (tracks, is_video, bitrate) in [
+            (audio.clone(), false, 119),
+            (track(b"soun", b"mp4a", 2, 0), false, 120),
+            ([picture.clone(), audio.clone()].concat(), false, 119),
+            ([audio.clone(), video.clone()].concat(), true, 119),
+            ([video.clone(), audio.clone()].concat(), true, 119),
+            ([audio, track(b"vide", b"mjpg", 2, 0)].concat(), true, 119),
+            (video, true, 0),
+            (picture, true, 0),
+        ] {
+            let bytes = [
+                atom(b"ftyp", b"isom\0\0\0\0"),
+                atom(b"moov", &tracks),
+                atom(b"mdat", &vec![0; 250_000]),
+            ]
+            .concat();
+            for path in ["recording.mp4", "recording.m4a"] {
+                let mut reader = Cursor::new(&bytes);
+                let scan = read_library_metadata(&mut reader, path, "", "", 0, &|| Ok(())).unwrap();
+                let full = read_file_metadata(&mut reader, path, "", &|| Ok(())).unwrap();
+                assert_eq!(full["isVideo"].as_bool().unwrap_or(false), is_video);
+                if is_video {
+                    assert_eq!(scan, serde_json::json!({"isVideo": true}));
+                } else {
+                    assert_eq!(scan["format"], "m4a");
+                    assert_eq!(scan["bitrate"], bitrate);
+                    assert_eq!(full["bitrate"], bitrate);
+                }
+            }
+        }
     }
 
     #[test]

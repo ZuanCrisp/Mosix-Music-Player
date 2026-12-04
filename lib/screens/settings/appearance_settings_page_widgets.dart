@@ -20,7 +20,12 @@ class _ThemePreviewCard extends StatelessWidget {
               children: [
                 Text(
                   context.l10n.navLibrary,
-                  style: Theme.of(context).textTheme.headlineLarge,
+                  // The large title of a real page (AppSliverHeader).
+                  style: Theme.of(context).textTheme.headlineLarge?.copyWith(
+                    fontSize: context.tokens.headerExpandedTitleSize,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: -0.7,
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Row(
@@ -47,9 +52,10 @@ class _ThemePreviewCard extends StatelessWidget {
                       icon: const AppIcon(Icons.library_music_outlined),
                       label: context.l10n.navLibrary,
                     ),
+                    // The Mosix bar ends in Search; Settings is not a tab.
                     NavigationDestination(
-                      icon: const AppIcon(Icons.settings_outlined),
-                      label: context.l10n.navSettings,
+                      icon: const AppIcon(Icons.search),
+                      label: context.l10n.mosixSearch,
                     ),
                   ],
                   selectedIndex: 1,
@@ -247,7 +253,10 @@ class _MosixGlassClaritySlider extends ConsumerWidget {
     );
     final adjustable = !contrastBlocked && ref.watch(mosixBlurEnabledProvider);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      padding: settingsRowPadding(
+        context,
+        const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -378,42 +387,121 @@ class _MosixAccentPicker extends StatelessWidget {
       MosixAccent.purple: l10n.appearanceAccentPurple,
       MosixAccent.pink: l10n.appearanceAccentPink,
     };
+    // A desktop form's accent row: small swatches, a dot on the chosen one.
+    if (MosixSettingsForm.of(context)) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final accent in MosixAccent.values)
+              _formSwatch(context, accent, labels[accent]!),
+          ],
+        ),
+      );
+    }
     return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          for (final accent in MosixAccent.values)
-            Builder(
-              builder: (context) {
-                final color = MosixTheme.accentColor(
-                  accent,
-                  Theme.of(context).brightness,
-                );
-                final foreground =
-                    ThemeData.estimateBrightnessForColor(color) ==
-                        Brightness.dark
-                    ? Colors.white
-                    : Colors.black;
-                return Semantics(
-                  selected: selected == accent,
-                  child: IconButton(
-                    tooltip: labels[accent],
-                    onPressed: () => onChanged(accent),
-                    style: IconButton.styleFrom(
-                      backgroundColor: color,
-                      foregroundColor: foreground,
-                      minimumSize: const Size.square(48),
-                    ),
-                    icon: selected == accent
-                        ? const AppIcon(Icons.check)
-                        : const SizedBox.square(dimension: 24),
-                  ),
-                );
-              },
+      padding: settingsRowPadding(context, const EdgeInsets.all(16)),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          const count = 7;
+          assert(MosixAccent.values.length == count);
+          final width = constraints.maxWidth;
+          final roomy = width >= count * _full + (count - 1) * 8;
+          // A phone is a little too narrow for seven full swatches: shrink
+          // them to one row rather than leave the last one on its own.
+          final size = roomy
+              ? _full
+              : ((width - (count - 1) * 6) / count).clamp(_smallest, _full);
+          final swatches = [
+            for (final accent in MosixAccent.values)
+              _swatch(context, accent, labels[accent]!, size),
+          ];
+          if (roomy || size * count > width) {
+            return Wrap(spacing: 8, runSpacing: 8, children: swatches);
+          }
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: swatches,
+          );
+        },
+      ),
+    );
+  }
+
+  static const double _full = 48;
+  static const double _smallest = 36;
+
+  Widget _formSwatch(BuildContext context, MosixAccent accent, String label) {
+    final color = MosixTheme.accentColor(accent, Theme.of(context).brightness);
+    final chosen = selected == accent;
+    return Semantics(
+      button: true,
+      selected: chosen,
+      label: label,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: label,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: () => onChanged(accent),
+            child: Container(
+              width: 16,
+              height: 16,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.black.withValues(alpha: 0.2),
+                  width: 0.5,
+                ),
+              ),
+              child: chosen
+                  ? const DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                      ),
+                      child: SizedBox.square(dimension: 6),
+                    )
+                  : null,
             ),
-        ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _swatch(
+    BuildContext context,
+    MosixAccent accent,
+    String label,
+    double size,
+  ) {
+    final color = MosixTheme.accentColor(accent, Theme.of(context).brightness);
+    final foreground =
+        ThemeData.estimateBrightnessForColor(color) == Brightness.dark
+        ? Colors.white
+        : Colors.black;
+    return Semantics(
+      selected: selected == accent,
+      child: IconButton(
+        tooltip: label,
+        onPressed: () => onChanged(accent),
+        style: IconButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: foreground,
+          minimumSize: Size.square(size),
+          fixedSize: Size.square(size),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        icon: selected == accent
+            ? const AppIcon(Icons.check)
+            : const SizedBox.square(dimension: 24),
       ),
     );
   }
@@ -547,7 +635,7 @@ class _ThemeModeSelector extends StatelessWidget {
         ThemeMode.dark: context.l10n.appearanceThemeDark,
       };
       return Padding(
-        padding: const EdgeInsets.all(12),
+        padding: settingsRowPadding(context, const EdgeInsets.all(12)),
         child: MosixSegmentedControl(
           labels: labels.values.toList(),
           selectedIndex: labels.keys.toList().indexOf(currentMode),
@@ -591,7 +679,7 @@ class _InterfaceSizeSlider extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    return _PercentSlider(
+    return SettingsPercentSlider(
       sliderKey: const ValueKey('interface-size-slider'),
       title: l10n.appearanceInterfaceSize,
       description: l10n.appearanceInterfaceSizeDescription,
@@ -616,7 +704,7 @@ class _AnimationSpeedSlider extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    return _PercentSlider(
+    return SettingsPercentSlider(
       sliderKey: const ValueKey('animation-speed-slider'),
       title: l10n.appearanceAnimationSpeed,
       description: l10n.appearanceAnimationSpeedDescription,
@@ -633,102 +721,6 @@ class _AnimationSpeedSlider extends ConsumerWidget {
   }
 }
 
-/// A slider row for a factor shown as a percentage, with a label at each
-/// end and an explanation below. [onCommitted] runs when the slider is
-/// released.
-class _PercentSlider extends StatefulWidget {
-  const _PercentSlider({
-    required this.sliderKey,
-    required this.title,
-    required this.description,
-    required this.lowLabel,
-    required this.highLabel,
-    required this.min,
-    required this.max,
-    required this.divisions,
-    required this.saved,
-    required this.onCommitted,
-  });
-
-  final Key sliderKey;
-  final String title;
-  final String description;
-  final String lowLabel;
-  final String highLabel;
-  final double min;
-  final double max;
-  final int divisions;
-  final double saved;
-  final ValueChanged<double> onCommitted;
-
-  @override
-  State<_PercentSlider> createState() => _PercentSliderState();
-}
-
-class _PercentSliderState extends State<_PercentSlider> {
-  double? _draft;
-
-  @override
-  Widget build(BuildContext context) {
-    final value = (_draft ?? widget.saved).clamp(widget.min, widget.max);
-    final l10n = context.l10n;
-    final tokens = context.tokens;
-    final theme = Theme.of(context);
-    final format = NumberFormat.percentPattern(l10n.localeName);
-    final label = format.format(value);
-    final content = Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: tokens.rowPaddingH,
-        vertical: tokens.rowPaddingV,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SliderValueHeader(title: widget.title, value: label),
-          AppSlider(
-            key: widget.sliderKey,
-            value: value,
-            min: widget.min,
-            max: widget.max,
-            divisions: widget.divisions,
-            label: label,
-            semanticLabel: widget.title,
-            semanticFormatterCallback: format.format,
-            onChanged: (value) => setState(() => _draft = value),
-            onChangeEnd: (value) {
-              widget.onCommitted(value);
-              setState(() => _draft = null);
-            },
-          ),
-          DefaultTextStyle(
-            style: theme.textTheme.bodySmall!.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: Text(widget.lowLabel)),
-                SizedBox(width: tokens.gapMd),
-                Expanded(
-                  child: Text(widget.highLabel, textAlign: TextAlign.end),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(height: tokens.gapSm),
-          Text(
-            widget.description,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-    return SettingsSearchTarget(label: widget.title, child: content);
-  }
-}
-
 class _HistoryViewSelector extends StatelessWidget {
   final String currentMode;
   final ValueChanged<String> onChanged;
@@ -740,6 +732,49 @@ class _HistoryViewSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    if (context.isMosix) {
+      // A row title over the segmented control, as the page's other choices.
+      final labels = {
+        'list': context.l10n.appearanceHistoryViewList,
+        'grid': context.l10n.appearanceHistoryViewGrid,
+      };
+      if (MosixSettingsForm.of(context)) {
+        return SettingsSearchTarget(
+          label: context.l10n.appearanceHistoryView,
+          child: SettingsFormChoiceRow(
+            title: context.l10n.appearanceHistoryView,
+            labels: labels.values.toList(),
+            selectedIndex: currentMode == 'list' ? 0 : 1,
+            onChanged: (index) => onChanged(labels.keys.elementAt(index)),
+          ),
+        );
+      }
+      return SettingsSearchTarget(
+        label: context.l10n.appearanceHistoryView,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: context.tokens.rowPaddingH,
+            vertical: context.tokens.rowPaddingVCompact,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                context.l10n.appearanceHistoryView,
+                style: Theme.of(context).textTheme.bodyLarge,
+              ),
+              const SizedBox(height: 12),
+              MosixSegmentedControl(
+                labels: labels.values.toList(),
+                selectedIndex: currentMode == 'list' ? 0 : 1,
+                onChanged: (index) => onChanged(labels.keys.elementAt(index)),
+                samplesBackdrop: false,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final content = Padding(
       padding: const EdgeInsets.all(12),
       child: Column(
@@ -798,22 +833,26 @@ class _LanguageSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final content = ListTile(
-      leading: context.isMosix
-          ? null
-          : AppIcon(Icons.language, color: colorScheme.onSurfaceVariant),
-      title: Text(context.l10n.appearanceLanguage),
-      subtitle: Text(_getLanguageName(currentLocale)),
-      trailing: AppIcon(
-        Icons.chevron_right,
-        color: colorScheme.onSurfaceVariant,
-      ),
+    // The desktop Settings form lists the languages in a pop-up.
+    if (MosixSettingsForm.of(context)) {
+      return SettingsChoiceItem<String>(
+        icon: Icons.language,
+        title: context.l10n.appearanceLanguage,
+        selected: currentLocale,
+        choices: [
+          for (final lang in supportedLanguageChoices)
+            AppChoice(lang.$1, lang.$3, lang.$2),
+        ],
+        onSelected: onChanged,
+      );
+    }
+    // The shared row, so it lines up with the other Settings rows.
+    return SettingsItem(
+      icon: Icons.language,
+      title: context.l10n.appearanceLanguage,
+      subtitle: _getLanguageName(currentLocale),
       onTap: () => _showLanguagePicker(context),
-    );
-    return SettingsSearchTarget(
-      label: context.l10n.appearanceLanguage,
-      child: content,
+      showDivider: false,
     );
   }
 

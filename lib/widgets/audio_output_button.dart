@@ -5,13 +5,24 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/services/cast_output.dart';
 import 'package:mosix/services/local_network_access.dart';
 import 'package:mosix/services/music_player_service.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/cast_device_picker.dart';
 import 'package:mosix/widgets/expressive_icon_button.dart';
+import 'package:mosix/widgets/output_waves_glyph.dart';
 
 enum _OutputChoice { system, cast, otherCast, disconnect }
+
+/// The glyph for this device's own outputs: the pointer under rings on iOS
+/// and in the Mosix style, the speaker group in Material on Android.
+Widget systemOutputGlyph(BuildContext context, {double? size, Color? color}) =>
+    defaultTargetPlatform == TargetPlatform.iOS || context.isMosix
+    ? OutputWavesGlyph(size: size, color: color)
+    : AppIcon(Icons.speaker_group_outlined, size: size, color: color);
 
 /// One sheet for both kinds of output: the system's routes (Android's
 /// output switcher, or AirPlay and Bluetooth on iOS) and casting. Android
@@ -82,9 +93,7 @@ class _AudioOutputButtonState extends State<AudioOutputButton> {
                       title: Text(
                         _ios ? l10n.audioOutputAirPlay : l10n.audioOutputSystem,
                       ),
-                      leading: Icon(
-                        _ios ? Icons.airplay : Icons.speaker_group_outlined,
-                      ),
+                      leading: systemOutputGlyph(context),
                       onTap: () => Navigator.pop(context, _OutputChoice.system),
                     ),
                     AppSheetOption(
@@ -177,20 +186,20 @@ class _AudioOutputButtonState extends State<AudioOutputButton> {
       AppLogger('AudioOutput').w('Could not open output picker: $error');
     } finally {
       _opening = false;
-      if (mounted) widget.onPickerChanged?.call(false);
+      // Also from a button a rotation removed: the player still waits.
+      widget.onPickerChanged?.call(false);
     }
     if (mounted && !opened) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(switch (chosen) {
-            null || _OutputChoice.system =>
-              context.l10n.nowPlayingAudioOutputUnavailable,
-            // Only Google's dialog depends on Google Play services.
-            _OutputChoice.cast when _output.nativePicker =>
-              context.l10n.audioOutputCastUnavailable,
-            _ => context.l10n.audioOutputCastNetworkUnavailable,
-          }),
-        ),
+      showAppSnackBar(
+        context,
+        content: Text(switch (chosen) {
+          null ||
+          _OutputChoice.system => context.l10n.nowPlayingAudioOutputUnavailable,
+          // Only Google's dialog depends on Google Play services.
+          _OutputChoice.cast when _output.nativePicker =>
+            context.l10n.audioOutputCastUnavailable,
+          _ => context.l10n.audioOutputCastNetworkUnavailable,
+        }),
       );
     }
   }
@@ -209,24 +218,22 @@ class _AudioOutputButtonState extends State<AudioOutputButton> {
 
   Widget _button(BuildContext context) {
     final icon = _output.connected
-        ? Icons.cast_connected
-        : _ios
-        ? Icons.airplay
-        : Icons.speaker_group_outlined;
+        ? const Icon(Icons.cast_connected)
+        : systemOutputGlyph(context);
     if (widget.backgroundColor case final background?) {
       return ExpressiveIconButton(
         tooltip: context.l10n.nowPlayingAudioOutput,
         width: widget.width,
         foregroundColor: widget.color,
         backgroundColor: background,
-        icon: Icon(icon),
+        icon: icon,
         onPressed: _showPicker,
       );
     }
     return AppIconButton(
       tooltip: context.l10n.nowPlayingAudioOutput,
       color: widget.color,
-      icon: Icon(icon),
+      icon: icon,
       onPressed: _showPicker,
     );
   }

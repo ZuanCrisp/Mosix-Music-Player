@@ -27,6 +27,7 @@ import 'package:mosix/utils/widget_capture.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_shape.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/hires_report_view.dart' show HiResSongColors;
 import 'package:mosix/widgets/player_artwork.dart';
@@ -284,6 +285,8 @@ Future<void> openProfileShare(
         overview: overview,
         traits: profileTraits(overview, rhythm: rhythm, limit: 4),
         style: style,
+        // The Linux share target takes text only, never an image file.
+        canShare: !Platform.isLinux,
       ),
     ),
   );
@@ -297,6 +300,7 @@ class ProfileShareScreen extends StatefulWidget {
     this.traits = const [],
     this.style = const ProfileCardStyle(),
     this.saveImage = saveShareCardWithSystemDialog,
+    this.canShare = true,
   });
 
   final UserProfile profile;
@@ -306,6 +310,9 @@ class ProfileShareScreen extends StatefulWidget {
   /// The look the card opens with.
   final ProfileCardStyle style;
   final LyricsCardSaver saveImage;
+
+  /// False where the system can't share an image; only Save shows.
+  final bool canShare;
 
   @override
   State<ProfileShareScreen> createState() => _ProfileShareScreenState();
@@ -352,6 +359,7 @@ class _ProfileShareScreenState extends State<ProfileShareScreen> {
       _cardKey,
       pixelRatio: _style.shape.pixelRatio,
       fileName: 'mosix_profile.png',
+      opaque: true,
     );
     if (file == null) throw StateError('Card could not be captured');
     return file;
@@ -360,7 +368,6 @@ class _ProfileShareScreenState extends State<ProfileShareScreen> {
   Future<void> _save() async {
     if (_sharing) return;
     final l10n = context.l10n;
-    final messenger = ScaffoldMessenger.of(context);
     final name = widget.profile.name
         .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_')
         .trim();
@@ -372,11 +379,13 @@ class _ProfileShareScreenState extends State<ProfileShareScreen> {
         '${name.isEmpty ? 'profile' : '$name profile'}.png',
         await file.readAsBytes(),
       );
-      if (saved) {
-        messenger.showSnackBar(SnackBar(content: Text(l10n.profileShareSaved)));
+      if (saved && mounted) {
+        showAppSnackBar(context, content: Text(l10n.profileShareSaved));
       }
     } catch (_) {
-      messenger.showSnackBar(SnackBar(content: Text(l10n.profileShareError)));
+      if (mounted) {
+        showAppSnackBar(context, content: Text(l10n.profileShareError));
+      }
     } finally {
       if (mounted) setState(() => _sharing = false);
     }
@@ -385,7 +394,6 @@ class _ProfileShareScreenState extends State<ProfileShareScreen> {
   Future<void> _share() async {
     if (_sharing) return;
     final l10n = context.l10n;
-    final messenger = ScaffoldMessenger.of(context);
     final box = _shareButtonKey.currentContext?.findRenderObject();
     final origin = box is RenderBox && box.hasSize
         ? box.localToGlobal(Offset.zero) & box.size
@@ -402,7 +410,9 @@ class _ProfileShareScreenState extends State<ProfileShareScreen> {
         ),
       );
     } catch (_) {
-      messenger.showSnackBar(SnackBar(content: Text(l10n.profileShareError)));
+      if (mounted) {
+        showAppSnackBar(context, content: Text(l10n.profileShareError));
+      }
     } finally {
       if (mounted) setState(() => _sharing = false);
     }
@@ -495,16 +505,18 @@ class _ProfileShareScreenState extends State<ProfileShareScreen> {
                       child: Text(l10n.lyricsShareSave),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ExpressiveButton(
-                      key: _shareButtonKey,
-                      icon: const AppIcon(Icons.ios_share),
-                      style: buttonStyle,
-                      onPressed: _sharing ? null : _share,
-                      child: Text(l10n.lyricsShareAction),
+                  if (widget.canShare) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ExpressiveButton(
+                        key: _shareButtonKey,
+                        icon: const AppIcon(Icons.ios_share),
+                        style: buttonStyle,
+                        onPressed: _sharing ? null : _share,
+                        child: Text(l10n.lyricsShareAction),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -608,7 +620,7 @@ class _ProfileShareScreenState extends State<ProfileShareScreen> {
 /// The profile on one image, as [style] picks: the listener on the card's
 /// one decorative shape, the listener type as the headline, figures, the
 /// genres in their colors, the top artists and songs and the sound quality.
-/// Every part sits straight on the backdrop, set apart by space, not by
+/// Every part sits straight on the backdrop, set apart by a hairline, not by
 /// surfaces of its own. Its layout ignores the device, so every phone makes
 /// the same card.
 class ProfileShareCard extends StatelessWidget {
@@ -707,13 +719,10 @@ class ProfileShareCard extends StatelessWidget {
       // The story sets both lists side by side.
       if (both && ink.story)
         (
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _artists(context, ink, rows, compact: true)),
-              SizedBox(width: ink.gap),
-              Expanded(child: _tracks(context, ink, rows, compact: true)),
-            ],
+          _Beside(
+            ink: ink,
+            start: _artists(context, ink, rows, compact: true),
+            end: _tracks(context, ink, rows, compact: true),
           ),
           30 + rows * 38,
         )
@@ -730,7 +739,8 @@ class ProfileShareCard extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         for (final (index, child) in children.indexed) ...[
-          if (index > 0) SizedBox(height: ink.gap),
+          if (index > 0)
+            ProfileCardHairline(color: ink.hairline, inset: ink.inset),
           child,
         ],
       ],
@@ -745,13 +755,10 @@ class ProfileShareCard extends StatelessWidget {
         columns[column].add(section);
         heights[column] += height;
       }
-      body = Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(child: stack(columns[0])),
-          SizedBox(width: ink.gap),
-          Expanded(child: stack(columns[1])),
-        ],
+      body = _Beside(
+        ink: ink,
+        start: stack(columns[0]),
+        end: stack(columns[1]),
       );
     } else {
       body = stack([for (final (section, _) in sections) section]);
@@ -1086,8 +1093,70 @@ class _Ink {
   /// The tone of the card's one decorative shape, behind the photo.
   Color get stage => foreground.withValues(alpha: light ? 0.08 : 0.14);
 
-  /// The space between parts.
+  /// The space between the figures of one part.
   double get gap => story ? 22 : 16;
+
+  /// The line between parts: thin and see-through, so the card stays one
+  /// surface.
+  Color get hairline => foreground.withValues(alpha: light ? 0.12 : 0.16);
+
+  /// The space on each side of that line.
+  double get inset => story ? 14 : 10;
+}
+
+/// The line between two parts of the card, across by default.
+class ProfileCardHairline extends StatelessWidget {
+  const ProfileCardHairline({
+    super.key,
+    required this.color,
+    required this.inset,
+    this.upright = false,
+  });
+
+  final Color color;
+
+  /// The space on each side of the line.
+  final double inset;
+
+  /// Between two parts that sit side by side.
+  final bool upright;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: upright
+        ? EdgeInsets.symmetric(horizontal: inset)
+        : EdgeInsets.symmetric(vertical: inset),
+    child: SizedBox(
+      width: upright ? 1 : null,
+      height: upright ? null : 1,
+      child: ColoredBox(color: color),
+    ),
+  );
+}
+
+/// Two parts side by side with a line between them, as tall as the taller.
+class _Beside extends StatelessWidget {
+  const _Beside({required this.ink, required this.start, required this.end});
+
+  final _Ink ink;
+  final Widget start;
+  final Widget end;
+
+  @override
+  Widget build(BuildContext context) => IntrinsicHeight(
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: start),
+        ProfileCardHairline(
+          color: ink.hairline,
+          inset: ink.inset,
+          upright: true,
+        ),
+        Expanded(child: end),
+      ],
+    ),
+  );
 }
 
 /// A part of the card: a title, [trailing] text and [child] under it, on

@@ -863,6 +863,7 @@
   "@aboutSpecialThanks": {
     "description": "Section for special thanks"
   },
+  "aboutRadioBrowserDesc": "커뮤니티에서 관리하는 실시간 라디오 방송국 목록입니다.",
   "aboutLinks": "링크",
   "@aboutLinks": {
     "description": "Section for external links"
@@ -2145,6 +2146,8 @@
   "@trackDiscNumber": {
     "description": "Metadata label - disc number"
   },
+  "albumTrackFormatSetting": "앨범에 파일 형식 표시",
+  "albumTrackDurationSetting": "앨범의 곡 길이",
   "trackDuration": "재생시간",
   "@trackDuration": {
     "description": "Metadata label - track length"
@@ -9042,7 +9045,7 @@
       }
     }
   },
-  "desktopPlayerIdle": "지금 재생 중",
+  "desktopPlayerIdle": "재생 중이 아님",
   "@desktopPlayerIdle": {
     "description": "Desktop player bar text when no track is loaded"
   },

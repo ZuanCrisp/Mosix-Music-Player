@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoColors;
 import 'package:flutter/physics.dart';
@@ -80,6 +82,10 @@ class _MosixSwitchState extends State<_MosixSwitch>
   /// The iOS 27 switch lens bends more than the selection lens.
   static const double _heldRefractiveIndex = 1.38;
 
+  /// A tap lifts its finger before this, and keeps the thumb white.
+  static const _liftDelay = Duration(milliseconds: 200);
+  Timer? _lift;
+
   double? _dragPosition;
   bool _dragCancelled = false;
 
@@ -102,16 +108,19 @@ class _MosixSwitchState extends State<_MosixSwitch>
   late final AnimationController _press = AnimationController.unbounded(
     vsync: this,
   );
-  late final Listenable _thumbChanges = Listenable.merge([_thumb, _press]);
 
   @override
   void didUpdateWidget(_MosixSwitch oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.onChanged == null && _press.value != 0) _press.value = 0;
+    if (widget.onChanged == null) {
+      _lift?.cancel();
+      if (_press.value != 0) _press.value = 0;
+    }
   }
 
   @override
   void dispose() {
+    _lift?.cancel();
     _thumb.dispose();
     _press.dispose();
     super.dispose();
@@ -119,6 +128,7 @@ class _MosixSwitchState extends State<_MosixSwitch>
 
   /// The lens lifts within about 120 ms and settles more slowly, as on iOS 27.
   void _hold(bool held) {
+    _lift?.cancel();
     if (!held && _press.value == 0 && !_press.isAnimating) return;
     _press.animateWith(
       SpringSimulation(
@@ -158,9 +168,11 @@ class _MosixSwitchState extends State<_MosixSwitch>
   }
 
   void _place(double position) {
+    final wasOn = (_dragPosition ?? (widget.value ? 1.0 : 0.0)) >= 0.5;
     _dragPosition = position;
     _thumbTarget = null;
     _thumb.value = position;
+    if ((position >= 0.5) != wasOn) setState(() {});
   }
 
   @override
@@ -252,24 +264,28 @@ class _MosixSwitchState extends State<_MosixSwitch>
         borderRadius: BorderRadius.circular(14),
       ),
       child: AnimatedBuilder(
-        animation: _thumbChanges,
+        animation: _thumb,
         // The thumb stays inside the track when the spring runs past a side.
-        builder: (context, child) {
-          final held = lens ? _press.value.clamp(0.0, 1.0) : 0.0;
-          return Align(
-            alignment: AlignmentDirectional(
-              -1 + _thumb.value.clamp(0.0, 1.0) * 2,
-              0,
+        builder: (context, child) => Align(
+          alignment: AlignmentDirectional(
+            -1 + _thumb.value.clamp(0.0, 1.0) * 2,
+            0,
+          ),
+          child: child,
+        ),
+        child: AnimatedBuilder(
+          animation: _press,
+          builder: (context, child) {
+            final held = lens ? _press.value.clamp(0.0, 1.0) : 0.0;
+            return held > 0 ? _heldThumb(held) : child!;
+          },
+          child: Container(
+            width: 37,
+            height: 24,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
             ),
-            child: held > 0 ? _heldThumb(held) : child,
-          );
-        },
-        child: Container(
-          width: 37,
-          height: 24,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
           ),
         ),
       ),
@@ -297,15 +313,20 @@ class _MosixSwitchState extends State<_MosixSwitch>
               // thumb uses only paint/layout, even on a page of switches.
               child: ExcludeSemantics(
                 child: GestureDetector(
-                  // The thumb turns to glass as the finger lands, and back
-                  // when a scroll or a tap takes the pointer.
+                  // The thumb turns to glass under a finger that rests on it
+                  // or drags it. A tap would only blink it clear mid-move.
                   onHorizontalDragDown: enabled && lens
-                      ? (_) => _hold(true)
+                      ? (_) {
+                          _lift?.cancel();
+                          _lift = Timer(_liftDelay, () => _hold(true));
+                        }
                       : null,
                   // A drag picks the thumb up where it is, also mid-move.
                   onHorizontalDragStart: enabled
-                      ? (_) =>
-                            setState(() => _place(_thumb.value.clamp(0.0, 1.0)))
+                      ? (_) {
+                          if (lens) _hold(true);
+                          _place(_thumb.value.clamp(0.0, 1.0));
+                        }
                       : null,
                   onHorizontalDragUpdate: enabled
                       ? (event) {
@@ -313,12 +334,10 @@ class _MosixSwitchState extends State<_MosixSwitch>
                               Directionality.of(context) == TextDirection.rtl
                               ? -1.0
                               : 1.0;
-                          setState(
-                            () => _place(
-                              ((_dragPosition ?? (value ? 1 : 0)) +
-                                      event.delta.dx * direction / _travel)
-                                  .clamp(0.0, 1.0),
-                            ),
+                          _place(
+                            ((_dragPosition ?? (value ? 1 : 0)) +
+                                    event.delta.dx * direction / _travel)
+                                .clamp(0.0, 1.0),
                           );
                         }
                       : null,

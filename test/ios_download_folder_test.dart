@@ -11,7 +11,11 @@ import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/settings/files_settings_page.dart';
 import 'package:mosix/screens/setup_screen.dart';
+import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/app_bottom_sheet.dart';
+
+import 'support/app_icon_finder.dart';
 
 class _SetupSettings extends SettingsNotifier {
   @override
@@ -106,6 +110,63 @@ void main() {
       },
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );
+  }
+
+  for (final mosix in [false, true]) {
+    testWidgets('the location sheet marks the folder in use ($mosix)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(820, 1180);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      Future<void> open(AppSettings settings) async {
+        final container = ProviderContainer(
+          overrides: [initialSettingsProvider.overrideWithValue(settings)],
+        );
+        addTearDown(container.dispose);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: mosix ? MosixTheme.build(Brightness.light) : ThemeData(),
+              locale: const Locale('en'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: const FilesSettingsPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Download Directory'));
+        await tester.pumpAndSettle();
+      }
+
+      Finder checkIn(String title) => find.descendant(
+        of: find.ancestor(
+          of: find.text(title),
+          matching: find.byType(AppSheetOption),
+        ),
+        matching: mosix
+            ? find.byIcon(mosixIconFor(Icons.check))
+            : findAppIcon(Icons.check),
+      );
+
+      await open(
+        const AppSettings(
+          downloadDirectory: '/picked/Music',
+          downloadDirectoryBookmark: 'native-access-bookmark',
+        ),
+      );
+      expect(checkIn('Choose from Files'), findsOneWidget);
+      expect(checkIn('App Documents Folder'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await open(const AppSettings());
+      expect(checkIn('App Documents Folder'), findsOneWidget);
+      expect(checkIn('Choose from Files'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
   }
 
   testWidgets('a granted folder is saved even with a cloud-shaped path', (

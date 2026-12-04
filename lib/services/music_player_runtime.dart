@@ -29,8 +29,12 @@ import 'package:mosix/services/lastfm/lastfm_service.dart';
 import 'package:mosix/services/listenbrainz/listenbrainz_service.dart';
 import 'package:mosix/services/lock_screen_lyrics.dart';
 import 'package:mosix/services/media3_playback_deck.dart';
+import 'package:mosix/services/media_chapters.dart';
+import 'package:mosix/services/media_kind.dart';
 import 'package:mosix/services/media_kit_playback_deck.dart';
+import 'package:mosix/services/windows_media_playback_deck.dart';
 import 'package:mosix/services/media_library_browser.dart';
+import 'package:mosix/services/media_progress.dart';
 import 'package:mosix/services/media_session_art_cache.dart';
 import 'package:mosix/services/media_session_desktop.dart';
 import 'package:mosix/services/media_session_filter.dart';
@@ -50,6 +54,7 @@ import 'package:mosix/services/scrobbling/scrobbler.dart';
 import 'package:mosix/services/song_analysis.dart';
 import 'package:mosix/services/source_deletion_events.dart';
 import 'package:mosix/services/source_metadata_events.dart';
+import 'package:mosix/services/stream_gateway.dart';
 import 'package:mosix/services/suggestion_outcomes.dart';
 import 'package:mosix/services/system_volume_service.dart';
 import 'package:mosix/utils/desktop_platform.dart';
@@ -84,6 +89,7 @@ class PlaybackDependencies {
     this.fileAccess = checkFileAccess,
     this.recoverMovedDownload = _recoverMovedDownload,
     this.openPlaybackLease = PlatformBridge.openContentUriPlaybackLease,
+    this.parseCueSheet = PlatformBridge.parseCueSheet,
     this.initializeHandler = _initializeAudioHandler,
     this.synchronizePlaybackState = _synchronizePlaybackState,
     this.createPersonalization = AutoplayPersonalization.new,
@@ -94,6 +100,9 @@ class PlaybackDependencies {
     this.convertAudio = _convertAudio,
     this.callActive = AudioplayersPlaybackDeck.callActive,
     this.playbackCopies,
+    StreamGateway? streamGateway,
+    MediaProgressStore? progressStore,
+    MediaChapters? chapters,
     AppStateDatabase? sessionDatabase,
     LibraryDatabase? libraryDatabase,
     HistoryDatabase? historyDatabase,
@@ -109,7 +118,10 @@ class PlaybackDependencies {
     this.notificationChannel = const MethodChannel(
       'com.zuancrisp.mosix/playback_notification',
     ),
-  }) : _sessionDatabase = sessionDatabase,
+  }) : _streamGateway = streamGateway,
+       _progressStore = progressStore,
+       _chapters = chapters,
+       _sessionDatabase = sessionDatabase,
        _libraryDatabase = libraryDatabase,
        _historyDatabase = historyDatabase,
        _collectionsDatabase = collectionsDatabase,
@@ -158,6 +170,9 @@ class PlaybackDependencies {
 
   /// Opens an Android document for the song starting to play.
   final Future<ContentUriPlaybackLease?> Function(String uri) openPlaybackLease;
+
+  /// Reads a CUE sheet and finds its audio file, for CUE tracks that play.
+  final Future<Map<String, dynamic>> Function(String cuePath) parseCueSheet;
   final Future<MusicPlayerHandler> Function(MusicPlayerHandler Function())
   initializeHandler;
   final Future<void> Function() synchronizePlaybackState;
@@ -182,6 +197,20 @@ class PlaybackDependencies {
   /// Where those copies go, emptied before the first; a folder in the
   /// system temporary directory when null.
   final Directory? playbackCopies;
+  final StreamGateway? _streamGateway;
+  final MediaProgressStore? _progressStore;
+  final MediaChapters? _chapters;
+
+  /// The gateway the app installed for stations and streamed episodes.
+  static StreamGateway appStreamGateway = DirectStreamGateway();
+
+  /// Opens stations and streamed episodes for the engines.
+  StreamGateway get streamGateway => _streamGateway ?? appStreamGateway;
+
+  /// Where episodes and audiobook files keep their positions.
+  MediaProgressStore get progressStore =>
+      _progressStore ?? MediaProgressStore.instance;
+  MediaChapters get chapters => _chapters ?? MediaChapters.instance;
   final AppStateDatabase? _sessionDatabase;
   final LibraryDatabase? _libraryDatabase;
   final HistoryDatabase? _historyDatabase;
@@ -216,16 +245,28 @@ class PlaybackDependencies {
   bool get isMacOS => _isMacOS ?? (isDesktopPlatform && Platform.isMacOS);
 
   static int _media3Decks = 0;
+  static int _windowsMediaDecks = 0;
 
   // Windows and Linux play through libmpv. Without the library they fall
-  // back to audioplayers, which has no equalizer there. macOS plays through
-  // AVPlayer and moves to libmpv for exclusive output (hog mode). Android
-  // moves ordinary sources to media3 while its beta engine is on.
+  // back to audioplayers, which has no equalizer there. Windows moves Dolby
+  // songs (E-AC-3, AC-4) to its own media engine, which keeps Dolby Atmos.
+  // macOS plays through AVPlayer and moves to libmpv for exclusive output
+  // (hog mode). Android moves ordinary sources to media3 while its beta
+  // engine is on.
   static PlaybackDeck _createDeck(String playerId) {
     if (!kMosixMobileBuild &&
         playbackEngine == PlaybackEngine.mediaKit &&
         MediaKitPlaybackDeck.isAvailable) {
-      return MediaKitPlaybackDeck(playerId: playerId);
+      final mpv = MediaKitPlaybackDeck(playerId: playerId);
+      if (defaultTargetPlatform != TargetPlatform.windows) return mpv;
+      return WindowsDolbyEngineDeck(
+        mpv: mpv,
+        // A fresh native id each time, so a player still being released
+        // never shares one with its successor.
+        createWindowsMedia: () => WindowsMediaPlaybackDeck(
+          playerId: '$playerId-dolby-${_windowsMediaDecks++}',
+        ),
+      );
     }
     final shared = AudioplayersPlaybackDeck(playerId: playerId);
     if (!isDesktopPlatform && defaultTargetPlatform == TargetPlatform.android) {
@@ -300,6 +341,13 @@ class PlaybackDependencies {
     await AudioService.synchronizePlaybackState();
   }
 
+  /// The skip intervals of spoken items, from the settings the runtime had
+  /// when it started the system session.
+  static ({Duration forward, Duration back}) _skipIntervals = (
+    forward: const Duration(seconds: 30),
+    back: const Duration(seconds: 15),
+  );
+
   static Future<MusicPlayerHandler> _initializeAudioHandler(
     MusicPlayerHandler Function() builder,
   ) async {
@@ -310,11 +358,16 @@ class PlaybackDependencies {
     installLockScreenLyrics();
     installMediaSessionFilter();
     late final MusicPlayerHandler handler;
+    final skips = _skipIntervals;
     final session = await AudioService.init(
       // The switch lets a remote device take over the system session.
       builder: () => SwitchAudioHandler(handler = builder()),
       cacheManager: mediaSessionArtCache(),
-      config: const AudioServiceConfig(
+      config: AudioServiceConfig(
+        // iOS labels its skip buttons with these once, at start; a later
+        // change of the settings jumps by the new amount under the old label.
+        fastForwardInterval: skips.forward,
+        rewindInterval: skips.back,
         androidNotificationChannelId: 'com.zuancrisp.mosix.playback',
         androidNotificationChannelName: 'Playback',
         // The notification mark omits the adaptive launcher's safe-zone padding.
@@ -391,6 +444,7 @@ class MusicPlayerRuntime {
   final _handlers = StreamController<MusicPlayerHandler?>.broadcast(sync: true);
   final _mutedPlaybackEvents = StreamController<void>.broadcast();
   final _unplayableSongs = StreamController<UnplayableSong>.broadcast();
+  final _missingSongs = StreamController<String>.broadcast();
   bool _initializing = false;
   bool _disposed = false;
   Future<void>? _disposeFuture;
@@ -436,6 +490,13 @@ class MusicPlayerRuntime {
     if (!_disposed) _unplayableSongs.add((format: format, skipped: skipped));
   }
 
+  /// Titles of songs taken out of the queue because their file is gone.
+  Stream<String> get missingSongs => _missingSongs.stream;
+
+  void notifyMissingSong(String title) {
+    if (!_disposed) _missingSongs.add(title);
+  }
+
   /// Feeds the exclusive output setting to the decks.
   void _configureExclusiveOutput(AppSettings settings) {
     final exclusive = settings.exclusiveOutput && isDesktopPlatform;
@@ -462,6 +523,39 @@ class MusicPlayerRuntime {
     }
     playbackExclusiveOutput.value = exclusive;
   }
+
+  double? _itemSpeed;
+
+  /// The speed the current item plays at in place of the `playbackSpeed`
+  /// setting: a show's or book's own, 1 for a station; null follows the
+  /// setting. Only the handler sets it, as each item becomes current. This
+  /// runtime is the one writer of [playbackSpeed] apart from live previews
+  /// of the tempo sheet and Play together.
+  double? get itemSpeed => _itemSpeed;
+  set itemSpeed(double? speed) {
+    // Songs after songs leave the speed alone, as Play together sets it.
+    if (speed == _itemSpeed) return;
+    _itemSpeed = speed;
+    playbackSpeed.value = speed ?? _settings.playbackSpeed;
+  }
+
+  bool _naturalPitch = false;
+
+  /// True while a station, episode or book plays: voices keep their own
+  /// pitch whatever the song pitch settings say. Only the handler sets it.
+  bool get naturalPitch => _naturalPitch;
+  set naturalPitch(bool natural) {
+    if (natural == _naturalPitch) return;
+    _naturalPitch = natural;
+    playbackPitch.value = _pitchFor(_settings);
+  }
+
+  PlaybackPitch _pitchFor(AppSettings settings) => _naturalPitch
+      ? PlaybackPitch.none
+      : PlaybackPitch(
+          semitones: settings.playbackPitch,
+          followsRate: !settings.playbackKeepPitch,
+        );
 
   /// The settings [configure] was given last, before [_override].
   AppSettings? _requested;
@@ -492,14 +586,17 @@ class MusicPlayerRuntime {
         !settings.autoMix &&
         dependencies.isAndroid;
     playbackSpatialAudio.value = settings.spatialAudio;
-    playbackSpeed.value = settings.playbackSpeed;
-    playbackPitch.value = PlaybackPitch(
-      semitones: settings.playbackPitch,
-      followsRate: !settings.playbackKeepPitch,
-    );
+    // Windows decks read it as each song loads.
+    playbackWindowsDolbyEngine.value = settings.windowsDolbyEngine;
+    playbackSpeed.value = _itemSpeed ?? settings.playbackSpeed;
+    playbackPitch.value = _pitchFor(settings);
     configureLockScreenLyrics(
       enabled: settings.lockScreenLyrics,
       keepTitle: settings.lockScreenLyricsKeepTitle,
+      // iOS already shows the line wherever Mosix is in the background.
+      inNotification:
+          settings.lockScreenLyricsInNotification && dependencies.isAndroid,
+      inWidget: settings.lockScreenLyricsInWidget,
     );
     _songAnalysis?.configure(settings);
     _suggestionOutcomes?.enabled = _learns(settings);
@@ -524,7 +621,11 @@ class MusicPlayerRuntime {
   /// Starts analyzing Library songs in the background, and the song playing
   /// soon after it starts.
   void startSongAnalysis() {
-    if (!_disposed) songAnalysis.start(mediaItemEvents());
+    if (_disposed) return;
+    // Stations, episodes and audiobook files are never analyzed.
+    songAnalysis.start(
+      mediaItemEvents().map((item) => mediaKindOf(item).isSong ? item : null),
+    );
   }
 
   /// Reads which network covers are stored, so songs show theirs from the
@@ -675,6 +776,10 @@ class MusicPlayerRuntime {
       await Future<void>.value();
       // Desktop decks start at the in-app volume the listener left.
       if (isDesktopPlatform) await PlaybackOutputVolumeStore.ensureRestored();
+      PlaybackDependencies._skipIntervals = (
+        forward: Duration(seconds: _settings.skipForwardSeconds),
+        back: Duration(seconds: _settings.skipBackSeconds),
+      );
       final handler = await dependencies.initializeHandler(() {
         if (_disposed) throw StateError('This playback runtime was disposed');
         return created = MusicPlayerHandler(runtime: this);
@@ -822,6 +927,7 @@ class MusicPlayerRuntime {
     await _handlers.close();
     await _mutedPlaybackEvents.close();
     await _unplayableSongs.close();
+    await _missingSongs.close();
   }
 
   Stream<T> _events<T>(

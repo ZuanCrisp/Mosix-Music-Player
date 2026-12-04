@@ -84,6 +84,10 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
   Timer? _statusTimer;
   (bool?, double?, double?) _processingSnapshot = (null, null, null);
 
+  /// Shows the copy confirmation on the button, as a page snackbar would be
+  /// painted behind this sheet.
+  Timer? _copiedTimer;
+
   @override
   void initState() {
     super.initState();
@@ -103,6 +107,7 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
     usbAudioStatus.removeListener(_usbChanged);
     playbackExclusiveStatus.removeListener(_usbChanged);
     _statusTimer?.cancel();
+    _copiedTimer?.cancel();
     super.dispose();
   }
 
@@ -225,6 +230,9 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
           path.isNotEmpty &&
           !const {'http', 'https'}.contains(Uri.tryParse(path)?.scheme);
       final format = widget.metadata.metadata?['format']?.toString();
+      final copyLabel = _copiedTimer == null
+          ? context.l10n.audioInfoCopy
+          : context.l10n.audioInfoCopied;
       return SingleChildScrollView(
         controller: widget.controller,
         padding: EdgeInsets.only(bottom: context.tokens.gapLg),
@@ -232,7 +240,7 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final section in sections) ...[
-              SettingsSectionHeader(title: section.title),
+              _SectionHeader(title: section.title),
               _FactGroup(
                 children: [
                   for (final (index, fact) in section.facts.indexed)
@@ -244,9 +252,9 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
               ),
             ],
             if (analyzable) ...[
-              SettingsSectionHeader(title: context.l10n.audioInfoAnalysis),
+              _SectionHeader(title: context.l10n.audioInfoAnalysis),
               Padding(
-                padding: EdgeInsets.symmetric(horizontal: context.tokens.gapLg),
+                padding: EdgeInsets.symmetric(horizontal: _groupInset(context)),
                 child: Column(
                   children: [
                     AudioAnalysisCard(filePath: path, codecHint: format),
@@ -267,7 +275,7 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     onPressed: () => _copy(context, sections),
                     child: Text(
-                      context.l10n.audioInfoCopy,
+                      copyLabel,
                       style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                         color: Theme.of(context).colorScheme.primary,
                       ),
@@ -279,9 +287,11 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
               Center(
                 child: ExpressiveButton(
                   tonal: true,
-                  icon: const AppIcon(Icons.copy_rounded),
+                  icon: AppIcon(
+                    _copiedTimer == null ? Icons.copy_rounded : Icons.check,
+                  ),
                   onPressed: () => _copy(context, sections),
-                  child: Text(context.l10n.audioInfoCopy),
+                  child: Text(copyLabel),
                 ),
               ),
           ],
@@ -291,8 +301,6 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
   );
 
   Future<void> _copy(BuildContext context, List<_Section> sections) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final copied = context.l10n.audioInfoCopied;
     final report = StringBuffer(widget.metadata.qualityLabel ?? '');
     for (final section in sections) {
       report
@@ -305,8 +313,34 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
       }
     }
     await Clipboard.setData(ClipboardData(text: report.toString().trim()));
-    messenger?.showSnackBar(SnackBar(content: Text(copied)));
+    if (!mounted) return;
+    _copiedTimer?.cancel();
+    setState(() {
+      _copiedTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted) setState(() => _copiedTimer = null);
+      });
+    });
   }
+}
+
+/// How far a group stands from the sheet's sides. A Mosix group shares its
+/// edge with the sheet's title; Material groups keep the settings inset.
+double _groupInset(BuildContext context) =>
+    context.isMosix ? context.tokens.gapXl : context.tokens.gapLg;
+
+/// A section's header, on the row text of the group under it.
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.symmetric(
+      horizontal: _groupInset(context) - context.tokens.gapLg,
+    ),
+    child: SettingsSectionHeader(title: title),
+  );
 }
 
 /// Mosix sheets are glass, so a settings cell color would vanish into them;
@@ -322,7 +356,10 @@ class _FactGroup extends StatelessWidget {
       return SettingsGroup(connected: true, children: children);
     }
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: EdgeInsets.symmetric(
+        horizontal: _groupInset(context),
+        vertical: 4,
+      ),
       child: Material(
         color: MosixTheme.controlFill(context),
         borderRadius: BorderRadius.circular(28),
@@ -339,6 +376,29 @@ class _FactRow extends StatelessWidget {
   final _Fact fact;
   final bool last;
 
+  static final _digits = RegExp(r'\d+');
+
+  /// [value] with only its digits at one width. On the whole value some
+  /// fonts widen the hyphen too, which pulls "Hi-Res" and "16-bit" apart.
+  static TextSpan _withTabularDigits(String value) {
+    final spans = <TextSpan>[];
+    var end = 0;
+    for (final match in _digits.allMatches(value)) {
+      if (match.start > end) {
+        spans.add(TextSpan(text: value.substring(end, match.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: match[0],
+          style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
+        ),
+      );
+      end = match.end;
+    }
+    if (end < value.length) spans.add(TextSpan(text: value.substring(end)));
+    return TextSpan(children: spans);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -352,7 +412,6 @@ class _FactRow extends StatelessWidget {
             ?.copyWith(
               color: fact.emphasis ? colors.primary : colors.onSurfaceVariant,
               fontWeight: fact.emphasis ? FontWeight.w600 : null,
-              fontFeatures: const [FontFeature.tabularFigures()],
             );
     return MergeSemantics(
       child: Column(
@@ -384,8 +443,8 @@ class _FactRow extends StatelessWidget {
                           constraints: BoxConstraints(
                             maxWidth: constraints.maxWidth * 0.55,
                           ),
-                          child: Text(
-                            fact.value,
+                          child: Text.rich(
+                            _withTabularDigits(fact.value),
                             textAlign: TextAlign.end,
                             style: valueStyle,
                           ),

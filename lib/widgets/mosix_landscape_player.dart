@@ -7,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/widgets/audio_output_button.dart';
+import 'package:mosix/widgets/player_fitted_pane.dart';
 import 'package:mosix/widgets/player_lyrics.dart';
+import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/android_tv.dart';
 
 /// Landscape opens on the player. Lyrics can hide their bottom actions until
@@ -28,7 +30,11 @@ class MosixLandscapePlayer extends StatefulWidget {
     this.controlsHeldOpen = false,
     this.autoHideLyricsControls = true,
     this.autoHideLyricsControlsWithAccessibility = false,
+    this.leadingAction,
   });
+
+  /// In place of the lyrics button, for an item without lyrics.
+  final Widget? leadingAction;
 
   final Widget artwork;
   final Widget header;
@@ -51,6 +57,10 @@ class MosixLandscapePlayer extends StatefulWidget {
 }
 
 class _MosixLandscapePlayerState extends State<MosixLandscapePlayer> {
+  /// The height a short window needs over its actions to keep the volume row
+  /// under the transport: with less, the hardware buttons set the volume.
+  static const double _volumeRoom = 160;
+
   Timer? _hideTimer;
   bool _actionsVisible = true;
   bool _audioOutputOpen = false;
@@ -193,7 +203,25 @@ class _MosixLandscapePlayerState extends State<MosixLandscapePlayer> {
                                   ),
                               ],
                             ),
-                            child: widget.page == 0
+                            // A phone on its side: the controls shrink to fit
+                            // over the actions. The volume row stays only
+                            // where it leaves the transport near full size.
+                            child:
+                                widget.page == 0 &&
+                                    isShortWindow(MediaQuery.sizeOf(context))
+                                ? Padding(
+                                    key: const ValueKey('landscape-controls'),
+                                    padding: const EdgeInsets.only(bottom: 48),
+                                    child: PlayerFittedPane(
+                                      children: [
+                                        widget.controls,
+                                        if (constraints.maxHeight - 48 >=
+                                            _volumeRoom)
+                                          ?widget.volume,
+                                      ],
+                                    ),
+                                  )
+                                : widget.page == 0
                                 ? SingleChildScrollView(
                                     key: const ValueKey('landscape-controls'),
                                     child: ConstrainedBox(
@@ -273,31 +301,36 @@ class _MosixLandscapePlayerState extends State<MosixLandscapePlayer> {
                                         mainAxisAlignment:
                                             MainAxisAlignment.spaceBetween,
                                         children: [
-                                          IconButton(
-                                            tooltip: widget.page == 1
-                                                ? context
-                                                      .l10n
-                                                      .nowPlayingTabPlayer
-                                                : context
-                                                      .l10n
-                                                      .nowPlayingTabLyrics,
-                                            isSelected: widget.page == 1,
-                                            color: Colors.white,
-                                            style: IconButton.styleFrom(
-                                              backgroundColor: widget.page == 1
-                                                  ? Colors.white.withValues(
-                                                      alpha: 0.16,
-                                                    )
-                                                  : Colors.transparent,
+                                          if (widget.leadingAction
+                                              case final action?)
+                                            action
+                                          else
+                                            IconButton(
+                                              tooltip: widget.page == 1
+                                                  ? context
+                                                        .l10n
+                                                        .nowPlayingTabPlayer
+                                                  : context
+                                                        .l10n
+                                                        .nowPlayingTabLyrics,
+                                              isSelected: widget.page == 1,
+                                              color: Colors.white,
+                                              style: IconButton.styleFrom(
+                                                backgroundColor:
+                                                    widget.page == 1
+                                                    ? Colors.white.withValues(
+                                                        alpha: 0.16,
+                                                      )
+                                                    : Colors.transparent,
+                                              ),
+                                              icon: const Icon(
+                                                CupertinoIcons.quote_bubble,
+                                              ),
+                                              onPressed: () =>
+                                                  widget.onPageChanged(
+                                                    widget.page == 1 ? 0 : 1,
+                                                  ),
                                             ),
-                                            icon: const Icon(
-                                              CupertinoIcons.quote_bubble,
-                                            ),
-                                            onPressed: () =>
-                                                widget.onPageChanged(
-                                                  widget.page == 1 ? 0 : 1,
-                                                ),
-                                          ),
                                           AudioOutputButton(
                                             color: Colors.white,
                                             onPickerChanged: (open) {

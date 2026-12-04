@@ -1,5 +1,8 @@
+import 'dart:async' show scheduleMicrotask;
+
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/physics.dart' show SpringSimulation, Tolerance;
+import 'package:flutter/physics.dart'
+    show Simulation, SpringSimulation, Tolerance;
 import 'package:flutter/services.dart' show PredictiveBackEvent;
 import 'package:material_3_expressive/material_3_expressive.dart'
     show M3EMotion;
@@ -45,11 +48,17 @@ class PlayerCoverRectTween extends RectTween {
 /// and shrinks back into them on close, and Android's predictive back
 /// previews that shrink.
 class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
-  NowPlayingRoute({required this.child, this.miniPlayerGeometry, this.morph})
-    : super(
-        fullscreenDialog: true,
-        settings: const RouteSettings(name: fullPlayerRouteName),
-      );
+  NowPlayingRoute({
+    required this.child,
+    this.miniPlayerGeometry,
+    this.morph,
+    this.initialOpenProgress = 0,
+    this.initialOpenVelocity = 0,
+    this.miniPlayerHeader,
+  }) : super(
+         fullscreenDialog: true,
+         settings: const RouteSettings(name: fullPlayerRouteName),
+       );
 
   final Widget child;
 
@@ -62,6 +71,19 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
   /// shrink on close.
   final AppMotionSpec? morph;
 
+  /// Starting progress when handed off from an interactive upward drag on the
+  /// mini player (0 opens normally from rest; > 0 continues on a spring from
+  /// that linear progress without a jump).
+  final double initialOpenProgress;
+
+  /// Finger release velocity in controller units per second for an
+  /// [initialOpenProgress] handoff.
+  final double initialOpenVelocity;
+
+  /// Collapsed Material mini player content that rides the growing surface's
+  /// top edge while fading out during the first frames (and back in on close).
+  final WidgetBuilder? miniPlayerHeader;
+
   /// How far a full predictive back swipe shrinks the player toward the
   /// mini player before the person lets go.
   static const _backGesturePreview = 0.25;
@@ -70,6 +92,15 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
   /// player's content shows from a quarter of the way.
   static const _solidBy = 0.2;
   static const _contentFrom = 0.25;
+
+  /// The furthest a drag on the mini player may open the player before it
+  /// is let go.
+  static const maxHandoffProgress = 0.95;
+
+  /// How much of the bar's copy still shows on a surface [open] this far.
+  /// The drag preview and the route that takes it over share it.
+  static double handoverBarOpacity(double open) =>
+      (1 - open / _contentFrom).clamp(0.0, 1.0);
 
   /// The cover flight of a player that grows out of the mini player, for
   /// the player's own Hero. Null keeps the default flight.
@@ -126,6 +157,10 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
   /// hides its own until that cover lands.
   static final ValueNotifier<bool> coverLanding = ValueNotifier(false);
 
+  /// How far, in points, a player dragged shut has carried the mini player
+  /// past its resting place. The bar draws itself that much lower.
+  static final ValueNotifier<double> landingDip = ValueNotifier(0);
+
   /// The mini player's bounds while the player grows out of them.
   ({Rect surface, Rect artwork})? _openFrom;
   Size? _openSize;
@@ -133,18 +168,42 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
   bool _backGestureActive = false;
   ({Rect bounds, Widget child, bool fullBleed})? Function()? readArtwork;
 
-  bool get hasDismissArtwork => _dismissArtwork != null;
+  /// How much of its own cover the page shows while the route's copy is on
+  /// its way to the mini player. A card cover is the copy from the start. A
+  /// full bleed cover stays until the page starts to fade ([_coverSwap]):
+  /// the copy is narrower at once and would bare the page beside it.
+  double get pageArtworkOpacity => switch (_dismissArtwork?.fullBleed) {
+    null => 1,
+    false => 0,
+    true => 1 - _coverSwap.transform(_dismissProgress),
+  };
+
+  /// How far the surface has closed onto the mini player.
+  double get _dismissProgress =>
+      (1 - (animation?.value ?? 1) / _dismissStartValue).clamp(0.0, 1.0);
   ({Rect surface, Rect artwork})? _dismissTarget;
   ({Rect bounds, Widget child, bool fullBleed})? _dismissArtwork;
   Rect? _dismissStart;
   Size? _dismissSize;
   double _dismissStartValue = 1;
 
+  /// How far down the surface's top edge travels to the mini player.
+  double _dismissTravel = 0;
+
+  /// A drag closed the player, which then lands with a bounce.
+  bool _draggedShut = false;
+  _LandingSimulation? _landing;
+
   /// How far open the surface was when its dismissal began.
   double _dismissOpen = 1;
 
   bool _interactiveTransition = false;
+  bool _openLinear = false;
+  double _openFromProgress = 0;
   int _dragGeneration = 0;
+
+  double _openValue(double t) =>
+      _openFromProgress + (1 - _openFromProgress) * t;
 
   static final _slideCurveTween = CurveTween(
     curve: Easing.emphasizedDecelerate,
@@ -157,14 +216,27 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
   Animation<double>? _cachedCurvedSlide;
   Animation<Offset>? _cachedDirectSlidePosition;
   Animation<Offset>? _cachedCurvedSlidePosition;
+  Animation<Offset>? _cachedHandoffSlidePosition;
+  double _cachedHandoffFrom = -1;
 
   void _ensureSlideAnimations(Animation<double> animation) {
-    if (identical(_cachedSlideSource, animation)) return;
-    _cachedSlideSource = animation;
-    final curved = animation.drive(_slideCurveTween);
-    _cachedCurvedSlide = curved;
-    _cachedDirectSlidePosition = animation.drive(_slidePositionTween);
-    _cachedCurvedSlidePosition = curved.drive(_slidePositionTween);
+    if (!identical(_cachedSlideSource, animation)) {
+      _cachedSlideSource = animation;
+      final curved = animation.drive(_slideCurveTween);
+      _cachedCurvedSlide = curved;
+      _cachedDirectSlidePosition = animation.drive(_slidePositionTween);
+      _cachedCurvedSlidePosition = curved.drive(_slidePositionTween);
+      _cachedHandoffFrom = -1;
+    }
+    if (_openFromProgress > 0 && _cachedHandoffFrom != _openFromProgress) {
+      _cachedHandoffFrom = _openFromProgress;
+      _cachedHandoffSlidePosition = animation.drive(
+        Tween<Offset>(
+          begin: Offset(0, 1 - _openFromProgress),
+          end: Offset.zero,
+        ),
+      );
+    }
   }
 
   /// The finger's speed when the last drag was let go, in controller units
@@ -210,14 +282,25 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
     // The controller, not [animation]: the Hero controller's measuring frame
     // shows the route offstage, where [animation] reads as completed.
     controller!.addStatusListener((status) {
-      if (status.isCompleted) _openFrom = null;
+      if (status.isCompleted) {
+        _openFrom = null;
+        // Only a handoff ends here. A drag on the open page also reaches
+        // this value, under the finger, and keeps following it.
+        if (_openLinear) _interactiveTransition = false;
+        _openLinear = false;
+        _openFromProgress = 0;
+      }
       moving.value = status.isAnimating;
       // The frame that removes the closed player shows the mini player's.
       if (status.isDismissed) {
+        _openLinear = false;
+        _openFromProgress = 0;
         coverLanding.value = false;
+        _endLanding();
         _endShrink();
       }
     });
+    controller!.addListener(_followLanding);
     if (morph != null) {
       WidgetsBinding.instance.addObserver(
         _backGesture = _PlayerBackGesture(this),
@@ -236,6 +319,14 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
         _openSize = _overlaySize;
       }
     }
+    if (initialOpenProgress > 0 && !_reduceMotion) {
+      _openFromProgress = initialOpenProgress.clamp(0.0, maxHandoffProgress);
+      _openLinear = true;
+      _interactiveTransition = true;
+      // Remap finger velocity into the controller's [0, 1] space so Hero still
+      // sees initial animation.value == 0 on push while motion is identical.
+      _releaseVelocity = initialOpenVelocity / (1 - _openFromProgress);
+    }
     return super.didPush();
   }
 
@@ -247,12 +338,28 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
     // A route removed while it moves never reports that it stopped.
     moving.value = false;
     coverLanding.value = false;
+    // The bar rebuilds for this, which a tree being taken down forbids.
+    if (_landing != null) scheduleMicrotask(_endLanding);
     _endShrink();
     super.dispose();
   }
 
   void _endShrink() {
     if (identical(_shrinking, this)) _shrinking = null;
+  }
+
+  /// Lowers the mini player by as far as the closing spring has passed it.
+  void _followLanding() {
+    final landing = _landing;
+    if (landing == null) return;
+    final dip = landing.past / _dismissStartValue * _dismissTravel;
+    landingDip.value = dip > 0 ? dip : 0;
+  }
+
+  void _endLanding() {
+    if (_landing == null) return;
+    _landing = null;
+    landingDip.value = 0;
   }
 
   @override
@@ -293,6 +400,9 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
   /// judges the app's other springs.
   static const _exitTolerance = Tolerance(distance: 0.002, velocity: 0.02);
 
+  /// Finer, as the mini player itself rides the end of a landing.
+  static const _landingTolerance = Tolerance(distance: 0.0005, velocity: 0.005);
+
   /// Full-screen slides run directly on a spring simulation in both styles
   /// (Mosix's slow spring or Material's critically damped full-screen spring),
   /// so the controller's value is the page's position.
@@ -304,7 +414,9 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
       : MotionPace.spring(_exitSpring);
 
   /// Where the page sits for a controller [value].
-  double _slideAt(double value) => _interactiveTransition || _usesSpringSlide
+  double _slideAt(double value) => _openLinear
+      ? _openValue(value)
+      : _interactiveTransition || _usesSpringSlide
       ? value
       : Easing.emphasizedDecelerate.transform(value);
 
@@ -333,9 +445,29 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
     final context = navigator?.context;
     final spring = _slideSpring(context);
     if (forward) {
+      if (_openLinear && morph != null) {
+        return _spring(
+          MotionPace.spring(M3EMotion.expressiveSpatialDefault.toDescription()),
+          1,
+          velocity,
+        );
+      }
       return _usesSpringSlide ? _spring(spring, 1, velocity) : null;
     }
     if (context != null && context.isMosix) {
+      // A player dragged shut lands on the mini player with its weight.
+      if (_draggedShut && _dismissTarget != null) {
+        return _landing = _LandingSimulation(
+          SpringSimulation(
+            MosixMotion.landingSpring,
+            controller!.value,
+            0,
+            velocity,
+            tolerance: _landingTolerance,
+            snapToEnd: true,
+          ),
+        );
+      }
       return _spring(spring, 0, velocity);
     }
     final shrinks =
@@ -352,7 +484,7 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
   Rect _openRect(Size size, double value) => Rect.lerp(
     _openFrom!.surface,
     Offset.zero & size,
-    morph!.curve.transform(value),
+    _openLinear ? _openValue(value) : morph!.curve.transform(value),
   )!;
 
   // A touch that began before the player closed still ends afterwards.
@@ -361,11 +493,14 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
     if (!isActive) return;
     _dragGeneration++;
     _releaseVelocity = 0;
+    _draggedShut = false;
     // A drag takes over a cancelled back gesture still settling open.
     if (isCurrent) _clearDismiss();
     if (_openFrom != null) {
       // A drag takes over a player still growing: it continues as the slide.
       _openFrom = null;
+      _openLinear = false;
+      _openFromProgress = 0;
       controller?.value = 1;
     }
     controller?.stop();
@@ -373,6 +508,8 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
     if (controller case final controller?) {
       controller.value = _slideAt(controller.value);
     }
+    _openLinear = false;
+    _openFromProgress = 0;
     _interactiveTransition = true;
     changedInternalState();
   }
@@ -390,6 +527,7 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
     _releaseVelocity = -velocity;
     // Only the player itself is popped, never a route above or below it.
     if (isCurrent && (velocity > 1.0 || (velocity >= 0 && value < 0.7))) {
+      _draggedShut = true;
       navigator?.pop();
     } else {
       _settleOpen();
@@ -435,6 +573,12 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
   bool didPop(void result) {
     // A committed back gesture already shrinks toward the mini player.
     if (_dismissTarget == null) _captureDismiss();
+    // A handoff closed with no shrink goes on from where the page is drawn.
+    if (_openLinear && _dismissTarget == null) {
+      controller!.value = _openValue(controller!.value);
+    }
+    _openLinear = false;
+    _openFromProgress = 0;
     if (_reduceMotion) controller!.reverseDuration = Duration.zero;
     _poppedAt = controller!.value;
     return super.didPop(result);
@@ -449,8 +593,10 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
     if (_dismissTarget != null) {
       return (_dismissOpen * value / _dismissStartValue).clamp(0.0, 1.0);
     }
-    if (_openFrom != null && controller?.status == AnimationStatus.forward) {
-      return morph!.curve.transform(value).clamp(0.0, 1.0);
+    if (_openFrom != null &&
+        (_openLinear || controller?.status == AnimationStatus.forward)) {
+      return (_openLinear ? _openValue(value) : morph!.curve.transform(value))
+          .clamp(0.0, 1.0);
     }
     return 1;
   }
@@ -508,6 +654,7 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
       );
     }
     _dismissSize = size;
+    _dismissTravel = target.surface.top - _dismissStart!.top;
     _dismissTarget = target;
     _dismissArtwork = readArtwork?.call();
     coverLanding.value = _dismissArtwork != null;
@@ -522,6 +669,8 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
     to,
     _dismissTarget != null
         ? _dismissOpen * value / _dismissStartValue
+        : _openLinear
+        ? _openValue(value)
         : morph!.curve.transform(value),
   );
 
@@ -649,6 +798,7 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
     Animation<double> fade = kAlwaysCompleteAnimation;
     var cornerRadius = 0.0;
     Widget? cover;
+    Widget? handover;
     // Restoring portrait can resize the window during dismissal. Geometry
     // captured in landscape no longer points at the mini player in that case.
     if (target != null && _dismissSize == size) {
@@ -659,31 +809,46 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
         target = _dismissTarget = live;
       }
       // The shrink runs on a spring simulation in both styles.
-      final progress = (1 - animation.value / _dismissStartValue).clamp(
-        0.0,
-        1.0,
-      );
+      final progress = _dismissProgress;
       if (scrim > 0) scrimOpacity = scrim * (1 - progress);
       bounds = Rect.lerp(_dismissStart, target.surface, progress)!;
       radius = _pageRadius(context, bounds.top);
       // Solid for most of the way, so the page below is never read through
       // it; it fades as it closes onto the mini player.
       surfaceOpacity = context.isMosix
-          ? 1 - const Interval(0.3, 1).transform(progress)
+          ? 1 - _pageFade.transform(progress)
           : _solid(_dismissOpen * (1 - progress));
       if (_dismissArtwork case final artwork?) {
         cover = _dismissCover(artwork, target.artwork, progress);
       }
     } else if (_openFrom != null &&
         _openSize == size &&
-        animation.status == AnimationStatus.forward) {
+        (_openLinear || animation.status == AnimationStatus.forward)) {
       // A rotation while opening leaves the mini player's bounds stale.
       // The spatial spring may pass its end; only the surface follows it.
-      final open = morph!.curve.transform(animation.value).clamp(0.0, 1.0);
+      final open =
+          (_openLinear
+                  ? _openValue(animation.value)
+                  : morph!.curve.transform(animation.value))
+              .clamp(0.0, 1.0);
       if (scrim > 0) scrimOpacity = scrim * open;
       bounds = _openRect(size, animation.value);
-      // The mini player hands over in the surface's first frames.
-      surfaceOpacity = _solid(open);
+      // The mini player hands over in the surface's first frames. After a
+      // drag the surface is already solid, as the preview drew it, and only
+      // then carries the bar's copy: over a see-through surface the real bar
+      // would show a second time under it.
+      surfaceOpacity = _openLinear ? 1 : _solid(open);
+      if (_openLinear && miniPlayerHeader != null) {
+        final headerOpacity = handoverBarOpacity(open);
+        if (headerOpacity > 0) {
+          handover = _handoverBar(
+            context,
+            bounds: bounds,
+            height: _openFrom!.surface.height,
+            opacity: headerOpacity,
+          );
+        }
+      }
     } else {
       final reversing = animation.status == AnimationStatus.reverse;
       // Mosix's full-bleed artwork travels with its panel. Material keeps
@@ -693,14 +858,19 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
           reversing && !_interactiveTransition && !context.isMosix;
       _ensureSlideAnimations(animation);
       final directSlide = _interactiveTransition || _usesSpringSlide;
-      final slide = directSlide ? animation : _cachedCurvedSlide!;
+      final handoffSlide = _openLinear && _openFromProgress > 0 && !reversing;
+      final slideValue = handoffSlide
+          ? _openValue(animation.value)
+          : (directSlide ? animation : _cachedCurvedSlide!).value;
       if (!inPlacePop) {
-        position = directSlide
+        position = handoffSlide
+            ? _cachedHandoffSlidePosition!
+            : directSlide
             ? _cachedDirectSlidePosition!
             : _cachedCurvedSlidePosition!;
       }
       if (inPlacePop) fade = animation;
-      cornerRadius = _pageRadius(context, size.height * (1 - slide.value));
+      cornerRadius = _pageRadius(context, size.height * (1 - slideValue));
     }
     return Stack(
       fit: StackFit.expand,
@@ -734,10 +904,34 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
             ),
           ),
         ),
+        ?handover,
         ?cover,
       ],
     );
   }
+
+  /// Collapsed Material mini player content riding the moving surface's top
+  /// edge while handing over to the full player.
+  Widget _handoverBar(
+    BuildContext context, {
+    required Rect bounds,
+    required double height,
+    required double opacity,
+  }) => Positioned(
+    left: bounds.left,
+    top: bounds.top,
+    width: bounds.width,
+    height: height,
+    child: IgnorePointer(
+      child: ExcludeSemantics(
+        child: Opacity(
+          key: const ValueKey('player-mini-handover'),
+          opacity: opacity,
+          child: miniPlayerHeader!(context),
+        ),
+      ),
+    ),
+  );
 
   /// The captured cover on its way from [cover]'s bounds onto [artwork].
   Widget _dismissCover(
@@ -752,23 +946,34 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
         cover.fullBleed ? 6 * progress : 12 - 6 * progress,
       ),
       child: cover.fullBleed
-          ? ShaderMask(
-              blendMode: BlendMode.dstIn,
-              shaderCallback: (bounds) => LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: const [0, 0.58, 1],
-                colors: [
-                  Colors.white,
-                  Colors.white,
-                  Colors.white.withValues(alpha: progress),
-                ],
-              ).createShader(bounds),
-              child: cover.child,
+          // Takes over from the page's own cover ([pageArtworkOpacity]).
+          ? Opacity(
+              opacity: _coverSwap.transform(progress),
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (bounds) => LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0, 0.58, 1],
+                  colors: [
+                    Colors.white,
+                    Colors.white,
+                    Colors.white.withValues(alpha: progress),
+                  ],
+                ).createShader(bounds),
+                child: cover.child,
+              ),
             )
           : cover.child,
     ),
   );
+
+  /// How far a closing Mosix page has faded out by a given progress.
+  static const _pageFade = Interval(0.3, 1);
+
+  /// Where a full bleed cover gives way to the copy that lands: as the page
+  /// starts to fade, and quickly, so the two are not read as two covers.
+  static const _coverSwap = Interval(0.3, 0.5);
 
   /// The Mosix mini player's corner, which the page keeps while it moves.
   static const _capsuleRadius = 32.0;
@@ -819,6 +1024,30 @@ class NowPlayingRoute extends PageRoute<void> with SteadyStartRoute<void> {
         ? Positioned.fill(child: surface)
         : Positioned.fromRect(rect: bounds, child: surface);
   }
+}
+
+/// A closing spring that remembers how far it is past its end, which the
+/// route's controller clamps away.
+class _LandingSimulation extends Simulation {
+  _LandingSimulation(this._spring) : super(tolerance: _spring.tolerance);
+
+  final SpringSimulation _spring;
+
+  /// How far past closed, in the controller's units.
+  double past = 0;
+
+  @override
+  double x(double time) {
+    final x = _spring.x(time);
+    past = x < 0 ? -x : 0;
+    return x;
+  }
+
+  @override
+  double dx(double time) => _spring.dx(time);
+
+  @override
+  bool isDone(double time) => _spring.isDone(time);
 }
 
 class _HeldAfterPop extends Animatable<double> {

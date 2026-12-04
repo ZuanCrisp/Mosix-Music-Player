@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/theme_provider.dart';
 import 'package:mosix/services/custom_font_service.dart';
-import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
+import 'package:mosix/widgets/settings_form.dart';
+import 'package:mosix/widgets/settings_group.dart';
 
 class CustomFontSetting extends ConsumerStatefulWidget {
   const CustomFontSetting({super.key});
@@ -36,8 +38,9 @@ class _CustomFontSettingState extends ConsumerState<CustomFontSetting> {
       await ref.read(themeProvider.notifier).setCustomFont(id, file.name);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.appearanceCustomFontInvalid)),
+        showAppSnackBar(
+          context,
+          content: Text(context.l10n.appearanceCustomFontInvalid),
         );
       }
     } finally {
@@ -48,14 +51,37 @@ class _CustomFontSettingState extends ConsumerState<CustomFontSetting> {
   @override
   Widget build(BuildContext context) {
     final theme = ref.watch(themeProvider);
-    return ListTile(
-      leading: context.isMosix ? null : const Icon(Icons.text_fields),
-      title: Text(context.l10n.appearanceCustomFont),
-      subtitle: Text(
-        theme.customFontId.isEmpty
-            ? context.l10n.appearanceCustomFontSubtitle
-            : theme.customFontName,
-      ),
+    // The desktop Settings form imports from a push button and resets the
+    // font from a second one under the note.
+    if (MosixSettingsForm.of(context)) {
+      return SettingsSearchTarget(
+        label: context.l10n.appearanceCustomFont,
+        child: SettingsFormButtonRow(
+          title: context.l10n.appearanceCustomFont,
+          titleTrailing: _importing
+              ? const AppLoadingIndicator(size: 14, strokeWidth: 2)
+              : null,
+          note: theme.customFontId.isEmpty
+              ? context.l10n.appearanceCustomFontSubtitle
+              : theme.customFontName,
+          footer: theme.customFontId.isEmpty
+              ? null
+              : SettingsFormPushButton(
+                  title: context.l10n.appearanceCustomFontReset,
+                  onPressed: () =>
+                      ref.read(themeProvider.notifier).setCustomFont('', ''),
+                ),
+          onPressed: _importing ? null : _import,
+        ),
+      );
+    }
+    // The shared row, so the icon and text line up with the rows around it.
+    return SettingsItem(
+      icon: Icons.text_fields,
+      title: context.l10n.appearanceCustomFont,
+      subtitle: theme.customFontId.isEmpty
+          ? context.l10n.appearanceCustomFontSubtitle
+          : theme.customFontName,
       onTap: _importing ? null : _import,
       trailing: _importing
           ? const AppLoadingIndicator(size: 24, strokeWidth: 2)

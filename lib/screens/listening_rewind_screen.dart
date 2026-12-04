@@ -12,6 +12,7 @@ import 'package:material_3_expressive/material_3_expressive.dart'
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus, XFile;
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/listening_rewind_provider.dart';
+import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/listening_rewind.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
@@ -368,7 +369,15 @@ class ListeningRewindScreen extends ConsumerWidget {
         loading: () => Center(child: AppLoadingIndicator(color: foreground)),
         error: (_, _) => message(context.l10n.listeningRewindLoadError),
         data: (rewind) => rewind.isEmpty
-            ? message(context.l10n.listeningRewindEmpty)
+            ? message(
+                ref.watch(
+                      settingsProvider.select(
+                        (s) => s.listeningStatisticsEnabled,
+                      ),
+                    )
+                    ? context.l10n.listeningRewindEmpty
+                    : context.l10n.listeningRewindRecordingOff,
+              )
             : _RewindStory(rewind: rewind, period: period),
       ),
     );

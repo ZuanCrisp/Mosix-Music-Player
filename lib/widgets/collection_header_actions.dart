@@ -77,7 +77,7 @@ class CollectionHeaderActions extends StatelessWidget {
     if (isDesktopPlatform) {
       return Row(
         mainAxisSize: MainAxisSize.min,
-        spacing: 10,
+        spacing: mosix ? 12 : 10,
         children: [love, download, addToPlaylist, ?trailing],
       );
     }

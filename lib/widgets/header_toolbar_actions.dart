@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
@@ -41,6 +42,57 @@ class HeaderToolbarActions extends ConsumerWidget {
     );
   }
 }
+
+/// A phone collection toolbar: Share, then the page's one More menu, which
+/// [onMore] opens out of the button it is given.
+class HeaderShareMore extends StatelessWidget {
+  const HeaderShareMore({
+    super.key,
+    required this.onShare,
+    required this.onMore,
+  });
+
+  /// Null leaves Share out, on a page with nothing to share yet.
+  final VoidCallback? onShare;
+  final void Function(BuildContext button) onMore;
+
+  @override
+  Widget build(BuildContext context) => HeaderToolbarGroup(
+    children: [
+      if (onShare != null)
+        HeaderCircleButton(
+          icon: Icons.ios_share,
+          tooltip: context.l10n.trackMetadataShare,
+          onPressed: onShare,
+        ),
+      Builder(
+        builder: (button) => HeaderCircleButton(
+          icon: Icons.more_horiz,
+          tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+          onPressed: () => onMore(button),
+        ),
+      ),
+    ],
+  );
+}
+
+/// Opens a toolbar button's menu under [button].
+Future<bool> showHeaderMenu(
+  BuildContext button, {
+  required List<List<ContextMenuAction>> groups,
+  List<ContextMenuAction> quickActions = const [],
+}) => showContextMenu(
+  button,
+  position:
+      contextMenuPositionBelow(button) ??
+      contextMenuOriginOf(button) ??
+      Offset.zero,
+  origin: contextMenuOriginOf(button),
+  // Round while it stands alone; a capsule's buttons are marked plain.
+  roundControl: true,
+  quickActions: quickActions,
+  groups: groups,
+);
 
 /// Trailing toolbar controls that never touch: 8 dp apart in Material, in
 /// one glass capsule in Mosix. Desktop lays them out as before.

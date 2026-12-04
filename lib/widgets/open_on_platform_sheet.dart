@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
+import 'package:mosix/widgets/expressive_button.dart';
 import 'package:flutter/services.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/services/platform_bridge.dart';
@@ -39,6 +40,10 @@ class OpenOnPlatformSheet extends StatefulWidget {
 class _OpenOnPlatformSheetState extends State<OpenOnPlatformSheet> {
   late Future<Map<String, String>> _links;
 
+  /// Shown in the sheet when a link does not open, as a page message would
+  /// sit behind it.
+  bool _openFailed = false;
+
   @override
   void initState() {
     super.initState();
@@ -55,6 +60,7 @@ class _OpenOnPlatformSheetState extends State<OpenOnPlatformSheet> {
   }
 
   void _loadLinks() {
+    _openFailed = false;
     _links = PlatformBridge.getTrackPlatformLinks(
       spotifyId: widget.spotifyId,
       isrc: widget.isrc,
@@ -96,19 +102,19 @@ class _OpenOnPlatformSheetState extends State<OpenOnPlatformSheet> {
         : spaced[0].toUpperCase() + spaced.substring(1);
   }
 
-  Future<void> _openLink(BuildContext context, String url) async {
+  Future<void> _openLink(String url) async {
     HapticFeedback.selectionClick();
+    setState(() => _openFailed = false);
     final uri = Uri.tryParse(url);
-    if (uri == null) return;
+    var opened = false;
     try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+      opened =
+          uri != null &&
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.l10n.snackbarCannotOpenFile(url))),
-        );
-      }
+      opened = false;
     }
+    if (mounted && !opened) setState(() => _openFailed = true);
   }
 
   @override
@@ -121,6 +127,27 @@ class _OpenOnPlatformSheetState extends State<OpenOnPlatformSheet> {
           return const Padding(
             padding: EdgeInsets.all(32),
             child: Center(child: AppLoadingIndicator()),
+          );
+        }
+        if (snapshot.hasError) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  context.l10n.trackOpenOnLoadFailed,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ExpressiveButton(
+                  onPressed: () => setState(_loadLinks),
+                  child: Text(context.l10n.dialogRetry),
+                ),
+              ],
+            ),
           );
         }
         final links = snapshot.data ?? const <String, String>{};
@@ -151,10 +178,24 @@ class _OpenOnPlatformSheetState extends State<OpenOnPlatformSheet> {
                         size: 18,
                         color: colorScheme.onSurfaceVariant,
                       ),
-                      onTap: () => _openLink(context, entry.value),
+                      onTap: () => _openLink(entry.value),
                     ),
                 ],
               ),
+              if (_openFailed)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      context.l10n.announcementUnableToOpenLink,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.error,
+                      ),
+                    ),
+                  ),
+                ),
               const SizedBox(height: 16),
             ],
           ),

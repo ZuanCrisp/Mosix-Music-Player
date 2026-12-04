@@ -25,13 +25,15 @@ class MosixGlassPreparation extends ConsumerWidget {
         ref.watch(mosixGlassLevelProvider) == MosixGlassLevel.liquid &&
         MosixTheme.glassClarityOf(context) > 0.2 &&
         !contrastBlocked) {
-      unawaited(MosixGlassWarmup.prepare(View.of(context)));
+      final view = View.maybeOf(context);
+      if (view != null) unawaited(MosixGlassWarmup.prepare(view));
     }
     // The glass package follows the app's theme rather than the system's,
     // and the app's own rule for when contrast turns glass off.
     return LiquidGlassWidgets.wrap(
       brightnessResolver: Theme.maybeBrightnessOf,
       child: GlassAccessibilityScope(
+        reduceMotion: MosixTheme.glassReduceMotionOf(context),
         reduceTransparency: contrastBlocked,
         child: child,
       ),

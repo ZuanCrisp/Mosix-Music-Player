@@ -34,8 +34,12 @@ import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/saf_download_tree.dart';
+import 'package:mosix/widgets/settings_choice_item.dart';
+import 'package:mosix/widgets/settings_form.dart';
+import 'package:mosix/widgets/settings_form_choice.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
@@ -116,8 +120,9 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
   Future<void> _disableAllFilesAccess() async {
     ref.read(settingsProvider.notifier).setUseAllFilesAccess(false);
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.allFilesAccessDisabledMessage)),
+      showAppSnackBar(
+        context,
+        content: Text(context.l10n.allFilesAccessDisabledMessage),
       );
     }
   }
@@ -148,13 +153,12 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
                             : 'Download/Mosix')
                       : settings.downloadDirectory,
                   onTap: () => _pickDirectory(context, ref),
-                  showDivider: false,
                 ),
                 SettingsItem(
                   icon: Icons.dns_outlined,
                   title: context.l10n.networkDownloadDestination,
                   subtitle: settings.networkDownloadFolder.isEmpty
-                      ? context.l10n.networkUseForDownloads
+                      ? context.l10n.networkDownloadDestinationUnset
                       : settings.networkDownloadLabel,
                   onTap: () => pushPage<void>(
                     context,
@@ -166,6 +170,8 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
                   SettingsItem(
                     icon: Icons.phone_android_outlined,
                     title: context.l10n.networkUseLocalDownloads,
+                    // Acts at once: no page arrow.
+                    trailing: const SizedBox.shrink(),
                     onTap: () => ref
                         .read(settingsProvider.notifier)
                         .setNetworkDownloadFolder('', ''),
@@ -231,18 +237,35 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
                       .setSaveFolderCover,
                 ),
                 if (settings.saveFolderCover)
-                  SettingsItem(
+                  SettingsChoiceItem<int>(
                     icon: Icons.photo_size_select_large_outlined,
                     title: context.l10n.downloadFolderCoverSize,
+                    description:
+                        context.l10n.downloadFolderCoverSizeDescription,
                     subtitle: _folderCoverSizeLabel(
                       context,
                       settings.folderCoverMaxDimension,
                     ),
-                    onTap: () => _showFolderCoverSizePicker(
-                      context,
-                      ref,
-                      settings.folderCoverMaxDimension,
-                    ),
+                    selected: settings.folderCoverMaxDimension,
+                    choices: [
+                      for (final maxDimension in const [
+                        0,
+                        500,
+                        1000,
+                        1500,
+                        2000,
+                      ])
+                        AppChoice(
+                          maxDimension,
+                          maxDimension == 0
+                              ? Icons.image_outlined
+                              : Icons.compress_outlined,
+                          _folderCoverSizeLabel(context, maxDimension),
+                        ),
+                    ],
+                    onSelected: ref
+                        .read(settingsProvider.notifier)
+                        .setFolderCoverMaxDimension,
                   ),
                 SettingsSwitchItem(
                   icon: Icons.motion_photos_on_outlined,
@@ -282,20 +305,24 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
                   onTap: () => _showFolderTemplateEditor(context, ref),
                 ),
                 if (settings.separateSingles)
-                  SettingsItem(
+                  SettingsChoiceItem<String>(
                     icon: Icons.folder_outlined,
                     title: context.l10n.downloadAlbumFolderStructure,
+                    description: context.l10n.albumFolderStructureDescription,
                     subtitle: _getAlbumFolderStructureLabel(
                       context,
                       settings.albumFolderStructure,
                     ),
-                    onTap: () => _showAlbumFolderStructurePicker(
-                      context,
-                      ref,
-                      settings.albumFolderStructure,
-                    ),
+                    selected: settings.albumFolderStructure,
+                    choices: _albumFolderStructureChoices(context),
+                    bottomSpacing: 0,
+                    onSelected: ref
+                        .read(settingsProvider.notifier)
+                        .setAlbumFolderStructure,
                   ),
-                if (!settings.separateSingles)
+                if (!settings.separateSingles && MosixSettingsForm.of(context))
+                  _folderOrganizationFormRow(context, settings)
+                else if (!settings.separateSingles)
                   SettingsItem(
                     icon: Icons.create_new_folder_outlined,
                     title: context.l10n.downloadFolderOrganization,
@@ -333,27 +360,31 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
                       .read(settingsProvider.notifier)
                       .setUseAlbumArtistForFolders(value),
                 ),
-                SettingsItem(
-                  icon: Icons.filter_alt_outlined,
-                  title: context.l10n.downloadArtistNameFilters,
-                  subtitle: _getArtistFolderFilterSubtitle(
-                    context,
-                    usePrimaryArtistOnly: settings.usePrimaryArtistOnly,
-                    filterAlbumArtistContributors:
-                        settings.filterContributingArtistsInAlbumArtist,
+                // The desktop form shows both filters as checkboxes, with no
+                // row to fold them away.
+                if (!MosixSettingsForm.of(context))
+                  SettingsItem(
+                    icon: Icons.filter_alt_outlined,
+                    title: context.l10n.downloadArtistNameFilters,
+                    subtitle: _getArtistFolderFilterSubtitle(
+                      context,
+                      usePrimaryArtistOnly: settings.usePrimaryArtistOnly,
+                      filterAlbumArtistContributors:
+                          settings.filterContributingArtistsInAlbumArtist,
+                    ),
+                    trailing: AppIcon(
+                      _artistFolderFiltersExpanded
+                          ? Icons.expand_less
+                          : Icons.expand_more,
+                    ),
+                    onTap: () => setState(() {
+                      _artistFolderFiltersExpanded =
+                          !_artistFolderFiltersExpanded;
+                    }),
+                    showDivider: !_artistFolderFiltersExpanded,
                   ),
-                  trailing: AppIcon(
-                    _artistFolderFiltersExpanded
-                        ? Icons.expand_less
-                        : Icons.expand_more,
-                  ),
-                  onTap: () => setState(() {
-                    _artistFolderFiltersExpanded =
-                        !_artistFolderFiltersExpanded;
-                  }),
-                  showDivider: !_artistFolderFiltersExpanded,
-                ),
-                if (_artistFolderFiltersExpanded) ...[
+                if (_artistFolderFiltersExpanded ||
+                    MosixSettingsForm.of(context)) ...[
                   SettingsSwitchItem(
                     icon: Icons.person_outline,
                     title: context.l10n.downloadUsePrimaryArtistOnly,
@@ -550,11 +581,10 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
       );
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              context.l10n.snackbarFolderPickerFailed(context.friendlyError(e)),
-            ),
+        showAppSnackBar(
+          context,
+          content: Text(
+            context.l10n.snackbarFolderPickerFailed(context.friendlyError(e)),
           ),
         );
       }
@@ -650,6 +680,11 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
 
   void _showIOSDirectoryOptions(BuildContext context, WidgetRef ref) {
     final colorScheme = Theme.of(context).colorScheme;
+    // A folder picked in Files is saved with its access bookmark.
+    final usesFilesFolder = ref
+        .read(settingsProvider)
+        .downloadDirectoryBookmark
+        .isNotEmpty;
     showAppScrollableBottomSheet<void>(
       context: context,
       title: context.l10n.setupDownloadLocationTitle,
@@ -662,17 +697,14 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
           children: [
             AppSheetOptions(
               children: [
-                AppSheetOption(
+                AppSheetOption.choice(
                   leading: AppIcon(
                     Icons.folder_special,
                     color: colorScheme.primary,
                   ),
                   title: Text(context.l10n.setupAppDocumentsFolder),
                   subtitle: Text(context.l10n.setupAppDocumentsFolderSubtitle),
-                  trailing: AppIcon(
-                    Icons.check_circle,
-                    color: colorScheme.primary,
-                  ),
+                  selected: !usesFilesFolder,
                   onTap: () async {
                     final dir = await getApplicationDocumentsDirectory();
                     ref
@@ -681,7 +713,7 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
                     if (ctx.mounted) Navigator.pop(ctx);
                   },
                 ),
-                AppSheetOption(
+                AppSheetOption.choice(
                   leading: AppIcon(
                     Icons.cloud,
                     color: context.isMosix
@@ -690,6 +722,7 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
                   ),
                   title: Text(context.l10n.setupChooseFromFiles),
                   subtitle: Text(context.l10n.setupChooseFromFilesSubtitle),
+                  selected: usesFilesFolder,
                   onTap: () async {
                     Navigator.pop(ctx);
                     await Future<void>.delayed(
@@ -815,83 +848,88 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
       ? context.l10n.optionsEmbeddedCoverSizeOriginal
       : '$maxDimension × $maxDimension px';
 
-  void _showFolderCoverSizePicker(
-    BuildContext context,
-    WidgetRef ref,
-    int current,
-  ) => showAppChoiceSheet(
-    context: context,
-    title: context.l10n.downloadFolderCoverSize,
-    subtitle: context.l10n.downloadFolderCoverSizeDescription,
-    selected: current,
-    choices: [
-      for (final maxDimension in const [0, 500, 1000, 1500, 2000])
+  List<AppChoice<String>> _albumFolderStructureChoices(BuildContext context) =>
+      [
         AppChoice(
-          maxDimension,
-          maxDimension == 0 ? Icons.image_outlined : Icons.compress_outlined,
-          _folderCoverSizeLabel(context, maxDimension),
+          'artist_album',
+          Icons.folder_outlined,
+          context.l10n.albumFolderArtistAlbum,
+          subtitle: context.l10n.albumFolderArtistAlbumSubtitle,
         ),
-    ],
-    onSelected: ref.read(settingsProvider.notifier).setFolderCoverMaxDimension,
-  );
+        AppChoice(
+          'artist_year_album',
+          Icons.calendar_today_outlined,
+          context.l10n.albumFolderArtistYearAlbum,
+          subtitle: context.l10n.albumFolderArtistYearAlbumSubtitle,
+        ),
+        AppChoice(
+          'album_only',
+          Icons.album_outlined,
+          context.l10n.albumFolderAlbumOnly,
+          subtitle: context.l10n.albumFolderAlbumOnlySubtitle,
+        ),
+        AppChoice(
+          'year_album',
+          Icons.event_outlined,
+          context.l10n.albumFolderYearAlbum,
+          subtitle: context.l10n.albumFolderYearAlbumSubtitle,
+        ),
+        AppChoice(
+          'artist_album_singles',
+          Icons.person_outlined,
+          context.l10n.albumFolderArtistAlbumSingles,
+          subtitle: context.l10n.albumFolderArtistAlbumSinglesSubtitle,
+        ),
+        AppChoice(
+          'artist_album_flat',
+          Icons.person_outline_outlined,
+          context.l10n.albumFolderArtistAlbumFlat,
+          subtitle: context.l10n.albumFolderArtistAlbumFlatSubtitle,
+        ),
+      ];
 
-  void _showAlbumFolderStructurePicker(
+  /// Folder Organization as a pop-up in the desktop Settings form; its last
+  /// item opens the custom folder template editor.
+  Widget _folderOrganizationFormRow(
     BuildContext context,
-    WidgetRef ref,
-    String current,
-  ) => showAppChoiceSheet(
-    context: context,
-    title: context.l10n.downloadAlbumFolderStructure,
-    subtitle: context.l10n.albumFolderStructureDescription,
-    selected: current,
-    bottomSpacing: 0,
-    choices: [
-      AppChoice(
-        'artist_album',
-        Icons.folder_outlined,
-        context.l10n.albumFolderArtistAlbum,
-        subtitle: context.l10n.albumFolderArtistAlbumSubtitle,
+    AppSettings settings,
+  ) {
+    final l10n = context.l10n;
+    const values = ['none', 'playlist', 'artist', 'album', 'artist_album'];
+    final labels = [
+      l10n.folderOrganizationNone,
+      l10n.folderOrganizationByPlaylist,
+      l10n.folderOrganizationByArtist,
+      l10n.folderOrganizationByAlbum,
+      l10n.folderOrganizationByArtistAlbum,
+      l10n.folderOrganizationCustom,
+    ];
+    final custom = settings.folderOrganization == 'custom';
+    return SettingsSearchTarget(
+      label: l10n.downloadFolderOrganization,
+      child: SettingsFormChoiceRow(
+        title: l10n.downloadFolderOrganization,
+        labels: labels,
+        selectedIndex: custom
+            ? values.length
+            : values.indexOf(settings.folderOrganization),
+        onChanged: (index) => index == values.length
+            ? _showFolderTemplateEditor(context, ref)
+            : ref
+                  .read(settingsProvider.notifier)
+                  .setFolderOrganization(values[index]),
+        note: l10n.folderOrganizationDescription,
       ),
-      AppChoice(
-        'artist_year_album',
-        Icons.calendar_today_outlined,
-        context.l10n.albumFolderArtistYearAlbum,
-        subtitle: context.l10n.albumFolderArtistYearAlbumSubtitle,
-      ),
-      AppChoice(
-        'album_only',
-        Icons.album_outlined,
-        context.l10n.albumFolderAlbumOnly,
-        subtitle: context.l10n.albumFolderAlbumOnlySubtitle,
-      ),
-      AppChoice(
-        'year_album',
-        Icons.event_outlined,
-        context.l10n.albumFolderYearAlbum,
-        subtitle: context.l10n.albumFolderYearAlbumSubtitle,
-      ),
-      AppChoice(
-        'artist_album_singles',
-        Icons.person_outlined,
-        context.l10n.albumFolderArtistAlbumSingles,
-        subtitle: context.l10n.albumFolderArtistAlbumSinglesSubtitle,
-      ),
-      AppChoice(
-        'artist_album_flat',
-        Icons.person_outline_outlined,
-        context.l10n.albumFolderArtistAlbumFlat,
-        subtitle: context.l10n.albumFolderArtistAlbumFlatSubtitle,
-      ),
-    ],
-    onSelected: (structure) =>
-        ref.read(settingsProvider.notifier).setAlbumFolderStructure(structure),
-  );
+    );
+  }
 
   void _showFolderOrganizationPicker(
     BuildContext context,
     WidgetRef ref,
     String current,
   ) {
+    final l10n = context.l10n;
+    final track = '${l10n.folderExampleTrack}.flac';
     showAppScrollableBottomSheet<void>(
       context: context,
       title: context.l10n.downloadFolderOrganization,
@@ -909,31 +947,31 @@ class _FilesSettingsPageState extends ConsumerState<FilesSettingsPage> {
                     'none',
                     context.l10n.folderOrganizationNone,
                     context.l10n.folderOrganizationNoneSubtitle,
-                    'Mosix/Track.flac',
+                    'Mosix/$track',
                   ),
                   (
                     'playlist',
                     context.l10n.folderOrganizationByPlaylist,
                     context.l10n.folderOrganizationByPlaylistSubtitle,
-                    'Mosix/Playlist Name/Track.flac',
+                    'Mosix/${l10n.folderExamplePlaylistName}/$track',
                   ),
                   (
                     'artist',
                     context.l10n.folderOrganizationByArtist,
                     context.l10n.folderOrganizationByArtistSubtitle,
-                    'Mosix/Artist Name/Track.flac',
+                    'Mosix/${l10n.folderExampleArtistName}/$track',
                   ),
                   (
                     'album',
                     context.l10n.folderOrganizationByAlbum,
                     context.l10n.folderOrganizationByAlbumSubtitle,
-                    'Mosix/Album Name/Track.flac',
+                    'Mosix/${l10n.folderExampleAlbumName}/$track',
                   ),
                   (
                     'artist_album',
                     context.l10n.folderOrganizationByArtistAlbum,
                     context.l10n.folderOrganizationByArtistAlbumSubtitle,
-                    'Mosix/Artist/Album/Track.flac',
+                    'Mosix/${l10n.trackArtist}/${l10n.trackAlbum}/$track',
                   ),
                   (
                     'custom',

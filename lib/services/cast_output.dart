@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/utils/logger.dart';
+
+final _log = AppLogger('CastOutput');
 
 /// The protocol a receiver speaks, as the platform names it in `kind`.
 enum CastKind {
@@ -189,6 +192,18 @@ class CastOutput extends ChangeNotifier {
 
   void _receive(Object? event) {
     if (_disposed || event is! Map<Object?, Object?>) return;
+    if (event['castLog'] case final Map<Object?, Object?> line) {
+      final message = '${line['message']}';
+      switch (line['level']) {
+        case 'warn':
+          _log.w(message);
+        case 'debug':
+          _log.d(message);
+        default:
+          _log.i(message);
+      }
+      return;
+    }
     if (event['devices'] case final List<Object?> list) {
       final devices = list.map(CastDevice.fromMap).nonNulls.toList();
       if (!listEquals(devices, _devices)) {
@@ -204,6 +219,9 @@ class CastOutput extends ChangeNotifier {
     final oldName = deviceName;
     final oldKind = kind;
     _status = event;
+    if (wasConnected && !connected) {
+      _log.i('Cast session ended: ${event['reason'] ?? 'no reason given'}');
+    }
     _updates.add(event);
     if (oldId != deviceId ||
         oldHost != host ||
@@ -246,16 +264,21 @@ class CastOutput extends ChangeNotifier {
         .timeout(const Duration(seconds: 45));
   }
 
+  /// Backstops above the Rust sender's own limits (30 s for a command, 50 s
+  /// for a load, 60 s for any call), so its error, which says why, comes first.
+  static const commandTimeout = Duration(seconds: 35);
+  static const loadTimeout = Duration(seconds: 65);
+
   Future<void> command(
     String name, [
     Map<String, Object?>? arguments,
-    Duration timeout = const Duration(seconds: 25),
+    Duration timeout = commandTimeout,
   ]) => request<Object?>(name, arguments, timeout);
 
   Future<T?> request<T>(
     String name, [
     Map<String, Object?>? arguments,
-    Duration timeout = const Duration(seconds: 25),
+    Duration timeout = commandTimeout,
   ]) async => await _transport.invoke(name, arguments).timeout(timeout) as T?;
 
   Future<Duration> position() async => Duration(

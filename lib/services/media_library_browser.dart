@@ -15,7 +15,6 @@ import 'package:mosix/services/library_database.dart';
 import 'package:mosix/services/library_search.dart';
 import 'package:mosix/services/playable_media.dart';
 import 'package:mosix/services/track_file_resolver.dart';
-import 'package:mosix/utils/file_access.dart' show isCueVirtualPath;
 import 'package:path/path.dart' as p;
 
 /// The songs a media browser item plays, the one to start at, and whether
@@ -390,12 +389,11 @@ class MediaLibraryBrowser {
       if (playlist.trackCount > 0) _playlistItem(playlist),
   ];
 
-  /// Songs that play in the built-in player: a file, not a CUE track that
-  /// needs splitting first.
+  /// Songs that play in the built-in player: those with a file or a CUE
+  /// sheet track.
   static List<PlayableMedia> _playable(Iterable<PlayableMedia> songs) => [
     for (final media in songs)
-      if (media.source.trim().isNotEmpty && !isCueVirtualPath(media.source))
-        media,
+      if (media.source.trim().isNotEmpty) media,
   ];
 
   /// Every Library song in Library order, downloads and enabled scanned

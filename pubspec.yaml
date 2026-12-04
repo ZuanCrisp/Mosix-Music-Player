@@ -1,7 +1,7 @@
 name: mosix
 description: Mosix, extension-driven music metadata and downloads for mobile devices
 publish_to: "none"
-version: 5.4.5+171
+version: 5.5.0+181
 
 environment:
   sdk: ^3.10.0
@@ -15,6 +15,7 @@ dependencies:
     sdk: flutter
   intl: ^0.20.3
   timezone: ^0.11.2
+  unorm_dart: ^0.3.4
 
   # State Management
   flutter_riverpod: ^3.5.0
@@ -53,7 +54,7 @@ dependencies:
   # UI Components
   cached_network_image: ^4.0.6
   flutter_cache_manager: ^3.5.0
-  liquid_glass_widgets: 1.19.0
+  liquid_glass_widgets: 1.23.0
   cupertino_icons: ^2.0.0
   mosix_symbols:
     path: third_party/mosix_symbols
@@ -95,7 +96,7 @@ dependencies:
 
   xml: ^7.1.0
   html: ^0.15.7
-  dart_smb2: 0.5.0
+  dart_smb2: 0.5.2
   synchronized: ^3.6.1
 
   # Notifications
@@ -189,6 +190,7 @@ flutter:
   generate: false
 
   shaders:
+    - assets/shaders/mosix_banner_silk.frag
     - assets/shaders/mosix_selection_mask.frag
 
   assets:

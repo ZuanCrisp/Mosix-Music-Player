@@ -3,11 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/unified_library_item.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_link_transfer_actions.dart';
+import 'package:mosix/widgets/desktop/reveal_action.dart';
 import 'package:mosix/widgets/hires_batch_check_sheet.dart';
+import 'package:mosix/widgets/library_selection_playback_actions.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
+import 'package:mosix/widgets/song_share_sheet.dart' show showSongShare;
 import 'package:mosix/widgets/track_collection_quick_actions.dart';
 import 'package:mosix/services/network_offline_saver.dart';
 import 'package:mosix/widgets/network_offline_actions.dart';
@@ -23,7 +28,8 @@ import 'package:mosix/widgets/network_upload_actions.dart';
 /// this computer" while a phone is connected. Actions that finish with the
 /// menu (play, queue, playlist, transfers, album, copy, details) call
 /// [onDone] to end the selection; the bulk actions keep it and end it
-/// themselves.
+/// themselves. A menu for a whole album passes [playlistName], which a
+/// playlist made from it starts with.
 List<List<ContextMenuAction>> libraryTrackMenuGroups(
   BuildContext context,
   WidgetRef ref, {
@@ -34,6 +40,7 @@ List<List<ContextMenuAction>> libraryTrackMenuGroups(
   VoidCallback? onReEnrich,
   VoidCallback? onConvert,
   VoidCallback? onDelete,
+  String? playlistName,
 }) {
   if (items.isEmpty) return const [];
   final l10n = context.l10n;
@@ -42,9 +49,12 @@ List<List<ContextMenuAction>> libraryTrackMenuGroups(
   final showPlayer = ref.read(playerUiEnabledProvider);
 
   Future<void> enqueue({required bool playNext}) async {
-    await ref
-        .read(musicPlayerControllerProvider)
-        .enqueueLibraryItems(items, playNext: playNext);
+    await enqueueLibraryItemsWithFeedback(
+      root,
+      ref.read(musicPlayerControllerProvider),
+      items,
+      playNext: playNext,
+    );
     onDone?.call();
   }
 
@@ -79,7 +89,12 @@ List<List<ContextMenuAction>> libraryTrackMenuGroups(
         onSelected: () {
           final tracks = [for (final item in items) item.toTrack()];
           onDone?.call();
-          showAddTracksToPlaylistSheet(root, ref, tracks);
+          showAddTracksToPlaylistSheet(
+            root,
+            ref,
+            tracks,
+            playlistNamePrefill: playlistName,
+          );
         },
       ),
     ],
@@ -127,6 +142,17 @@ List<List<ContextMenuAction>> libraryTrackMenuGroups(
             copyTrackText(root, trackAndArtistText(items.single.toTrack()));
           },
         ),
+        ?revealMenuAction(context, items.single.filePath, before: onDone),
+        // Share and Favorite, as the reference app's song menu has.
+        ContextMenuAction(
+          icon: Icons.ios_share,
+          label: l10n.trackMetadataShare,
+          onSelected: () {
+            onDone();
+            final track = items.single.toTrack();
+            showSongShare(root, title: track.name, artist: track.artistName);
+          },
+        ),
       ],
     [
       if (onOpenDetails != null && count == 1)
@@ -162,6 +188,8 @@ List<List<ContextMenuAction>> libraryTrackMenuGroups(
           },
         ),
     ],
+    if (count == 1 && onDone != null)
+      [_favoriteAction(context, ref, items.single, onDone: onDone)],
     [
       if (items.every((item) => item.historyItem?.originFilePath != null))
         ContextMenuAction(
@@ -184,4 +212,30 @@ List<List<ContextMenuAction>> libraryTrackMenuGroups(
         ),
     ],
   ];
+}
+
+/// Favorite for one song row, in its own group before the delete actions
+/// as in the reference app; Material names it Loved.
+ContextMenuAction _favoriteAction(
+  BuildContext context,
+  WidgetRef ref,
+  UnifiedLibraryItem item, {
+  required VoidCallback onDone,
+}) {
+  final l10n = context.l10n;
+  final track = item.toTrack();
+  final loved = ref.read(libraryCollectionsProvider).isLoved(track);
+  final mosix = context.isMosix;
+  return ContextMenuAction(
+    icon: loved ? Icons.star_rounded : Icons.star_outline_rounded,
+    label: mosix
+        ? (loved ? l10n.mosixFavorited : l10n.mosixFavorite)
+        : (loved
+              ? l10n.trackOptionRemoveFromLoved
+              : l10n.trackOptionAddToLoved),
+    onSelected: () {
+      onDone();
+      ref.read(libraryCollectionsProvider.notifier).toggleLoved(track);
+    },
+  );
 }

@@ -120,15 +120,12 @@ class _QualityOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return SettingsItem(
       icon: icon,
       title: title,
       subtitle: subtitle,
       selected: isSelected,
-      trailing: isSelected
-          ? AppIcon(Icons.check, color: colorScheme.primary)
-          : null,
+      trailing: SettingsChoiceMark(selected: isSelected),
       onTap: onTap,
       showDivider: showDivider,
     );
@@ -156,6 +153,36 @@ class _ServiceSelector extends ConsumerWidget {
         extensionProviders.any((extension) => extension.id == currentService)
         ? currentService
         : '';
+
+    // The desktop form: a note on its column, or a pop-up of the services
+    // that reads Not set until one is chosen.
+    if (MosixSettingsForm.of(context)) {
+      if (extensionProviders.isEmpty) {
+        return SettingsInfoCard(
+          icon: Icons.info_outline,
+          message: context.l10n.extensionsNoDownloadProvider,
+        );
+      }
+      final unset = effectiveService.isEmpty;
+      final offset = unset ? 1 : 0;
+      return SettingsSearchTarget(
+        label: context.l10n.sectionService,
+        child: SettingsFormChoiceRow(
+          title: context.l10n.sectionService,
+          labels: [
+            if (unset) context.l10n.extensionSettingNotSet,
+            for (final extension in extensionProviders) extension.displayName,
+          ],
+          selectedIndex: unset
+              ? 0
+              : extensionProviders.indexWhere((e) => e.id == effectiveService),
+          onChanged: (index) {
+            if (index < offset) return;
+            onChanged(extensionProviders[index - offset].id);
+          },
+        ),
+      );
+    }
 
     return Padding(
       padding: const EdgeInsets.all(12),
@@ -221,11 +248,12 @@ class _MetadataSourceSelector extends ConsumerWidget {
 
     final rawSearchProvider = settings.searchProvider?.trim() ?? '';
     final primarySearchExtension = defaultSearchExtension(extState.extensions);
-    final defaultProviderTarget =
-        primarySearchExtension?.displayName ??
-        context.l10n.extensionsNoCustomSearch;
-    final defaultProviderLabel =
-        '${context.l10n.extensionsHomeFeedAuto} ($defaultProviderTarget)';
+    // With no search extension the reason goes under the description: it
+    // is too long for the chip.
+    final defaultProviderLabel = primarySearchExtension == null
+        ? context.l10n.extensionsHomeFeedAuto
+        : '${context.l10n.extensionsHomeFeedAuto} '
+              '(${primarySearchExtension.displayName})';
     final searchProvider =
         extState.extensions.any(
           (e) => e.enabled && e.hasCustomSearch && e.id == rawSearchProvider,
@@ -247,11 +275,38 @@ class _MetadataSourceSelector extends ConsumerWidget {
         activeExtension.displayName,
       );
     } else {
-      subtitle = context.l10n.optionsPrimaryProviderSubtitle;
+      subtitle = [
+        context.l10n.optionsPrimaryProviderSubtitle,
+        if (primarySearchExtension == null)
+          context.l10n.extensionsNoCustomSearch,
+      ].join('\n\n');
+    }
+
+    if (MosixSettingsForm.of(context)) {
+      final choices = {
+        '': defaultProviderLabel,
+        for (final ext in extState.extensions.where(
+          (e) => e.enabled && e.hasCustomSearch,
+        ))
+          ext.id: ext.displayName,
+      };
+      return SettingsSearchTarget(
+        label: context.l10n.optionsPrimaryProvider,
+        child: SettingsFormChoiceRow(
+          title: context.l10n.optionsPrimaryProvider,
+          labels: choices.values.toList(),
+          selectedIndex: choices.keys.toList().indexOf(searchProvider),
+          onChanged: (index) => ref
+              .read(settingsProvider.notifier)
+              .setSearchProvider(choices.keys.elementAt(index)),
+          // The form's notes are tight; a blank line reads as a gap.
+          note: subtitle.replaceAll('\n\n', '\n'),
+        ),
+      );
     }
 
     final content = Padding(
-      padding: const EdgeInsets.all(16),
+      padding: settingsRowPadding(context, const EdgeInsets.all(16)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -320,9 +375,29 @@ class _DefaultSearchTabSelector extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
     final current = settings.defaultSearchTab;
+    const tabs = ['all', 'track', 'artist', 'album', 'playlist'];
+
+    if (MosixSettingsForm.of(context)) {
+      return SettingsSearchTarget(
+        label: context.l10n.optionsDefaultSearchTab,
+        child: SettingsFormChoiceRow(
+          title: context.l10n.optionsDefaultSearchTab,
+          labels: [for (final tab in tabs) _labelForTab(context, tab)],
+          // An unknown stored tab reads as the first, as the chips show none.
+          selectedIndex: tabs.contains(current) ? tabs.indexOf(current) : 0,
+          onChanged: (index) => ref
+              .read(settingsProvider.notifier)
+              .setDefaultSearchTab(tabs[index]),
+          note: context.l10n.optionsDefaultSearchTabSubtitle,
+        ),
+      );
+    }
 
     final content = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+      padding: settingsRowPadding(
+        context,
+        const EdgeInsets.fromLTRB(16, 16, 16, 20),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -342,13 +417,7 @@ class _DefaultSearchTabSelector extends ConsumerWidget {
           const SizedBox(height: 12),
           SettingsChoiceGrid(
             children: [
-              for (final tab in const [
-                'all',
-                'track',
-                'artist',
-                'album',
-                'playlist',
-              ])
+              for (final tab in tabs)
                 SettingsChoiceChip(
                   icon: switch (tab) {
                     'track' => Icons.music_note,

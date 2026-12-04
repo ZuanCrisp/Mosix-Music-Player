@@ -2,12 +2,49 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/app_theme.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/ordered_range_selection.dart';
 import 'package:mosix/widgets/drag_select.dart';
 import 'package:mosix/widgets/library_playlist_drag_source.dart';
 import 'package:mosix/widgets/track_card.dart';
 
 void main() {
+  for (final mosix in [false, true]) {
+    testWidgets('the drag chip counts songs in the app language '
+        '(mosix=$mosix)', (tester) async {
+      Future<void> pumpChip(int count) => tester.pumpWidget(
+        MaterialApp(
+          theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+          locale: const Locale('id'),
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Center(
+              child: LibraryPlaylistDragChip(
+                trackName: 'Example song',
+                count: count,
+              ),
+            ),
+          ),
+        ),
+      );
+      await pumpChip(1);
+      await tester.pumpAndSettle();
+      expect(find.text('Example song'), findsOneWidget);
+
+      await pumpChip(3);
+      await tester.pumpAndSettle();
+      final label = find.text('3 lagu');
+      expect(label, findsOneWidget);
+      // A name in the main text colour, also where small text is grey.
+      final context = tester.element(label);
+      expect(
+        tester.widget<Text>(label).style?.color,
+        Theme.of(context).colorScheme.onSurface,
+      );
+    });
+  }
+
   for (final grid in [false, true]) {
     testWidgets('Material ${grid ? 'grid' : 'list'} selects and drops tracks', (
       tester,

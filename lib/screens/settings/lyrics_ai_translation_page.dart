@@ -19,6 +19,8 @@ import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/app_text_field.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/lyrics_options_button.dart';
+import 'package:mosix/widgets/settings_choice_item.dart';
+import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
 class LyricsAiTranslationPage extends ConsumerStatefulWidget {
@@ -55,6 +57,7 @@ class _LyricsAiTranslationPageState
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final form = MosixSettingsForm.of(context);
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
     final provider = LyricsAiProvider.fromId(settings.lyricsAiProvider);
@@ -71,6 +74,16 @@ class _LyricsAiTranslationPageState
       settings.copyWith(lyricsTranslationLanguage: ''),
     );
     final ready = lyricsAiReady(settings, apiKey);
+    // Why Test Connection is greyed, checked in the order of the rows.
+    final testBlocker = ready
+        ? null
+        : provider == LyricsAiProvider.custom
+        ? (isValidLyricsAiBaseUrl(settings.lyricsAiBaseUrl)
+              ? l10n.lyricsAiTestNeedsModel
+              : l10n.lyricsAiTestNeedsUrl)
+        : apiKey.isEmpty
+        ? l10n.lyricsAiTestNeedsKey
+        : l10n.lyricsAiTestNeedsModel;
 
     return MosixSettingsTheme(
       child: Scaffold(
@@ -86,11 +99,14 @@ class _LyricsAiTranslationPageState
             ...settingsSectionSlivers(
               title: l10n.lyricsAiSectionProvider,
               children: [
-                SettingsItem(
+                SettingsChoiceItem<LyricsAiProvider>(
                   icon: Icons.auto_awesome_outlined,
                   title: l10n.lyricsAiProvider,
-                  subtitle: lyricsAiProviderName(l10n, provider),
-                  onTap: () => _pickProvider(provider),
+                  selected: provider,
+                  choices: _providerChoices(context),
+                  onSelected: (provider) => ref
+                      .read(settingsProvider.notifier)
+                      .setLyricsAiProvider(provider.id),
                 ),
                 if (provider == LyricsAiProvider.custom)
                   SettingsItem(
@@ -122,18 +138,26 @@ class _LyricsAiTranslationPageState
                       : l10n.lyricsAiNotSet,
                   onTap: () => _editModel(provider, apiKey),
                 ),
-                SettingsItem(
-                  key: const ValueKey('lyrics-ai-test'),
-                  icon: Icons.network_check_outlined,
-                  title: l10n.lyricsAiTestConnection,
-                  subtitle: l10n.lyricsAiTestConnectionSubtitle,
-                  trailing: _testing
-                      ? const AppLoadingIndicator(size: 24)
-                      : null,
-                  onTap: ready && !_testing
-                      ? () => _testConnection(apiKey)
-                      : null,
-                  showDivider: false,
+                // Greyed while it cannot run; the subtitle says why.
+                SettingsDimmed(
+                  enabled: ready,
+                  child: SettingsItem(
+                    key: const ValueKey('lyrics-ai-test'),
+                    icon: Icons.network_check_outlined,
+                    title: l10n.lyricsAiTestConnection,
+                    subtitle: [
+                      l10n.lyricsAiTestConnectionSubtitle,
+                      ?testBlocker,
+                    ].join('\n\n'),
+                    trailing: _testing
+                        ? const AppLoadingIndicator(size: 24)
+                        // The spinner's place, so the text keeps its lines.
+                        : const SizedBox(width: 24),
+                    onTap: ready && !_testing
+                        ? () => _testConnection(apiKey)
+                        : null,
+                    showDivider: false,
+                  ),
                 ),
               ],
             ),
@@ -180,14 +204,26 @@ class _LyricsAiTranslationPageState
                     }
                   },
                 ),
-                SettingsItem(
+                SettingsChoiceItem<bool>(
                   key: const ValueKey('lyrics-ai-mode'),
                   icon: Icons.speed_outlined,
                   title: l10n.lyricsAiMode,
-                  subtitle: settings.lyricsAiWordSync
-                      ? l10n.lyricsAiModeSynced
-                      : l10n.lyricsAiModeFast,
-                  onTap: () => _pickMode(settings.lyricsAiWordSync),
+                  selected: settings.lyricsAiWordSync,
+                  choices: [
+                    AppChoice(
+                      false,
+                      Icons.bolt_outlined,
+                      l10n.lyricsAiModeFast,
+                      subtitle: l10n.lyricsAiModeFastDescription,
+                    ),
+                    AppChoice(
+                      true,
+                      Icons.lyrics_outlined,
+                      l10n.lyricsAiModeSynced,
+                      subtitle: l10n.lyricsAiModeSyncedDescription,
+                    ),
+                  ],
+                  onSelected: notifier.setLyricsAiWordSync,
                 ),
                 SettingsItem(
                   icon: Icons.edit_note_outlined,
@@ -205,29 +241,42 @@ class _LyricsAiTranslationPageState
                   onChanged: notifier.setLyricsAutoTranslate,
                 ),
                 SettingsSwitchItem(
+                  key: const ValueKey('lyrics-ai-romanize'),
                   icon: Icons.record_voice_over_outlined,
                   title: l10n.lyricsAiRomanize,
-                  subtitle: l10n.lyricsAiRomanizeSubtitle,
+                  // The Romanize lyrics switch shows only with the built-in
+                  // player, so only then is it worth pointing at.
+                  subtitle: [
+                    l10n.lyricsAiRomanizeSubtitle,
+                    if (!settings.lyricsRomanize && settings.usesBuiltInPlayer)
+                      l10n.lyricsAiRomanizeNeedsRomanize(l10n.lyricsRomanize),
+                  ].join('\n\n'),
                   // Romanization off in Lyrics settings turns it off here too.
                   value: settings.lyricsRomanize && settings.lyricsAiRomanize,
                   enabled: settings.lyricsRomanize,
                   onChanged: notifier.setLyricsAiRomanize,
                 ),
-                SettingsItem(
-                  icon: Icons.delete_outline,
-                  title: l10n.lyricsAiClearCache,
-                  subtitle: _cachedCount == null
-                      ? null
-                      : l10n.lyricsAiClearCacheSubtitle(_cachedCount!),
-                  onTap: (_cachedCount ?? 0) > 0 ? _clearCache : null,
-                  showDivider: false,
+                // Greyed with nothing to clear; the form's button is also
+                // disabled while the count loads.
+                SettingsDimmed(
+                  enabled: form ? (_cachedCount ?? 0) > 0 : _cachedCount != 0,
+                  child: SettingsItem(
+                    key: const ValueKey('lyrics-ai-clear'),
+                    icon: Icons.delete_outline,
+                    title: l10n.lyricsAiClearCache,
+                    subtitle: _cachedCount == null
+                        ? null
+                        : l10n.lyricsAiClearCacheSubtitle(_cachedCount!),
+                    onTap: (_cachedCount ?? 0) > 0 ? _clearCache : null,
+                    showDivider: false,
+                  ),
                 ),
               ],
             ),
             ...settingsSectionSlivers(
               title: l10n.lyricsAiSectionFiles,
               children: [
-                SettingsItem(
+                SettingsChoiceItem<String>(
                   key: const ValueKey('lyrics-ai-save-to'),
                   icon: Icons.save_alt,
                   title: l10n.lyricsAiSaveTo,
@@ -236,7 +285,22 @@ class _LyricsAiTranslationPageState
                           lyricsTranslationSaveToMlrc
                       ? l10n.lyricsAiSaveToMlrc
                       : l10n.lyricsAiSaveToSongFile,
-                  onTap: () => _pickSaveTo(settings.lyricsTranslationSaveTo),
+                  selected: settings.lyricsTranslationSaveTo,
+                  choices: [
+                    AppChoice(
+                      lyricsTranslationSaveToSongFile,
+                      Icons.audio_file_outlined,
+                      l10n.lyricsAiSaveToSongFile,
+                      subtitle: l10n.lyricsAiSaveToSongFileDescription,
+                    ),
+                    AppChoice(
+                      lyricsTranslationSaveToMlrc,
+                      Icons.insert_drive_file_outlined,
+                      l10n.lyricsAiSaveToMlrc,
+                      subtitle: l10n.lyricsAiSaveToMlrcDescription,
+                    ),
+                  ],
+                  onSelected: notifier.setLyricsTranslationSaveTo,
                 ),
                 SettingsSwitchItem(
                   icon: Icons.autorenew_rounded,
@@ -267,82 +331,25 @@ class _LyricsAiTranslationPageState
   static String _keySuffix(String key) =>
       key.length > 8 ? key.substring(key.length - 4) : '••••';
 
-  void _pickSaveTo(String current) {
+  List<AppChoice<LyricsAiProvider>> _providerChoices(BuildContext context) {
     final l10n = context.l10n;
-    showAppChoiceSheet<String>(
-      context: context,
-      title: l10n.lyricsAiSaveTo,
-      selected: current,
-      choices: [
+    return [
+      for (final provider in LyricsAiProvider.values)
         AppChoice(
-          lyricsTranslationSaveToSongFile,
-          Icons.audio_file_outlined,
-          l10n.lyricsAiSaveToSongFile,
-          subtitle: l10n.lyricsAiSaveToSongFileDescription,
+          provider,
+          switch (provider) {
+            LyricsAiProvider.openAi => Icons.chat_bubble_outline,
+            LyricsAiProvider.openRouter => Icons.alt_route_outlined,
+            LyricsAiProvider.gemini => Icons.diamond_outlined,
+            LyricsAiProvider.anthropic => Icons.psychology_outlined,
+            LyricsAiProvider.custom => Icons.dns_outlined,
+          },
+          lyricsAiProviderName(l10n, provider),
+          subtitle: provider == LyricsAiProvider.custom
+              ? l10n.lyricsAiProviderCustomSubtitle
+              : null,
         ),
-        AppChoice(
-          lyricsTranslationSaveToMlrc,
-          Icons.insert_drive_file_outlined,
-          l10n.lyricsAiSaveToMlrc,
-          subtitle: l10n.lyricsAiSaveToMlrcDescription,
-        ),
-      ],
-      onSelected: ref
-          .read(settingsProvider.notifier)
-          .setLyricsTranslationSaveTo,
-    );
-  }
-
-  void _pickMode(bool wordSync) {
-    final l10n = context.l10n;
-    showAppChoiceSheet<bool>(
-      context: context,
-      title: l10n.lyricsAiMode,
-      selected: wordSync,
-      choices: [
-        AppChoice(
-          false,
-          Icons.bolt_outlined,
-          l10n.lyricsAiModeFast,
-          subtitle: l10n.lyricsAiModeFastDescription,
-        ),
-        AppChoice(
-          true,
-          Icons.lyrics_outlined,
-          l10n.lyricsAiModeSynced,
-          subtitle: l10n.lyricsAiModeSyncedDescription,
-        ),
-      ],
-      onSelected: ref.read(settingsProvider.notifier).setLyricsAiWordSync,
-    );
-  }
-
-  void _pickProvider(LyricsAiProvider current) {
-    final l10n = context.l10n;
-    showAppChoiceSheet<LyricsAiProvider>(
-      context: context,
-      title: l10n.lyricsAiProvider,
-      selected: current,
-      choices: [
-        for (final provider in LyricsAiProvider.values)
-          AppChoice(
-            provider,
-            switch (provider) {
-              LyricsAiProvider.openAi => Icons.chat_bubble_outline,
-              LyricsAiProvider.openRouter => Icons.alt_route_outlined,
-              LyricsAiProvider.gemini => Icons.diamond_outlined,
-              LyricsAiProvider.anthropic => Icons.psychology_outlined,
-              LyricsAiProvider.custom => Icons.dns_outlined,
-            },
-            lyricsAiProviderName(l10n, provider),
-            subtitle: provider == LyricsAiProvider.custom
-                ? l10n.lyricsAiProviderCustomSubtitle
-                : null,
-          ),
-      ],
-      onSelected: (provider) =>
-          ref.read(settingsProvider.notifier).setLyricsAiProvider(provider.id),
-    );
+    ];
   }
 
   Future<void> _editBaseUrl(String current) async {
@@ -410,17 +417,23 @@ class _LyricsAiTranslationPageState
 
   Future<void> _editModel(LyricsAiProvider provider, String apiKey) async {
     final settings = ref.read(settingsProvider);
+    final l10n = context.l10n;
+    final loadBlocker =
+        provider == LyricsAiProvider.custom &&
+            !isValidLyricsAiBaseUrl(settings.lyricsAiBaseUrl)
+        ? l10n.lyricsAiTestNeedsUrl
+        : provider.requiresKey && apiKey.isEmpty
+        ? l10n.lyricsAiTestNeedsKey
+        : null;
     final value = await showAppScrollableBottomSheet<String>(
       context: context,
-      title: context.l10n.lyricsAiModel,
+      title: l10n.lyricsAiModel,
       builder: (sheetContext, controller) => _ModelSheet(
         scrollController: controller,
         initial: settings.lyricsAiModel,
         defaultModel: provider.defaultModel,
-        loadModels:
-            (provider == LyricsAiProvider.custom &&
-                    !isValidLyricsAiBaseUrl(settings.lyricsAiBaseUrl)) ||
-                (provider.requiresKey && apiKey.isEmpty)
+        loadBlocker: loadBlocker,
+        loadModels: loadBlocker != null
             ? null
             : () => ref
                   .read(lyricsTranslationProvider.notifier)
@@ -524,6 +537,19 @@ class _TextSheetBodyState extends State<_TextSheetBody> {
   late final _controller = TextEditingController(text: widget.initial);
   String? _error;
 
+  /// The text the error is about; an edit or a paste answers it.
+  String? _rejected;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(() {
+      if (_error != null && _controller.text != _rejected) {
+        setState(() => _error = null);
+      }
+    });
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -534,6 +560,7 @@ class _TextSheetBodyState extends State<_TextSheetBody> {
     final value = _controller.text.trim();
     final error = widget.validate?.call(value);
     if (error != null) {
+      _rejected = _controller.text;
       setState(() => _error = error);
       return;
     }
@@ -669,6 +696,7 @@ class _ModelSheet extends StatefulWidget {
     required this.initial,
     required this.defaultModel,
     required this.loadModels,
+    this.loadBlocker,
   });
 
   final ScrollController scrollController;
@@ -677,6 +705,9 @@ class _ModelSheet extends StatefulWidget {
 
   /// Null while the provider is missing its key or server.
   final Future<List<String>> Function()? loadModels;
+
+  /// Why the model list can't load yet, shown under its greyed button.
+  final String? loadBlocker;
 
   @override
   State<_ModelSheet> createState() => _ModelSheetState();
@@ -687,6 +718,22 @@ class _ModelSheetState extends State<_ModelSheet> {
   List<String>? _models;
   bool _loading = false;
   String? _message;
+
+  /// Whether [_message] asks for a model ID; typing one answers it.
+  bool _asksForModel = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(() {
+      if (_asksForModel && _controller.text.trim().isNotEmpty) {
+        setState(() {
+          _asksForModel = false;
+          _message = null;
+        });
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -699,6 +746,7 @@ class _ModelSheetState extends State<_ModelSheet> {
     if (load == null || _loading) return;
     setState(() {
       _loading = true;
+      _asksForModel = false;
       _message = null;
     });
     final l10n = context.l10n;
@@ -721,7 +769,10 @@ class _ModelSheetState extends State<_ModelSheet> {
   void _save() {
     final value = _controller.text.trim();
     if (value.isEmpty && widget.defaultModel == null) {
-      setState(() => _message = context.l10n.lyricsAiNotSet);
+      setState(() {
+        _asksForModel = true;
+        _message = context.l10n.lyricsAiModelNeeded;
+      });
       return;
     }
     Navigator.pop(context, value);
@@ -796,18 +847,31 @@ class _ModelSheetState extends State<_ModelSheet> {
               children: actions,
             ),
           ),
-          if (widget.loadModels != null && _models == null)
+          if ((widget.loadModels != null || widget.loadBlocker != null) &&
+              _models == null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: ExpressiveButton(
                   tonal: true,
-                  onPressed: _loading ? null : _load,
+                  onPressed: _loading || widget.loadModels == null
+                      ? null
+                      : _load,
                   icon: _loading
                       ? const AppLoadingIndicator(size: 18)
                       : const Icon(Icons.list_alt_outlined),
                   child: Text(l10n.lyricsAiModelLoad),
+                ),
+              ),
+            ),
+          if (widget.loadBlocker != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+              child: Text(
+                widget.loadBlocker!,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ),

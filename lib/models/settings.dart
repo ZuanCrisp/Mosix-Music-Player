@@ -1,15 +1,24 @@
 import 'package:json_annotation/json_annotation.dart';
+import 'package:mosix/models/album_track_time.dart';
 import 'package:mosix/models/automix_options.dart';
 import 'package:mosix/models/home_layout.dart';
+import 'package:mosix/models/library_layout.dart';
 import 'package:mosix/models/metadata_separators.dart';
 import 'package:mosix/utils/artist_utils.dart';
 
 part 'settings.g.dart';
 
+enum StartupTab { home, search, library, radio }
+
 /// A saved Home layout, or the shipped one when there is none to read.
 HomeLayout homeLayoutFromJson(Object? value) => value is Map
     ? HomeLayout.fromJson(Map<String, dynamic>.from(value))
     : const HomeLayout();
+
+/// A saved Library overview layout, or the shipped one.
+LibraryLayout libraryLayoutFromJson(Object? value) => value is Map
+    ? LibraryLayout.fromJson(Map<String, dynamic>.from(value))
+    : const LibraryLayout();
 
 /// 'default' (a card) or 'fullscreen' once chosen, else empty for the app
 /// style's own ([AppSettings.playerCoverStyleFor]).
@@ -20,6 +29,15 @@ String playerCoverStyleFromJson(Object? value) =>
 /// 'long'.
 String playerCoverFadeFromJson(Object? value) =>
     value == 'short' || value == 'long' ? value as String : 'medium';
+
+/// Smallest and largest Cover size, as a share of the room the player's
+/// card cover has.
+const double minPlayerCoverSize = 0.5;
+const double maxPlayerCoverSize = 1;
+
+double playerCoverSizeFromJson(Object? value) => value is num && value.isFinite
+    ? value.toDouble().clamp(minPlayerCoverSize, maxPlayerCoverSize)
+    : 1;
 
 /// Where a full screen cover starts to fade, as a share of its height, when
 /// it starts at [medium] for the medium [fade].
@@ -82,6 +100,18 @@ double playbackSpeedFromJson(Object? value) => value is num && value.isFinite
 
 /// Largest pitch shift either way, in semitones.
 const double maxPlaybackPitch = 12;
+
+/// The jumps the back and forward buttons of an episode or audiobook offer.
+const List<int> skipIntervalChoices = [5, 10, 15, 30, 45, 60];
+
+int _skipSeconds(Object? value, int fallback) =>
+    value is num && skipIntervalChoices.contains(value.toInt())
+    ? value.toInt()
+    : fallback;
+
+int skipBackSecondsFromJson(Object? value) => _skipSeconds(value, 15);
+
+int skipForwardSecondsFromJson(Object? value) => _skipSeconds(value, 30);
 
 /// The pitch shift in whole semitones, the steps a key changes by.
 double playbackPitchFromJson(Object? value) => value is num && value.isFinite
@@ -234,6 +264,32 @@ class AppSettings {
   /// -[maxPlaybackPitch] to [maxPlaybackPitch]; 0 is the original key.
   @JsonKey(fromJson: playbackPitchFromJson)
   final double playbackPitch;
+
+  /// Seconds the back button of an episode or audiobook jumps.
+  @JsonKey(fromJson: skipBackSecondsFromJson)
+  final int skipBackSeconds;
+
+  /// Seconds the forward button of an episode or audiobook jumps.
+  @JsonKey(fromJson: skipForwardSecondsFromJson)
+  final int skipForwardSeconds;
+
+  /// Resume an episode or audiobook a few seconds earlier after a break.
+  final bool resumeRewind;
+
+  /// Show the Radio destination: live radio, podcasts and audiobooks.
+  final bool showRadioTab;
+
+  /// Look for new episodes of followed shows when the app opens.
+  final bool podcastAutoRefresh;
+
+  /// Post a notification when a followed show has a new episode.
+  final bool podcastNewEpisodeNotice;
+
+  /// Download new episodes of followed shows as they appear.
+  final bool podcastAutoDownload;
+
+  /// Delete an episode's download once the episode was heard.
+  final bool podcastRemovePlayedDownloads;
   AutoMixOptions get autoMixOptions => AutoMixOptions(
     durationSeconds: autoMixDuration,
     effect: autoMixEffect,
@@ -274,6 +330,12 @@ class AppSettings {
   /// spatialization behavior auto, Apple mono, stereo and multichannel).
   /// Off asks the system never to spatialize them. The app renders nothing.
   final bool spatialAudio;
+
+  /// Windows: play Dolby songs (E-AC-3, AC-4) through Windows' own media
+  /// engine, which keeps Dolby Atmos, instead of libmpv. On by default;
+  /// exclusive output keeps every song on libmpv. Applies from the next
+  /// song.
+  final bool windowsDolbyEngine;
 
   /// Adding a song already coming up in the queue moves that entry instead
   /// of queueing a second copy. The current and played entries stay.
@@ -316,6 +378,14 @@ class AppSettings {
   final String playerCoverFade; // 'short', 'medium' or 'long'
   /// A full screen cover keeps its sides, and so ends above the title.
   final bool playerCoverWhole;
+
+  /// Mosix: the cover's colours drift behind the player where no artwork
+  /// fills the page.
+  final bool playerMovingBackground;
+
+  /// Cover size: the share of its room the player's card cover takes.
+  @JsonKey(fromJson: playerCoverSizeFromJson)
+  final double playerCoverSize;
   final bool landscapeLyricsArtwork;
   final bool autoHideLyricsControls;
 
@@ -352,6 +422,9 @@ class AppSettings {
   /// Library badge text: measured bitrate, file format, bit depth,
   /// bit depth/sample rate, or the combined bit depth/bitrate label.
   final String libraryQualityLabelMode;
+  final bool showAlbumTrackFormat;
+  @JsonKey(unknownEnumValue: AlbumTrackTime.compact)
+  final AlbumTrackTime albumTrackTime;
 
   /// Phones and tablets: a horizontal swipe on a song row plays it next or
   /// adds it to the queue.
@@ -388,9 +461,15 @@ class AppSettings {
   /// through [homeShows].
   @JsonKey(fromJson: homeLayoutFromJson)
   final HomeLayout homeLayout;
+
+  /// The order of the Mosix Library overview's rows and the ones unchecked.
+  @JsonKey(fromJson: libraryLayoutFromJson)
+  final LibraryLayout libraryLayout;
   final bool separateSingles;
   final String singleFilenameFormat;
   final String albumFolderStructure;
+  @JsonKey(unknownEnumValue: StartupTab.home)
+  final StartupTab startupTab;
   final bool showExtensionStore;
 
   /// Installs store updates for enabled extensions after each background
@@ -426,7 +505,20 @@ class AppSettings {
 
   /// The lock screen line takes the artist's place and the title stays.
   final bool lockScreenLyricsKeepTitle;
+
+  /// The line also shows in the notification of an unlocked phone.
+  final bool lockScreenLyricsInNotification;
+
+  /// The line also shows in the player widget on the home screen.
+  final bool lockScreenLyricsInWidget;
   final bool motionArtworkEnabled;
+
+  /// Mosix: animated artwork fills the screen once the player's controls
+  /// have hidden, by themselves after a quiet spell or on a tap.
+  final bool fullScreenMotionArtwork;
+
+  /// Whether the status bar hides with those controls.
+  final bool hideStatusBarInFullScreenMotion;
 
   /// Copy a download's animated cover into its album folder as `cover.mp4`.
   final bool saveMotionArtworkFile;
@@ -609,6 +701,14 @@ class AppSettings {
     this.playbackSpeed = 1,
     this.playbackKeepPitch = true,
     this.playbackPitch = 0,
+    this.skipBackSeconds = 15,
+    this.skipForwardSeconds = 30,
+    this.resumeRewind = true,
+    this.showRadioTab = false,
+    this.podcastAutoRefresh = true,
+    this.podcastNewEpisodeNotice = false,
+    this.podcastAutoDownload = false,
+    this.podcastRemovePlayedDownloads = true,
     this.discordRichPresenceEnabled = false,
     this.usbBitPerfect = false,
     this.usbDirect = false,
@@ -620,6 +720,7 @@ class AppSettings {
     this.media3Engine = false,
     this.skipSilence = false,
     this.spatialAudio = true,
+    this.windowsDolbyEngine = true,
     this.queueNoDuplicates = false,
     this.queueLocked = false,
     this.exclusiveOutput = false,
@@ -635,6 +736,8 @@ class AppSettings {
     this.playerCoverStyle = '',
     this.playerCoverFade = 'medium',
     this.playerCoverWhole = false,
+    this.playerMovingBackground = false,
+    this.playerCoverSize = 1,
     this.landscapeLyricsArtwork = false,
     this.autoHideLyricsControls = true,
     this.autoHideLyricsControlsWithAccessibility = false,
@@ -656,6 +759,8 @@ class AppSettings {
     this.libraryArtistShowsSongs = false,
     this.defaultLibraryView = 'last',
     this.libraryQualityLabelMode = AppSettings.libraryQualityLabelBitDepthOnly,
+    this.showAlbumTrackFormat = false,
+    this.albumTrackTime = AlbumTrackTime.compact,
     this.swipeToQueue = true,
     this.librarySongTap = AppSettings.librarySongTapDetails,
     this.askQualityBeforeDownload = true,
@@ -675,9 +780,11 @@ class AppSettings {
     this.homeContinueListening = true,
     this.homeRecommendations = true,
     this.homeLayout = const HomeLayout(),
+    this.libraryLayout = const LibraryLayout(),
     this.separateSingles = false,
     this.singleFilenameFormat = '{title} - {artist}',
     this.albumFolderStructure = 'artist_album',
+    this.startupTab = StartupTab.home,
     this.showExtensionStore = true,
     this.autoUpdateExtensions = true,
     this.heroAnimationsEnabled = true,
@@ -690,7 +797,11 @@ class AppSettings {
     this.keepScreenOnLyrics = true,
     this.lockScreenLyrics = false,
     this.lockScreenLyricsKeepTitle = false,
+    this.lockScreenLyricsInNotification = false,
+    this.lockScreenLyricsInWidget = false,
     this.motionArtworkEnabled = true,
+    this.fullScreenMotionArtwork = false,
+    this.hideStatusBarInFullScreenMotion = false,
     this.saveMotionArtworkFile = false,
     this.saveFolderCover = false,
     this.folderCoverMaxDimension = 0,
@@ -772,6 +883,14 @@ class AppSettings {
   /// that only shape the built-in player are hidden.
   bool get usesBuiltInPlayer => playerMode == 'internal';
 
+  /// Whether Radio is a destination: switched on, and this app plays.
+  bool get showsRadioTab => showRadioTab && usesBuiltInPlayer;
+
+  StartupTab get effectiveStartupTab =>
+      startupTab == StartupTab.radio && !showsRadioTab
+      ? StartupTab.home
+      : startupTab;
+
   /// The cover art style the player shows: the one chosen, else the app
   /// style's own, full screen in Material and a card in Mosix.
   String playerCoverStyleFor({required bool mosix}) =>
@@ -822,6 +941,14 @@ class AppSettings {
     double? playbackSpeed,
     bool? playbackKeepPitch,
     double? playbackPitch,
+    int? skipBackSeconds,
+    int? skipForwardSeconds,
+    bool? resumeRewind,
+    bool? showRadioTab,
+    bool? podcastAutoRefresh,
+    bool? podcastNewEpisodeNotice,
+    bool? podcastAutoDownload,
+    bool? podcastRemovePlayedDownloads,
     bool? discordRichPresenceEnabled,
     bool? usbBitPerfect,
     bool? usbDirect,
@@ -833,6 +960,7 @@ class AppSettings {
     bool? media3Engine,
     bool? skipSilence,
     bool? spatialAudio,
+    bool? windowsDolbyEngine,
     bool? queueNoDuplicates,
     bool? queueLocked,
     bool? exclusiveOutput,
@@ -848,6 +976,8 @@ class AppSettings {
     String? playerCoverStyle,
     String? playerCoverFade,
     bool? playerCoverWhole,
+    bool? playerMovingBackground,
+    double? playerCoverSize,
     bool? landscapeLyricsArtwork,
     bool? autoHideLyricsControls,
     bool? autoHideLyricsControlsWithAccessibility,
@@ -869,6 +999,8 @@ class AppSettings {
     bool? libraryArtistShowsSongs,
     String? defaultLibraryView,
     String? libraryQualityLabelMode,
+    bool? showAlbumTrackFormat,
+    AlbumTrackTime? albumTrackTime,
     bool? swipeToQueue,
     String? librarySongTap,
     bool? askQualityBeforeDownload,
@@ -886,9 +1018,11 @@ class AppSettings {
     bool? homeContinueListening,
     bool? homeRecommendations,
     HomeLayout? homeLayout,
+    LibraryLayout? libraryLayout,
     bool? separateSingles,
     String? singleFilenameFormat,
     String? albumFolderStructure,
+    StartupTab? startupTab,
     bool? showExtensionStore,
     bool? autoUpdateExtensions,
     bool? heroAnimationsEnabled,
@@ -901,7 +1035,11 @@ class AppSettings {
     bool? keepScreenOnLyrics,
     bool? lockScreenLyrics,
     bool? lockScreenLyricsKeepTitle,
+    bool? lockScreenLyricsInNotification,
+    bool? lockScreenLyricsInWidget,
     bool? motionArtworkEnabled,
+    bool? fullScreenMotionArtwork,
+    bool? hideStatusBarInFullScreenMotion,
     bool? saveMotionArtworkFile,
     bool? saveFolderCover,
     int? folderCoverMaxDimension,
@@ -1006,6 +1144,16 @@ class AppSettings {
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
       playbackKeepPitch: playbackKeepPitch ?? this.playbackKeepPitch,
       playbackPitch: playbackPitch ?? this.playbackPitch,
+      skipBackSeconds: skipBackSeconds ?? this.skipBackSeconds,
+      skipForwardSeconds: skipForwardSeconds ?? this.skipForwardSeconds,
+      resumeRewind: resumeRewind ?? this.resumeRewind,
+      showRadioTab: showRadioTab ?? this.showRadioTab,
+      podcastAutoRefresh: podcastAutoRefresh ?? this.podcastAutoRefresh,
+      podcastNewEpisodeNotice:
+          podcastNewEpisodeNotice ?? this.podcastNewEpisodeNotice,
+      podcastAutoDownload: podcastAutoDownload ?? this.podcastAutoDownload,
+      podcastRemovePlayedDownloads:
+          podcastRemovePlayedDownloads ?? this.podcastRemovePlayedDownloads,
       discordRichPresenceEnabled:
           discordRichPresenceEnabled ?? this.discordRichPresenceEnabled,
       usbBitPerfect: usbBitPerfect ?? this.usbBitPerfect,
@@ -1018,6 +1166,7 @@ class AppSettings {
       media3Engine: media3Engine ?? this.media3Engine,
       skipSilence: skipSilence ?? this.skipSilence,
       spatialAudio: spatialAudio ?? this.spatialAudio,
+      windowsDolbyEngine: windowsDolbyEngine ?? this.windowsDolbyEngine,
       queueNoDuplicates: queueNoDuplicates ?? this.queueNoDuplicates,
       queueLocked: queueLocked ?? this.queueLocked,
       exclusiveOutput: exclusiveOutput ?? this.exclusiveOutput,
@@ -1037,6 +1186,9 @@ class AppSettings {
       playerCoverStyle: playerCoverStyle ?? this.playerCoverStyle,
       playerCoverFade: playerCoverFade ?? this.playerCoverFade,
       playerCoverWhole: playerCoverWhole ?? this.playerCoverWhole,
+      playerMovingBackground:
+          playerMovingBackground ?? this.playerMovingBackground,
+      playerCoverSize: playerCoverSize ?? this.playerCoverSize,
       landscapeLyricsArtwork:
           landscapeLyricsArtwork ?? this.landscapeLyricsArtwork,
       autoHideLyricsControls:
@@ -1067,6 +1219,8 @@ class AppSettings {
       defaultLibraryView: defaultLibraryView ?? this.defaultLibraryView,
       libraryQualityLabelMode:
           libraryQualityLabelMode ?? this.libraryQualityLabelMode,
+      showAlbumTrackFormat: showAlbumTrackFormat ?? this.showAlbumTrackFormat,
+      albumTrackTime: albumTrackTime ?? this.albumTrackTime,
       swipeToQueue: swipeToQueue ?? this.swipeToQueue,
       librarySongTap: librarySongTap ?? this.librarySongTap,
       askQualityBeforeDownload:
@@ -1090,9 +1244,11 @@ class AppSettings {
           homeContinueListening ?? this.homeContinueListening,
       homeRecommendations: homeRecommendations ?? this.homeRecommendations,
       homeLayout: homeLayout ?? this.homeLayout,
+      libraryLayout: libraryLayout ?? this.libraryLayout,
       separateSingles: separateSingles ?? this.separateSingles,
       singleFilenameFormat: singleFilenameFormat ?? this.singleFilenameFormat,
       albumFolderStructure: albumFolderStructure ?? this.albumFolderStructure,
+      startupTab: startupTab ?? this.startupTab,
       showExtensionStore: showExtensionStore ?? this.showExtensionStore,
       autoUpdateExtensions: autoUpdateExtensions ?? this.autoUpdateExtensions,
       heroAnimationsEnabled:
@@ -1109,7 +1265,16 @@ class AppSettings {
       lockScreenLyrics: lockScreenLyrics ?? this.lockScreenLyrics,
       lockScreenLyricsKeepTitle:
           lockScreenLyricsKeepTitle ?? this.lockScreenLyricsKeepTitle,
+      lockScreenLyricsInNotification:
+          lockScreenLyricsInNotification ?? this.lockScreenLyricsInNotification,
+      lockScreenLyricsInWidget:
+          lockScreenLyricsInWidget ?? this.lockScreenLyricsInWidget,
       motionArtworkEnabled: motionArtworkEnabled ?? this.motionArtworkEnabled,
+      fullScreenMotionArtwork:
+          fullScreenMotionArtwork ?? this.fullScreenMotionArtwork,
+      hideStatusBarInFullScreenMotion:
+          hideStatusBarInFullScreenMotion ??
+          this.hideStatusBarInFullScreenMotion,
       saveMotionArtworkFile:
           saveMotionArtworkFile ?? this.saveMotionArtworkFile,
       saveFolderCover: saveFolderCover ?? this.saveFolderCover,

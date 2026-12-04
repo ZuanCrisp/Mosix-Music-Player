@@ -21,6 +21,7 @@ import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
+import 'package:mosix/providers/media_kinds_wiring.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
@@ -55,11 +56,14 @@ import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/utils/local_library_scan_prefs.dart';
 import 'package:mosix/utils/logger.dart';
+import 'package:mosix/utils/raster_snapshots.dart';
 import 'package:mosix/utils/view_display.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart'
     show restoreDesktopSidebar;
 import 'package:mosix/widgets/desktop/desktop_inspector.dart'
     show bindDesktopFullScreenLyrics;
+import 'package:mosix/widgets/desktop/desktop_table_columns.dart'
+    show restoreDesktopSongsColumns;
 import 'package:mosix/widgets/desktop/desktop_wheel_smoother.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart'
     show listenDesktopWindowFullScreen;
@@ -117,6 +121,7 @@ void main() {
           unawaited(_startBackgroundPlayback());
         }
         await waitForActivityAttachment(binding);
+        unawaited(RasterSnapshots.start());
         // Overlap the install marker IPC with preferences and orientation.
         installMarker = PlatformBridge.ensureInstallMarker()
             .then<(InstallationState?, Object?)>(
@@ -225,7 +230,11 @@ void main() {
         safValidation = _startSafTreeValidation(bootstrapSettings);
       }
       musicPlayerRuntime.configure(bootstrapSettings);
-      if (isDesktopPlatform) restoreDesktopSidebar(prefs);
+      installMediaKindPlayback();
+      if (isDesktopPlatform) {
+        restoreDesktopSidebar(prefs);
+        restoreDesktopSongsColumns(prefs);
+      }
       final bootstrapTheme = loadBootstrapThemeSettings(prefs);
       final initialSafValidation = safValidation == null
           ? null
@@ -434,6 +443,7 @@ Future<void> _startBackgroundPlayback() async {
         covers: dependencies.coverStore,
       ),
     );
+    installMediaKindPlayback();
     await runtime.restoreSession();
     await runtime.initialize();
   } catch (error, stack) {
@@ -642,6 +652,7 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
   DesktopLibraryWatcher? _desktopLibraryWatcher;
   ProviderSubscription<bool>? _desktopLibraryWatchSub;
   ProviderSubscription<List<LocalLibrarySource>>? _desktopLibrarySourcesSub;
+  ProviderSubscription<Object?>? _stationMovesSub;
 
   @override
   void initState() {
@@ -671,6 +682,8 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
       _initializeAppServices();
       _initializeExtensions();
       _initializeDeferredProviders();
+      installAppPodcastChapters(ref);
+      _stationMovesSub = watchStationMoves(ref);
     });
   }
 
@@ -685,13 +698,17 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
     _extensionAuthCallbackSubscription?.cancel();
     unawaited(_desktopDeepLinks?.dispose());
     _desktopLibraryWatchSub?.close();
+    _stationMovesSub?.close();
     _stopDesktopLibraryWatcher();
     NotificationService().verificationNotifications.setHandler(null);
     super.dispose();
   }
 
   @override
-  void didChangeMetrics() => _logRefreshRate();
+  void didChangeMetrics() {
+    _logRefreshRate();
+    refreshAppOrientationForDisplay();
+  }
 
   double? _loggedRefreshRate;
 

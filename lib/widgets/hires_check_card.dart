@@ -5,6 +5,7 @@ import 'package:mosix/services/hires_check_service.dart';
 import 'package:mosix/services/audio_analysis_jobs.dart';
 import 'package:mosix/services/network_audio_analysis_input.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/user_facing_error.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_content_card.dart';
 import 'package:mosix/widgets/settings_group.dart';
@@ -88,7 +89,7 @@ class _HiResCheckCardState extends State<HiResCheckCard> {
     } on StateError catch (e) {
       error = e.message;
     } catch (e) {
-      error = e.toString();
+      error = userFacingErrorMessage(e);
     }
     if (!mounted || requestId != _requestId) return;
     setState(() {

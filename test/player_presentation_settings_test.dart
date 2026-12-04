@@ -14,6 +14,7 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/settings_search_catalog.dart';
+import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/material_player_backdrop.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -199,6 +200,131 @@ void main() {
           (entry) =>
               entry.title == l10n.playerCoverWhole &&
               entry.matches(SettingsSearchQuery('crop')),
+        ),
+        hasLength(1),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('moving background is a Mosix switch that is saved and '
+        'searchable, mosix $mosix', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const PlaybackSettingsPage(),
+          ),
+        ),
+      );
+      // Its neighbour in the cover group, which both styles show.
+      await tester.scrollUntilVisible(
+        find.text('Whole cover'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final title = find.text('Moving background');
+      if (!mosix) {
+        expect(title, findsNothing);
+        return;
+      }
+      await tester.ensureVisible(title);
+      await tester.pumpAndSettle();
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).playerMovingBackground, isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      final restored = AppSettings.fromJson(
+        jsonDecode(prefs.getString('app_settings')!) as Map<String, dynamic>,
+      );
+      expect(restored.playerMovingBackground, isTrue);
+      final l10n = AppLocalizations.of(tester.element(title));
+      expect(
+        SettingsSearchCatalog(l10n).playback.where(
+          (entry) =>
+              entry.title == l10n.playerMovingBackground &&
+              entry.matches(SettingsSearchQuery('fluid')),
+        ),
+        hasLength(1),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  test('Cover size is the whole card by default and stays in its range', () {
+    expect(const AppSettings().playerCoverSize, 1);
+    expect(AppSettings.fromJson(const {}).playerCoverSize, 1);
+    expect(AppSettings.fromJson({'playerCoverSize': 0.1}).playerCoverSize, 0.5);
+    expect(AppSettings.fromJson({'playerCoverSize': 4}).playerCoverSize, 1);
+    expect(AppSettings.fromJson({'playerCoverSize': 'x'}).playerCoverSize, 1);
+    final restored = AppSettings.fromJson(
+      const AppSettings().copyWith(playerCoverSize: 0.7).toJson(),
+    );
+    expect(restored.playerCoverSize, 0.7);
+    expect(restored.copyWith(locale: 'id').playerCoverSize, 0.7);
+  });
+
+  for (final style in ['default', 'fullscreen']) {
+    testWidgets('the Cover size slider saves on release and is off for a '
+        'full screen cover ($style)', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = ProviderContainer(
+        overrides: [
+          initialSettingsProvider.overrideWithValue(
+            AppSettings(playerCoverStyle: style),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const PlaybackSettingsPage(),
+          ),
+        ),
+      );
+      final slider = find.byKey(const ValueKey('player-cover-size-slider'));
+      await tester.scrollUntilVisible(
+        slider,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(slider);
+      await tester.pumpAndSettle();
+      final row = tester.widget<AppSlider>(slider);
+      expect(row.value, 1);
+      if (style == 'default') {
+        row.onChanged!(0.5);
+        await tester.pump();
+        expect(container.read(settingsProvider).playerCoverSize, 1);
+        row.onChangeEnd!(0.5);
+        await tester.pumpAndSettle();
+        expect(container.read(settingsProvider).playerCoverSize, 0.5);
+      } else {
+        expect(row.onChanged, isNull);
+        expect(row.onChangeEnd, isNull);
+      }
+      final l10n = AppLocalizations.of(tester.element(slider));
+      expect(
+        SettingsSearchCatalog(l10n).playback.where(
+          (entry) =>
+              entry.title == l10n.playerCoverSize &&
+              entry.matches(SettingsSearchQuery('cover')),
         ),
         hasLength(1),
       );

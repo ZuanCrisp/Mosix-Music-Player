@@ -6,6 +6,7 @@ import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:mosix/services/library_shadow_sql.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/utils/library_artist_name.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/path_match_keys.dart';
 import 'package:sqflite/sqflite.dart';
@@ -137,6 +138,19 @@ Future<Database> openAppDatabase(
 String normalizeLookupText(String? value) {
   return (value ?? '').trim().toLowerCase();
 }
+
+String albumLookupKey(String key, String? albumName) {
+  if (albumName == null || key.isEmpty) return key;
+  final album = normalizeLookupText(albumName);
+  return album.isEmpty ? key : '$key\u0000$album';
+}
+
+/// An empty or whitespace-only album artist uses the track credit. SQLite's
+/// one-argument TRIM only handles the ASCII space.
+String libraryArtistLabelSql(String alias) =>
+    "COALESCE(NULLIF(TRIM($alias.album_artist, char(9,10,11,12,13,32,133,160,"
+    "5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,"
+    "8232,8233,8239,8287,12288,65279)), ''), $alias.artist_name)";
 
 /// The writer queue shared by every connection that write-locks history.db.
 const historyWriterQueue = 'history.db';
@@ -414,6 +428,53 @@ Future<void> backfillRows(
   await batch.commit(noResult: true);
 }
 
+/// Rebuild only changed artist indexes, in bounded pages within the upgrade
+/// transaction. File tags, album references and song match keys stay intact.
+Future<void> backfillLibraryArtistKeys(
+  Database db, {
+  required bool history,
+}) async {
+  final table = history ? 'history' : 'library';
+  final credit = history ? 'sort_artist' : 'artist_name_norm';
+  final owner = history ? 'sort_album_artist' : 'album_artist_norm';
+  int? lastRow;
+  while (true) {
+    final rows = await db.rawQuery(
+      'SELECT rowid AS seq, artist_name, album_artist, track_name, album_name, '
+      '$credit, $owner, search_text FROM $table '
+      '${lastRow == null ? '' : 'WHERE rowid > ?'} ORDER BY rowid LIMIT 500',
+      [?lastRow],
+    );
+    if (rows.isEmpty) return;
+    final batch = db.batch();
+    for (final row in rows) {
+      final artist = row['artist_name'] as String?;
+      final albumArtist = row['album_artist'] as String?;
+      final key = libraryArtistKey(artist);
+      final albumKey = libraryAlbumArtistKey(albumArtist, artist);
+      final search = libraryArtistSearchText(
+        row['track_name'] as String?,
+        artist,
+        row['album_name'] as String?,
+        albumArtist,
+      );
+      if (key == row[credit] &&
+          albumKey == row[owner] &&
+          search == row['search_text']) {
+        continue;
+      }
+      batch.update(
+        table,
+        {credit: key, owner: albumKey, 'search_text': search},
+        where: 'rowid = ?',
+        whereArgs: [row['seq']],
+      );
+    }
+    await batch.commit(noResult: true);
+    lastRow = rows.last['seq'] as int;
+  }
+}
+
 /// Loads rows whose [column] matches any of [rawValues] (chunked IN clauses)
 /// into [destination], keeping the first row seen per value.
 Future<void> loadRowsByColumn(
@@ -424,6 +485,7 @@ Future<void> loadRowsByColumn(
   required Map<String, Map<String, dynamic>> destination,
   required Map<String, dynamic> Function(Map<String, Object?> row) mapRow,
   String? orderBy,
+  bool indexByAlbum = false,
 }) async {
   final values = rawValues.where((value) => value.isNotEmpty).toSet().toList();
   const chunkSize = 450;
@@ -439,7 +501,14 @@ Future<void> loadRowsByColumn(
     for (final row in rows) {
       final key = row[column] as String?;
       if (key != null && key.isNotEmpty) {
-        destination.putIfAbsent(key, () => mapRow(row));
+        late final mapped = mapRow(row);
+        destination.putIfAbsent(key, () => mapped);
+        if (indexByAlbum) {
+          destination.putIfAbsent(
+            albumLookupKey(key, row['album_name'] as String?),
+            () => mapped,
+          );
+        }
       }
     }
   }
@@ -558,6 +627,53 @@ Future<List<String>> findPhysicalFileRowIds(
     }
   }
   return ids.toList();
+}
+
+/// Maps each matched input path in [filePaths] to its first matching row id in
+/// [table] using chunked indexed lookups on `${table}_path_keys`.
+Future<Map<String, String>> findPhysicalFileRowIdsByPath(
+  DatabaseExecutor db,
+  String table,
+  Iterable<String> filePaths,
+) async {
+  final paths = filePaths.toSet().toList(growable: false);
+  if (paths.isEmpty) return const {};
+  final keyToPaths = <String, List<String>>{};
+  for (final path in paths) {
+    for (final key in buildPhysicalPathMatchKeys(path)) {
+      (keyToPaths[key] ??= <String>[]).add(path);
+    }
+  }
+  if (keyToPaths.isEmpty) return const {};
+  final values = keyToPaths.keys.toList(growable: false);
+  final matched = <String, String>{};
+  const chunkSize = 450;
+  for (var start = 0; start < values.length; start += chunkSize) {
+    final chunk = values.sublist(
+      start,
+      (start + chunkSize).clamp(0, values.length),
+    );
+    final placeholders = List.filled(chunk.length, '?').join(',');
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT item.id, item.file_path
+      FROM $table item
+      JOIN ${table}_path_keys keys ON keys.item_id = item.id
+      WHERE keys.path_key IN ($placeholders)
+    ''', chunk);
+    for (final row in rows) {
+      final id = row['id'] as String;
+      for (final key in buildPhysicalPathMatchKeys(
+        row['file_path'] as String?,
+      )) {
+        final targets = keyToPaths[key];
+        if (targets == null) continue;
+        for (final path in targets) {
+          matched.putIfAbsent(path, () => id);
+        }
+      }
+    }
+  }
+  return matched;
 }
 
 Future<void> backfillPathKeys(

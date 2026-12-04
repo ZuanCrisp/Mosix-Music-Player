@@ -178,6 +178,46 @@ void main() {
     expect(calls, isEmpty);
   });
 
+  for (final mosix in [false, true]) {
+    testWidgets('lyrics with nothing loaded say nothing plays '
+        '(Mosix: $mosix)', (tester) async {
+      tester.view.physicalSize = const Size(360, 248);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      desktopMiniPlayerOpen.value = true;
+      desktopMiniPlayerLyrics.value = true;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentMediaItemProvider.overrideWithBuild(
+              (ref, notifier) => Stream.value(null),
+            ),
+            playbackStateProvider.overrideWith(
+              (ref) => Stream.value(PlaybackState()),
+            ),
+          ],
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: DesktopMiniPlayer(
+              metadataControllerFactory: () => PlayerMetadataController(
+                readMetadata: (_) async => const {},
+                parseLyrics: (raw) async => LyricsParser.parse(raw ?? ''),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Nothing is playing'), findsOneWidget);
+      expect(find.text('No lyrics in this file'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('word-timed TTML lines advance while playing', (tester) async {
     tester.view.physicalSize = const Size(360, 248);
     tester.view.devicePixelRatio = 1;
@@ -532,7 +572,12 @@ void main() {
           .widget<Opacity>(find.byKey(ValueKey(key), skipOffstage: false))
           .opacity;
       for (var attempt = 0; attempt < 3; attempt++) {
-        await tester.tap(find.byKey(const ValueKey('desktop-player-mini')));
+        // The idle capsule has no More; its mini player is a menu command.
+        if (mosix) {
+          unawaited(toggleDesktopMiniPlayer());
+        } else {
+          await tester.tap(find.byKey(const ValueKey('desktop-player-mini')));
+        }
         await tester.pump();
         expect(opacity('desktop-mini-player-fade'), 0);
         expect(opacity('desktop-mini-player-shell-fade'), 1);

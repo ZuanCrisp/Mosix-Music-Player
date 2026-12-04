@@ -158,7 +158,7 @@ void main() {
     Media3PlaybackDeck.debugResetAvailability();
   });
 
-  test('while off every source plays through audioplayers', () async {
+  test('while off ordinary sources play through audioplayers', () async {
     await deck.configureOutput();
     await deck.setFileSource('/song.flac');
     await deck.resume();
@@ -173,6 +173,27 @@ void main() {
     expect(deck.activeDeck, same(audioplayers));
     expect(deck.canQueueNextSource, isFalse);
   });
+
+  test(
+    'Dolby uses media3 with its setting off, then yields to ordinary audio',
+    () async {
+      for (final path in ['/track.ac3', '/track.ec3', '/track.ac4']) {
+        await deck.setFileSource(path);
+        expect(deck.activeDeck, same(media3.last));
+      }
+      const stream = 'https://example.com/stream/123';
+      deck.rememberDolbyFormat(stream, 'ec-3');
+      await deck.setNetworkSource(stream);
+      expect(deck.activeDeck, same(media3.last));
+      deck.rememberDolbyFormat(stream, 'aac');
+      await deck.setNetworkSource(stream);
+      expect(deck.activeDeck, same(audioplayers));
+      await deck.setFileSource('/normal.flac');
+      expect(deck.activeDeck, same(audioplayers));
+      await deck.setFileSource('/track.ac4', preferBitPerfect: true);
+      expect(deck.activeDeck, same(audioplayers));
+    },
+  );
 
   test('reports what the deck playing now does with speed and pitch', () async {
     var notices = 0;
@@ -364,6 +385,35 @@ void main() {
       for (final deck in media3) ...deck.calls,
     ], isNot(contains('file /one.flac')));
     expect(deck.activeDeck, same(audioplayers));
+  });
+
+  group('live stations while the setting is off', () {
+    const token = '0123456789abcdef0123456789abcdef';
+
+    test('a station plays through media3', () async {
+      const url = 'http://127.0.0.1:8080/$token/live.aac';
+      await deck.setNetworkSource(url);
+      expect(media3.single.calls.last, 'url $url');
+      expect(deck.activeDeck, same(media3.single));
+
+      // The next song goes back to audioplayers.
+      await deck.setFileSource('/song.flac');
+      expect(audioplayers.calls.last, 'file /song.flac');
+      expect(deck.activeDeck, same(audioplayers));
+    });
+
+    for (final url in [
+      'http://127.0.0.1:8080/$token/0.m3u8',
+      'http://127.0.0.1:8080/$token/file.mp3',
+      'http://127.0.0.1:8080/other/live.aac',
+      'http://192.168.1.20:8080/$token/live.aac',
+    ]) {
+      test('other streams stay on audioplayers ($url)', () async {
+        await deck.setNetworkSource(url);
+        expect(audioplayers.calls.last, 'url $url');
+        expect(media3, isEmpty);
+      });
+    }
   });
 
   group('cleartext streams', () {

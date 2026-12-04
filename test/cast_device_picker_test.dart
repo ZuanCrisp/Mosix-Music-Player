@@ -214,22 +214,62 @@ void main() {
     });
   }
 
-  testWidgets('a failed connect stays open and says so', (tester) async {
-    output.dispose();
-    final failing = output = CastOutput(
-      transport: _FailingConnect(sender),
-      nativePicker: false,
-    );
+  testWidgets('a search that finds nothing says what to check', (tester) async {
+    const searching = 'Looking for Google Cast, DLNA and FCast devices…';
+    const nothing =
+        'No devices found yet. Check that the TV or speaker is on and on '
+        'the same Wi-Fi as this device.';
     await open(tester, mosix: false);
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.text(searching), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text(nothing), findsOneWidget);
+    expect(find.text(searching), findsNothing);
+    // Discovery keeps running.
+    expect(lastCall('discover'), {'on': true});
+
     sender.devices(_receivers);
     await tester.pump();
-    await tester.tap(find.text('Den'));
+    expect(find.text('Living Room'), findsOneWidget);
+    expect(find.text(nothing), findsNothing);
+
+    // An emptied list waits again before it says so.
+    sender.devices(const []);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Could not connect to Den'), findsOneWidget);
-    expect(find.text('Den'), findsOneWidget);
-    expect(failing.connected, isFalse);
+    expect(find.text(searching), findsOneWidget);
+    await tester.pump(const Duration(seconds: 14));
+    expect(find.text(searching), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text(nothing), findsOneWidget);
   });
+
+  for (final mosix in [false, true]) {
+    testWidgets('a failed connect stays open and says so in the sheet '
+        '(${mosix ? 'Mosix' : 'Material'})', (tester) async {
+      output.dispose();
+      final failing = output = CastOutput(
+        transport: _FailingConnect(sender),
+        nativePicker: false,
+      );
+      await open(tester, mosix: mosix);
+      sender.devices(_receivers);
+      await tester.pump();
+      await tester.tap(find.text('Den'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      // A page message would sit behind the open sheet.
+      expect(
+        find.descendant(
+          of: find.byType(CastDeviceList),
+          matching: find.text('Could not connect to Den'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('Den'), findsOneWidget);
+      expect(failing.connected, isFalse);
+    });
+  }
 }
 
 class _FailingConnect implements CastTransport {

@@ -21,6 +21,7 @@ import 'package:mosix/screens/home_tab.dart';
 import 'package:mosix/services/library_mixes.dart';
 import 'package:mosix/services/weekly_releases.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/decorative_phase.dart';
 import 'package:mosix/widgets/mosix_album_pick.dart';
 import 'package:mosix/widgets/mosix_mix_banner.dart';
@@ -222,6 +223,20 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a computer sets 260pt cards 20pt apart', (tester) async {
+    debugDesktopPlatformOverride = true;
+    addTearDown(() => debugDesktopPlatformOverride = null);
+    await _open(tester, _home(), size: const Size(1400, 900));
+    expect(tester.takeException(), isNull);
+    Rect card(String title) => tester.getRect(
+      find
+          .ancestor(of: find.text(title), matching: find.byType(ClipRRect))
+          .first,
+    );
+    expect(card('Rock Mix').size, const Size(260, 260 * 4 / 3));
+    expect(card('Fresh').left - card('Rock Mix').left, 280);
+  });
+
   testWidgets('a card says where its album or playlist is from', (
     tester,
   ) async {
@@ -351,6 +366,40 @@ void main() {
 
       expect(find.byType(MosixMixBanner), findsWidgets);
       expect(DecorativePhase.debugClockRunning, isFalse);
+    });
+
+    testWidgets('the clock rests on albums and resumes when a banner returns', (
+      tester,
+    ) async {
+      await _open(tester, _home());
+      final shelf = _shelf();
+      final position = tester.state<ScrollableState>(shelf).position;
+      final drift = tester
+          .widget<MosixMixBanner>(find.byType(MosixMixBanner).first)
+          .drift!;
+      final banner = find.ancestor(
+        of: find.text('Feed q'),
+        matching: find.byType(MosixMixBanner),
+      );
+      await tester.scrollUntilVisible(banner, 120, scrollable: shelf);
+      await tester.pump();
+      final card = tester.renderObject<RenderBox>(banner);
+      final viewport = tester.renderObject<RenderBox>(shelf);
+      final end =
+          position.pixels +
+          card.localToGlobal(Offset(card.size.width, 0), ancestor: viewport).dx;
+      position.jumpTo(end);
+      await tester.pump();
+      expect(DecorativePhase.debugClockRunning, isFalse);
+      final stopped = drift.value;
+      await tester.pump(const Duration(seconds: 1));
+      expect(drift.value, stopped);
+      // Even one visible pixel brings the field back to life.
+      position.jumpTo(end - 1);
+      await tester.pump();
+      expect(DecorativePhase.debugClockRunning, isTrue);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(drift.value, isNot(stopped));
     });
 
     testWidgets('stand still on a slow device', (tester) async {

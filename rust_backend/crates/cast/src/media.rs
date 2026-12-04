@@ -9,7 +9,7 @@ use futures_util::TryStreamExt;
 use http::header::{
     ACCEPT_ENCODING, ACCEPT_RANGES, ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS,
     ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, CACHE_CONTROL, CONTENT_LENGTH,
-    CONTENT_RANGE, CONTENT_TYPE, HeaderMap, HeaderValue, RANGE,
+    CONTENT_RANGE, CONTENT_TYPE, HeaderMap, HeaderValue, RANGE, USER_AGENT,
 };
 use http::{Method, Request, Response, StatusCode, Uri};
 use http_body_util::combinators::BoxBody;
@@ -58,7 +58,15 @@ struct Shared {
     client: RelayClient,
     /// Answer every request as DLNA renderers expect, not only those asking.
     dlna: AtomicBool,
+    /// The renderer's `SinkProtocolInfo`, whose spelling of a type the
+    /// answer uses, as the DIDL sent to it does.
+    sink: Mutex<String>,
+    log: Mutex<Option<MediaLog>>,
+    logged: Mutex<String>,
 }
+
+/// Receives `(level, message)` for each request: `debug`, `info` or `warn`.
+pub type MediaLog = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 /// DLNA content features of every answer: byte ranges but no time seeking,
 /// not transcoded, streaming and background transfer, DLNA 1.5.
@@ -98,6 +106,9 @@ impl MediaServer {
             sources: Mutex::default(),
             client: relay_client()?,
             dlna: AtomicBool::new(false),
+            sink: Mutex::default(),
+            log: Mutex::default(),
+            logged: Mutex::default(),
         });
         let shutdown = CancellationToken::new();
         tokio::spawn(accept(listener, Arc::clone(&shared), shutdown.clone()));
@@ -121,12 +132,14 @@ impl MediaServer {
             Location::File(PathBuf::from(source))
         };
         let token = token()?;
+        // Some renderers tell the type by the URL's extension.
+        let extension = extension(mime.to_str().unwrap_or_default());
         self.shared
             .sources
             .lock()
             .expect("cast media sources")
             .insert(token.clone(), Source { location, mime });
-        Ok(format!("http://{}/media/{token}", self.local))
+        Ok(format!("http://{}/media/{token}{extension}", self.local))
     }
 
     /// Withdraws every registered URL.
@@ -142,10 +155,17 @@ impl MediaServer {
         self.local
     }
 
-    /// Adds the DLNA headers to every answer while a DLNA renderer is the
-    /// receiver; requests carrying DLNA headers get them regardless.
-    pub fn set_dlna(&self, on: bool) {
-        self.shared.dlna.store(on, Ordering::Relaxed);
+    /// Logs each request line and its answer, without source paths.
+    pub fn set_log(&self, log: MediaLog) {
+        *self.shared.log.lock().expect("cast media log") = Some(log);
+    }
+
+    /// Adds the DLNA headers to every answer while a DLNA renderer with
+    /// `SinkProtocolInfo` `sink` is the receiver, and spells each type as it
+    /// lists it; requests carrying DLNA headers get the headers regardless.
+    pub fn set_dlna(&self, sink: Option<&str>) {
+        *self.shared.sink.lock().expect("cast media sink") = sink.unwrap_or_default().to_owned();
+        self.shared.dlna.store(sink.is_some(), Ordering::Relaxed);
     }
 }
 
@@ -207,6 +227,45 @@ fn routed_address_towards(receiver: IpAddr) -> io::Result<IpAddr> {
     let socket = UdpSocket::bind(SocketAddr::new(any, 0))?;
     socket.connect(SocketAddr::new(receiver, CAST_PORT))?;
     Ok(socket.local_addr()?.ip())
+}
+
+/// The file extension, dot included, of the types the app casts; empty for
+/// any other.
+fn extension(mime: &str) -> &'static str {
+    match mime.to_ascii_lowercase().as_str() {
+        "audio/flac" | "audio/x-flac" => ".flac",
+        "audio/mpeg" | "audio/mp3" => ".mp3",
+        "audio/mp4" | "audio/x-m4a" | "audio/m4a" => ".m4a",
+        "audio/aac" | "audio/aacp" => ".aac",
+        "audio/ogg" => ".ogg",
+        "audio/wav" | "audio/x-wav" | "audio/wave" => ".wav",
+        "audio/webm" => ".webm",
+        "image/jpeg" => ".jpg",
+        "image/png" => ".png",
+        _ => "",
+    }
+}
+
+/// A DLNA time range from the very start with no end: `npt=0-`, also
+/// written `npt=0.000-` or `npt=00:00:00.000-`.
+fn from_start(range: &HeaderValue) -> bool {
+    let Some(range) = range.to_str().ok().map(str::trim) else {
+        return false;
+    };
+    let Some(times) = range
+        .get(..4)
+        .filter(|unit| unit.eq_ignore_ascii_case("npt="))
+        .map(|_| &range[4..])
+    else {
+        return false;
+    };
+    let Some((start, end)) = times.split_once('-') else {
+        return false;
+    };
+    let start = start.trim();
+    end.trim().is_empty()
+        && start.starts_with('0')
+        && start.chars().all(|c| matches!(c, '0' | ':' | '.'))
 }
 
 fn token() -> io::Result<String> {
@@ -271,8 +330,10 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>, shutdown: Cancellati
                 let shared = Arc::clone(&shared);
                 async move { Ok::<_, Infallible>(handle(&shared, request).await) }
             });
+            // Title case for renderers that compare header names exactly.
             let connection = http1::Builder::new()
                 .timer(TokioTimer::new())
+                .title_case_headers(true)
                 .header_read_timeout(Duration::from_secs(30))
                 .serve_connection(TokioIo::new(stream), service);
             tokio::select! {
@@ -307,7 +368,63 @@ async fn handle(shared: &Shared, request: Request<Incoming>) -> Response<Body> {
         HeaderValue::from_static("Content-Range, Accept-Ranges"),
     );
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let log = shared.log.lock().expect("cast media log").clone();
+    // Renderers fetch a song in many ranges: one line per kind of request.
+    let kind = format!(
+        "{} {} {}",
+        request.method(),
+        request.uri().path(),
+        response.status()
+    );
+    let mut logged = shared.logged.lock().expect("cast media logged");
+    if let Some(log) = log
+        && *logged != kind
+    {
+        let level = if response.status().is_success() {
+            "debug"
+        } else {
+            "warn"
+        };
+        log(level, &request_line(&request, response.status()));
+        *logged = kind;
+    }
+    drop(logged);
     response
+}
+
+/// `GET /media/1a2b3c4d*.flac HTTP/1.1 [range: bytes=0-] -> 206`, with the
+/// headers that tell renderers apart; the token is cut short.
+fn request_line(request: &Request<Incoming>, answer: StatusCode) -> String {
+    let path = request.uri().path();
+    let path = match path.strip_prefix("/media/") {
+        Some(name) => {
+            let (token, extension) = name.split_once('.').unwrap_or((name, ""));
+            let start: String = token.chars().take(8).collect();
+            let dot = if extension.is_empty() { "" } else { "." };
+            format!("/media/{start}*{dot}{extension}")
+        }
+        None => path.chars().take(40).collect(),
+    };
+    let mut line = format!(
+        "Media server: {} {path} {:?}",
+        request.method(),
+        request.version()
+    );
+    let headers = request.headers();
+    for name in [
+        RANGE.as_str(),
+        TIME_SEEK,
+        TRANSFER_MODE,
+        "getcontentfeatures.dlna.org",
+        USER_AGENT.as_str(),
+    ] {
+        if let Some(value) = headers.get(name).and_then(|value| value.to_str().ok()) {
+            let value: String = value.chars().take(80).collect();
+            line.push_str(&format!(" [{name}: {value}]"));
+        }
+    }
+    line.push_str(&format!(" -> {}", answer.as_u16()));
+    line
 }
 
 async fn respond(shared: &Shared, request: &Request<Incoming>) -> io::Result<Response<Body>> {
@@ -315,7 +432,8 @@ async fn respond(shared: &Shared, request: &Request<Incoming>) -> io::Result<Res
         .uri()
         .path()
         .strip_prefix("/media/")
-        .and_then(|token| {
+        .and_then(|name| {
+            let token = name.split_once('.').map_or(name, |(token, _)| token);
             shared
                 .sources
                 .lock()
@@ -323,12 +441,22 @@ async fn respond(shared: &Shared, request: &Request<Incoming>) -> io::Result<Res
                 .get(token)
                 .cloned()
         });
-    let Some(source) = source else {
+    let Some(mut source) = source else {
         return Ok(status(StatusCode::NOT_FOUND));
     };
-    // Only byte ranges are offered; DLNA has a time range refused this way.
-    if request.headers().contains_key(TIME_SEEK) {
+    // Only byte ranges are offered; DLNA has a time range refused this way,
+    // but one from the start asks for the whole file.
+    if let Some(range) = request.headers().get(TIME_SEEK)
+        && !from_start(range)
+    {
         return Ok(status(StatusCode::NOT_ACCEPTABLE));
+    }
+    if shared.dlna.load(Ordering::Relaxed) {
+        let sink = shared.sink.lock().expect("cast media sink");
+        let mime = source.mime.to_str().unwrap_or_default();
+        if let Ok(spelled) = HeaderValue::from_str(&crate::dlna::sink_mime(&sink, mime)) {
+            source.mime = spelled;
+        }
     }
     let head = match *request.method() {
         Method::GET => false,
@@ -584,6 +712,27 @@ mod tests {
             address_sharing_network(v6.iter().copied(), link_local),
             None
         );
+    }
+
+    #[test]
+    fn only_a_time_range_from_the_start_is_taken() {
+        let range = |text: &'static str| from_start(&HeaderValue::from_static(text));
+        assert!(range("npt=0-"));
+        assert!(range(" NPT=0.000- "));
+        assert!(range("npt=00:00:00.000-"));
+        assert!(!range("npt=10.0-"));
+        assert!(!range("npt=0-30"));
+        assert!(!range("npt=-"));
+        assert!(!range("bytes=0-"));
+    }
+
+    #[test]
+    fn urls_carry_the_extension_of_the_types_the_app_casts() {
+        assert_eq!(extension("audio/flac"), ".flac");
+        assert_eq!(extension("Audio/X-FLAC"), ".flac");
+        assert_eq!(extension("audio/mp4"), ".m4a");
+        assert_eq!(extension("image/jpeg"), ".jpg");
+        assert_eq!(extension("audio/x-unknown"), "");
     }
 
     #[test]

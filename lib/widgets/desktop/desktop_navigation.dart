@@ -126,7 +126,7 @@ class DesktopShellLayout extends ConsumerWidget {
     this.nowPlaying = const DesktopNowPlaying(),
   });
 
-  /// Destinations in [desktopDestinationTabs] order; Cmd/Ctrl+1..5 follow it.
+  /// Destinations in [desktopDestinationTabs] order; Cmd/Ctrl+1..6 follow it.
   final List<DesktopDestination> destinations;
   final ShellTab? selected;
   final ValueChanged<ShellTab> onSelected;
@@ -355,8 +355,9 @@ class DesktopShellLayout extends ConsumerWidget {
 
 /// Opens and closes the full-window Now Playing over [shell]. Material fades
 /// it in on the effects spring while it rises 24dp on the slow spatial
-/// spring, which is critically damped; Mosix dissolves it. Both exit with a
-/// shorter eased fade. The shell keeps painting until the entrance ends and
+/// spring, which is critically damped, and exits with a shorter eased fade.
+/// Mosix slides it, opaque, up from the window's bottom and back down, as
+/// the reference app does. The shell keeps painting until the entrance ends and
 /// Now Playing stays mounted until the exit ends, so either can reverse
 /// midway (Esc during the entrance). Reduced motion swaps at once.
 class _NowPlayingTransition extends StatefulWidget {
@@ -404,12 +405,24 @@ class _NowPlayingTransitionState extends State<_NowPlayingTransition>
   double _exitOffset = 0;
   Curve _exitCurve = Easing.standardAccelerate;
 
+  bool _slides = false;
+
   @override
   void didUpdateWidget(_NowPlayingTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.open == oldWidget.open) return;
     if (MediaQuery.disableAnimationsOf(context)) {
       _controller.value = widget.open ? 1 : 0;
+      return;
+    }
+    // Mosix slides the whole player up from the window's bottom and back
+    // down, eased over 300 ms both ways, from where it is.
+    _slides = context.isMosix;
+    if (_slides) {
+      final slide = MotionPace.duration(const Duration(milliseconds: 300));
+      _controller.duration = slide;
+      _controller.reverseDuration = slide;
+      widget.open ? _controller.forward() : _controller.reverse();
       return;
     }
     if (widget.open) {
@@ -452,54 +465,86 @@ class _NowPlayingTransitionState extends State<_NowPlayingTransition>
       _distance * (1 - _move.curve.transform(t));
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: _controller,
-    builder: (context, _) {
-      final t = _controller.value;
-      final exiting = !widget.open;
-      final opacity = exiting
-          ? _exitFrom <= 0
-                ? 0.0
-                : _exitOpacity * (1 - _exitCurve.transform(1 - t / _exitFrom))
-          : _entranceOpacity(t);
-      final offset = exiting ? _exitOffset : _entranceOffset(t);
-      final covered = widget.open && _controller.isCompleted;
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          Visibility(
-            visible: !covered,
-            maintainState: true,
-            // Focus leaves the shell as soon as Now Playing opens, and leaves
-            // Now Playing as soon as it closes, as without the transition, so
-            // a field left focused underneath cannot take Space meanwhile.
-            child: IgnorePointer(
-              ignoring: widget.open,
-              child: ExcludeFocus(excluding: widget.open, child: widget.shell),
+  Widget build(BuildContext context) {
+    final shellChild = RepaintBoundary(
+      child: IgnorePointer(
+        ignoring: widget.open,
+        child: ExcludeFocus(excluding: widget.open, child: widget.shell),
+      ),
+    );
+    final nowPlayingChild = RepaintBoundary(
+      child: KeyedSubtree(
+        key: const ValueKey('desktop-now-playing'),
+        child: widget.nowPlaying,
+      ),
+    );
+    return AnimatedBuilder(
+      animation: _controller,
+      child: nowPlayingChild,
+      builder: (context, cachedNowPlaying) {
+        final t = _controller.value;
+        final exiting = !widget.open;
+        final opacity = exiting
+            ? _exitFrom <= 0
+                  ? 0.0
+                  : _exitOpacity * (1 - _exitCurve.transform(1 - t / _exitFrom))
+            : _entranceOpacity(t);
+        final offset = exiting ? _exitOffset : _entranceOffset(t);
+        final covered = widget.open && _controller.isCompleted;
+        if (_slides) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Visibility(
+                visible: !covered,
+                maintainState: true,
+                child: shellChild,
+              ),
+              if (widget.open || !_controller.isDismissed)
+                IgnorePointer(
+                  ignoring: exiting,
+                  child: ExcludeFocus(
+                    excluding: exiting,
+                    child: FractionalTranslation(
+                      translation: Offset(0, 1 - Curves.easeInOut.transform(t)),
+                      child: cachedNowPlaying,
+                    ),
+                  ),
+                ),
+            ],
+          );
+        }
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Visibility(
+              visible: !covered,
+              maintainState: true,
+              // Focus leaves the shell as soon as Now Playing opens, and leaves
+              // Now Playing as soon as it closes, as without the transition, so
+              // a field left focused underneath cannot take Space meanwhile.
+              child: shellChild,
             ),
-          ),
-          if (widget.open || !_controller.isDismissed)
-            IgnorePointer(
-              ignoring: exiting,
-              child: ExcludeFocus(
-                excluding: exiting,
-                child: Transform.translate(
-                  offset: Offset(0, offset),
-                  child: Opacity(
-                    key: const ValueKey('desktop-now-playing-fade'),
-                    opacity: opacity.clamp(0.0, 1.0),
-                    child: KeyedSubtree(
-                      key: const ValueKey('desktop-now-playing'),
-                      child: widget.nowPlaying,
+            if (widget.open || !_controller.isDismissed)
+              IgnorePointer(
+                ignoring: exiting,
+                child: ExcludeFocus(
+                  excluding: exiting,
+                  child: Transform.translate(
+                    offset: Offset(0, offset),
+                    child: Opacity(
+                      key: const ValueKey('desktop-now-playing-fade'),
+                      opacity: opacity.clamp(0.0, 1.0),
+                      child: cachedNowPlaying,
                     ),
                   ),
                 ),
               ),
-            ),
-        ],
-      );
-    },
-  );
+          ],
+        );
+      },
+    );
+  }
 }
 
 typedef _ShellBreakpoints = ({bool wide, bool besideFits});
@@ -632,10 +677,7 @@ class _DesktopContentArea extends StatelessWidget {
       listenable: _chromeListenable,
       builder: (context, _) {
         final panel = showPlayer ? desktopInspectorPanel.value : null;
-        final overlayInspector = desktopInspectorOverlaysWhen(
-          besideFits: inspectorFitsBeside,
-          mosix: mosix,
-        );
+        final overlayInspector = !inspectorFitsBeside;
         Widget buildContent(bool beside) {
           final motion = desktopInspectorMotion(context);
           final stack = Stack(
@@ -738,8 +780,8 @@ int _positionOf(List<DesktopDestination> destinations, ShellTab tab) =>
     destinations.indexWhere((destination) => destination.tab == tab) + 1;
 
 /// Material 3 Expressive navigation rail for desktop windows: collapsed, or
-/// expanded to [desktopSidebarWidth] when [extended], with Settings anchored
-/// at the bottom. A menu button on top toggles it when [onToggleExtended] is
+/// expanded to [desktopSidebarWidth] when [extended], with the Store and
+/// Settings anchored at the bottom. A menu button on top toggles it when [onToggleExtended] is
 /// set. Expanded, the user's playlists follow the destinations when
 /// [onOpenLibraryLink] opens them.
 class DesktopNavigationRail extends StatelessWidget {
@@ -831,13 +873,16 @@ class DesktopNavigationRail extends StatelessWidget {
         ],
       );
     }
+    // The Store is set up once, so it waits at the bottom over Settings.
+    const pinned = [ShellTab.repository, ShellTab.settings];
     final primary = [
       for (final destination in destinations)
-        if (destination.tab != ShellTab.settings) destination,
+        if (!pinned.contains(destination.tab)) destination,
     ];
-    final settings = destinations
-        .where((destination) => destination.tab == ShellTab.settings)
-        .firstOrNull;
+    final bottom = [
+      for (final tab in pinned)
+        ...destinations.where((destination) => destination.tab == tab),
+    ];
     // Only reached with expressive motion on; reduced motion takes the
     // static rail above, so the fallback never animates.
     final motion = AppMotion.spatial(
@@ -876,6 +921,18 @@ class DesktopNavigationRail extends StatelessWidget {
             Widget item(DesktopDestination destination) => _RailDestination(
               key: ValueKey('desktop-rail:${destination.tab.name}'),
               destination: destination,
+              // Names the shortcut, as the Mosix sidebar rows do.
+              tooltip: destination.tab == ShellTab.search
+                  ? desktopTooltip(
+                      context,
+                      destination.label,
+                      DesktopCommand.search,
+                    )
+                  : desktopDestinationTooltip(
+                      context,
+                      destination.label,
+                      _positionOf(destinations, destination.tab),
+                    ),
               selected: destination.tab == selected && linkId == null,
               expansion: expansion,
               onTap: () => _select(destination.tab),
@@ -918,10 +975,19 @@ class DesktopNavigationRail extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (settings != null)
+                      if (bottom.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 16),
-                          child: item(settings),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final (index, destination)
+                                  in bottom.indexed) ...[
+                                if (index > 0) SizedBox(height: gap),
+                                item(destination),
+                              ],
+                            ],
+                          ),
                         ),
                     ],
                   ),
@@ -1218,12 +1284,16 @@ class _RailDestination extends StatefulWidget {
   const _RailDestination({
     super.key,
     required this.destination,
+    required this.tooltip,
     required this.selected,
     required this.expansion,
     required this.onTap,
   });
 
   final DesktopDestination destination;
+
+  /// The collapsed icon's tooltip: the label and its shortcut.
+  final String tooltip;
   final bool selected;
   final double expansion;
   final VoidCallback onTap;
@@ -1263,7 +1333,8 @@ class _RailDestinationState extends State<_RailDestination> {
   void didUpdateWidget(_RailDestination oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.selected != oldWidget.selected ||
-        widget.destination != oldWidget.destination) {
+        widget.destination != oldWidget.destination ||
+        widget.tooltip != oldWidget.tooltip) {
       _forgetLayers();
     }
   }
@@ -1304,7 +1375,7 @@ class _RailDestinationState extends State<_RailDestination> {
   // Names the icon while the label is hidden; the whole square around the
   // indicator takes the click.
   Widget _collapsedLayer(bool active) => Tooltip(
-    message: widget.destination.label,
+    message: widget.tooltip,
     excludeFromSemantics: true,
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -1439,7 +1510,8 @@ class _RailDestinationState extends State<_RailDestination> {
 /// inset from the window edges, with the window controls and the sidebar
 /// button on top, then Search and the top-level destinations, the Library
 /// pages and the user's playlists under section headings, and the account
-/// row pinned at the bottom with Settings beside it. The panel takes a tint
+/// row pinned at the bottom with Settings beside it and the Store over it.
+/// The panel takes a tint
 /// from the page's artwork color when the page sets one. The sidebar
 /// button, View > Hide Sidebar and Control-Command-S hide it completely.
 ///
@@ -1457,7 +1529,7 @@ class DesktopSidebar extends ConsumerWidget {
   });
 
   /// Width of the panel.
-  static const double width = 226;
+  static const double width = 208;
 
   final List<DesktopDestination> destinations;
   final ShellTab? selected;
@@ -1476,10 +1548,14 @@ class DesktopSidebar extends ConsumerWidget {
 
   /// The panel fill: a step off the page background, tinted by the page's
   /// artwork color ([ShellNavigationService.chromeSurface]) when it has one.
+  /// How the panel's tint follows a page's backdrop.
+  static AppMotionSpec tintCrossFade(BuildContext context) =>
+      _SidebarBackdrop.crossFade(context);
+
   static Color panelColor(BuildContext context, Color? tint) {
     final scheme = Theme.of(context).colorScheme;
     final dark = scheme.brightness == Brightness.dark;
-    final base = dark ? const Color(0xff1e1e20) : const Color(0xffefeff3);
+    final base = dark ? const Color(0xff282828) : const Color(0xffefeff3);
     if (tint == null) return base;
     return Color.lerp(base, tint, dark ? 0.32 : 0.18)!;
   }
@@ -1503,31 +1579,27 @@ class DesktopSidebar extends ConsumerWidget {
         label: destination.label,
         badgeCount: destination.badgeCount,
         selected: destination.tab == selected,
-        tooltip: search
-            ? desktopTooltip(context, destination.label, DesktopCommand.search)
-            : desktopDestinationTooltip(
-                context,
-                destination.label,
-                _positionOf(destinations, destination.tab),
-              ),
         onTap: search
             ? ShellNavigationService.requestSearch
             : () => onSelected(destination.tab),
       );
     }
 
-    // Search leads the list.
+    // Search leads the list. The Store is set up once, so it waits at the
+    // bottom with Settings.
     final topLevel = [
-      for (final tab in [ShellTab.search, ShellTab.home, ShellTab.repository])
+      for (final tab in [ShellTab.search, ShellTab.home, ShellTab.radio])
         ...destinations.where((destination) => destination.tab == tab),
       if (links.isEmpty)
         ...destinations.where(
           (destination) => destination.tab == ShellTab.library,
         ),
     ];
-    final libraryPosition = _positionOf(destinations, ShellTab.library);
     final settings = destinations
         .where((destination) => destination.tab == ShellTab.settings)
+        .firstOrNull;
+    final store = destinations
+        .where((destination) => destination.tab == ShellTab.repository)
         .firstOrNull;
     final list = ValueListenableBuilder<String?>(
       valueListenable: desktopSidebarLink,
@@ -1535,15 +1607,13 @@ class DesktopSidebar extends ConsumerWidget {
         final current = selected == ShellTab.library
             ? openId ?? links.firstOrNull?.id
             : null;
-        Widget linkRow(DesktopSidebarLink link, {String? tooltip}) =>
-            _SidebarRow(
-              icon: link.icon,
-              label: link.label,
-              badgeCount: link.badgeCount,
-              selected: link.id == current,
-              tooltip: tooltip ?? link.label,
-              onTap: () => openLink!(link.id),
-            );
+        Widget linkRow(DesktopSidebarLink link) => _SidebarRow(
+          icon: link.icon,
+          label: link.label,
+          badgeCount: link.badgeCount,
+          selected: link.id == current,
+          onTap: () => openLink!(link.id),
+        );
         // The source list scrolls without a scrollbar.
         return NoScrollbars(
           child: ListView(
@@ -1552,17 +1622,7 @@ class DesktopSidebar extends ConsumerWidget {
               for (final destination in topLevel) destinationRow(destination),
               if (links.isNotEmpty) ...[
                 _SidebarSectionHeader(l10n.navLibrary),
-                for (final (index, link) in links.indexed)
-                  linkRow(
-                    link,
-                    tooltip: index == 0 && libraryPosition > 0
-                        ? desktopDestinationTooltip(
-                            context,
-                            link.label,
-                            libraryPosition,
-                          )
-                        : null,
-                  ),
+                for (final link in links) linkRow(link),
               ],
               if (openLink != null) ...[
                 _SidebarSectionHeader(l10n.searchPlaylists),
@@ -1626,6 +1686,7 @@ class DesktopSidebar extends ConsumerWidget {
                 Expanded(child: list),
                 if (settings != null)
                   _SidebarAccountRow(
+                    above: store == null ? null : destinationRow(store),
                     settings: settings,
                     settingsSelected: selected == ShellTab.settings,
                     settingsTooltip: desktopDestinationTooltip(
@@ -1775,6 +1836,7 @@ class _SidebarArtwork extends StatelessWidget {
 /// profile picture and name, which open the profile, then Settings.
 class _SidebarAccountRow extends ConsumerWidget {
   const _SidebarAccountRow({
+    this.above,
     required this.settings,
     required this.settingsSelected,
     required this.settingsTooltip,
@@ -1782,6 +1844,8 @@ class _SidebarAccountRow extends ConsumerWidget {
     required this.onOpenProfile,
   });
 
+  /// A destination row pinned over the account row, under the same hairline.
+  final Widget? above;
   final DesktopDestination settings;
   final bool settingsSelected;
   final String settingsTooltip;
@@ -1808,76 +1872,89 @@ class _SidebarAccountRow extends ConsumerWidget {
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-        child: Row(
-          children: [
-            Expanded(
-              child: Semantics(
-                button: true,
-                label: semanticLabel,
-                excludeSemantics: true,
-                child: InkWell(
-                  key: const ValueKey('desktop-sidebar-account'),
-                  borderRadius: radius,
-                  hoverColor: _SidebarRow.hoverFill(context),
-                  onTap: onOpenProfile,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 40),
-                    child: Row(
-                      children: [
-                        const SizedBox(width: 8),
-                        SizedBox.square(
-                          dimension: 28,
-                          child: ProfileAvatar(
-                            name: name,
-                            photoPath: profile?.photoPath,
-                            size: 28,
+        padding: const EdgeInsets.fromLTRB(10, 5, 10, 12),
+        child: _withAbove(
+          Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  label: semanticLabel,
+                  excludeSemantics: true,
+                  child: InkWell(
+                    key: const ValueKey('desktop-sidebar-account'),
+                    borderRadius: radius,
+                    hoverColor: Colors.transparent,
+                    highlightColor: Colors.transparent,
+                    onTap: onOpenProfile,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 40),
+                      child: Row(
+                        children: [
+                          const SizedBox(width: 8),
+                          SizedBox.square(
+                            dimension: 28,
+                            child: ProfileAvatar(
+                              name: name,
+                              photoPath: profile?.photoPath,
+                              size: 28,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            label,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: colorScheme.onSurface,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              label,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: colorScheme.onSurface,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            Semantics(
-              selected: settingsSelected,
-              child: AppIconButton(
-                key: const ValueKey('desktop-sidebar-settings'),
-                tooltip: settingsTooltip,
-                isSelected: settingsSelected,
-                iconSize: 18,
-                color: settingsSelected
-                    ? colorScheme.primary
-                    : colorScheme.onSurfaceVariant,
-                // A fill marks Settings as open by more than its color.
-                style: settingsSelected
-                    ? IconButton.styleFrom(
-                        backgroundColor: _SidebarRow.selectionFill(context),
-                      )
-                    : null,
-                icon: AppIcon(
-                  settingsSelected ? settings.selectedIcon : settings.icon,
+              Semantics(
+                selected: settingsSelected,
+                child: AppIconButton(
+                  key: const ValueKey('desktop-sidebar-settings'),
+                  tooltip: settingsTooltip,
+                  isSelected: settingsSelected,
+                  iconSize: 18,
+                  color: settingsSelected
+                      ? colorScheme.primary
+                      : colorScheme.onSurfaceVariant,
+                  // A fill marks Settings as open by more than its color.
+                  style: settingsSelected
+                      ? IconButton.styleFrom(
+                          backgroundColor: _SidebarRow.selectionFill(context),
+                        )
+                      : null,
+                  icon: AppIcon(
+                    settingsSelected ? settings.selectedIcon : settings.icon,
+                  ),
+                  onPressed: onOpenSettings,
                 ),
-                onPressed: onOpenSettings,
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _withAbove(Widget account) {
+    final row = above;
+    if (row == null) return account;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [row, const SizedBox(height: 2), account],
     );
   }
 }
@@ -1911,16 +1988,32 @@ class _SidebarSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsetsDirectional.fromSTEB(14, 16, 10, 4),
+    // Measured on the reference: the heading's ink starts 38pt under the
+    // row above's and 25.75pt over the row below's.
+    padding: const EdgeInsetsDirectional.fromSTEB(6, 14.5, 10, 1),
     child: Semantics(
       header: true,
-      child: Text(
-        label,
-        style: Theme.of(
-          context,
-        ).textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: desktopWindowActive,
+        builder: (context, active, _) {
+          final style = Theme.of(context).textTheme.labelSmall;
+          return Text(
+            label,
+            style: style?.copyWith(
+              fontWeight: FontWeight.w600,
+              // The Mac's tracking at 11pt, as the reference's headings.
+              letterSpacing: 0.06,
+              // An inactive window dims the panel's text.
+              color: active
+                  ? null
+                  : style.color?.withValues(
+                      alpha: (style.color?.a ?? 1) * 0.65,
+                    ),
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
+        },
       ),
     ),
   );
@@ -1935,7 +2028,6 @@ class _SidebarRow extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.selected,
-    required this.tooltip,
     required this.onTap,
     this.badgeCount = 0,
   });
@@ -1947,21 +2039,18 @@ class _SidebarRow extends StatelessWidget {
   static const double radius = 8;
 
   /// The selected row's fill.
-  static Color selectionFill(BuildContext context) {
+  static Color selectionFill(BuildContext context, {bool active = true}) {
     final scheme = Theme.of(context).colorScheme;
     return scheme.onSurface.withValues(
-      alpha: scheme.brightness == Brightness.dark ? 0.12 : 0.08,
+      alpha:
+          (scheme.brightness == Brightness.dark ? 0.12 : 0.08) *
+          (active ? 1 : 0.5),
     );
   }
-
-  /// A hovered row's fill, lighter than the selection.
-  static Color hoverFill(BuildContext context) =>
-      Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.05);
 
   final IconData icon;
   final String label;
   final bool selected;
-  final String tooltip;
   final VoidCallback onTap;
   final int badgeCount;
 
@@ -1971,36 +2060,51 @@ class _SidebarRow extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final borderRadius = BorderRadius.circular(radius);
     final badge = badgeCount > 0 ? '$badgeCount' : null;
-    return Tooltip(
-      message: tooltip,
-      waitDuration: const Duration(milliseconds: 800),
-      child: Semantics(
-        button: true,
-        selected: selected,
-        label: badge == null ? label : '$label, $badge',
-        excludeSemantics: true,
-        child: InkWell(
-          borderRadius: borderRadius,
-          hoverColor: hoverFill(context),
-          onTap: onTap,
-          child: Ink(
+    // The row names itself, so it has no tooltip, as in the reference app.
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: badge == null ? label : '$label, $badge',
+      excludeSemantics: true,
+      // Source list rows show no hover or press fill; the selection moves
+      // on release, in one frame.
+      child: InkWell(
+        borderRadius: borderRadius,
+        hoverColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        onTap: onTap,
+        // An inactive window grays the icons, dims the labels and halves
+        // the selection, as a native source list does.
+        child: ValueListenableBuilder<bool>(
+          valueListenable: desktopWindowActive,
+          builder: (context, active, _) => Ink(
             decoration: BoxDecoration(
-              color: selected ? selectionFill(context) : null,
+              color: selected ? selectionFill(context, active: active) : null,
               borderRadius: borderRadius,
             ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: height),
               child: Row(
                 children: [
-                  // Icon at 20pt and label at 56pt from the panel edge.
-                  const SizedBox(width: 14),
-                  AppIcon(icon, size: 18, color: colorScheme.primary),
-                  const SizedBox(width: 18),
+                  // Measured on the reference: icon ink about 16pt,
+                  // centered at 37.5pt, and the label at 55pt from the
+                  // panel edge.
+                  const SizedBox(width: 17.75),
+                  AppIcon(
+                    icon,
+                    size: 19.5,
+                    color: active
+                        ? colorScheme.primary
+                        : colorScheme.onSurface.withValues(alpha: 0.18),
+                  ),
+                  const SizedBox(width: 7.75),
                   Expanded(
                     child: Text(
                       label,
                       style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurface,
+                        color: colorScheme.onSurface.withValues(
+                          alpha: active ? 1 : 0.5,
+                        ),
                         fontWeight: selected
                             ? FontWeight.w600
                             : FontWeight.w400,

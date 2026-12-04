@@ -7,7 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/settings.dart'
-    show headphoneResumeModes, loudVolumeLevels;
+    show
+        headphoneResumeModes,
+        loudVolumeLevels,
+        maxPlayerCoverSize,
+        minPlayerCoverSize,
+        skipIntervalChoices;
 import 'package:mosix/providers/home_recommendations_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
@@ -22,6 +27,7 @@ import 'package:mosix/services/spatial_audio.dart';
 import 'package:mosix/services/suggestion_outcomes.dart';
 import 'package:mosix/screens/listening_statistics_screen.dart';
 import 'package:mosix/screens/equalizer_screen.dart';
+import 'package:mosix/screens/settings/windows_dolby_setting_item.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/android_tv.dart';
@@ -33,12 +39,14 @@ import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
-import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/beta_badge.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/player_volume_control.dart';
+import 'package:mosix/widgets/settings_form.dart';
+import 'package:mosix/widgets/settings_form_choice.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/settings_percent_slider.dart';
 import 'package:mosix/widgets/discord_presence_settings.dart';
 import 'package:mosix/widgets/dither_type_choice.dart';
 import 'package:mosix/widgets/lastfm_settings.dart';
@@ -96,7 +104,6 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
 
   Future<void> _showUsbMaxSampleRate(int current) async {
     const rates = [0, 48000, 96000, 192000];
-    final colorScheme = Theme.of(context).colorScheme;
     final rate = await showAppBottomSheet<int>(
       context: context,
       title: context.l10n.usbMaxSampleRate,
@@ -108,9 +115,7 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
               SettingsItem(
                 title: _usbRateLabel(rate),
                 selected: rate == current,
-                trailing: rate == current
-                    ? AppIcon(Icons.check, color: colorScheme.primary)
-                    : null,
+                trailing: SettingsChoiceMark(selected: rate == current),
                 showDivider: rate != rates.last,
                 onTap: () => Navigator.pop(sheetContext, rate),
               ),
@@ -121,6 +126,34 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
     if (rate != null && mounted) {
       ref.read(settingsProvider.notifier).setUsbMaxSampleRate(rate);
     }
+  }
+
+  /// Picks how far a skip button of spoken items jumps.
+  Future<void> _showSkipInterval({
+    required String title,
+    required int current,
+    required void Function(int seconds) onChosen,
+  }) async {
+    final seconds = await showAppBottomSheet<int>(
+      context: context,
+      title: title,
+      builder: (sheetContext) => Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: SettingsGroup(
+          children: [
+            for (final choice in skipIntervalChoices)
+              SettingsItem(
+                title: sheetContext.l10n.spokenSeconds(choice),
+                selected: choice == current,
+                trailing: SettingsChoiceMark(selected: choice == current),
+                showDivider: choice != skipIntervalChoices.last,
+                onTap: () => Navigator.pop(sheetContext, choice),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (seconds != null && mounted) onChosen(seconds);
   }
 
   /// Learning cannot be restored once cleared, so a stray tap must not wipe it.
@@ -245,9 +278,9 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                 title: context.l10n.libraryExternalPlayer,
                 subtitle: context.l10n.libraryExternalPlayerSubtitle,
                 selected: settings.playerMode == 'external',
-                trailing: settings.playerMode == 'external'
-                    ? AppIcon(Icons.check, color: colorScheme.primary)
-                    : null,
+                trailing: SettingsChoiceMark(
+                  selected: settings.playerMode == 'external',
+                ),
                 onTap: () => ref
                     .read(settingsProvider.notifier)
                     .setPlayerMode('external'),
@@ -257,9 +290,9 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                 title: context.l10n.libraryBuiltInPreviewPlayer,
                 subtitle: context.l10n.libraryBuiltInPreviewPlayerSubtitle,
                 selected: settings.playerMode == 'internal',
-                trailing: settings.playerMode == 'internal'
-                    ? AppIcon(Icons.check, color: colorScheme.primary)
-                    : null,
+                trailing: SettingsChoiceMark(
+                  selected: settings.playerMode == 'internal',
+                ),
                 onTap: () => ref
                     .read(settingsProvider.notifier)
                     .setPlayerMode('internal'),
@@ -288,7 +321,7 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                       pushPage<void>(context, (_) => const EqualizerScreen()),
                 ),
                 SettingsItem(
-                  icon: Icons.speed,
+                  icon: Icons.speed_outlined,
                   title: context.l10n.playbackTempoTitle,
                   subtitle:
                       playbackTempoSettingsSummary(context.l10n, settings) ??
@@ -298,7 +331,11 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                 SettingsSwitchItem(
                   icon: Icons.graphic_eq,
                   title: context.l10n.libraryPlaybackNormalization,
-                  subtitle: context.l10n.libraryPlaybackNormalizationSubtitle,
+                  subtitle: [
+                    context.l10n.libraryPlaybackNormalizationSubtitle,
+                    if (settings.usbBitPerfect)
+                      context.l10n.playbackOffWhileBitPerfect,
+                  ].join('\n\n'),
                   value: settings.playbackNormalization,
                   enabled: !settings.usbBitPerfect,
                   onChanged: (value) => ref
@@ -312,7 +349,11 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                   SettingsSwitchItem(
                     icon: Icons.trending_up,
                     title: context.l10n.playbackNormalizationBoost,
-                    subtitle: context.l10n.playbackNormalizationBoostSubtitle,
+                    subtitle: [
+                      context.l10n.playbackNormalizationBoostSubtitle,
+                      if (settings.usbBitPerfect)
+                        context.l10n.playbackOffWhileBitPerfect,
+                    ].join('\n\n'),
                     value: settings.playbackNormalizationBoost,
                     enabled: !settings.usbBitPerfect,
                     onChanged: (value) => ref
@@ -355,7 +396,13 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                 SettingsSwitchItem(
                   icon: Icons.linear_scale,
                   title: context.l10n.gaplessPlayback,
-                  subtitle: context.l10n.gaplessPlaybackDescription,
+                  subtitle: [
+                    context.l10n.gaplessPlaybackDescription,
+                    if (settings.usbBitPerfect)
+                      context.l10n.playbackOffWhileBitPerfect
+                    else if (autoMixActive)
+                      context.l10n.skipSilenceAutoMix,
+                  ].join('\n\n'),
                   value: settings.gaplessPlayback && !autoMixActive,
                   enabled:
                       settings.playerMode == 'internal' &&
@@ -368,7 +415,13 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                 SettingsSwitchItem(
                   icon: Icons.compare_arrows,
                   title: 'AutoMix',
-                  subtitle: context.l10n.autoMixDescription,
+                  subtitle: [
+                    context.l10n.autoMixDescription,
+                    if (settings.usbBitPerfect)
+                      context.l10n.playbackOffWhileBitPerfect
+                    else if (isDesktopPlatform && settings.exclusiveOutput)
+                      context.l10n.playbackOffWhileExclusiveOutput,
+                  ].join('\n\n'),
                   value: autoMixActive,
                   enabled:
                       !settings.usbBitPerfect &&
@@ -526,6 +579,51 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                 ),
               ],
             ),
+            ...settingsSectionSlivers(
+              title: context.l10n.settingsSpokenSection,
+              children: [
+                SettingsItem(
+                  icon: Icons.replay,
+                  title: context.l10n.settingsSkipBack,
+                  subtitle: [
+                    context.l10n.spokenSeconds(settings.skipBackSeconds),
+                    context.l10n.settingsSkipBackSubtitle,
+                  ].join('\n\n'),
+                  onTap: () => _showSkipInterval(
+                    title: context.l10n.settingsSkipBack,
+                    current: settings.skipBackSeconds,
+                    onChosen: ref
+                        .read(settingsProvider.notifier)
+                        .setSkipBackSeconds,
+                  ),
+                ),
+                SettingsItem(
+                  icon: Icons.forward_30,
+                  title: context.l10n.settingsSkipForward,
+                  subtitle: [
+                    context.l10n.spokenSeconds(settings.skipForwardSeconds),
+                    context.l10n.settingsSkipForwardSubtitle,
+                  ].join('\n\n'),
+                  onTap: () => _showSkipInterval(
+                    title: context.l10n.settingsSkipForward,
+                    current: settings.skipForwardSeconds,
+                    onChosen: ref
+                        .read(settingsProvider.notifier)
+                        .setSkipForwardSeconds,
+                  ),
+                ),
+                SettingsSwitchItem(
+                  icon: Icons.history,
+                  title: context.l10n.settingsResumeRewind,
+                  subtitle: context.l10n.settingsResumeRewindSubtitle,
+                  value: settings.resumeRewind,
+                  onChanged: (value) => ref
+                      .read(settingsProvider.notifier)
+                      .setResumeRewind(value),
+                  showDivider: false,
+                ),
+              ],
+            ),
             // Mute and headphone routes come from mobile system audio.
             if (!isDesktopPlatform)
               ...settingsSectionSlivers(
@@ -534,7 +632,11 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                   SettingsSwitchItem(
                     icon: Icons.volume_off_outlined,
                     title: context.l10n.playbackPauseOnMute,
-                    subtitle: context.l10n.playbackPauseOnMuteDescription,
+                    subtitle: [
+                      context.l10n.playbackPauseOnMuteDescription,
+                      if (settings.usbBitPerfect)
+                        context.l10n.playbackOffWhileBitPerfect,
+                    ].join('\n\n'),
                     value: settings.pauseOnMute,
                     enabled:
                         settings.playerMode == 'internal' &&
@@ -574,14 +676,28 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                     title: title,
                     subtitle: subtitle,
                     selected: coverStyle == style,
-                    trailing: coverStyle == style
-                        ? AppIcon(Icons.check, color: colorScheme.primary)
-                        : null,
+                    trailing: SettingsChoiceMark(selected: coverStyle == style),
                     onTap: () => ref
                         .read(settingsProvider.notifier)
                         .setPlayerCoverStyle(style),
                     showDivider: true,
                   ),
+                SettingsPercentSlider(
+                  sliderKey: const ValueKey('player-cover-size-slider'),
+                  title: context.l10n.playerCoverSize,
+                  description: context.l10n.playerCoverSizeDescription,
+                  lowLabel: context.l10n.appearanceInterfaceSizeSmaller,
+                  highLabel: context.l10n.appearanceInterfaceSizeLarger,
+                  min: minPlayerCoverSize,
+                  max: maxPlayerCoverSize,
+                  divisions: 10,
+                  saved: settings.playerCoverSize,
+                  // A full screen cover has no card to size.
+                  enabled: coverStyle == 'default',
+                  onCommitted: ref
+                      .read(settingsProvider.notifier)
+                      .setPlayerCoverSize,
+                ),
                 _CoverFadeChoice(
                   fade: settings.playerCoverFade,
                   // Motion artwork is full screen in Mosix with either style.
@@ -602,10 +718,24 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                       .read(settingsProvider.notifier)
                       .setPlayerCoverWhole(value),
                 ),
+                if (context.isMosix)
+                  SettingsSwitchItem(
+                    icon: Icons.blur_on,
+                    title: context.l10n.playerMovingBackground,
+                    subtitle: context.l10n.playerMovingBackgroundDescription,
+                    value: settings.playerMovingBackground,
+                    onChanged: (value) => ref
+                        .read(settingsProvider.notifier)
+                        .setPlayerMovingBackground(value),
+                  ),
                 SettingsSwitchItem(
                   icon: Icons.splitscreen_outlined,
                   title: context.l10n.landscapeLyricsArtwork,
-                  subtitle: context.l10n.landscapeLyricsArtworkDescription,
+                  subtitle: [
+                    context.l10n.landscapeLyricsArtworkDescription,
+                    if (context.isMosix)
+                      context.l10n.playbackNotUsedByMosixStyle,
+                  ].join('\n\n'),
                   value: settings.landscapeLyricsArtwork,
                   enabled: !context.isMosix,
                   onChanged: (value) => ref
@@ -632,7 +762,11 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                 SettingsSwitchItem(
                   icon: Icons.short_text,
                   title: context.l10n.compactPlayer,
-                  subtitle: context.l10n.compactPlayerDescription,
+                  subtitle: [
+                    context.l10n.compactPlayerDescription,
+                    if (context.isMosix)
+                      context.l10n.playbackNotUsedByMosixStyle,
+                  ].join('\n\n'),
                   value: settings.compactPlayer,
                   enabled: !context.isMosix,
                   onChanged: (value) => ref
@@ -653,8 +787,37 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                   onChanged: (value) => ref
                       .read(settingsProvider.notifier)
                       .setMotionArtworkEnabled(value),
-                  showDivider: false,
+                  showDivider: context.isMosix && !isDesktopPlatform,
                 ),
+                // The desktop player sits in a side panel, where artwork
+                // has no screen to fill.
+                if (context.isMosix && !isDesktopPlatform) ...[
+                  SettingsSwitchItem(
+                    icon: Icons.fullscreen,
+                    title: context.l10n.motionArtworkFullScreen,
+                    subtitle: context.l10n.motionArtworkFullScreenDescription,
+                    value: settings.fullScreenMotionArtwork,
+                    enabled: settings.motionArtworkEnabled,
+                    onChanged: (value) => ref
+                        .read(settingsProvider.notifier)
+                        .setFullScreenMotionArtwork(value),
+                    showDivider: true,
+                  ),
+                  SettingsSwitchItem(
+                    icon: Icons.visibility_off_outlined,
+                    title: context.l10n.motionArtworkHideStatusBar,
+                    subtitle:
+                        context.l10n.motionArtworkHideStatusBarDescription,
+                    value: settings.hideStatusBarInFullScreenMotion,
+                    enabled:
+                        settings.motionArtworkEnabled &&
+                        settings.fullScreenMotionArtwork,
+                    onChanged: (value) => ref
+                        .read(settingsProvider.notifier)
+                        .setHideStatusBarInFullScreenMotion(value),
+                    showDivider: false,
+                  ),
+                ],
               ],
             ),
             if (Platform.isAndroid || Platform.isIOS || isDesktopPlatform) ...[
@@ -692,6 +855,8 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
               ...settingsSectionSlivers(
                 title: context.l10n.sectionAudioOutput,
                 children: [
+                  if (defaultTargetPlatform == TargetPlatform.windows)
+                    const WindowsDolbySettingItem(),
                   ValueListenableBuilder<ExclusiveOutputStatus>(
                     valueListenable: playbackExclusiveStatus,
                     builder: (context, status, _) {
@@ -836,7 +1001,7 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                             .setUsbDsdOverPcm(value),
                       ),
                       SettingsItem(
-                        icon: Icons.speed,
+                        icon: Icons.speed_outlined,
                         title: context.l10n.usbMaxSampleRate,
                         subtitle: [
                           _usbRateLabel(settings.usbMaxSampleRate),
@@ -907,7 +1072,7 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                       ),
                     ],
                     SettingsSwitchItem(
-                      icon: Icons.headphones,
+                      icon: Icons.headphones_outlined,
                       title: context.l10n.dapExclusive,
                       titleTrailing: const BetaBadge(),
                       subtitle: context.l10n.dapExclusiveDescription,
@@ -957,6 +1122,14 @@ class _LoudVolumeLevelChoice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final title = context.l10n.confirmLoudVolumeLevel;
+    if (MosixSettingsForm.of(context)) {
+      return SettingsFormChoiceRow(
+        title: title,
+        labels: [for (final level in loudVolumeLevels) '$level%'],
+        selectedIndex: loudVolumeLevels.indexOf(level),
+        onChanged: (index) => onChanged(loudVolumeLevels[index]),
+      );
+    }
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: context.tokens.rowPaddingH,
@@ -1006,7 +1179,7 @@ class _HeadphoneResumeChoice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return _SegmentedSettingRow(
+    return SettingsSegmentedRow(
       icon: Icons.headphones_outlined,
       title: l10n.playbackOnHeadphonesConnected,
       description: switch (mode) {
@@ -1041,7 +1214,7 @@ class _CoverFadeChoice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return _SegmentedSettingRow(
+    return SettingsSegmentedRow(
       icon: Icons.blur_linear,
       title: l10n.playerCoverFade,
       description: l10n.playerCoverFadeDescription,
@@ -1054,107 +1227,6 @@ class _CoverFadeChoice extends StatelessWidget {
       enabled: enabled,
       onChanged: onChanged,
     );
-  }
-}
-
-/// A setting with a few short choices: its title and description over a
-/// connected choice, keyed by the stored value in [labels].
-class _SegmentedSettingRow extends StatelessWidget {
-  const _SegmentedSettingRow({
-    required this.icon,
-    required this.title,
-    required this.description,
-    required this.labels,
-    required this.selected,
-    required this.enabled,
-    required this.onChanged,
-  });
-
-  final IconData icon;
-  final String title;
-  final String description;
-  final Map<String, String> labels;
-  final String selected;
-  final bool enabled;
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final showIcon = !context.isMosix;
-    final choice = context.isMosix
-        ? MosixSegmentedControl(
-            labels: labels.values.toList(),
-            selectedIndex: labels.keys.toList().indexOf(selected),
-            onChanged: (index) => onChanged(labels.keys.elementAt(index)),
-            samplesBackdrop: false,
-          )
-        : SettingsSegmentedChoice<String>(
-            selected: selected,
-            onChanged: onChanged,
-            semanticLabel: title,
-            options: [
-              for (final MapEntry(:key, :value) in labels.entries)
-                SettingsSegmentOption(value: key, label: value),
-            ],
-          );
-    final content = Opacity(
-      opacity: enabled ? 1 : 0.5,
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: context.tokens.rowPaddingH,
-          vertical: context.tokens.rowPaddingVCompact,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                if (showIcon) ...[
-                  AppIcon(
-                    icon,
-                    color: enabled
-                        ? colorScheme.onSurfaceVariant
-                        : colorScheme.outline,
-                    size: 24,
-                  ),
-                  SizedBox(width: context.tokens.rowIconGap),
-                ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: textTheme.bodyLarge?.copyWith(
-                          color: enabled ? null : colorScheme.outline,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        description,
-                        style: textTheme.bodyMedium?.copyWith(
-                          color: enabled
-                              ? colorScheme.onSurfaceVariant
-                              : colorScheme.outline,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            IgnorePointer(
-              ignoring: !enabled,
-              child: ExcludeSemantics(excluding: !enabled, child: choice),
-            ),
-          ],
-        ),
-      ),
-    );
-    return SettingsSearchTarget(label: title, child: content);
   }
 }
 

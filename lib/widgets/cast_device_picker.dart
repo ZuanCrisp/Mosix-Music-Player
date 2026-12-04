@@ -7,7 +7,6 @@ import 'package:mosix/services/music_player_service.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
-import 'package:mosix/widgets/app_snack_bar.dart';
 
 /// The protocol names of [kinds] (every named kind when null) as one phrase,
 /// such as "Google Cast, DLNA and FCast".
@@ -59,18 +58,50 @@ class CastDeviceList extends StatefulWidget {
 }
 
 class _CastDeviceListState extends State<CastDeviceList> {
+  /// How long an empty list waits before it says nothing was found.
+  static const _patience = Duration(seconds: 15);
+
   String? _connecting;
+  Timer? _emptyTimer;
+  bool _nothingFound = false;
+
+  /// Why the last connect failed. It shows in the sheet, as a page message
+  /// would be painted behind it.
+  String? _notice;
+
+  List<CastDevice> get _devices => [
+    for (final device in widget.output.devices)
+      if (widget.kinds == null || widget.kinds!.contains(device.kind)) device,
+  ];
 
   @override
   void initState() {
     super.initState();
     unawaited(_discover(true));
+    widget.output.addListener(_watchEmpty);
+    _watchEmpty();
   }
 
   @override
   void dispose() {
+    _emptyTimer?.cancel();
+    widget.output.removeListener(_watchEmpty);
     unawaited(_discover(false));
     super.dispose();
+  }
+
+  /// Starts the wait while no device is listed; a listed device resets it.
+  void _watchEmpty() {
+    if (_devices.isNotEmpty) {
+      _emptyTimer?.cancel();
+      _emptyTimer = null;
+      _nothingFound = false;
+    } else if (_emptyTimer == null && !_nothingFound) {
+      _emptyTimer = Timer(_patience, () {
+        _emptyTimer = null;
+        if (mounted) setState(() => _nothingFound = true);
+      });
+    }
   }
 
   Future<void> _discover(bool on) async {
@@ -90,7 +121,10 @@ class _CastDeviceListState extends State<CastDeviceList> {
       Navigator.pop(context);
       return;
     }
-    setState(() => _connecting = device.id);
+    setState(() {
+      _connecting = device.id;
+      _notice = null;
+    });
     try {
       // The player moves its queue to the receiver once the session reports in.
       if (identical(output, CastOutput.instance)) await initMusicPlayer();
@@ -99,11 +133,10 @@ class _CastDeviceListState extends State<CastDeviceList> {
     } on Object catch (error) {
       AppLogger('Cast').w('Could not connect to ${device.name}: $error');
       if (!mounted) return;
-      setState(() => _connecting = null);
-      showAppSnackBar(
-        context,
-        content: Text(context.l10n.audioOutputCastConnectFailed(device.name)),
-      );
+      setState(() {
+        _connecting = null;
+        _notice = context.l10n.audioOutputCastConnectFailed(device.name);
+      });
     }
   }
 
@@ -138,10 +171,7 @@ class _CastDeviceListState extends State<CastDeviceList> {
       listenable: widget.output,
       builder: (context, _) {
         final output = widget.output;
-        final devices = [
-          for (final device in output.devices)
-            if (kinds == null || kinds.contains(device.kind)) device,
-        ];
+        final devices = _devices;
         // A session of a kind this sheet does not list belongs to another row.
         final connected =
             output.connected && (kinds == null || kinds.contains(output.kind));
@@ -160,10 +190,13 @@ class _CastDeviceListState extends State<CastDeviceList> {
                     const AppLoadingIndicator(size: 24, strokeWidth: 2.5),
                     const SizedBox(width: 16),
                     Expanded(
+                      // The search goes on after it says nothing was found.
                       child: Text(
-                        l10n.audioOutputCastSearching(
-                          castKindNames(l10n, kinds),
-                        ),
+                        _nothingFound
+                            ? l10n.audioOutputCastNothingFound
+                            : l10n.audioOutputCastSearching(
+                                castKindNames(l10n, kinds),
+                              ),
                       ),
                     ),
                   ],
@@ -199,6 +232,20 @@ class _CastDeviceListState extends State<CastDeviceList> {
                       onTap: _stop,
                     ),
                 ],
+              ),
+            if (_notice case final notice?)
+              Padding(
+                key: const ValueKey('cast-notice'),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Text(
+                    notice,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
               ),
             const SizedBox(height: 8),
           ],

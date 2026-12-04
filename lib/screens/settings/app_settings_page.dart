@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
@@ -19,6 +19,9 @@ class AppSettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
+    final hasHistory = ref.watch(
+      downloadHistoryProvider.select((state) => state.totalCount > 0),
+    );
     final colorScheme = Theme.of(context).colorScheme;
 
     return MosixSettingsTheme(
@@ -33,8 +36,25 @@ class AppSettingsPage extends ConsumerWidget {
                 title: context.l10n.sectionApp,
                 connected: true,
                 children: [
+                  SettingsSegmentedRow(
+                    icon: Icons.tab_outlined,
+                    title: context.l10n.optionsStartupTab,
+                    description: context.l10n.optionsStartupTabSubtitle,
+                    labels: {
+                      StartupTab.home.name: context.l10n.navHome,
+                      StartupTab.search.name: context.l10n.mosixSearch,
+                      StartupTab.library.name: context.l10n.navLibrary,
+                      if (settings.showsRadioTab)
+                        StartupTab.radio.name: context.l10n.navRadio,
+                    },
+                    selected: settings.effectiveStartupTab.name,
+                    onChanged: (name) => ref
+                        .read(settingsProvider.notifier)
+                        .setStartupTab(StartupTab.values.byName(name)),
+                    showDivider: true,
+                  ),
                   SettingsSwitchItem(
-                    icon: Icons.extension,
+                    icon: Icons.extension_outlined,
                     title: context.l10n.optionsExtensionStore,
                     subtitle: context.l10n.optionsExtensionStoreSubtitle,
                     value: settings.showExtensionStore,
@@ -58,7 +78,7 @@ class AppSettingsPage extends ConsumerWidget {
                         .setExtensionVerificationBrowserMode(mode),
                   ),
                   SettingsSwitchItem(
-                    icon: Icons.system_update,
+                    icon: Icons.system_update_outlined,
                     title: context.l10n.optionsCheckUpdates,
                     subtitle: context.l10n.optionsCheckUpdatesSubtitle,
                     value: settings.checkForUpdates,
@@ -84,14 +104,27 @@ class AppSettingsPage extends ConsumerWidget {
                     icon: Icons.cleaning_services_outlined,
                     title: context.l10n.cleanupOrphanedDownloads,
                     subtitle: context.l10n.cleanupOrphanedDownloadsSubtitle,
+                    // Acts at once: no page arrow.
+                    trailing: const SizedBox.shrink(),
                     onTap: () => _cleanupOrphanedDownloads(context, ref),
                   ),
-                  SettingsItem(
-                    icon: Icons.delete_forever,
-                    title: context.l10n.optionsClearHistory,
-                    subtitle: context.l10n.optionsClearHistorySubtitle,
-                    onTap: () =>
-                        _showClearHistoryDialog(context, ref, colorScheme),
+                  // Greyed out with nothing to clear: say why.
+                  SettingsDimmed(
+                    enabled: hasHistory,
+                    child: SettingsItem(
+                      icon: Icons.delete_forever_outlined,
+                      title: context.l10n.optionsClearHistory,
+                      subtitle: hasHistory
+                          ? context.l10n.optionsClearHistorySubtitle
+                          : context.l10n.queueEmptyHistory,
+                      onTap: hasHistory
+                          ? () => _showClearHistoryDialog(
+                              context,
+                              ref,
+                              colorScheme,
+                            )
+                          : null,
+                    ),
                   ),
                   SettingsSwitchItem(
                     icon: Icons.history_toggle_off_outlined,
@@ -128,7 +161,7 @@ class AppSettingsPage extends ConsumerWidget {
                 title: context.l10n.sectionDebug,
                 children: [
                   SettingsSwitchItem(
-                    icon: Icons.bug_report,
+                    icon: Icons.bug_report_outlined,
                     title: context.l10n.optionsDetailedLogging,
                     subtitle: settings.enableLogging
                         ? context.l10n.optionsDetailedLoggingOn
@@ -172,8 +205,9 @@ class AppSettingsPage extends ConsumerWidget {
               ref.read(downloadHistoryProvider.notifier).clearHistory();
               ref.read(settingsProvider.notifier).setSaveDownloadHistory(false);
               Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(context.l10n.snackbarHistoryCleared)),
+              showAppSnackBar(
+                context,
+                content: Text(context.l10n.snackbarHistoryCleared),
               );
             },
             style: TextButton.styleFrom(foregroundColor: colorScheme.error),
@@ -205,8 +239,9 @@ class AppSettingsPage extends ConsumerWidget {
             onPressed: () {
               ref.read(downloadHistoryProvider.notifier).clearHistory();
               Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(context.l10n.snackbarHistoryCleared)),
+              showAppSnackBar(
+                context,
+                content: Text(context.l10n.snackbarHistoryCleared),
               );
             },
             style: TextButton.styleFrom(foregroundColor: colorScheme.error),
@@ -256,10 +291,9 @@ class AppSettingsPage extends ConsumerWidget {
     } catch (e) {
       dialogNavigator.pop();
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(context.l10n.snackbarError(context.friendlyError(e))),
-          ),
+        showAppSnackBar(
+          context,
+          content: Text(context.l10n.snackbarError(context.friendlyError(e))),
         );
       }
     }
@@ -277,85 +311,37 @@ class _UpdateChannelSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-
-    final content = Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    // The shared row, so the title lines up with the rows around it.
+    return SettingsSegmentedRow(
+      icon: Icons.new_releases_outlined,
+      title: context.l10n.optionsUpdateChannel,
+      description: currentChannel == 'preview'
+          ? context.l10n.optionsUpdateChannelPreview
+          : context.l10n.optionsUpdateChannelStable,
+      labels: {
+        'stable': context.l10n.channelStable,
+        'preview': context.l10n.channelPreview,
+      },
+      selected: currentChannel == 'preview' ? 'preview' : 'stable',
+      onChanged: onChanged,
+      footer: Row(
         children: [
-          Row(
-            children: [
-              AppIcon(
-                context.adaptiveIcon(Icons.new_releases),
-                color: context.isMosix
-                    ? colorScheme.primary
-                    : colorScheme.onSurfaceVariant,
-                size: 24,
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      context.l10n.optionsUpdateChannel,
-                      style: Theme.of(context).textTheme.bodyLarge,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      currentChannel == 'preview'
-                          ? context.l10n.optionsUpdateChannelPreview
-                          : context.l10n.optionsUpdateChannelStable,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          AppIcon(
+            Icons.info_outline,
+            size: 16,
+            color: colorScheme.onSurfaceVariant,
           ),
-          const SizedBox(height: 16),
-          SettingsSegmentedChoice<String>(
-            selected: currentChannel,
-            onChanged: onChanged,
-            semanticLabel: context.l10n.optionsUpdateChannel,
-            options: [
-              SettingsSegmentOption(
-                value: 'stable',
-                label: context.l10n.channelStable,
-              ),
-              SettingsSegmentOption(
-                value: 'preview',
-                label: context.l10n.channelPreview,
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              AppIcon(
-                Icons.info_outline,
-                size: 16,
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              context.l10n.optionsUpdateChannelWarning,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  context.l10n.optionsUpdateChannelWarning,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ],
       ),
-    );
-    return SettingsSearchTarget(
-      label: context.l10n.optionsUpdateChannel,
-      child: content,
     );
   }
 }
@@ -371,88 +357,20 @@ class _VerificationBrowserModeSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final normalizedMode = currentMode == 'in_app_first'
-        ? 'in_app_first'
-        : currentMode == 'external_first'
-        ? 'external_first'
-        : 'in_app_first';
-
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  AppIcon(
-                    context.adaptiveIcon(Icons.open_in_browser),
-                    color: context.isMosix
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant,
-                    size: 24,
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          context.l10n.extensionVerificationBrowserTitle,
-                          style: Theme.of(context).textTheme.bodyLarge,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          normalizedMode == 'external_first'
-                              ? context
-                                    .l10n
-                                    .extensionVerificationBrowserSubtitleExternal
-                              : context
-                                    .l10n
-                                    .extensionVerificationBrowserSubtitleInApp,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: colorScheme.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              SettingsSegmentedChoice<String>(
-                selected: normalizedMode,
-                onChanged: onChanged,
-                semanticLabel: context.l10n.extensionVerificationBrowserTitle,
-                options: [
-                  SettingsSegmentOption(
-                    value: 'external_first',
-                    label: context.l10n.extensionVerificationBrowserExternal,
-                  ),
-                  SettingsSegmentOption(
-                    value: 'in_app_first',
-                    label: context.l10n.extensionVerificationBrowserInApp,
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        if (!settingsRowsConnected(context))
-          Divider(
-            height: 1,
-            thickness: 1,
-            indent: 56,
-            endIndent: 20,
-            color: colorScheme.outlineVariant.withValues(alpha: 0.3),
-          ),
-      ],
-    );
-    return SettingsSearchTarget(
-      label: context.l10n.extensionVerificationBrowserTitle,
-      child: content,
+    final external = currentMode == 'external_first';
+    return SettingsSegmentedRow(
+      icon: Icons.open_in_browser,
+      title: context.l10n.extensionVerificationBrowserTitle,
+      description: external
+          ? context.l10n.extensionVerificationBrowserSubtitleExternal
+          : context.l10n.extensionVerificationBrowserSubtitleInApp,
+      labels: {
+        'external_first': context.l10n.extensionVerificationBrowserExternal,
+        'in_app_first': context.l10n.extensionVerificationBrowserInApp,
+      },
+      selected: external ? 'external_first' : 'in_app_first',
+      onChanged: onChanged,
+      showDivider: true,
     );
   }
 }

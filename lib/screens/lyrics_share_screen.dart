@@ -22,6 +22,7 @@ import 'package:mosix/utils/widget_capture.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_shape.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/settings_group.dart';
@@ -225,6 +226,8 @@ Future<void> openLyricsShare(
         lines: lines,
         initialSelection: {if (selected >= 0) selected},
         style: style,
+        // The Linux share target takes text only, never an image file.
+        canShare: !Platform.isLinux,
       ),
     ),
   );
@@ -238,6 +241,7 @@ class LyricsShareScreen extends StatefulWidget {
     this.initialSelection = const {},
     this.style = const LyricsCardStyle(),
     this.saveImage = saveShareCardWithSystemDialog,
+    this.canShare = true,
   });
 
   final MediaItem mediaItem;
@@ -247,6 +251,9 @@ class LyricsShareScreen extends StatefulWidget {
   /// The look the card opens with.
   final LyricsCardStyle style;
   final LyricsCardSaver saveImage;
+
+  /// False where the system can't share an image; only Save shows.
+  final bool canShare;
 
   @override
   State<LyricsShareScreen> createState() => _LyricsShareScreenState();
@@ -303,13 +310,10 @@ class _LyricsShareScreenState extends State<LyricsShareScreen> {
     setState(() {
       if (_selected.remove(index)) return;
       if (_selected.length >= lyricsShareMaxLines) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(context.l10n.lyricsShareLimit(lyricsShareMaxLines)),
-            ),
-          );
+        showAppSnackBar(
+          context,
+          content: Text(context.l10n.lyricsShareLimit(lyricsShareMaxLines)),
+        );
         return;
       }
       _selected.add(index);
@@ -335,6 +339,7 @@ class _LyricsShareScreenState extends State<LyricsShareScreen> {
       _cardKey,
       pixelRatio: _style.shape.pixelRatio,
       fileName: 'mosix_lyrics.png',
+      opaque: true,
     );
     if (file == null) throw StateError('Card could not be captured');
     return file;
@@ -343,7 +348,6 @@ class _LyricsShareScreenState extends State<LyricsShareScreen> {
   Future<void> _save() async {
     if (_sharing || _selected.isEmpty) return;
     final l10n = context.l10n;
-    final messenger = ScaffoldMessenger.of(context);
     final name = widget.mediaItem.title
         .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_')
         .trim();
@@ -355,11 +359,13 @@ class _LyricsShareScreenState extends State<LyricsShareScreen> {
         '${name.isEmpty ? 'lyrics' : '$name lyrics'}.png',
         await file.readAsBytes(),
       );
-      if (saved) {
-        messenger.showSnackBar(SnackBar(content: Text(l10n.lyricsShareSaved)));
+      if (saved && mounted) {
+        showAppSnackBar(context, content: Text(l10n.lyricsShareSaved));
       }
     } catch (_) {
-      messenger.showSnackBar(SnackBar(content: Text(l10n.lyricsShareError)));
+      if (mounted) {
+        showAppSnackBar(context, content: Text(l10n.lyricsShareError));
+      }
     } finally {
       if (mounted) setState(() => _sharing = false);
     }
@@ -368,7 +374,6 @@ class _LyricsShareScreenState extends State<LyricsShareScreen> {
   Future<void> _share() async {
     if (_sharing || _selected.isEmpty) return;
     final l10n = context.l10n;
-    final messenger = ScaffoldMessenger.of(context);
     final origin = _originOf(_shareButtonKey.currentContext);
     setState(() => _sharing = true);
     try {
@@ -386,7 +391,9 @@ class _LyricsShareScreenState extends State<LyricsShareScreen> {
         ),
       );
     } catch (_) {
-      messenger.showSnackBar(SnackBar(content: Text(l10n.lyricsShareError)));
+      if (mounted) {
+        showAppSnackBar(context, content: Text(l10n.lyricsShareError));
+      }
     } finally {
       if (mounted) setState(() => _sharing = false);
     }
@@ -531,16 +538,20 @@ class _LyricsShareScreenState extends State<LyricsShareScreen> {
                       child: Text(l10n.lyricsShareSave),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ExpressiveButton(
-                      key: _shareButtonKey,
-                      icon: const AppIcon(Icons.ios_share),
-                      style: _actionStyle(theme),
-                      onPressed: _selected.isEmpty || _sharing ? null : _share,
-                      child: Text(l10n.lyricsShareAction),
+                  if (widget.canShare) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ExpressiveButton(
+                        key: _shareButtonKey,
+                        icon: const AppIcon(Icons.ios_share),
+                        style: _actionStyle(theme),
+                        onPressed: _selected.isEmpty || _sharing
+                            ? null
+                            : _share,
+                        child: Text(l10n.lyricsShareAction),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),

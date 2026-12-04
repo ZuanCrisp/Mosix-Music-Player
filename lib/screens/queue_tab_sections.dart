@@ -39,6 +39,7 @@ const _alphabeticalSorts = {'a-z', 'z-a'};
 const _artistSorts = {'artist-asc', 'artist-desc'};
 const _albumSorts = {'album-asc', 'album-desc'};
 const _dateSorts = {'latest', 'oldest'};
+const _releaseSorts = {'release-newest', 'release-oldest'};
 
 extension _QueueTabSections on _QueueTabState {
   Iterable<String> get _availableLibrarySortModes {
@@ -88,7 +89,32 @@ extension _QueueTabSections on _QueueTabState {
     if (_dateSorts.contains(_sortMode)) {
       return _monthYearFormat(context).format(item.addedAt);
     }
+    if (_releaseSorts.contains(_sortMode)) {
+      return _releaseSectionLabel(context, item);
+    }
     return null;
+  }
+
+  /// Release month and year, or just the year when the release date names
+  /// no month, for the release date sort's section headers. Undated items
+  /// have no header and fall to the end of the list.
+  String? _releaseSectionLabel(BuildContext context, UnifiedLibraryItem item) {
+    final date =
+        (item.historyItem?.releaseDate ?? item.localItem?.releaseDate)
+            ?.trim() ??
+        '';
+    if (date.length < 4) return null;
+    final year = date.substring(0, 4);
+    if (int.tryParse(year) == null) return null;
+    if (date.length >= 7 && date[4] == '-') {
+      final month = int.tryParse(date.substring(5, 7));
+      if (month != null && month >= 1 && month <= 12) {
+        return _monthYearFormat(
+          context,
+        ).format(DateTime(int.parse(year), month));
+      }
+    }
+    return year;
   }
 
   String? _albumSectionLabel(
@@ -403,8 +429,9 @@ extension _QueueTabSections on _QueueTabState {
   /// Albums | Singles switch at the top of the Albums page.
   Widget _buildAlbumsModeToggle(BuildContext context) {
     final l10n = context.l10n;
+    final inset = 16 + wideListInset(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
         child: LibraryViewToggle(
@@ -447,6 +474,15 @@ extension _QueueTabSections on _QueueTabState {
               const SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(child: AppLoadingIndicator()),
+              )
+            else if (state.hasError && entries.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: _browseLoadFailed(
+                  context,
+                  title: context.l10n.libraryArtistsLoadFailed,
+                  onRetry: () => ref.invalidate(libraryBrowseProvider(request)),
+                ),
               )
             else if (entries.isEmpty)
               SliverFillRemaining(
@@ -547,6 +583,15 @@ extension _QueueTabSections on _QueueTabState {
                 hasScrollBody: false,
                 child: Center(child: AppLoadingIndicator()),
               )
+            else if (state.hasError && entries.isEmpty)
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: _browseLoadFailed(
+                  context,
+                  title: context.l10n.libraryGenresLoadFailed,
+                  onRetry: () => ref.invalidate(libraryGenresProvider),
+                ),
+              )
             else if (entries.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
@@ -603,6 +648,24 @@ extension _QueueTabSections on _QueueTabState {
           child: content,
         );
       },
+    );
+  }
+
+  /// A browse page that could not load, as the Folders page shows it.
+  Widget _browseLoadFailed(
+    BuildContext context, {
+    required String title,
+    required VoidCallback onRetry,
+  }) {
+    return EmptyState(
+      icon: Icons.error_outline,
+      title: title,
+      action: ExpressiveButton(
+        text: true,
+        icon: const Icon(Icons.refresh),
+        onPressed: onRetry,
+        child: Text(context.l10n.dialogRetry),
+      ),
     );
   }
 }

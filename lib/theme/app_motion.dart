@@ -114,9 +114,17 @@ double curveTimeFor(Curve curve, double value) {
 /// way. Here a late frame among a run's first counts as one frame, so the
 /// transition starts late and plays whole.
 class SteadyStartTicks implements TickerProvider {
-  const SteadyStartTicks(this.vsync);
+  const SteadyStartTicks(this.vsync, {this.held});
 
   final TickerProvider vsync;
+
+  /// True while a run that has not moved yet should stay at its start. No
+  /// run waits longer than [holdLimit].
+  final bool Function()? held;
+
+  /// The longest a run stays at its start: past it, waiting reads as a
+  /// touch that did nothing.
+  static const Duration holdLimit = Duration(milliseconds: 200);
 
   /// A frame is late when it brings more than this many frames at once.
   static const double _late = 2.5;
@@ -136,18 +144,27 @@ class SteadyStartTicks implements TickerProvider {
     var last = Duration.zero;
     var leftOut = Duration.zero;
     var frames = 0;
+    var moved = false;
     return vsync.createTicker((elapsed) {
       // A run that starts again counts from zero.
       if (elapsed < last) {
         last = Duration.zero;
         leftOut = Duration.zero;
         frames = 0;
+        moved = false;
       }
       final frame = _frame;
       final step = elapsed - last;
       last = elapsed;
+      if (!moved && elapsed < holdLimit && (held?.call() ?? false)) {
+        // Not begun: none of the time so far counts.
+        leftOut = elapsed;
+        frames = 0;
+        return;
+      }
       if (step > Duration.zero) frames++;
       if (frames <= _first && step > frame * _late) leftOut += step - frame;
+      moved = moved || elapsed > leftOut;
       onTick(elapsed - leftOut);
     });
   }
@@ -156,12 +173,32 @@ class SteadyStartTicks implements TickerProvider {
 /// A route whose transition waits out its own slow first frames, on
 /// [SteadyStartTicks].
 mixin SteadyStartRoute<T> on TransitionRoute<T> {
+  int _holds = 0;
+
+  /// Keeps the entrance at its start until [ready] completes, for a page
+  /// that needs a moment before it can show whole. Bounded by
+  /// [SteadyStartTicks.holdLimit]; an entrance already moving is left alone.
+  void holdStart(Future<void> ready) {
+    final controller = this.controller;
+    if (controller == null ||
+        controller.status != AnimationStatus.forward ||
+        controller.value > 0) {
+      return;
+    }
+    _holds++;
+    void release([Object? _]) => _holds--;
+    ready.then(release, onError: release);
+  }
+
   @override
   AnimationController createAnimationController() => AnimationController(
     duration: transitionDuration,
     reverseDuration: reverseTransitionDuration,
     debugLabel: debugLabel,
-    vsync: SteadyStartTicks(navigator!),
+    vsync: SteadyStartTicks(
+      navigator!,
+      held: () => _holds > 0 && controller?.status == AnimationStatus.forward,
+    ),
   );
 }
 
@@ -183,6 +220,8 @@ abstract final class MosixMotion {
   static final SpringDescription _standardSpring = _spring(350);
   static final SpringDescription _slowSpring = _spring(500);
   static final SpringDescription _snappySpring = _spring(350, 0.15);
+  static final SpringDescription _carrySpring = _spring(480, 0.15);
+  static final SpringDescription _landingSpring = _spring(500, 0.22);
   static final SpringDescription _glassPressSpring = _spring(300, 0.25);
   static final SpringDescription _glassMorphSpring = _spring(480, 0.22);
   static final SpringDescription _effectsFastSpring = _spring(150);
@@ -199,9 +238,19 @@ abstract final class MosixMotion {
   static SpringDescription get slowSpring => MotionPace.spring(_slowSpring);
 
   /// A control with a physical feel that lands with a slight bounce, as the
-  /// system's `snappy` spring: a selection pill, a switch thumb. Not for a
-  /// surface whose size resizes other content.
+  /// system's `snappy` spring: a switch thumb. Not for a surface whose size
+  /// resizes other content.
   static SpringDescription get snappySpring => MotionPace.spring(_snappySpring);
+
+  /// A selection carried to another slot, in a tab bar or a segmented
+  /// control: the bounce of [snappySpring], slow enough to see the glass
+  /// travel.
+  static SpringDescription get carrySpring => MotionPace.spring(_carrySpring);
+
+  /// A full-screen surface dragged shut: it lands with its weight, a few
+  /// points past its resting place, and returns.
+  static SpringDescription get landingSpring =>
+      MotionPace.spring(_landingSpring);
 
   /// Tactile Liquid Glass press and release: responsive swell with crisp
   /// elastic rebound, sitting between Apple's `snappy` and `bouncy` presets.

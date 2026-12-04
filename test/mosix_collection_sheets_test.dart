@@ -39,9 +39,22 @@ class _Collections extends LibraryCollectionsNotifier {
   final additions = <String>[];
   final createdNames = <String>[];
   final pendingAdditions = <Completer<void>>[];
+  final pendingToggles = <Completer<void>>[];
 
   @override
   LibraryCollectionsState build() => LibraryCollectionsState(isLoaded: true);
+
+  @override
+  Future<bool> toggleLoved(Track track) async {
+    if (pendingToggles.isNotEmpty) await pendingToggles.removeAt(0).future;
+    return true;
+  }
+
+  @override
+  Future<bool> toggleWishlist(Track track) async {
+    if (pendingToggles.isNotEmpty) await pendingToggles.removeAt(0).future;
+    return true;
+  }
 
   @override
   Future<String> createPlaylist(String name) async {
@@ -175,6 +188,36 @@ void main() {
       await tester.pumpAndSettle();
       expect(copied, 'https://www.deezer.com/track/42');
       expect(find.text('Deezer URL copied to clipboard'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final (label, message) in [
+    ('Add to Loved', '"Example track" added to Loved'),
+    ('Add to Wishlist', '"Example track" added to Wishlist'),
+  ]) {
+    testWidgets('Material track menu confirms a slow "$label"', (tester) async {
+      final save = Completer<void>();
+      final collections = _Collections()..pendingToggles.add(save);
+      await tester.pumpWidget(
+        _app(
+          const TrackCollectionQuickActions(track: _track),
+          collections,
+          brightness: Brightness.light,
+          mosix: false,
+        ),
+      );
+      await tester.tap(find.byType(TrackCollectionQuickActions));
+      await tester.pumpAndSettle();
+      final action = find.text(label);
+      await tester.ensureVisible(action);
+      await tester.tap(action);
+      // The save outlasts the menu's closing.
+      await tester.pumpAndSettle();
+      expect(find.byType(AppScrollableSheet), findsNothing);
+      save.complete();
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -318,7 +361,15 @@ void main() {
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
       expect(collections.additions, ['Evening music']);
-      expect(find.byType(MosixGlassPanel), findsNothing);
+      expect(find.text('Done'), findsNothing);
+      // Only the confirmation is still on glass once the sheet has closed.
+      final added = find.text('Added to "Evening music"');
+      expect(added, findsOneWidget);
+      expect(
+        find.ancestor(of: added, matching: find.byType(MosixGlassPanel)),
+        findsOneWidget,
+      );
+      expect(find.byType(MosixGlassPanel), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

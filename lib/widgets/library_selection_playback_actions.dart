@@ -6,6 +6,7 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/hires_batch_check_sheet.dart';
 import 'package:mosix/widgets/link/link_actions.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
@@ -82,8 +83,17 @@ class LibrarySelectionPlaybackActions extends ConsumerWidget {
           onPressed: items.isEmpty
               ? null
               : () async {
+                  final root = Navigator.of(
+                    context,
+                    rootNavigator: true,
+                  ).context;
                   final controller = ref.read(musicPlayerControllerProvider);
-                  await controller.enqueueLibraryItems(items, playNext: next);
+                  await enqueueLibraryItemsWithFeedback(
+                    root,
+                    controller,
+                    items,
+                    playNext: next,
+                  );
                   if (context.mounted) onClose();
                 },
         ),
@@ -118,4 +128,28 @@ class LibrarySelectionPlaybackActions extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Queues [items] and confirms it on [context], as the queue swipe does.
+Future<void> enqueueLibraryItemsWithFeedback(
+  BuildContext context,
+  MusicPlayerController controller,
+  List<UnifiedLibraryItem> items, {
+  required bool playNext,
+}) async {
+  try {
+    await controller.enqueueLibraryItems(items, playNext: playNext);
+  } catch (error) {
+    if (context.mounted) showCannotOpenFileSnackBar(context, error);
+    return;
+  }
+  if (!context.mounted) return;
+  showAppSnackBar(
+    context,
+    content: Text(
+      playNext
+          ? context.l10n.snackbarPlayingNext
+          : context.l10n.snackbarAddedToQueueGeneric,
+    ),
+  );
 }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/services/spatial_audio.dart';
@@ -60,6 +61,7 @@ class SettingsSearchCatalog {
     AppLocalizations l10n, {
     bool androidAudio = false,
     bool builtInPlayer = true,
+    bool showsRadioTab = false,
   }) : extensions = [
          SettingsSearchEntry(
            icon: Icons.low_priority,
@@ -237,6 +239,16 @@ class SettingsSearchCatalog {
                'hi-res',
              ],
            ),
+           SettingsSearchEntry(
+             icon: Icons.audio_file_outlined,
+             title: l10n.albumTrackFormatSetting,
+             keywords: const ['album', 'format', 'flac', 'codec'],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.timer_outlined,
+             title: l10n.albumTrackDurationSetting,
+             keywords: const ['album', 'time', 'duration', 'length'],
+           ),
            if (!isDesktopPlatform && !isAndroidTv)
              SettingsSearchEntry(
                icon: Icons.queue_music,
@@ -263,9 +275,10 @@ class SettingsSearchCatalog {
              keywords: const ['local music'],
            ),
            SettingsSearchEntry(
-             icon: Icons.folder_outlined,
-             title: l10n.libraryFolder,
-             keywords: const ['local path', 'scan folder'],
+             icon: Icons.create_new_folder_outlined,
+             title: l10n.libraryAddFolder,
+             subtitle: l10n.libraryAddFolderSubtitle,
+             keywords: const ['library folder', 'local path', 'scan folder'],
            ),
            SettingsSearchEntry(
              icon: Icons.content_copy_outlined,
@@ -395,7 +408,7 @@ class SettingsSearchCatalog {
              ],
            ),
            SettingsSearchEntry(
-             icon: Icons.speed,
+             icon: Icons.speed_outlined,
              title: l10n.playbackTempoTitle,
              subtitle: l10n.playbackTempoDescription,
              keywords: const [
@@ -471,6 +484,24 @@ class SettingsSearchCatalog {
              ],
            ),
            SettingsSearchEntry(
+             icon: Icons.replay,
+             title: l10n.settingsSkipBack,
+             subtitle: l10n.settingsSkipBackSubtitle,
+             keywords: const ['podcast', 'audiobook', 'rewind', 'seconds'],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.forward_30,
+             title: l10n.settingsSkipForward,
+             subtitle: l10n.settingsSkipForwardSubtitle,
+             keywords: const ['podcast', 'audiobook', 'seconds'],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.history,
+             title: l10n.settingsResumeRewind,
+             subtitle: l10n.settingsResumeRewindSubtitle,
+             keywords: const ['podcast', 'audiobook', 'resume'],
+           ),
+           SettingsSearchEntry(
              icon: Icons.insights_outlined,
              title: l10n.listeningStats,
              subtitle: l10n.listeningStatsDescription,
@@ -482,6 +513,19 @@ class SettingsSearchCatalog {
              subtitle: l10n.motionArtworkDescription,
              keywords: const ['canvas', 'video', 'animation'],
            ),
+           if (!isDesktopPlatform)
+             SettingsSearchEntry(
+               icon: Icons.fullscreen,
+               title: l10n.motionArtworkFullScreen,
+               subtitle: l10n.motionArtworkFullScreenDescription,
+               keywords: const [
+                 'mosix',
+                 'immersive',
+                 'animated cover',
+                 'status bar',
+                 'layar penuh',
+               ],
+             ),
            SettingsSearchEntry(
              icon: Icons.open_in_new,
              title: l10n.libraryExternalPlayer,
@@ -541,6 +585,12 @@ class SettingsSearchCatalog {
              keywords: const ['artwork', 'cover', 'blur', 'fade', 'gradient'],
            ),
            SettingsSearchEntry(
+             icon: Icons.photo_size_select_large_outlined,
+             title: l10n.playerCoverSize,
+             subtitle: l10n.playerCoverSizeDescription,
+             keywords: const ['artwork', 'cover', 'size', 'smaller', 'sampul'],
+           ),
+           SettingsSearchEntry(
              icon: Icons.fit_screen_outlined,
              title: l10n.playerCoverWhole,
              subtitle: l10n.playerCoverWholeDescription,
@@ -551,6 +601,19 @@ class SettingsSearchCatalog {
                'cut',
                'fit',
                'square',
+             ],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.blur_on,
+             title: l10n.playerMovingBackground,
+             subtitle: l10n.playerMovingBackgroundDescription,
+             keywords: const [
+               'mosix',
+               'animated background',
+               'fluid',
+               'blur',
+               'cover colours',
+               'latar',
              ],
            ),
            SettingsSearchEntry(
@@ -698,6 +761,23 @@ class SettingsSearchCatalog {
                  'spasial',
                ],
              ),
+           if (isDesktopPlatform &&
+               defaultTargetPlatform == TargetPlatform.windows)
+             SettingsSearchEntry(
+               icon: Icons.surround_sound_outlined,
+               title: l10n.windowsDolbyEngine,
+               subtitle: l10n.windowsDolbyEngineDescription,
+               keywords: const [
+                 'dolby',
+                 'atmos',
+                 'e-ac-3',
+                 'eac3',
+                 'ac-4',
+                 'ac4',
+                 'spatial',
+                 'surround',
+               ],
+             ),
            if (isDesktopPlatform)
              SettingsSearchEntry(
                icon: Icons.speaker_outlined,
@@ -769,12 +849,58 @@ class SettingsSearchCatalog {
            keywords: const ['different quality', 'multiple versions'],
          ),
        ],
+       // The page is listed only with the built-in player.
+       spoken = [
+         SettingsSearchEntry(
+           icon: Icons.radio_outlined,
+           title: l10n.settingsRadioTab,
+           subtitle: l10n.settingsRadioTabSubtitle,
+           keywords: const ['radio', 'podcast', 'audiobook', 'navigation'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.refresh,
+           title: l10n.settingsPodcastAutoRefresh,
+           subtitle: l10n.settingsPodcastAutoRefreshSubtitle,
+           keywords: const ['podcast', 'refresh', 'feed', 'update'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.notifications_outlined,
+           title: l10n.settingsPodcastNotice,
+           subtitle: l10n.settingsPodcastNoticeSubtitle,
+           keywords: const ['podcast', 'notification', 'alert'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.download_outlined,
+           title: l10n.settingsPodcastAutoDownload,
+           subtitle: l10n.settingsPodcastAutoDownloadSubtitle,
+           keywords: const ['podcast', 'offline', 'automatic'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.delete_sweep_outlined,
+           title: l10n.settingsPodcastRemovePlayed,
+           subtitle: l10n.settingsPodcastRemovePlayedSubtitle,
+           keywords: const ['podcast', 'storage', 'space', 'clean'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.sd_storage_outlined,
+           title: l10n.settingsPodcastDownloads,
+           keywords: const ['podcast', 'storage', 'space', 'size'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.folder_outlined,
+           title: l10n.settingsAudiobookFolders,
+           subtitle: l10n.settingsAudiobookFoldersSubtitle,
+           keywords: const ['audiobook', 'books', 'folder', 'scan'],
+         ),
+       ],
        lyrics = _forPlayer(
          builtInPlayer,
          {
            l10n.lyricsKeepScreenOn,
            l10n.lyricsLockScreen,
            l10n.lyricsLockScreenKeepTitle,
+           l10n.lyricsLockScreenNotification,
+           l10n.lyricsLockScreenWidget,
            l10n.lyricsPlayerPreview,
            l10n.lyricsRomanize,
            l10n.lyricsRomanizedMainLine,
@@ -798,6 +924,20 @@ class SettingsSearchCatalog {
                title: l10n.lyricsLockScreenKeepTitle,
                subtitle: l10n.lyricsLockScreenKeepTitleSubtitle,
                keywords: const ['lockscreen', 'lyrics', 'artist', 'track name'],
+             ),
+           if (defaultTargetPlatform == TargetPlatform.android)
+             SettingsSearchEntry(
+               icon: Icons.notifications_outlined,
+               title: l10n.lyricsLockScreenNotification,
+               subtitle: l10n.lyricsLockScreenNotificationSubtitle,
+               keywords: const ['lockscreen', 'lyrics', 'media controls'],
+             ),
+           if (!isDesktopPlatform)
+             SettingsSearchEntry(
+               icon: Icons.widgets_outlined,
+               title: l10n.lyricsLockScreenWidget,
+               subtitle: l10n.lyricsLockScreenWidgetSubtitle,
+               keywords: const ['lockscreen', 'lyrics', 'home screen'],
              ),
            SettingsSearchEntry(
              icon: Icons.lyrics_outlined,
@@ -906,11 +1046,6 @@ class SettingsSearchCatalog {
            title: l10n.downloadAskBeforeDownload,
            subtitle: l10n.downloadAskQualitySubtitle,
            keywords: const ['quality picker', 'ask quality'],
-         ),
-         SettingsSearchEntry(
-           icon: Icons.audiotrack,
-           title: l10n.downloadLossyFormat,
-           keywords: const ['mp3', 'aac', 'opus'],
          ),
          SettingsSearchEntry(
            icon: Icons.verified_outlined,
@@ -1107,6 +1242,18 @@ class SettingsSearchCatalog {
        ],
        app = [
          SettingsSearchEntry(
+           icon: Icons.tab_outlined,
+           title: l10n.optionsStartupTab,
+           subtitle: l10n.optionsStartupTabSubtitle,
+           keywords: [
+             'default tab',
+             l10n.navHome,
+             l10n.mosixSearch,
+             l10n.navLibrary,
+             if (showsRadioTab) l10n.navRadio,
+           ],
+         ),
+         SettingsSearchEntry(
            icon: Icons.extension,
            title: l10n.optionsExtensionStore,
            subtitle: l10n.optionsExtensionStoreSubtitle,
@@ -1210,7 +1357,6 @@ class SettingsSearchCatalog {
          SettingsSearchEntry(
            icon: Icons.delete_sweep_outlined,
            title: l10n.cacheClearAll,
-           targetLabel: l10n.cacheSectionMaintenance,
            keywords: const ['delete all cache'],
          ),
        ],
@@ -1345,6 +1491,9 @@ class SettingsSearchCatalog {
   final List<SettingsSearchEntry> playback;
   final List<SettingsSearchEntry> metadata;
   final List<SettingsSearchEntry> lyrics;
+
+  /// The Podcasts and audiobooks page.
+  final List<SettingsSearchEntry> spoken;
   final List<SettingsSearchEntry> download;
   final List<SettingsSearchEntry> files;
   final List<SettingsSearchEntry> app;

@@ -29,6 +29,9 @@ import 'package:mosix/services/listening_rewind.dart';
 import 'package:mosix/services/listening_statistics.dart';
 import 'package:mosix/services/user_profile_store.dart';
 import 'package:mosix/theme/app_theme.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/expressive_button.dart';
+import 'package:mosix/widgets/mosix_chrome.dart' show MosixGlassPanel;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_settings.dart';
@@ -666,6 +669,19 @@ void main() {
         ...ProfileCardStyle.defaultParts,
         ProfileCardPart.sound,
       });
+      // A thin line sets the parts apart, upright between the two that sit
+      // side by side.
+      final lines = tester
+          .widgetList<ProfileCardHairline>(
+            find.descendant(
+              of: card,
+              matching: find.byType(ProfileCardHairline),
+            ),
+          )
+          .toList();
+      expect(lines, hasLength(6));
+      expect(lines.where((line) => line.upright), hasLength(1));
+      expect(lines.every((line) => line.color.a < 0.2), isTrue);
 
       // Without the name the card speaks of the listening.
       await tester.ensureVisible(find.text('Name and photo'));
@@ -692,6 +708,93 @@ void main() {
       expect(find.text('Profile card saved'), findsOneWidget);
     });
   }
+
+  testWidgets('a saved card is announced in the Mosix style', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    final temp = Directory.systemTemp.createTempSync('profile_card_test');
+    messenger.setMockMethodCallHandler(paths, (_) async => temp.path);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(paths, null);
+      temp.deleteSync(recursive: true);
+    });
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var saved = 0;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          initialSettingsProvider.overrideWithValue(const AppSettings()),
+        ],
+        child: MaterialApp(
+          theme: MosixTheme.build(Brightness.dark),
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ProfileShareScreen(
+            profile: const UserProfile(name: 'Example Name'),
+            overview: _overview(),
+            saveImage: (name, png) async {
+              saved++;
+              return true;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Save').hitTestable().first);
+      for (var i = 0; i < 40 && saved == 0; i++) {
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+    });
+    await tester.pump();
+    expect(saved, 1);
+    // Mosix shows its glass message, not a Material snack bar.
+    expect(
+      find.ancestor(
+        of: find.text('Profile card saved'),
+        matching: find.byType(MosixGlassPanel),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('only Save shows where an image cannot be shared', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: ProfileShareScreen(
+          profile: const UserProfile(name: 'Example Name'),
+          overview: _overview(),
+          canShare: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Share'), findsNothing);
+    final save = tester.widget<ExpressiveButton>(
+      find.ancestor(
+        of: find.text('Save'),
+        matching: find.byType(ExpressiveButton),
+      ),
+    );
+    expect(save.onPressed, isNotNull);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('a wide page keeps every section inside the pane', (
     tester,

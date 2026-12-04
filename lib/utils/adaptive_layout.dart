@@ -3,6 +3,7 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/widgets/scaled_drag_proxy.dart';
+import 'package:mosix/widgets/settings_form.dart';
 
 /// Keeps touch-first tablets on the bottom navigation used by phones. A rail
 /// is reserved for genuinely desktop-width windows; the old 600dp threshold
@@ -21,6 +22,32 @@ bool useNavigationRailForWidth(double width) =>
 /// The Material theme follows Material's expanded window class.
 bool useMaterialNavigationRailForWidth(double width) =>
     width >= expandedLayoutBreakpoint;
+
+/// The narrowest window that holds the player's cover beside its controls.
+const double playerTwoPaneMinWidth = 560;
+
+/// Windows shorter than this cannot stack a full cover over the player's
+/// controls, and have no height for a page's large title. Every phone's
+/// main screen is taller; cover screens run from about 370 to 460.
+const double shortWindowHeight = 480;
+
+/// A flip phone's cover screen, or a phone's half of a split screen.
+bool isShortWindow(Size size) => size.height < shortWindowHeight;
+
+/// Whether the full player puts the cover beside the controls: a window
+/// wider than tall with room for two panes.
+bool playerLandscape(Size size) =>
+    size.width > size.height && size.width >= playerTwoPaneMinWidth;
+
+/// Whether the full player is one short column, a small cover beside the
+/// title over the controls: a flip phone's cover screen, a split screen half.
+bool playerShort(Size size) => !playerLandscape(size) && isShortWindow(size);
+
+/// The largest side of the full player's cover card. A tablet has room for a
+/// larger cover than a phone, where 360 already fills the width. Divided by
+/// the Interface size, so the cover stays as large on screen at any setting.
+double playerCoverMaxSize(Size size, {double userScale = 1}) =>
+    (size.shortestSide * userScale >= 600 ? 520 : 360) / userScale;
 
 /// Explicit horizontal safe spacing for controls drawn in full-bleed detail
 /// headers. iOS reports no left/right safe-area inset in portrait, so toolbar
@@ -56,17 +83,32 @@ EdgeInsets _scaledInsets(EdgeInsets value, double divisor) => EdgeInsets.only(
 /// The scale [AdaptiveUiScaler] applies below it: one logical pixel there
 /// covers [scale] logical pixels of the window.
 class AdaptiveUiScale extends InheritedWidget {
-  const AdaptiveUiScale({super.key, required this.scale, required super.child});
+  const AdaptiveUiScale({
+    super.key,
+    required this.scale,
+    this.userScale = 1,
+    required super.child,
+  });
 
   final double scale;
+
+  /// The part of [scale] that is the Interface size setting.
+  final double userScale;
 
   /// 1 outside an [AdaptiveUiScaler].
   static double of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AdaptiveUiScale>()?.scale ?? 1;
 
+  /// The Interface size setting; 1 outside an [AdaptiveUiScaler].
+  static double userOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<AdaptiveUiScale>()
+          ?.userScale ??
+      1;
+
   @override
   bool updateShouldNotify(AdaptiveUiScale oldWidget) =>
-      scale != oldWidget.scale;
+      scale != oldWidget.scale || userScale != oldWidget.userScale;
 }
 
 /// Scales the complete app surface on tablets and TVs, and by the Interface
@@ -106,6 +148,7 @@ class _AdaptiveUiScalerState extends State<AdaptiveUiScaler> {
     final content = AdaptiveUiScale(
       key: _contentKey,
       scale: scale,
+      userScale: widget.userScale,
       child: widget.child,
     );
     if (scale == 1) return content;
@@ -156,31 +199,38 @@ double wideInsetForWidth(
   double contentMaxWidth = defaultWideContentMaxWidth,
 }) => maxWidth > contentMaxWidth ? (maxWidth - contentMaxWidth) / 2 : 0;
 
-/// Horizontal inset that centers full-width list content on tablets/landscape;
-/// zero on phones, so rows stop stretching across the whole screen. Mosix
-/// desktop pages run across the whole content pane and center
-/// only past [desktopContentMaxWidth]. Material desktop pages center past
+/// Horizontal inset that centers full-width list content on a very wide
+/// window; zero on phones and on most tablets, whose pages fill the screen.
+/// Mosix pages run across the whole content pane and center only past
+/// [desktopContentMaxWidth]. Material pages center past
 /// [desktopMaterialContentMaxWidth], so long lists keep a reading width
-/// instead of stretching across a wide window.
-double wideListInset(BuildContext context, {double? contentMaxWidth}) =>
-    wideInsetForWidth(
-      // Width only, so a height change does not rebuild the caller.
-      MediaQuery.widthOf(context),
-      contentMaxWidth:
-          contentMaxWidth ??
-          (isDesktopPlatform
-              ? (context.isMosix
-                    ? desktopContentMaxWidth
-                    : desktopMaterialContentMaxWidth)
-              : defaultWideContentMaxWidth),
-    );
+/// instead of stretching across a wide window. In the Mosix desktop
+/// Settings form, content starts at the form column's edge.
+double wideListInset(BuildContext context, {double? contentMaxWidth}) {
+  // Width only, so a height change does not rebuild the caller.
+  final width = MediaQuery.widthOf(context);
+  if (contentMaxWidth == null && MosixSettingsForm.of(context)) {
+    final inset = settingsFormColumn(width).left + SettingsFormMetrics.edge;
+    return inset > 16 ? inset - 16 : 0;
+  }
+  return wideInsetForWidth(
+    width,
+    contentMaxWidth:
+        contentMaxWidth ??
+        (context.isMosix
+            ? desktopContentMaxWidth
+            : desktopMaterialContentMaxWidth),
+  );
+}
 
 /// The Home tab's extra side inset. Material desktop runs Home across the
 /// whole pane, as M3 panes do, with the 24dp margin of expanded and larger
 /// windows (the 16dp phone edge plus 8), so its cover shelves reach the
-/// edge; elsewhere Home centers with [wideListInset].
-double homeContentInset(BuildContext context) =>
-    isDesktopPlatform && !context.isMosix ? 8 : wideListInset(context);
+/// edge; elsewhere Home centers with [wideListInset]. Mosix desktop adds 10
+/// for the reference app's 34pt page margin.
+double homeContentInset(BuildContext context) => isDesktopPlatform
+    ? (context.isMosix ? wideListInset(context) + 10 : 8)
+    : wideListInset(context);
 
 const double desktopContentMaxWidth = 1600;
 

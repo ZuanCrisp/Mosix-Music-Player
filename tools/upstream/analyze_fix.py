@@ -7,7 +7,10 @@ Each round: `dart fix --apply`, the rule-based fixes below, format, analyze.
 What is left goes to Gemini one file at a time, with hints from the project
 (where a missing file moved to, the methods a class really has). An answer is
 kept only when the file has fewer problems and no new kind of problem
-afterwards. Run after `flutter pub get` and the l10n generator.
+afterwards. An AI fix of an error in lib/ usually adapts Mosix code to an
+upstream API change; it compiles, but may not do the same thing, so the
+report lists it for review. Run after `flutter pub get` and the l10n
+generator.
 
 Rule-based fixes:
 - unused, unnecessary and duplicate imports are removed;
@@ -453,8 +456,11 @@ def main():
                     with open(os.path.join(repo, path), "w", encoding="utf-8") as fh:
                         fh.write(change["old"])
                     reverted = True
+                fixed_errors = [f"{i['code']}: {i['message']}" for i in before_issues
+                                if i["path"] == path and i["severity"] == "ERROR"]
                 entry["ai"].append({"path": path, "model": change["model"], "before": len(old),
                                     "after": len(new), "kept": kept,
+                                    "fixed_errors": fixed_errors[:5],
                                     "new_problems": [f"{c}: {m}" for c, m in introduced][:5]})
             if reverted:
                 fmt(repo)

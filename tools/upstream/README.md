@@ -51,6 +51,7 @@ Semua ini harus lulus:
 | Merge | Semua konflik selesai, tidak ada tanda konflik tersisa |
 | Tanpa file "perlu review" | Tidak ada konflik yang terpaksa diselesaikan tanpa AI dengan menebak |
 | Penjaga branding | Tidak ada nama upstream baru, fitur yang dihapus tidak kembali, tidak ada logo asing |
+| Tanpa perubahan kode AI yang perlu dicek | AI tidak mengubah kode aplikasi (`lib/`) untuk memperbaiki error. Perubahan seperti itu biasanya menyesuaikan kode Mosix ke API upstream yang berubah: lolos compile, tapi belum tentu perilakunya sama |
 | flutter analyze | 0 masalah |
 | Test Flutter, Rust, extension store | Lulus semua |
 

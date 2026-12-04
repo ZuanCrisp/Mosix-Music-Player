@@ -57,6 +57,15 @@ def main():
                        f"{len(sync['needs_review'])} files to check" if sync["needs_review"] else "every conflict was settled with confidence"))
     checks.append(("Branding guard", not guard["block"],
                    f"{len(guard['block'])} findings" if guard["block"] else "clean"))
+    ai_code_fixes = []
+    for r in (analyze or {}).get("rounds", []):
+        for a in r.get("ai", []):
+            if a["kept"] and a["path"].startswith("lib/") and a.get("fixed_errors"):
+                ai_code_fixes.append(a)
+    if analyze is not None:
+        checks.append(("No AI code changes to review", not ai_code_fixes,
+                       f"{len(ai_code_fixes)} file{'' if len(ai_code_fixes) == 1 else 's'} in lib/ changed by AI to fix errors" if ai_code_fixes
+                       else "AI changed no app code to fix errors"))
     if analyze is None:
         checks.append(("flutter analyze", False, "did not run"))
     else:
@@ -138,6 +147,14 @@ def main():
             kept = sum(1 for a in ai if a["kept"])
             lines.append(f"- Round {r['round']}: {r['after_rules']} problems after the automatic fixes, "
                          f"AI fixed {kept}/{len(ai)} files, {r['after']} left")
+        if ai_code_fixes:
+            lines.append("### AI code changes to check\n")
+            lines.append("These files in lib/ did not compile after the merge, usually because upstream "
+                         "changed an API that Mosix code uses. The AI changed them so they compile, but "
+                         "the result may not behave the same. Check each one in the result branch:\n")
+            for a in ai_code_fixes:
+                lines.append(f"- `{a['path']}` ({a['model']}), fixed: " + "; ".join(a["fixed_errors"][:3]))
+            lines.append("")
         for note in analyze.get("rule_notes", [])[:30]:
             lines.append(f"- Rule fix: {note}")
         for r in analyze.get("rounds", []):

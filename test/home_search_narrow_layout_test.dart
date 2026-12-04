@@ -63,13 +63,13 @@ String _paintFingerprint(WidgetTester tester) {
 /// the phone rows records new values; the failure prints the fingerprint.
 const _baseFingerprints = {
   'phone Material': '626980f9bd20df8bab6ea9801af4a443382b677c',
-  'phone Mosix': 'fdb2d883c823fea4b10c4ade453b512d3385744c',
-  'landscape phone Material': '6a53108ff9ab5781284800bf5cc095f8d65002a3',
-  'landscape phone Mosix': 'ffec92612a26d821ef911e986f69f34cea681f58',
+  'phone Mosix': '1558e2070357ace9c20c5377e844cbac9893c1b0',
+  'landscape phone Material': '447d352a8108de7cf949d2f62f94f17a9811ba6a',
+  'landscape phone Mosix': 'a0141ab4bb7b329f99f47e46a92d39165e6b6def',
   'portrait tablet Material': '8ca861072d7c1d1c2de404e16f2fc753c9f44a52',
-  'portrait tablet Mosix': 'be37a142b11cdf205b5d632d6480df54ce644bcd',
+  'portrait tablet Mosix': 'fd80e6db9e933a930bb257fc39abb9fb05919bd7',
   'narrow desktop window Material': 'f9a1688de56a7c829a9f11857f2590e2d70b31b7',
-  'narrow desktop window Mosix': '6cf92825a5fdbc0849fc8c99db2bcf8e3a837abb',
+  'narrow desktop window Mosix': '38cfb81fed2348c96dec301007f5083ff1f485aa',
 };
 
 void main() {

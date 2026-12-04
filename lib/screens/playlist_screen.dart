@@ -45,6 +45,7 @@ import 'package:mosix/widgets/collection_suggestions_section.dart';
 import 'package:mosix/widgets/downloadable_cover.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/mosix_artist_header.dart';
+import 'package:mosix/widgets/playlist_filter_field.dart';
 
 class PlaylistScreen extends ConsumerStatefulWidget {
   final String playlistName;
@@ -488,7 +489,6 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
   );
 
   Future<void> _showSortOptions(BuildContext context) async {
-    final filterController = TextEditingController(text: _filterQuery);
     var temporaryFilter = _filterQuery;
     final options = <(String, String)>[
       ('playlist', context.l10n.playlistTrackOrder),
@@ -499,76 +499,53 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
       ('album-asc', context.l10n.libraryFilterSortAlbumAsc),
       ('album-desc', context.l10n.libraryFilterSortAlbumDesc),
     ];
-    try {
-      await showAppBottomSheet<void>(
-        context: context,
-        title: context.l10n.playlistSortAndFilter,
-        builder: (sheetContext) => StatefulBuilder(
-          builder: (context, setSheetState) => SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: TextField(
-                    controller: filterController,
-                    decoration: InputDecoration(
-                      labelText: context.l10n.playlistFilterTracks,
-                      prefixIcon: const Icon(Icons.search),
-                      suffixIcon: temporaryFilter.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: context.l10n.libraryFilterReset,
-                              onPressed: () {
-                                filterController.clear();
-                                setSheetState(() => temporaryFilter = '');
-                              },
-                              icon: const Icon(Icons.close),
-                            ),
-                    ),
-                    onChanged: (value) =>
-                        setSheetState(() => temporaryFilter = value),
-                  ),
-                ),
-                for (final (mode, label) in options)
-                  ListTile(
-                    title: Text(label),
-                    trailing: _sortMode == mode
-                        ? const Icon(Icons.check)
-                        : null,
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      if (!mounted) return;
-                      exitSelectionMode();
-                      setState(() {
-                        _sortMode = mode;
-                        _filterQuery = temporaryFilter;
-                      });
-                    },
-                  ),
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: () {
-                        Navigator.of(sheetContext).pop();
-                        if (!mounted) return;
-                        exitSelectionMode();
-                        setState(() => _filterQuery = temporaryFilter);
-                      },
-                      child: Text(context.l10n.libraryFilterApply),
-                    ),
-                  ),
-                ),
-              ],
+    await showAppBottomSheet<void>(
+      context: context,
+      title: context.l10n.playlistSortAndFilter,
+      builder: (sheetContext) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: PlaylistFilterField(
+                initialValue: temporaryFilter,
+                onChanged: (value) => temporaryFilter = value,
+              ),
             ),
-          ),
+            for (final (mode, label) in options)
+              ListTile(
+                title: Text(label),
+                trailing: _sortMode == mode ? const Icon(Icons.check) : null,
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  if (!mounted) return;
+                  exitSelectionMode();
+                  setState(() {
+                    _sortMode = mode;
+                    _filterQuery = temporaryFilter;
+                  });
+                },
+              ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () {
+                    Navigator.of(sheetContext).pop();
+                    if (!mounted) return;
+                    exitSelectionMode();
+                    setState(() => _filterQuery = temporaryFilter);
+                  },
+                  child: Text(context.l10n.libraryFilterApply),
+                ),
+              ),
+            ),
+          ],
         ),
-      );
-    } finally {
-      filterController.dispose();
-    }
+      ),
+    );
   }
 
   void _sharePlaylist(BuildContext button) =>

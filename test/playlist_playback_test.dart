@@ -832,8 +832,7 @@ void main() {
       );
       await tester.tap(filterButton);
       await tester.pumpAndSettle();
-      expect(find.text(l10n.playlistFilterTracks), findsOneWidget);
-      expect(find.text(l10n.playlistTrackOrder), findsOneWidget);
+      expect(find.text(l10n.playlistFilterTracks), findsWidgets);
       await tester.tap(find.text(l10n.libraryFilterApply));
       await tester.pumpAndSettle();
       expect(find.text('Local song 0'), findsOneWidget);

@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/collection_scaffold.dart';
+import 'package:mosix/widgets/playlist_filter_field.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_link_transfer_actions.dart';
@@ -229,62 +230,40 @@ class _LibraryTracksFolderScreenState
   }
 
   Future<void> _showPlaylistFilterSheet(BuildContext context) async {
-    final controller = TextEditingController(text: _playlistFilterQuery);
     var filterQuery = _playlistFilterQuery;
-    try {
-      await showAppBottomSheet<void>(
-        context: context,
-        title: context.l10n.playlistFilterTracks,
-        maxHeightFactor: 0.9,
-        builder: (sheetContext) => StatefulBuilder(
-          builder: (context, setSheetState) => SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: TextField(
-                    controller: controller,
-                    autofocus: true,
-                    decoration: InputDecoration(
-                      labelText: context.l10n.playlistFilterTracks,
-                      prefixIcon: const Icon(Icons.search),
-                      suffixIcon: filterQuery.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: context.l10n.libraryFilterReset,
-                              onPressed: () {
-                                controller.clear();
-                                setSheetState(() => filterQuery = '');
-                              },
-                              icon: const Icon(Icons.close),
-                            ),
-                    ),
-                    onChanged: (value) =>
-                        setSheetState(() => filterQuery = value),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: FilledButton(
-                    onPressed: () {
-                      Navigator.of(sheetContext).pop();
-                      if (!mounted) return;
-                      exitSelectionMode();
-                      setState(() => _playlistFilterQuery = filterQuery);
-                    },
-                    child: Text(context.l10n.libraryFilterApply),
-                  ),
-                ),
-              ],
+    await showAppBottomSheet<void>(
+      context: context,
+      title: context.l10n.playlistFilterTracks,
+      maxHeightFactor: 0.9,
+      builder: (sheetContext) => SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: PlaylistFilterField(
+                initialValue: filterQuery,
+                autofocus: true,
+                onChanged: (value) => filterQuery = value,
+              ),
             ),
-          ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: FilledButton(
+                onPressed: () {
+                  Navigator.of(sheetContext).pop();
+                  if (!mounted) return;
+                  exitSelectionMode();
+                  setState(() => _playlistFilterQuery = filterQuery);
+                },
+                child: Text(context.l10n.libraryFilterApply),
+              ),
+            ),
+          ],
         ),
-      );
-    } finally {
-      controller.dispose();
-    }
+      ),
+    );
   }
 
   /// Why the playlist's songs could not be read; null while none failed.

@@ -328,6 +328,7 @@ jobs:
       - name: Merge into the branch and start the release
         id: release
         if: >-
+          !cancelled() &&
           needs.sync.outputs.skip != 'true' && needs.sync.outputs.pushed == 'true' &&
           ((steps.report.outputs.green == 'true' && github.event.inputs.auto_release == 'true') ||
            github.event.inputs.force_release == 'true')

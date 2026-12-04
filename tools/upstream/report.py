@@ -10,6 +10,10 @@ RESULTS holds sync.json, brand.json, guard.json, store.json and analyze.json
 import argparse
 import json
 import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from gemini import summary_markdown  # noqa: E402
 
 
 def load(folder, name):
@@ -91,18 +95,13 @@ def main():
     lines.append("")
 
     if sync:
-        g = sync.get("gemini") or {}
-        lines.append("## AI (Gemini)\n")
-        if g.get("keys"):
-            lines.append(f"- API key terpasang: {g['keys']}")
-            lines.append(f"- Model (urutan dipakai): {', '.join(g.get('models') or []) or '-'}")
-            used = g.get("answers_by_model") or {}
-            lines.append(f"- Jawaban dipakai per model: {', '.join(f'{k}: {v}' for k, v in used.items()) or 'tidak ada'}")
-            for event in (g.get("events") or [])[-10:]:
-                lines.append(f"- {event}")
-        else:
-            lines.append("- Tidak ada API key Gemini, semua konflik diselesaikan dengan aturan (non-AI).")
+        lines.append("## AI (Gemini) saat merge\n")
+        lines.extend(summary_markdown(sync.get("gemini")))
         lines.append("")
+        if analyze and analyze.get("gemini"):
+            lines.append("## AI (Gemini) saat memperbaiki flutter analyze\n")
+            lines.extend(summary_markdown(analyze["gemini"]))
+            lines.append("")
 
         lines.append(f"## Konflik ({sync['conflicts']} file)\n")
         lines.append(f"Perubahan total: {sync.get('changed') or '-'}\n")

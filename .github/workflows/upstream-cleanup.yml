@@ -15,7 +15,7 @@ on:
         type: boolean
         default: true
       uninstall:
-        description: "Remove Upstream Sync from the repository (tools/upstream and both workflows)"
+        description: "Remove Upstream Sync from the repository (tools/upstream and its workflows)"
         type: boolean
         default: false
 
@@ -65,16 +65,15 @@ jobs:
           git checkout -q "$BRANCH"
           git config user.name "Mosix Sync"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git rm -rq --ignore-unmatch tools/upstream .github/workflows/upstream-sync.yml \
-            .github/workflows/upstream-cleanup.yml
+          git rm -rq --ignore-unmatch tools/upstream '.github/workflows/upstream-*.yml'
           git commit -q -m "chore: remove Upstream Sync"
           if git push origin "HEAD:$BRANCH"; then
             echo "Upstream Sync removed." | tee -a "$GITHUB_STEP_SUMMARY"
           else
             {
               echo "Could not push: the token cannot change workflow files."
-              echo "Delete these on github.com instead: tools/upstream/,"
-              echo ".github/workflows/upstream-sync.yml, .github/workflows/upstream-cleanup.yml"
+              echo "Delete these on github.com instead: tools/upstream/ and"
+              echo ".github/workflows/upstream-sync.yml, upstream-check.yml, upstream-cleanup.yml"
             } | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1
           fi

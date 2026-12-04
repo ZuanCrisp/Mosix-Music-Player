@@ -17,7 +17,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from gemini import Gemini  # noqa: E402
+from gemini import Gemini, install_cancel_handler  # noqa: E402
 
 FORMAT_PATHS = ["lib", "test", "integration_test"]
 IMPORT_CODES = {"unused_import", "unnecessary_import", "duplicate_import"}
@@ -90,31 +90,39 @@ def ai_fix(repo, gemini, rules, issues):
         full = os.path.join(repo, path)
         with open(full, encoding="utf-8") as fh:
             lines = fh.read().splitlines(keepends=True)
-        first = max(0, min(i["line"] for i in file_issues) - 1 - WINDOW)
-        last = min(len(lines), max(i["line"] for i in file_issues) + WINDOW)
-        if last - first > 600:  # very spread out: send the whole file if small enough
-            if len(lines) > 1500:
-                continue
-            first, last = 0, len(lines)
-        imports = [l for l in lines[:first] if l.lstrip().startswith(("import ", "export ", "part "))]
+        errors = sum(1 for i in file_issues if i["severity"] == "ERROR")
+        kind = "complex" if errors or len(file_issues) > 3 else "normal"
         problems = "\n".join(f"line {i['line']}: {i['severity']} {i['code']}: {i['message']}"
                              for i in file_issues[:40])
-        prompt = (
-            f"File: {path}\n"
-            "This Flutter file was just merged from a new upstream release and `dart analyze` "
-            "reports the problems below. Fix them with the smallest change, following the Mosix "
-            "rules (for example drop arguments and code for features Mosix removed rather than "
-            "adding the features back).\n\n"
-            f"Problems:\n{problems}\n\n"
-            f"Imports at the top of the file (for reference):\n{''.join(imports)}\n"
-            f"Lines {first + 1} to {last} of the file:\n<<<CODE\n{''.join(lines[first:last])}CODE>>>\n\n"
-            "Reply with the corrected version of exactly those lines, in this form and nothing else:\n"
-            "<<<FIXED\n<corrected lines>\nFIXED>>>\n"
-        )
-        reply, model = gemini.generate(prompt, system="You fix Dart analyzer problems.\n\n" + rules)
-        if not reply:
+        result, first, last = None, 0, 0
+        for window in (WINDOW, 8):  # a prompt that is too large is retried with a smaller window
+            first = max(0, min(i["line"] for i in file_issues) - 1 - window)
+            last = min(len(lines), max(i["line"] for i in file_issues) + window)
+            if last - first > 600:  # very spread out: send the whole file if small enough
+                if len(lines) > 1500:
+                    break
+                first, last = 0, len(lines)
+            imports = [l for l in lines[:first] if l.lstrip().startswith(("import ", "export ", "part "))]
+            prompt = (
+                f"File: {path}\n"
+                "This Flutter file was just merged from a new upstream release and `dart analyze` "
+                "reports the problems below. Fix them with the smallest change, following the Mosix "
+                "rules (for example drop arguments and code for features Mosix removed rather than "
+                "adding the features back).\n\n"
+                f"Problems:\n{problems}\n\n"
+                f"Imports at the top of the file (for reference):\n{''.join(imports)}\n"
+                f"Lines {first + 1} to {last} of the file:\n<<<CODE\n{''.join(lines[first:last])}CODE>>>\n\n"
+                "Reply with the corrected version of exactly those lines, in this form and nothing else:\n"
+                "<<<FIXED\n<corrected lines>\nFIXED>>>\n"
+            )
+            result = gemini.generate(prompt, system="You fix Dart analyzer problems.\n\n" + rules,
+                                     kind=kind)
+            if result.status not in ("too_large", "truncated") or (first == 0 and last == len(lines)):
+                break
+        if not result:
             continue
-        m = re.search(r"<<<FIXED[ \t]*\n(.*?)\n?FIXED>>>", reply, re.S)
+        model = result.model
+        m = re.search(r"<<<FIXED[ \t]*\n(.*?)\n?FIXED>>>", result.text, re.S)
         if not m:
             continue
         fixed = m.group(1)
@@ -135,6 +143,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--rounds", type=int, default=3)
     args = ap.parse_args()
+    install_cancel_handler()
     repo = os.path.abspath(args.mosix)
     with open(os.path.join(HERE, "MOSIX_RULES.md"), encoding="utf-8") as fh:
         rules = fh.read()
@@ -155,7 +164,7 @@ def main():
         entry = {"round": rnd, "after_rules": len(issues), "imports_removed_in": removed, "ai": []}
         if issues:
             if gemini is None:
-                gemini = Gemini()
+                gemini = Gemini(job="analyze")
             per_file_before = {}
             for issue in issues:
                 per_file_before[issue["path"]] = per_file_before.get(issue["path"], 0) + 1

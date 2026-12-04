@@ -22,7 +22,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from gemini import Gemini  # noqa: E402
+from gemini import Gemini, install_cancel_handler  # noqa: E402
 from rebrand import rebrand_tree  # noqa: E402
 
 HUNK = re.compile(
@@ -34,7 +34,10 @@ HUNK = re.compile(
 MARKER = re.compile(r"^(<<<<<<< |\|\|\|\|\|\|\| |=======$|>>>>>>> )", re.M)
 IMPORT_LINE = re.compile(r"^\s*((import|export|part)\s|$)")
 CONTEXT_LINES = 40
-MAX_HUNKS_PER_REQUEST = 10
+MAX_HUNKS = {"normal": 10, "complex": 4}
+COMPLEX_HUNK_LINES = 25   # a side longer than this makes a conflict complex
+COMPLEX_HUNKS_PER_FILE = 5
+MAX_BATCH_TOKENS = 60000  # keeps the answer well inside the model's output limit
 
 
 def log(msg):
@@ -267,6 +270,7 @@ class Resolver:
         self.rules = rules_text
         self.gemini = gemini
         self.files = []
+        self.ai_notes = {}
 
     def resolve_all(self):
         for path, stages in sorted(unmerged(self.repo).items()):
@@ -341,13 +345,8 @@ class Resolver:
             else:
                 pending.append(i)
         if pending and self.gemini.available:
-            for start in range(0, len(pending), MAX_HUNKS_PER_REQUEST):
-                batch = pending[start:start + MAX_HUNKS_PER_REQUEST]
-                answers, model = self.ask_ai(path, text, matches, batch)
-                for i in batch:
-                    if i in answers:
-                        decided[i] = {"text": answers[i], "method": f"AI ({model})",
-                                      "needs_review": False}
+            for kind, batch in self.plan_batches(path, text, matches, pending):
+                self.settle(path, text, matches, batch, kind, decided, CONTEXT_LINES)
         for i, m in enumerate(matches):
             if decided[i] is None:
                 t, method, review = rule_resolve(m.group("ours"), m.group("base"),
@@ -358,7 +357,8 @@ class Resolver:
                     t = m.group("ours")
                     method = "rule: kept Mosix (upstream side brings back a removed feature)"
                 if self.gemini.keys:
-                    method += " (AI gave no usable answer)"
+                    note = self.ai_notes.get(i) or "AI gave no usable answer"
+                    method += f" ({note})"
                 elif review:
                     method += " (no AI key set)"
                 decided[i] = {"text": t, "method": method, "needs_review": review}
@@ -374,7 +374,71 @@ class Resolver:
         out.append(text[last:])
         return "".join(out), hunks
 
-    def ask_ai(self, path, text, matches, batch):
+    def is_complex(self, path, matches, pending, i):
+        """Complex: a long conflict, a file with many conflicts, or code that
+        touches a feature Mosix removed."""
+        m = matches[i]
+        sides = [m.group("ours"), m.group("theirs"), m.group("base") or ""]
+        if max(side.count("\n") for side in sides) > COMPLEX_HUNK_LINES:
+            return True
+        if len(pending) >= COMPLEX_HUNKS_PER_FILE:
+            return True
+        words = self.policy.removed_words(path)
+        return any(w in side for w in words for side in sides)
+
+    def plan_batches(self, path, text, matches, pending):
+        """Group the open conflicts of a file into requests, by kind and size."""
+        groups = {"complex": [], "normal": []}
+        for i in pending:
+            groups["complex" if self.is_complex(path, matches, pending, i) else "normal"].append(i)
+        out = []
+        for kind in ("complex", "normal"):
+            batch, size = [], 0
+            for i in groups[kind]:
+                m = matches[i]
+                cost = (len(m.group(0)) + 2 * CONTEXT_LINES * 80) // 3
+                if batch and (len(batch) >= MAX_HUNKS[kind] or size + cost > MAX_BATCH_TOKENS):
+                    out.append((kind, batch))
+                    batch, size = [], 0
+                batch.append(i)
+                size += cost
+            if batch:
+                out.append((kind, batch))
+        return out
+
+    def settle(self, path, text, matches, batch, kind, decided, context, skip=()):
+        """Ask the AI about a batch. A prompt or answer that is too big is split
+        in halves; a single conflict is retried with less context. Conflicts
+        missing from an answer are asked once more, without that model."""
+        result, answers = self.ask_ai(path, text, matches, batch, kind, context, skip)
+        if result.status in ("too_large", "truncated"):
+            if len(batch) > 1:
+                half = len(batch) // 2
+                log(f"    {path}: {result.status}, splitting {len(batch)} conflicts")
+                self.settle(path, text, matches, batch[:half], kind, decided, context, skip)
+                self.settle(path, text, matches, batch[half:], kind, decided, context, skip)
+                return
+            if context > 0:
+                smaller = 10 if context > 10 else 0
+                log(f"    {path}: {result.status}, retrying with {smaller} lines of context")
+                self.settle(path, text, matches, batch, kind, decided, smaller, skip)
+                return
+        for i in batch:
+            if i in answers:
+                review = bool(result.lite)
+                decided[i] = {"text": answers[i],
+                              "method": f"AI {kind} ({result.model})" + (" [Lite: cek]" if review else ""),
+                              "needs_review": review}
+            elif result:
+                self.ai_notes[i] = f"{result.model} answered without this conflict"
+            else:
+                self.ai_notes[i] = f"AI: {result.note or result.status}"
+        missing = [i for i in batch if i not in answers]
+        if result and missing and not skip:
+            log(f"    {path}: {len(missing)} conflict(s) missing from the answer, asking again")
+            self.settle(path, text, matches, missing, kind, decided, context, skip=(result.model,))
+
+    def ask_ai(self, path, text, matches, batch, kind, context, skip=()):
         parts = [
             f"File: {path}\n",
             "Settle each numbered merge conflict below. OURS is the current Mosix code, "
@@ -386,8 +450,8 @@ class Resolver:
         ]
         for n, i in enumerate(batch, 1):
             m = matches[i]
-            before = text[:m.start()].splitlines(keepends=True)[-CONTEXT_LINES:]
-            after = text[m.end():].splitlines(keepends=True)[:CONTEXT_LINES]
+            before = text[:m.start()].splitlines(keepends=True)[-context:] if context else []
+            after = text[m.end():].splitlines(keepends=True)[:context] if context else []
             parts.append(
                 f"\n===== CONFLICT {n} =====\n"
                 f"--- code before ---\n{''.join(before)}"
@@ -398,25 +462,26 @@ class Resolver:
             )
         system = ("You merge upstream releases into Mosix Music Player, a Flutter and Rust app. "
                   "Be precise and keep the code compiling.\n\n" + self.rules)
-        reply, model = self.gemini.generate("".join(parts), system=system)
+        result = self.gemini.generate("".join(parts), system=system, kind=kind, skip=skip)
         answers = {}
-        if not reply:
-            return answers, None
+        if not result:
+            return result, answers
         for n, i in enumerate(batch, 1):
-            m = re.search(rf"<<<RESOLVED {n}[ \t]*\n(.*?)\n?RESOLVED {n}>>>", reply, re.S)
+            m = re.search(rf"<<<RESOLVED {n}[ \t]*\n(.*?)\n?RESOLVED {n}>>>", result.text, re.S)
             if not m:
                 continue
             code = strip_fence(m.group(1))
             if MARKER.search(code):
                 continue
             answers[i] = code + "\n" if code.strip() else ""
-        return answers, model
+        return result, answers
 
 
 # --------------------------------------------------------------------------
 
 
 def main():
+    install_cancel_handler()
     ap = argparse.ArgumentParser()
     ap.add_argument("--mosix", required=True, help="Mosix checkout to update")
     ap.add_argument("--upstream", required=True, help="upstream clone with tags")
@@ -460,7 +525,7 @@ def main():
     conflicts = unmerged(repo)
     log(f"{len(conflicts)} conflicted file(s)")
 
-    gemini = Gemini()
+    gemini = Gemini(job="sync")
     resolver = Resolver(repo, policy, rules, gemini)
     files = resolver.resolve_all()
     left = [p for p in unmerged(repo)]

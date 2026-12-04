@@ -78,5 +78,9 @@
         ["BetaBadge", "lib/screens/settings/appearance_settings_page.dart"]
       ]
     }
+  },
+  "analyze": {
+    "_comment": "Rule-based analyzer fixes. removed_parameters: named arguments of features Mosix removed. When upstream code passes one and the analyzer reports it as undefined, the argument is deleted.",
+    "removed_parameters": ["forced", "remoteConfigService", "minAppVersion", "requiresNewerApp", "forceUpdateThreshold", "showDonationProgress", "onDonate"]
   }
 }

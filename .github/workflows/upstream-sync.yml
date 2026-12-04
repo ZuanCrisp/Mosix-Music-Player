@@ -181,6 +181,18 @@ jobs:
           if [ -f scripts/gen_l10n.dart ]; then dart scripts/gen_l10n.dart; fi
           python3 ../tools-src/tools/upstream/analyze_fix.py --mosix . --out ../results/analyze.json
 
+      - name: Format Rust code
+        # Renaming changes the length of strings and names, so rustfmt may wrap
+        # lines differently than upstream did.
+        if: steps.versions.outputs.skip != 'true'
+        working-directory: mosix
+        run: |
+          if [ -f rust_backend/Cargo.toml ]; then
+            cd rust_backend
+            rustup show > /dev/null
+            cargo fmt --all
+          fi
+
       - name: Branding guard
         if: steps.versions.outputs.skip != 'true'
         run: |

@@ -138,6 +138,13 @@ def main():
             kept = sum(1 for a in ai if a["kept"])
             lines.append(f"- Round {r['round']}: {r['after_rules']} problems after the automatic fixes, "
                          f"AI fixed {kept}/{len(ai)} files, {r['after']} left")
+        for note in analyze.get("rule_notes", [])[:30]:
+            lines.append(f"- Rule fix: {note}")
+        for r in analyze.get("rounds", []):
+            for a in r.get("ai", []):
+                if not a["kept"] and a.get("new_problems"):
+                    lines.append(f"- AI answer for `{a['path']}` ({a['model']}) rejected, it added: "
+                                 + "; ".join(a["new_problems"][:2]))
         for issue in analyze.get("issues", [])[:40]:
             lines.append(f"  - `{issue['path']}:{issue['line']}` {issue['code']}: {issue['message'][:150]}")
         lines.append("")

@@ -21,8 +21,17 @@ Gemini habis, workflow tetap jalan dengan resolver aturan (non-AI).
    resolver aturan, dan file itu ditandai "perlu review".
 5. Update extension store dari upstream (`store_sync.py`).
 6. Gambar ulang logo dan ikon dengan logo Mosix (`brand.py`).
-7. Perbaiki error `flutter analyze`, dengan aturan dan Gemini
-   (`analyze_fix.py`).
+7. Perbaiki error `flutter analyze` (`analyze_fix.py`):
+   - aturan non-AI dulu: hapus import yang tidak dipakai, hapus salinan file
+     lama yang tidak dipakai di mana pun, arahkan import ke file yang pindah,
+     dan hapus argumen fitur yang sudah dihapus Mosix (`policy.json` →
+     `analyze.removed_parameters`);
+   - sisanya oleh Gemini, dengan petunjuk dari kode (method yang benar-benar
+     ada di class, lokasi file yang pindah). Jawaban AI hanya dipakai kalau
+     masalah berkurang dan tidak ada masalah jenis baru.
+
+   Kode Rust juga dirapikan dengan `cargo fmt`, karena penggantian nama
+   mengubah panjang baris.
 8. Penjaga branding (`guard.py`) membuat hasilnya tidak hijau kalau ada:
    - nama upstream baru,
    - fitur yang sudah dihapus muncul lagi (donasi, Telegram, forced update,
@@ -118,7 +127,7 @@ yang dipakai. Model yang tidak ada di sebuah key dilewati khusus untuk key itu.
 | Dipakai untuk | Konflik kecil; file analyzer yang hanya punya ≤ 3 warning/info | Konflik > 25 baris; file dengan ≥ 5 konflik; kode yang menyentuh fitur yang sudah dihapus Mosix; file analyzer yang punya ERROR atau > 3 masalah |
 | Urutan | 2 → 3 → 4 → 5 → 6 → 7, lalu 1 sebagai cadangan terakhir | 1 → 2 → 3 → 4 → 5 → 6 → 7 |
 | Thinking | `low` (cepat) | `high` (berpikir lebih dalam) |
-| Batas waktu per request | 120 detik | 300 detik |
+| Batas waktu per request | 180 detik | 300 detik |
 | Kalau model sedang kena limit | Langsung turun ke model berikutnya | Tunggu model yang lebih bagus sampai 65 detik, baru turun |
 | Konflik per request | sampai 10 | sampai 4 |
 | Jawaban dari Lite (7) | Dipakai biasa | Dipakai, tapi ditandai **perlu review** (tidak hijau) |

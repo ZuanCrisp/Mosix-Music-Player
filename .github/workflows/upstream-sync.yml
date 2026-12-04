@@ -359,7 +359,7 @@ jobs:
           echo "Release $VERSION started from $TARGET"
 
       - name: Open an issue with the report
-        if: needs.sync.outputs.skip != 'true'
+        if: "!cancelled() && needs.sync.outputs.skip != 'true'"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -371,18 +371,18 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p results
-          [ -f results/report.md ] || echo "Sync gagal sebelum laporan dibuat. Log: $RUN_URL" > results/report.md
+          [ -f results/report.md ] || echo "The sync failed before the report was written. Log: $RUN_URL" > results/report.md
           {
             if [ "$STARTED" = "true" ]; then
-              echo "> 🚀 Rilis **$VERSION** sudah dimulai dari branch \`$TARGET\`. Pantau di tab Actions (workflow Release)."
+              echo "> 🚀 Release **$VERSION** has started from branch \`$TARGET\`. Follow it in the Actions tab (Release workflow)."
             else
-              echo "> ⏸️ Tidak dirilis otomatis. Baca laporan di bawah; kalau sudah oke, jalankan ulang Upstream Sync dengan force_release, atau merge branch hasil lalu jalankan Release."
+              echo "> ⏸️ Not released automatically. Read the report below. When it looks right, run Upstream Sync again with force_release, or merge the result branch and run Release."
             fi
             echo
             cat results/report.md
           } > issue.md
           head -c 60000 issue.md > issue-body.md
-          if [ "$GREEN" = "true" ]; then STATE="hijau"; else STATE="perlu dicek"; fi
+          if [ "$GREEN" = "true" ]; then STATE="green"; else STATE="needs review"; fi
           gh api "repos/$REPO/issues" -f title="Upstream Sync $TO → $TARGET ($STATE)" -F body=@issue-body.md --jq .html_url
 
       - name: Nothing to do

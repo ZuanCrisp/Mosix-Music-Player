@@ -17,7 +17,7 @@ Check the keys without merging anything:
 
     python3 gemini.py --check [--ping none|one|all]
 
-README.md ("Sistem fallback AI") describes the behaviour in Indonesian.
+README.md ("Sistem fallback AI") describes the behaviour.
 """
 import argparse
 import json
@@ -212,7 +212,7 @@ class Gemini:
         found = [m["name"] for mi, m in enumerate(self.models) if self._model_alive(mi)]
         _log(f"{len(self.keys)} key(s), models: {', '.join(found) or 'none'}")
         if not self.keys:
-            self.stopped = "tidak ada API key"
+            self.stopped = "no API key"
 
     # ----------------------------------------------------------------- setup
 
@@ -238,7 +238,7 @@ class Gemini:
             except urllib.error.HTTPError as exc:
                 err = _parse_error(exc)
                 if exc.code in (400, 401, 403):
-                    self._kill_key(ki, f"ditolak Google ({exc.code}: {err['message'][:120]})")
+                    self._kill_key(ki, f"refused by Google ({exc.code}: {err['message'][:120]})")
                 else:
                     _log(f"{name}: listing models failed (HTTP {exc.code}), using the ids from models.json")
                 continue
@@ -250,7 +250,7 @@ class Gemini:
                 slot = self.slot[(mi, ki)]
                 mid = _match(entry, listed)
                 if mid is None:
-                    slot.update(state="missing", why="tidak ada di daftar model key ini")
+                    slot.update(state="missing", why="not in this key's model list")
                     continue
                 info = listed[mid]
                 slot.update(id=mid, verified=True,
@@ -265,14 +265,14 @@ class Gemini:
         if ki in self.key_dead:
             return
         self.key_dead[ki] = why
-        self._event(f"key {ki + 1} tidak dipakai lagi: {why}")
+        self._event(f"key {ki + 1} no longer used: {why}")
         if len(self.key_dead) == len(self.keys):
-            self._stop("semua API key ditolak")
+            self._stop("every API key was refused")
 
     def _stop(self, why):
         if not self.stopped:
             self.stopped = why
-            self._event(f"AI berhenti untuk sisa proses: {why}")
+            self._event(f"AI stopped for the rest of the run: {why}")
 
     def _set(self, mi, ki, state, why, seconds=0.0):
         slot = self.slot[(mi, ki)]
@@ -323,7 +323,7 @@ class Gemini:
 
     def _check_budget(self):
         if not self.stopped and time.time() - self.started > self.budget:
-            self._stop(f"batas waktu AI ({self.budget // 60} menit) habis")
+            self._stop(f"AI time budget ({self.budget // 60} minutes) used up")
 
     @property
     def available(self):
@@ -337,13 +337,13 @@ class Gemini:
     def generate(self, prompt, system=None, kind="normal", skip=()):
         """Ask the chain of ``kind`` ("normal" or "complex"). Returns a Result."""
         if not self.available:
-            return Result("unavailable", note=self.stopped or "semua model habis")
+            return Result("unavailable", note=self.stopped or "every model is used up")
         plan = self.cfg[kind]
         order = [self.index[n] for n in plan["order"]
                  if n in self.index and n not in skip and self.models[self.index[n]]["id"] not in skip]
         est = _estimate(prompt) + _estimate(system)
         if est > self.limits["max_prompt_tokens"]:
-            return Result("too_large", note=f"sekitar {est} token, batas {self.limits['max_prompt_tokens']}")
+            return Result("too_large", note=f"about {est} tokens, limit {self.limits['max_prompt_tokens']}")
         req = {"kind": kind, "est": est, "bad": 0, "blocked": 0, "timeouts": {},
                "too_large": False, "truncated": False}
         done = set()  # models that cannot answer this prompt (bad, blocked, empty, too large)
@@ -390,10 +390,10 @@ class Gemini:
             _log(f"every model is busy, waiting {wait:.0f}s")
             time.sleep(wait + random.uniform(0.5, 2.0))
         if req["too_large"]:
-            return Result("too_large", note="prompt melebihi batas input model")
+            return Result("too_large", note="prompt is over the model input limit")
         if req["truncated"]:
-            return Result("truncated", note="jawaban melebihi batas output model")
-        return Result("unavailable", note=self.stopped or "semua model sibuk atau habis")
+            return Result("truncated", note="answer is over the model output limit")
+        return Result("unavailable", note=self.stopped or "every model is busy or used up")
 
     def _body(self, prompt, system, plan, mi, max_out):
         config = {"maxOutputTokens": max_out}
@@ -424,7 +424,7 @@ class Gemini:
                     return self._on_timeout(mi, ki, req)
                 self.net_failures += 1
                 if self.net_failures >= self.limits["network_failures_to_stop"]:
-                    self._stop(f"jaringan ke Google gagal terus ({exc})")
+                    self._stop(f"network to Google keeps failing ({exc})")
                     return STOP, "unavailable"
                 _log(f"{name} key {ki + 1}: network error ({exc}), retrying")
                 time.sleep(2 ** (attempt + 1) + random.uniform(0, 1))
@@ -434,29 +434,29 @@ class Gemini:
             reason = ((data.get("candidates") or [{}])[0]).get("finishReason", "")
             if blocked or reason in BLOCK_REASONS:
                 req["blocked"] += 1
-                self._event(f"{name}: jawaban diblokir ({blocked or reason})")
+                self._event(f"{name}: answer blocked ({blocked or reason})")
                 return (STOP, "blocked") if req["blocked"] >= 2 else (NEXT_MODEL, None)
             if reason == "MAX_TOKENS":
                 req["truncated"] = True
-                self._event(f"{name}: jawaban terpotong (batas output {slot['out']} token)")
+                self._event(f"{name}: answer cut off (output limit {slot['out']} tokens)")
                 return STOP, "truncated"
             text = _text(data)
             if not text:
-                self._event(f"{name} key {ki + 1}: jawaban kosong ({reason or 'tanpa alasan'})")
+                self._event(f"{name} key {ki + 1}: empty answer ({reason or 'no reason given'})")
                 return NEXT_MODEL, None
             slot.update(answers=slot["answers"] + 1, strikes=0, state="ok", why="")
             self.next_key[mi] = (ki + 1) % len(self.keys)
             return OK, text
-        self._set(mi, ki, "cooldown", "gagal berulang", 60)
+        self._set(mi, ki, "cooldown", "repeated failures", 60)
         return NEXT_KEY, None
 
     def _on_timeout(self, mi, ki, req):
         count = req["timeouts"].get(mi, 0) + 1
         req["timeouts"][mi] = count
         if count >= 2:
-            self._model_cooldown(mi, 120, "request habis waktu dua kali")
+            self._model_cooldown(mi, 120, "request timed out twice")
             return NEXT_MODEL, None
-        self._set(mi, ki, "cooldown", "request habis waktu", 120)
+        self._set(mi, ki, "cooldown", "request timed out", 120)
         return NEXT_KEY, None
 
     def _on_http_error(self, mi, ki, err, req, attempt, body):
@@ -467,31 +467,31 @@ class Gemini:
         name = self.models[mi]["name"]
         if code == 429:
             if err["quota_value"] == "0" or "limit: 0" in low:
-                self._set(mi, ki, "missing", "key ini tidak punya kuota untuk model ini")
+                self._set(mi, ki, "missing", "this key has no quota for this model")
                 return NEXT_KEY, None
             if "token" in quotas and err["quota_value"] and err["quota_value"].isdigit() \
                     and req["est"] > int(err["quota_value"]) * 0.9:
                 req["too_large"] = True
-                self._event(f"{name}: prompt lebih besar dari batas token per menit ({err['quota_value']})")
+                self._event(f"{name}: prompt is larger than the tokens-per-minute limit ({err['quota_value']})")
                 return NEXT_MODEL, None
             delay = err["delay"]
             if "perday" in quotas or "per day" in low or (delay and delay > self.limits["long_wait_seconds"]):
-                self._set(mi, ki, "exhausted", "kuota harian habis")
+                self._set(mi, ki, "exhausted", "daily quota used up")
                 return NEXT_KEY, None
             slot = self.slot[(mi, ki)]
             slot["strikes"] += 1
             if slot["strikes"] >= self.limits["rate_limit_strikes"]:
-                self._set(mi, ki, "exhausted", "kena limit terus-menerus")
+                self._set(mi, ki, "exhausted", "rate limited again and again")
                 return NEXT_KEY, None
-            self._set(mi, ki, "cooldown", "limit per menit", (delay or 60) + random.uniform(0, 3))
+            self._set(mi, ki, "cooldown", "per-minute limit", (delay or 60) + random.uniform(0, 3))
             return NEXT_KEY, None
         if code == 401 or "API_KEY_INVALID" in reasons or "api key not valid" in low \
                 or "api key expired" in low:
-            self._kill_key(ki, f"API key tidak valid ({code})")
+            self._kill_key(ki, f"API key not valid ({code})")
             return NEXT_KEY, None
         if code == 400:
             if status == "FAILED_PRECONDITION":
-                self._kill_key(ki, f"tidak bisa dipakai di sini: {err['message'][:120]}")
+                self._kill_key(ki, f"cannot be used here: {err['message'][:120]}")
                 return NEXT_KEY, None
             if "thinking" in low and "thinkingConfig" in body["generationConfig"]:
                 self.no_thinking.add(mi)
@@ -499,31 +499,31 @@ class Gemini:
                 return RETRY, None
             if "token" in low and any(w in low for w in ("exceed", "too long", "maximum", "too large")):
                 req["too_large"] = True
-                self._event(f"{name}: prompt melebihi batas input model")
+                self._event(f"{name}: prompt is over the model input limit")
                 return NEXT_MODEL, None
             req["bad"] += 1
-            self._event(f"{name}: request ditolak (400: {err['message'][:160]})")
+            self._event(f"{name}: request refused (400: {err['message'][:160]})")
             return (STOP, "bad_request") if req["bad"] >= 2 else (NEXT_MODEL, None)
         if code == 403:
             if "model" in low and "key" not in low:
-                self._set(mi, ki, "missing", "key ini tidak diizinkan memakai model ini")
+                self._set(mi, ki, "missing", "this key may not use this model")
             else:
-                self._kill_key(ki, f"akses ditolak (403: {err['message'][:120]})")
+                self._kill_key(ki, f"access denied (403: {err['message'][:120]})")
             return NEXT_KEY, None
         if code == 404:
-            self._set(mi, ki, "missing", "model tidak ditemukan untuk key ini")
+            self._set(mi, ki, "missing", "model not found for this key")
             return NEXT_KEY, None
         if code == 499:
             if attempt < 1:
                 time.sleep(2)
                 return RETRY, None
-            self._set(mi, ki, "cooldown", "request dibatalkan server", 30)
+            self._set(mi, ki, "cooldown", "request cancelled by the server", 30)
             return NEXT_KEY, None
         if code == 503:
             if attempt < 1:
                 time.sleep(5 + random.uniform(0, 2))
                 return RETRY, None
-            self._model_cooldown(mi, 60, "server penuh (503)")
+            self._model_cooldown(mi, 60, "server overloaded (503)")
             return NEXT_MODEL, None
         if code == 504:
             return self._on_timeout(mi, ki, req)
@@ -531,7 +531,7 @@ class Gemini:
             if attempt < 2:
                 time.sleep(2 * (attempt + 1) + random.uniform(0, 1))
                 return RETRY, None
-            self._set(mi, ki, "cooldown", f"error server {code}", 30)
+            self._set(mi, ki, "cooldown", f"server error {code}", 30)
             return NEXT_KEY, None
         req["bad"] += 1
         self._event(f"{name}: HTTP {code}: {err['message'][:160]}")
@@ -546,19 +546,19 @@ class Gemini:
             for ki in range(len(self.keys)):
                 slot = self.slot[(mi, ki)]
                 if ki in self.key_dead:
-                    cells.append("❌ key ditolak")
+                    cells.append("❌ key refused")
                 elif slot["state"] == "missing":
                     cells.append("➖ " + slot["why"])
                 elif slot["state"] == "exhausted":
-                    cells.append(f"⛔ {slot['why']}" + (f" ({slot['answers']} jawaban)" if slot["answers"] else ""))
+                    cells.append(f"⛔ {slot['why']}" + (f" ({_answers(slot['answers'])})" if slot["answers"] else ""))
                 else:
-                    cells.append(f"✅ {slot['answers']} jawaban" if slot["answers"] else "✅ siap")
+                    cells.append(f"✅ {_answers(slot['answers'])}" if slot["answers"] else "✅ ready")
             ids = sorted({self.slot[(mi, ki)]["id"] for ki in range(len(self.keys))})
             table.append({"model": entry["name"], "id": ", ".join(ids), "keys": cells})
         return {
             "keys": len(self.keys),
             "key_names": [n for n, _ in self.key_entries],
-            "key_status": ["ditolak: " + self.key_dead[ki] if ki in self.key_dead else "aktif"
+            "key_status": ["refused: " + self.key_dead[ki] if ki in self.key_dead else "active"
                            for ki in range(len(self.keys))],
             "models": [m["name"] for mi, m in enumerate(self.models) if self._model_alive(mi)
                        or any(self.slot[(mi, ki)]["answers"] for ki in range(len(self.keys)))],
@@ -571,18 +571,22 @@ class Gemini:
         }
 
 
+def _answers(n):
+    return f"{n} answer" if n == 1 else f"{n} answers"
+
+
 def summary_markdown(g):
     """Markdown for a Gemini summary: key status and the model x key table."""
     lines = []
     if not g or not g.get("keys"):
-        return ["- Tidak ada API key Gemini: semua dikerjakan dengan aturan (non-AI)."]
+        return ["- No Gemini API key: everything was done with the rule-based resolver (no AI)."]
     for name, status in zip(g.get("key_names") or [], g.get("key_status") or []):
         lines.append(f"- `{name}`: {status}")
-    lines.append(f"- Request ke Gemini: {g.get('calls', 0)}, waktu AI: {g.get('minutes', '-')} menit")
+    lines.append(f"- Gemini requests: {g.get('calls', 0)}, AI time: {g.get('minutes', '-')} minutes")
     used = g.get("answers_by_model") or {}
-    lines.append("- Jawaban per model: " + (", ".join(f"{k}: {v}" for k, v in used.items()) or "tidak ada"))
+    lines.append("- Answers per model: " + (", ".join(f"{k}: {v}" for k, v in used.items()) or "none"))
     if g.get("stopped"):
-        lines.append(f"- AI berhenti: {g['stopped']}")
+        lines.append(f"- AI stopped: {g['stopped']}")
     table = g.get("table") or []
     if table:
         n = len(table[0]["keys"])
@@ -594,7 +598,7 @@ def summary_markdown(g):
     events = g.get("events") or []
     if events:
         lines.append("")
-        lines.append("<details><summary>Kejadian terakhir</summary>\n")
+        lines.append("<details><summary>Recent events</summary>\n")
         for e in events[-15:]:
             lines.append(f"- {e}")
         lines.append("\n</details>")
@@ -627,7 +631,7 @@ def main():
                 if outcome == OK:
                     g.usage[g.models[mi]["name"]] = g.usage.get(g.models[mi]["name"], 0) + 1
                 _log(f"ping {g.models[mi]['name']} key {ki + 1}: {'OK' if outcome == OK else outcome}")
-    text = "## Cek API key Gemini\n\n" + "\n".join(summary_markdown(g.summary())) + "\n"
+    text = "## Gemini API key check\n\n" + "\n".join(summary_markdown(g.summary())) + "\n"
     print(text)
     out = os.environ.get("GITHUB_STEP_SUMMARY")
     if out:

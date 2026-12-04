@@ -5,7 +5,7 @@
         [--rust success] [--store success] [--github-output FILE]
 
 RESULTS holds sync.json, brand.json, guard.json, store.json and analyze.json
-(any may be missing). The report is in Indonesian, for the owner of Mosix.
+(any may be missing).
 """
 import argparse
 import json
@@ -47,35 +47,35 @@ def main():
 
     checks = []
     if sync is None:
-        checks.append(("Merge", False, "merge tidak selesai, lihat log job sync"))
+        checks.append(("Merge", False, "merge did not finish, see the sync job log"))
     else:
         clean = not sync["unresolved"] and not sync["leftover_markers"]
         checks.append(("Merge", clean,
-                       f"{sync['conflicts']} file konflik, semua selesai" if clean
-                       else "masih ada konflik atau tanda konflik"))
-        checks.append(("Tanpa file yang perlu review", not sync["needs_review"],
-                       f"{len(sync['needs_review'])} file perlu dicek" if sync["needs_review"] else "semua konflik diselesaikan dengan yakin"))
-    checks.append(("Penjaga branding", not guard["block"],
-                   f"{len(guard['block'])} temuan" if guard["block"] else "bersih"))
+                       f"{sync['conflicts']} conflicted files, all settled" if clean
+                       else "conflicts or conflict markers are left"))
+        checks.append(("No files to review", not sync["needs_review"],
+                       f"{len(sync['needs_review'])} files to check" if sync["needs_review"] else "every conflict was settled with confidence"))
+    checks.append(("Branding guard", not guard["block"],
+                   f"{len(guard['block'])} findings" if guard["block"] else "clean"))
     if analyze is None:
-        checks.append(("flutter analyze", False, "tidak jalan"))
+        checks.append(("flutter analyze", False, "did not run"))
     else:
         checks.append(("flutter analyze", analyze["left"] == 0,
-                       f"{analyze['left']} masalah tersisa (awal {analyze['start']})"))
+                       f"{analyze['left']} problems left (started with {analyze['start']})"))
 
     def test_check(name, value):
         if value in ("", "skipped"):
-            return (name, None, "tidak dijalankan")
+            return (name, None, "not run")
         return (name, value == "success", value)
 
     checks.append(test_check("Test Flutter", args.flutter))
     checks.append(test_check("Test Rust", args.rust))
     if store is not None and store.get("error", "").startswith("this checkout has no"):
-        checks.append(("Extension store", None, "tidak ada di branch ini"))
+        checks.append(("Extension store", None, "not in this branch"))
     elif store is not None:
         ok = store.get("ran") and args.store in ("success", "")
         checks.append(("Extension store", bool(ok),
-                       f"{len(store.get('changed', []))} file berubah, test: {args.store or '-'}"
+                       f"{len(store.get('changed', []))} files changed, tests: {args.store or '-'}"
                        + (f" — {store['error']}" if store.get("error") else "")))
 
     green = all(ok is not False for _, ok, _ in checks) and any(ok for _, ok, _ in checks)
@@ -83,52 +83,52 @@ def main():
     lines = []
     title_to = sync["to"] if sync else "?"
     title_from = sync["from"] if sync else "?"
-    lines.append(f"# Laporan Upstream Sync: {title_from} → {title_to}\n")
-    lines.append("**Hasil: " + ("SEMUA HIJAU ✅" if green else "TIDAK HIJAU ❌ (tidak dirilis otomatis)") + "**\n")
+    lines.append(f"# Upstream Sync report: {title_from} → {title_to}\n")
+    lines.append("**Result: " + ("ALL GREEN ✅" if green else "NOT GREEN ❌ (no automatic release)") + "**\n")
     if args.branch:
-        lines.append(f"Branch hasil: `{args.branch}`  ")
+        lines.append(f"Result branch: `{args.branch}`  ")
     if args.run_url:
-        lines.append(f"Log lengkap: {args.run_url}\n")
-    lines.append("| Cek | Status | Keterangan |\n|---|---|---|")
+        lines.append(f"Full log: {args.run_url}\n")
+    lines.append("| Check | Status | Details |\n|---|---|---|")
     for name, ok, note in checks:
         lines.append(f"| {name} | {ICON[ok]} | {note} |")
     lines.append("")
 
     if sync:
-        lines.append("## AI (Gemini) saat merge\n")
+        lines.append("## AI (Gemini) during the merge\n")
         lines.extend(summary_markdown(sync.get("gemini")))
         lines.append("")
         if analyze and analyze.get("gemini"):
-            lines.append("## AI (Gemini) saat memperbaiki flutter analyze\n")
+            lines.append("## AI (Gemini) while fixing flutter analyze\n")
             lines.extend(summary_markdown(analyze["gemini"]))
             lines.append("")
 
-        lines.append(f"## Konflik ({sync['conflicts']} file)\n")
-        lines.append(f"Perubahan total: {sync.get('changed') or '-'}\n")
+        lines.append(f"## Conflicts ({sync['conflicts']} files)\n")
+        lines.append(f"Total change: {sync.get('changed') or '-'}\n")
         if sync["files"]:
-            lines.append("| File | Cara diselesaikan | Perlu review |\n|---|---|---|")
+            lines.append("| File | How it was settled | Review |\n|---|---|---|")
             for f in sync["files"]:
-                lines.append(f"| `{f['path']}` | {f.get('method', '-')} | {'⚠️ ya' if f.get('needs_review') else 'tidak'} |")
+                lines.append(f"| `{f['path']}` | {f.get('method', '-')} | {'⚠️ yes' if f.get('needs_review') else 'no'} |")
             lines.append("")
         if sync["needs_review"]:
-            lines.append("### File yang perlu Anda cek\n")
-            lines.append("Di file ini konflik diselesaikan tanpa AI dengan mengambil versi upstream, "
-                         "jadi perubahan khas Mosix di bagian itu mungkin hilang:\n")
+            lines.append("### Files to check\n")
+            lines.append("These conflicts were settled without a confident AI answer (by the rules, "
+                         "or by a Lite model on complex work), so Mosix changes there may be lost:\n")
             for p in sync["needs_review"]:
                 lines.append(f"- `{p}`")
             lines.append("")
 
-    lines.append("## Penjaga branding\n")
+    lines.append("## Branding guard\n")
     if guard["block"]:
         for item in guard["block"][:60]:
             lines.append(f"- ❌ {item}")
     else:
-        lines.append("- ✅ Tidak ada nama upstream baru, fitur yang dihapus tidak kembali.")
+        lines.append("- ✅ No new upstream names, and no removed feature came back.")
     for item in guard.get("warn", [])[:30]:
         lines.append(f"- ⚠️ {item}")
     if brand:
-        lines.append(f"- Logo & ikon digambar ulang dengan logo Mosix: {'ya' if brand.get('ran') else 'tidak'}"
-                     f" ({len(brand.get('files', []))} file berubah)")
+        lines.append(f"- Logos and icons redrawn with the Mosix logo: {'yes' if brand.get('ran') else 'no'}"
+                     f" ({len(brand.get('files', []))} files changed)")
     lines.append("")
 
     if analyze:
@@ -136,8 +136,8 @@ def main():
         for r in analyze.get("rounds", []):
             ai = r.get("ai", [])
             kept = sum(1 for a in ai if a["kept"])
-            lines.append(f"- Putaran {r['round']}: {r['after_rules']} masalah setelah perbaikan otomatis, "
-                         f"AI memperbaiki {kept}/{len(ai)} file, sisa {r['after']}")
+            lines.append(f"- Round {r['round']}: {r['after_rules']} problems after the automatic fixes, "
+                         f"AI fixed {kept}/{len(ai)} files, {r['after']} left")
         for issue in analyze.get("issues", [])[:40]:
             lines.append(f"  - `{issue['path']}:{issue['line']}` {issue['code']}: {issue['message'][:150]}")
         lines.append("")
@@ -148,10 +148,10 @@ def main():
             lines.append(f"- `{p}`")
         lines.append("")
 
-    lines.append("## Arti \"semua hijau\"\n")
-    lines.append("Merge selesai tanpa file yang perlu review, penjaga branding bersih, "
-                 "`flutter analyze` tanpa masalah, dan test Flutter, Rust serta extension store lulus. "
-                 "Kalau semua itu terpenuhi dan rilis otomatis aktif, workflow langsung merilis.")
+    lines.append("## What \"all green\" means\n")
+    lines.append("The merge finished with no files to review, the branding guard is clean, "
+                 "`flutter analyze` reports no problems, and the Flutter, Rust and extension store tests pass. "
+                 "When all of that holds and automatic release is on, the workflow releases right away.")
 
     text = "\n".join(lines) + "\n"
     with open(args.out, "w", encoding="utf-8") as fh:

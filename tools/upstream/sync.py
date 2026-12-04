@@ -427,7 +427,7 @@ class Resolver:
             if i in answers:
                 review = bool(result.lite)
                 decided[i] = {"text": answers[i],
-                              "method": f"AI {kind} ({result.model})" + (" [Lite: cek]" if review else ""),
+                              "method": f"AI {kind} ({result.model})" + (" [Lite: check]" if review else ""),
                               "needs_review": review}
             elif result:
                 self.ai_notes[i] = f"{result.model} answered without this conflict"

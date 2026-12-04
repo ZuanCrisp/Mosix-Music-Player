@@ -1,0 +1,82 @@
+{
+  "_comment": "How Upstream Sync settles a conflicted file. First matching glob wins. ours = keep Mosix, theirs = take the new upstream, ai = Gemini settles each conflict (rules in MOSIX_RULES.md), falling back to the rule-based resolver.",
+  "files": [
+    ["tools/upstream/**", "ours"],
+    [".github/workflows/upstream-*.yml", "ours"],
+    [".github/workflows/extension-store.yml", "ours"],
+    ["extension-store/**", "ours"],
+    ["README.md", "ours"],
+    ["apps.json", "ours"],
+    ["assets/brand/**", "ours"],
+    ["assets/images/logo*", "ours"],
+    ["scripts/generate_brand_assets.py", "ours"],
+    ["android/app/src/main/res/mipmap-*/**", "ours"],
+    ["android/app/src/main/res/drawable*/ic_notification*", "ours"],
+    ["android/app/src/main/res/drawable*/ic_launcher*", "ours"],
+    ["android/app/src/main/res/drawable*/tv_banner*", "ours"],
+    ["android/app/src/main/res/drawable*/tv_wordmark*", "ours"],
+    ["ios/Runner/Assets.xcassets/AppIcon.appiconset/**", "ours"],
+    ["macos/Runner/Assets.xcassets/AppIcon.appiconset/**", "ours"],
+    ["windows/runner/resources/app_icon.ico", "ours"],
+    ["linux/packaging/icons/**", "ours"],
+    ["pubspec.lock", "theirs"],
+    ["rust_backend/Cargo.lock", "theirs"],
+    ["**/Podfile.lock", "theirs"],
+    ["lib/l10n/app_localizations*.dart", "theirs"],
+    ["**", "ai"]
+  ],
+  "binary_conflicts": "ours",
+  "guard": {
+    "_comment": "Words that must not appear in new places. A line is only flagged when the merge adds it; lines Mosix already had are fine.",
+    "brand_words": [
+      "mornye",
+      "mornyeapp",
+      "zarz"
+    ],
+    "brand_allow_lines": [
+      "mornye://",
+      "x-scheme-handler/mornye",
+      "\"mornye\"",
+      "'mornye'",
+      "L\"mornye\"",
+      "mornye_lyrics",
+      "mornye-preview",
+      "mornye_",
+      "github.com/zarzet",
+      "zarzet",
+      "zarz-lrc",
+      "zarzlrc",
+      "zarz_lrc",
+      "zarz.moe"
+    ],
+    "brand_image_globs": [
+      "assets/**",
+      "android/app/src/main/res/**",
+      "ios/Runner/Assets.xcassets/**",
+      "macos/Runner/Assets.xcassets/**",
+      "windows/runner/resources/**",
+      "linux/packaging/**",
+      "web/**"
+    ],
+    "removed_features": {
+      "_comment": "[word, path glob]: a matching file must not gain more of the word than it had before the merge.",
+      "rules": [
+        ["DonatePage", "lib/**/*.dart"],
+        ["showDonationProgress", "lib/**/*.dart"],
+        ["_monthlyGoal", "lib/**/*.dart"],
+        ["ko-fi.com", "lib/**/*.dart"],
+        ["buymeacoffee", "lib/**/*.dart"],
+        ["t.me/", "lib/**/*.dart"],
+        ["aboutSocial", "lib/**/*.dart"],
+        ["aboutTelegram", "lib/**/*.dart"],
+        ["requiresNewerApp", "lib/**/*.dart"],
+        ["minAppVersion", "lib/**/*.dart"],
+        ["forceUpdateThreshold", "lib/**/*.dart"],
+        ["widget.forced", "lib/**/*.dart"],
+        ["remoteConfigService:", "lib/**/*.dart"],
+        ["remoteConfigService:", "test/**/*.dart"],
+        ["BetaBadge", "lib/screens/settings/appearance_settings_page.dart"]
+      ]
+    }
+  }
+}

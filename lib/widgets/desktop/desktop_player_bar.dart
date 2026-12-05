@@ -3,16 +3,12 @@ import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
-import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/gestures.dart'
-    show PointerDeviceKind, kPrimaryMouseButton;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/song_lyrics_offset_provider.dart';
-import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_icons.dart';
@@ -21,7 +17,6 @@ import 'package:mosix/theme/player_artwork_theme.dart';
 import 'package:mosix/services/cast_output.dart';
 import 'package:mosix/services/link/desktop/link_desktop_host.dart';
 import 'package:mosix/services/playback_deck.dart' show playbackOutputVolume;
-import 'package:mosix/utils/audio_quality_badge_policy.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
 import 'package:mosix/utils/lyrics_timeline.dart';
 import 'package:mosix/utils/string_utils.dart';
@@ -30,30 +25,21 @@ import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
-import 'package:mosix/widgets/cast_device_picker.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart';
 import 'package:mosix/widgets/desktop/desktop_cast_button.dart';
 import 'package:mosix/widgets/desktop/desktop_downloads_button.dart';
 import 'package:mosix/widgets/desktop/desktop_inspector.dart';
-import 'package:mosix/widgets/desktop/desktop_now_playing.dart'
-    show DesktopPlayerMenuExtra, showDesktopPlayerMoreMenu;
 import 'package:mosix/widgets/desktop/desktop_link_devices_button.dart';
 import 'package:mosix/widgets/desktop/desktop_row_ink.dart';
-import 'package:mosix/widgets/desktop/track_table.dart'
-    show LibraryExplicitBadge;
 import 'package:mosix/widgets/desktop/desktop_window.dart';
 import 'package:mosix/widgets/desktop/desktop_volume_scroll.dart';
 import 'package:mosix/widgets/connected_icon_buttons.dart';
 import 'package:mosix/widgets/expressive_playback_transport.dart';
 import 'package:mosix/widgets/link/link_devices_sheet.dart';
-import 'package:mosix/widgets/lossless_mark.dart';
-import 'package:mosix/widgets/mosix_chrome.dart';
-import 'package:mosix/widgets/mosix_context_menu.dart' show mosixMenuAnchor;
 import 'package:mosix/widgets/mosix_playback_button.dart';
 import 'package:mosix/widgets/mosix_player_background.dart';
 import 'package:mosix/widgets/mosix_player_favorite_button.dart'
     show togglePlayerItemLoved, watchPlayerItemLoved;
-import 'package:mosix/widgets/overflow_marquee.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_widgets.dart';
@@ -86,6 +72,9 @@ class DesktopPlayerBar extends ConsumerWidget {
 
   static const double materialHeight = 80;
 
+  /// Height of the Mosix bar docked along the window's bottom edge.
+  static const double dockedHeight = 80;
+
   /// Height of the Mosix capsule.
   static const double mosixHeight = 54;
 
@@ -107,7 +96,7 @@ class DesktopPlayerBar extends ConsumerWidget {
     if (!ref.watch(playerUiEnabledProvider)) return const SizedBox.shrink();
     final mediaItem = ref.watch(currentMediaItemProvider).value;
     return context.isMosix
-        ? _OpaqueLabels(child: _MosixPlayerBar(mediaItem: mediaItem))
+        ? _OpaqueLabels(child: _MosixDockedBar(mediaItem: mediaItem))
         // The bar takes the track's artwork scheme; the downloads popover
         // it hosts keeps the app scheme. Only the fill fades: moving the
         // whole scheme rebuilt the bar on every frame of a song change.
@@ -285,66 +274,346 @@ class _MaterialTransportRow extends StatelessWidget {
   }
 }
 
-/// The Mosix capsule: shuffle, transport and repeat, the center display,
-/// then downloads, lyrics, Up Next and a volume button whose slider opens in
-/// a popover. Its buttons take macOS
-/// toolbar sizes rather than touch sizes.
-class _MosixPlayerBar extends StatelessWidget {
-  const _MosixPlayerBar({required this.mediaItem});
+/// The Mosix player bar, docked along the window's bottom edge: the song
+/// and its favorite on the left, shuffle, transport and repeat over the seek
+/// bar in the middle, and the panels, devices, downloads, volume, mini
+/// player and Now Playing on the right.
+class _MosixDockedBar extends StatelessWidget {
+  const _MosixDockedBar({required this.mediaItem});
+
+  /// Narrowest room for each side, so the middle stays centered.
+  static const double _sideMinWidth = 240;
+
+  /// Widest the seek bar grows in a wide window.
+  static const double _seekMaxWidth = 640;
 
   final MediaItem? mediaItem;
 
   @override
   Widget build(BuildContext context) {
     final loaded = mediaItem != null;
-    return SizedBox(
-      height: DesktopPlayerBar.mosixHeight,
-      child: MosixGlassPanel(
-        radius: DesktopPlayerBar.mosixHeight / 2,
-        highlightBorder: true,
-        highlightIntensity: 0.5,
-        child: IconButtonTheme(
-          data: IconButtonThemeData(
-            // Trailing buttons sit 37pt apart, as in the reference app.
-            style: IconButton.styleFrom(
-              minimumSize: const Size(37, 32),
-              fixedSize: const Size(37, 32),
-              padding: EdgeInsets.zero,
-              iconSize: 19,
-              visualDensity: VisualDensity.compact,
-            ),
+    final colorScheme = Theme.of(context).colorScheme;
+    final summary = _MosixDockedSummary(mediaItem: mediaItem);
+    final center = Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _KindStepButton(
+                next: false,
+                enabled: loaded,
+                song: _MosixModeButton(
+                  mode: _MosixMode.shuffle,
+                  enabled: loaded,
+                ),
+              ),
+              const SizedBox(width: 10),
+              _Transport(enabled: loaded, docked: true),
+              const SizedBox(width: 10),
+              _KindStepButton(
+                next: true,
+                enabled: loaded,
+                song: _MosixModeButton(
+                  mode: _MosixMode.repeat,
+                  enabled: loaded,
+                ),
+              ),
+            ],
           ),
-          child: Padding(
-            // Shuffle starts 17 pt from the capsule's edge.
-            padding: const EdgeInsetsDirectional.fromSTEB(11, 4, 8, 4),
-            child: Row(
-              children: [
-                _KindStepButton(
-                  next: false,
-                  enabled: loaded,
-                  song: _MosixModeButton(
-                    mode: _MosixMode.shuffle,
-                    enabled: loaded,
-                  ),
-                ),
-                _Transport(enabled: loaded),
-                _KindStepButton(
-                  next: true,
-                  enabled: loaded,
-                  song: _MosixModeButton(
-                    mode: _MosixMode.repeat,
-                    enabled: loaded,
-                  ),
-                ),
-                // The artwork starts 17.5 pt after repeat.
-                const SizedBox(width: 11),
-                Expanded(child: _MosixLcd(mediaItem: mediaItem)),
-                const SizedBox(width: 8),
-                _TrailingControls(enabled: loaded),
-              ],
+        ),
+        const SizedBox(height: 2),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: _seekMaxWidth),
+          child: SizedBox(
+            height: 20,
+            child: _SeekRow(mediaItem: mediaItem, remaining: false),
+          ),
+        ),
+      ],
+    );
+    final trailing = _TrailingControls(enabled: loaded);
+    return Material(
+      key: const ValueKey('desktop-player-docked'),
+      color: colorScheme.surfaceContainerLowest,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: DesktopPlayerBar.dockedHeight,
+          child: IconButtonTheme(
+            data: IconButtonThemeData(
+              style: IconButton.styleFrom(
+                minimumSize: const Size(34, 32),
+                fixedSize: const Size(34, 32),
+                padding: EdgeInsets.zero,
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final sideWidth = math.max(
+                    _sideMinWidth,
+                    (constraints.maxWidth - 32) * 0.3,
+                  );
+                  return Row(
+                    children: [
+                      SizedBox(
+                        width: sideWidth,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: summary,
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(child: center),
+                      const SizedBox(width: 16),
+                      SizedBox(
+                        width: sideWidth,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: trailing,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The docked bar's song: artwork, title and artist, which open Now
+/// Playing, then a favorite button.
+class _MosixDockedSummary extends StatelessWidget {
+  const _MosixDockedSummary({required this.mediaItem});
+
+  final MediaItem? mediaItem;
+
+  @override
+  Widget build(BuildContext context) {
+    final item = mediaItem;
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    const artwork = 56.0;
+    if (item == null) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const _Artwork(mediaItem: null, size: artwork, radius: 6),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              context.l10n.desktopPlayerIdle,
+              style: textTheme.titleSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              key: const ValueKey('desktop-player-summary'),
+              behavior: HitTestBehavior.opaque,
+              onTap: _toggleNowPlaying,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _Artwork(mediaItem: item, size: artwork, radius: 6),
+                  const SizedBox(width: 12),
+                  Flexible(child: _TitleAndArtist(mediaItem: item)),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        _DockedFavorite(mediaItem: item),
+      ],
+    );
+  }
+}
+
+/// Adds the playing song to, or removes it from, the loved songs.
+class _DockedFavorite extends ConsumerWidget {
+  const _DockedFavorite({required this.mediaItem});
+
+  final MediaItem mediaItem;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final loved = watchPlayerItemLoved(ref, mediaItem);
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
+    return MergeSemantics(
+      child: Semantics(
+        toggled: loved,
+        child: _CapsuleButton(
+          key: const ValueKey('desktop-player-favorite'),
+          icon: loved ? CupertinoIcons.star_fill : CupertinoIcons.star,
+          label: loved
+              ? l10n.trackOptionRemoveFromLoved
+              : l10n.trackOptionAddToLoved,
+          color: loved ? colorScheme.primary : colorScheme.onSurfaceVariant,
+          iconSize: 17,
+          onPressed: () => togglePlayerItemLoved(context, ref, mediaItem),
+        ),
+      ),
+    );
+  }
+}
+
+/// The docked bar's play button: a solid disc in the label color with the
+/// glyph cut out of it, round while paused and while playing.
+class _DockedPlayButton extends StatelessWidget {
+  const _DockedPlayButton({
+    required this.playing,
+    required this.loading,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  static const double _size = 36;
+
+  final bool playing;
+  final bool loading;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final enabled = onPressed != null;
+    final disc = enabled
+        ? colorScheme.onSurface
+        : colorScheme.onSurface.withValues(alpha: 0.38);
+    final glyph = colorScheme.surfaceContainerLowest;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: tooltip,
+      excludeSemantics: true,
+      child: Tooltip(
+        message: tooltip,
+        child: SizedBox.square(
+          dimension: _size,
+          child: Material(
+            key: const ValueKey('desktop-player-play'),
+            color: disc,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onPressed,
+              customBorder: const CircleBorder(),
+              child: Center(
+                child: loading
+                    ? AppLoadingIndicator(size: 16, color: glyph)
+                    : Padding(
+                        // The play triangle sits a little right of center.
+                        padding: EdgeInsetsDirectional.only(
+                          start: playing ? 0 : 2,
+                        ),
+                        child: Icon(
+                          playing
+                              ? CupertinoIcons.pause_fill
+                              : CupertinoIcons.play_fill,
+                          size: 18,
+                          color: glyph,
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The docked bar's volume: a speaker that mutes and unmutes, then the
+/// level's slider.
+class _DockedVolume extends ConsumerWidget {
+  const _DockedVolume();
+
+  /// A level raised since the mute counts as unmuted.
+  void _toggleMute(WidgetRef ref) {
+    final write = ref.read(systemVolumeWriterProvider);
+    final muted = _volumeBeforeMute;
+    if (muted != null && playbackOutputVolume.value <= 0) {
+      _volumeBeforeMute = null;
+      unawaited(write(muted));
+      return;
+    }
+    final level = playbackOutputVolume.value;
+    if (level <= 0) return;
+    _volumeBeforeMute = level;
+    unawaited(write(0));
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final icon = ref.watch(
+      systemVolumeProvider.select(
+        (state) => switch (state.value) {
+          null => CupertinoIcons.speaker_2_fill,
+          <= 0 => CupertinoIcons.speaker_slash_fill,
+          < 0.34 => CupertinoIcons.speaker_1_fill,
+          < 0.67 => CupertinoIcons.speaker_2_fill,
+          _ => CupertinoIcons.speaker_3_fill,
+        },
+      ),
+    );
+    final cast = CastOutput.instance;
+    return DesktopVolumeScroll(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListenableBuilder(
+            listenable: cast,
+            builder: (context, _) => _CapsuleButton(
+              key: const ValueKey('desktop-player-volume'),
+              label: context.l10n.nowPlayingVolume,
+              color: cast.connected
+                  ? colorScheme.primary
+                  : colorScheme.onSurface,
+              icon: cast.connected ? mosixIconFor(Icons.cast_connected) : icon,
+              animateSwap: false,
+              iconSize: 19,
+              onPressed: () => _toggleMute(ref),
+            ),
+          ),
+          SizedBox(
+            width: 96,
+            height: 24,
+            child: PlayerVolumeControl(
+              key: const ValueKey('desktop-player-volume-track'),
+              foreground: colorScheme.onSurface,
+              trackOnly: true,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -572,9 +841,12 @@ class _Artwork extends StatelessWidget {
 /// Previous, play/pause and next. Material keeps the mini player's filled
 /// play button, round while paused and square while playing.
 class _Transport extends ConsumerWidget {
-  const _Transport({required this.enabled});
+  const _Transport({required this.enabled, this.docked = false});
 
   final bool enabled;
+
+  /// Mosix's docked bar, with its play button on a solid disc.
+  final bool docked;
 
   // Media controls keep their order in right-to-left layouts.
   @override
@@ -656,27 +928,37 @@ class _Transport extends ConsumerWidget {
               pressDiameter: 31,
               onPressed: onPrevious,
             ),
-            MosixPlaybackButton(
-              icon: isPlaying
-                  ? CupertinoIcons.pause_fill
-                  : CupertinoIcons.play_fill,
-              tooltip: playTooltip,
-              color: colorScheme.onSurface,
-              iconSize: 25.5,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 5.25,
-                vertical: 3.25,
+            if (docked) ...[
+              const SizedBox(width: 8),
+              _DockedPlayButton(
+                playing: isPlaying,
+                loading: isLoading,
+                tooltip: playTooltip,
+                onPressed: onPlayPause,
               ),
-              loading: isLoading,
-              pointerPress: true,
-              // Press discs: 40 pt behind play, 31 behind the skips.
-              pressDiameter: 40,
-              // The reference's play triangle sits 1.25pt right of the
-              // button's center, its pause bars on it.
-              offsetGlyph: CupertinoIcons.play_fill,
-              glyphOffset: const Offset(1.25, 0),
-              onPressed: onPlayPause,
-            ),
+              const SizedBox(width: 8),
+            ] else
+              MosixPlaybackButton(
+                icon: isPlaying
+                    ? CupertinoIcons.pause_fill
+                    : CupertinoIcons.play_fill,
+                tooltip: playTooltip,
+                color: colorScheme.onSurface,
+                iconSize: 25.5,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 5.25,
+                  vertical: 3.25,
+                ),
+                loading: isLoading,
+                pointerPress: true,
+                // Press discs: 40 pt behind play, 31 behind the skips.
+                pressDiameter: 40,
+                // The reference's play triangle sits 1.25pt right of the
+                // button's center, its pause bars on it.
+                offsetGlyph: CupertinoIcons.play_fill,
+                glyphOffset: const Offset(1.25, 0),
+                onPressed: onPlayPause,
+              ),
             MosixPlaybackButton(
               icon: skip != null
                   ? SkipSecondsIcon.cupertinoGlyph(skip.forward, forward: true)
@@ -825,9 +1107,16 @@ class _KindStepButton extends ConsumerWidget {
 /// Elapsed time, seek track and duration. Watches the playback position on
 /// its own so the rest of the bar does not rebuild every tick.
 class _SeekRow extends ConsumerWidget {
-  const _SeekRow({required this.mediaItem, this.dense = false});
+  const _SeekRow({
+    required this.mediaItem,
+    this.dense = false,
+    this.remaining = true,
+  });
 
   final MediaItem? mediaItem;
+
+  /// Mosix only: the end shows the time left rather than the length.
+  final bool remaining;
 
   /// The Mosix LCD's thin bar with a small thumb.
   final bool dense;
@@ -903,473 +1192,12 @@ class _SeekRow extends ConsumerWidget {
         Expanded(child: slider),
         const SizedBox(width: 8),
         Text(
-          mosix
+          mosix && remaining
               ? '-${clock(duration.inSeconds - elapsed)}'
               : clock(duration.inSeconds),
           style: timeStyle,
         ),
       ],
-    );
-  }
-}
-
-/// The Mosix center display: artwork, then the title and artist aligned
-/// over a thin progress bar. Clicking the artwork or text opens Now
-/// Playing. With nothing loaded it shows a music glyph.
-class _MosixLcd extends StatefulWidget {
-  const _MosixLcd({required this.mediaItem});
-
-  static const double _artworkSize = 34;
-
-  final MediaItem? mediaItem;
-
-  @override
-  State<_MosixLcd> createState() => _MosixLcdState();
-}
-
-class _MosixLcdState extends State<_MosixLcd> {
-  /// The pointer over the LCD shows the title's favorite star.
-  final _hovered = ValueNotifier(false);
-
-  @override
-  void dispose() {
-    _hovered.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final item = widget.mediaItem;
-    final colorScheme = Theme.of(context).colorScheme;
-    if (item == null) {
-      return Semantics(
-        label: context.l10n.desktopPlayerIdle,
-        excludeSemantics: true,
-        child: Center(
-          child: AppIcon(
-            CupertinoIcons.music_note,
-            size: 22,
-            color: colorScheme.onSurfaceVariant,
-          ),
-        ),
-      );
-    }
-    // Made outside the LayoutBuilder, so a resize frame only lays them out.
-    final lines = _MosixLcdLines(mediaItem: item, hovered: _hovered);
-    // Artwork and left-aligned lines centered on the capsule, as the
-    // reference app's, with a hairline progress track under them from the
-    // artwork's edge.
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Positioned.fill(
-          child: MouseRegion(
-            // The arrow, as over the reference's LCD and Mac buttons.
-            cursor: SystemMouseCursors.basic,
-            onEnter: (_) => _hovered.value = true,
-            onExit: (_) => _hovered.value = false,
-            // Only the cover opens Now Playing; a click on the lines does
-            // nothing in the reference.
-            child: Row(
-              children: [
-                _MosixLcdArtwork(
-                  child: _Artwork(
-                    mediaItem: item,
-                    size: _MosixLcd._artworkSize,
-                    radius: 5,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  // Larger text sizes shrink the lines to the capsule
-                  // rather than clip them.
-                  child: LayoutBuilder(
-                    builder: (context, constraints) => FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: AlignmentDirectional.centerStart,
-                      child: SizedBox(
-                        width: constraints.maxWidth,
-                        child: lines,
-                      ),
-                    ),
-                  ),
-                ),
-                _MosixLcdTrailing(mediaItem: item),
-              ],
-            ),
-          ),
-        ),
-        // The hairline's center sits 21.5 pt under the capsule's.
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: -1.5,
-          height: 6,
-          child: OverflowBox(
-            maxHeight: 10,
-            child: _SeekRow(mediaItem: item, dense: true),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The LCD's end, as measured on the reference app: the lossless mark (ink
-/// 21.5 by 11.5pt, white at 26%) while the song is lossless, then More,
-/// whose dots end 10pt before the progress track. More holds the song's
-/// actions and the bar's own: downloads, the mini player and, while paused,
-/// dismiss.
-class _MosixLcdTrailing extends ConsumerStatefulWidget {
-  const _MosixLcdTrailing({required this.mediaItem});
-
-  final MediaItem mediaItem;
-
-  @override
-  ConsumerState<_MosixLcdTrailing> createState() => _MosixLcdTrailingState();
-}
-
-class _MosixLcdTrailingState extends ConsumerState<_MosixLcdTrailing> {
-  final _metadata = PlayerMetadataController();
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void didUpdateWidget(_MosixLcdTrailing oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.mediaItem.id != widget.mediaItem.id) _load();
-  }
-
-  @override
-  void dispose() {
-    _metadata.dispose();
-    super.dispose();
-  }
-
-  // A station or talk has no file quality to read.
-  void _load() {
-    final item = widget.mediaItem;
-    unawaited(
-      _metadata.load(
-        mediaKindOf(item).isSong ? item : null,
-        inspectUnresolvedContentUri: true,
-      ),
-    );
-  }
-
-  void _openMore(BuildContext button, {required bool canDismiss}) {
-    final l10n = context.l10n;
-    final box = mosixMenuAnchor(button);
-    final cast = CastOutput.instance;
-    unawaited(
-      showDesktopPlayerMoreMenu(
-        button,
-        ref,
-        // Measured: the reference app's menu ends 40pt above the button's
-        // center, 13pt clear of the capsule.
-        anchor: box == null
-            ? null
-            : Rect.fromLTWH(box.left, box.center.dy - 40, box.width, 0),
-        mediaItem: widget.mediaItem,
-        metadata: _metadata,
-        colorScheme: Theme.of(context).colorScheme,
-        extras: [
-          // The capsule has no Cast button; the bar's own actions hold it.
-          DesktopPlayerMenuExtra(
-            cast.connected
-                ? cast.deviceName ?? l10n.audioOutputCast
-                : l10n.audioOutputCast,
-            () => showCastDevicePicker(context, output: cast),
-          ),
-          DesktopPlayerMenuExtra(l10n.libraryDownloads, showDesktopDownloads),
-          if (desktopMiniPlayerSupported)
-            DesktopPlayerMenuExtra(
-              l10n.desktopMenuMiniPlayer,
-              toggleDesktopMiniPlayer,
-            ),
-          if (canDismiss)
-            DesktopPlayerMenuExtra(
-              l10n.actionDismiss,
-              () => unawaited(_dismissDesktopPlayer(ref)),
-            ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final canDismiss = _canDismissDesktopPlayer(ref);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListenableBuilder(
-          listenable: _metadata,
-          builder: (context, _) {
-            final word = _metadata.simpleQualityLabel;
-            if (word != simpleQualityLossless && word != simpleQualityHiRes) {
-              return const SizedBox.shrink();
-            }
-            final label = playerQualityBadgeLabel(word)!;
-            return Tooltip(
-              message: label,
-              excludeFromSemantics: true,
-              child: Semantics(
-                label: label,
-                child: Padding(
-                  // The top inset sets its ink 0.5pt lower, on the
-                  // reference's rows.
-                  padding: const EdgeInsetsDirectional.only(top: 1, end: 7.5),
-                  child: LosslessMark(
-                    key: const ValueKey('desktop-player-lossless'),
-                    size: 13,
-                    color: colorScheme.onSurface.withValues(alpha: 0.26),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-        // Unlike a toolbar's pull-down, the capsule's menu opens on release.
-        Builder(
-          builder: (button) => _CapsuleButton(
-            key: const ValueKey('desktop-player-more'),
-            icon: CupertinoIcons.ellipsis,
-            label: MaterialLocalizations.of(context).moreButtonTooltip,
-            color: colorScheme.onSurface,
-            onPressed: () => _openMore(button, canDismiss: canDismiss),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The LCD's artwork, which grows by a tenth under the pointer and shows
-/// that a click opens Now Playing.
-class _MosixLcdArtwork extends StatefulWidget {
-  const _MosixLcdArtwork({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_MosixLcdArtwork> createState() => _MosixLcdArtworkState();
-}
-
-class _MosixLcdArtworkState extends State<_MosixLcdArtwork> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    // A hover: the fast spring for the lift. Measured on the reference, the
-    // overlay comes in over 300ms and leaves over 250.
-    final lift = MosixMotion.fast;
-    final fade = reduceMotion
-        ? const AppMotionSpec(Duration.zero, Curves.linear)
-        : _hovered
-        ? AppMotionSpec(
-            MotionPace.duration(const Duration(milliseconds: 300)),
-            Curves.easeOutCubic,
-          )
-        : AppMotionSpec(
-            MotionPace.duration(const Duration(milliseconds: 250)),
-            Curves.easeOut,
-          );
-    final cover = MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: AnimatedScale(
-        scale: _hovered && !reduceMotion ? 1.1 : 1,
-        duration: reduceMotion ? Duration.zero : lift.duration,
-        curve: lift.curve,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            widget.child,
-            Positioned.fill(
-              child: AnimatedOpacity(
-                key: const ValueKey('desktop-player-artwork-overlay'),
-                opacity: _hovered ? 1 : 0,
-                duration: fade.duration,
-                curve: fade.curve,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(
-                      context.tokens.radiusThumb - 4,
-                    ),
-                  ),
-                  // Measured: the reference's arrows point up right and down
-                  // left over 17pt; mirrored, as the font has no such glyph.
-                  child: Transform.translate(
-                    offset: const Offset(0.25, 0.5),
-                    child: Transform.flip(
-                      flipX: true,
-                      child: const Icon(
-                        CupertinoIcons.arrow_up_left_arrow_down_right,
-                        size: 18.5,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    // Held, the reference's cover does not change; the release opens.
-    return Semantics(
-      button: true,
-      label: context.l10n.nowPlayingTitle,
-      child: GestureDetector(
-        key: const ValueKey('desktop-player-artwork'),
-        behavior: HitTestBehavior.opaque,
-        onTap: _toggleNowPlaying,
-        child: cover,
-      ),
-    );
-  }
-}
-
-/// The display's title and "artist · album" line, both left-aligned.
-/// A line too long for the capsule scrolls twice, then rests at its start.
-class _MosixLcdLines extends ConsumerWidget {
-  const _MosixLcdLines({required this.mediaItem, required this.hovered});
-
-  final MediaItem mediaItem;
-  final ValueListenable<bool> hovered;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final textTheme = Theme.of(context).textTheme;
-    final colorScheme = Theme.of(context).colorScheme;
-    // A station shows what is on air; a book or episode its author or show.
-    final subtitle = mediaKindOf(mediaItem).isSong
-        ? [
-            mediaItem.artist,
-            mediaItem.album,
-          ].where((part) => part != null && part.trim().isNotEmpty).join(' · ')
-        : playerSubtitle(context, ref, mediaItem);
-    final playing = ref.watch(playbackPlayingProvider);
-    final style = textTheme.bodyMedium?.copyWith(fontSize: 13, height: 1.25);
-    return PlayerTrackCrossfade(
-      trackKey: mediaItem.id,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: OverflowMarquee(
-                  resetKey: (mediaItem.id, mediaItem.title),
-                  playing: playing,
-                  maxCycles: 2,
-                  child: ExplicitTrackTitle(
-                    title: mediaItem.title,
-                    explicit:
-                        parseExplicitFlag(mediaItem.extras?['explicit']) ==
-                        true,
-                    style: style?.copyWith(
-                      color: colorScheme.onSurface,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    // The library's square; its look in the capsule is
-                    // unmeasured.
-                    badge: const LibraryExplicitBadge(
-                      content: null,
-                      album: true,
-                    ),
-                  ),
-                ),
-              ),
-              if (mediaKindOf(mediaItem).isSong)
-                _MosixLcdFavorite(mediaItem: mediaItem, hovered: hovered),
-            ],
-          ),
-          // The capsule has two lines: while the desktop follows a phone,
-          // the second names it instead.
-          if (ref.watch(
-            activeRemotePlaybackProvider.select((remote) => remote != null),
-          ))
-            LinkPlayingOnText(
-              color: colorScheme.primary,
-              style: style?.copyWith(fontWeight: FontWeight.w600),
-              glyphSize: 12,
-            )
-          else if (subtitle.isNotEmpty)
-            OverflowMarquee(
-              resetKey: (mediaItem.id, subtitle),
-              playing: playing,
-              maxCycles: 2,
-              child: Text(
-                subtitle,
-                // As white as the title, as the reference app's measures.
-                style: style?.copyWith(color: colorScheme.onSurface),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The title's favorite star, as the reference app's LCD: a dim outline
-/// that shows at once while the pointer is over the LCD. A loved song keeps
-/// a filled star.
-class _MosixLcdFavorite extends ConsumerWidget {
-  const _MosixLcdFavorite({required this.mediaItem, required this.hovered});
-
-  final MediaItem mediaItem;
-  final ValueListenable<bool> hovered;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final loved = watchPlayerItemLoved(ref, mediaItem);
-    final l10n = context.l10n;
-    return ValueListenableBuilder<bool>(
-      valueListenable: hovered,
-      builder: (context, hovered, _) {
-        if (!hovered && !loved) return const SizedBox.shrink();
-        return Semantics(
-          button: true,
-          toggled: loved,
-          label: loved
-              ? l10n.trackOptionRemoveFromLoved
-              : l10n.trackOptionAddToLoved,
-          excludeSemantics: true,
-          child: GestureDetector(
-            key: const ValueKey('desktop-player-favorite'),
-            behavior: HitTestBehavior.opaque,
-            onTap: () => togglePlayerItemLoved(context, ref, mediaItem),
-            child: Padding(
-              // Measured: 10pt of ink, 4pt after the title's, its foot on
-              // the baseline.
-              padding: const EdgeInsetsDirectional.only(start: 3.5),
-              child: Icon(
-                loved ? CupertinoIcons.star_fill : CupertinoIcons.star,
-                size: 11,
-                color: Theme.of(
-                  context,
-                ).colorScheme.onSurface.withValues(alpha: 0.25),
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 }
@@ -1405,23 +1233,59 @@ class _TrailingControls extends ConsumerWidget {
         enabled && _canDismissDesktopPlayer(ref),
       );
     }
+    final colorScheme = Theme.of(context).colorScheme;
+    final l10n = context.l10n;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const DesktopLinkDevicesButton(),
-        _MosixVolume(
-          covered: ValueListenableBuilder<DesktopInspectorPanel?>(
-            valueListenable: desktopInspectorPanel,
-            builder: (context, panel, _) => Row(
-              mainAxisSize: MainAxisSize.min,
-              children: _inspectorToggles(
-                context,
-                panel,
-                lyrics: ref.watch(playerMediaKindProvider).isSong,
-              ),
+        ValueListenableBuilder<DesktopInspectorPanel?>(
+          valueListenable: desktopInspectorPanel,
+          builder: (context, panel, _) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: _inspectorToggles(
+              context,
+              panel,
+              lyrics: ref.watch(playerMediaKindProvider).isSong,
             ),
           ),
         ),
+        const DesktopLinkDevicesButton(),
+        const DesktopDownloadsButton(),
+        const DesktopCastButton(),
+        const _DockedVolume(),
+        if (desktopMiniPlayerSupported)
+          _CapsuleButton(
+            key: const ValueKey('desktop-player-mini'),
+            icon: CupertinoIcons.rectangle_on_rectangle,
+            label: desktopTooltip(
+              context,
+              l10n.desktopMenuMiniPlayer,
+              DesktopCommand.miniPlayer,
+            ),
+            color: colorScheme.onSurface,
+            iconSize: 17,
+            onPressed: toggleDesktopMiniPlayer,
+          ),
+        ValueListenableBuilder<bool>(
+          valueListenable: desktopNowPlayingOpen,
+          builder: (context, open, _) => _CapsuleButton(
+            key: const ValueKey('desktop-player-now-playing'),
+            icon: CupertinoIcons.fullscreen,
+            label: l10n.nowPlayingTitle,
+            color: open ? colorScheme.primary : colorScheme.onSurface,
+            iconSize: 17,
+            onPressed: enabled || open ? _toggleNowPlaying : null,
+          ),
+        ),
+        if (enabled && _canDismissDesktopPlayer(ref))
+          _CapsuleButton(
+            key: const ValueKey('desktop-player-dismiss'),
+            icon: CupertinoIcons.xmark,
+            label: l10n.actionDismiss,
+            color: colorScheme.onSurfaceVariant,
+            iconSize: 15,
+            onPressed: () => _dismissDesktopPlayer(ref),
+          ),
       ],
     );
   }
@@ -1567,296 +1431,6 @@ Future<void> _dismissDesktopPlayer(WidgetRef ref) async {
 /// The level the capsule's speaker muted; unmuting restores it.
 double? _volumeBeforeMute;
 
-/// An exponential ease-out with a 67 ms time constant over 400 ms, fitted
-/// to the reference app's volume pill at 60 fps.
-class _ExpoOut extends Curve {
-  const _ExpoOut();
-
-  @override
-  double transformInternal(double t) =>
-      (1 - math.exp(-6 * t)) / (1 - math.exp(-6));
-}
-
-/// The Mosix capsule's volume, as the reference app's: pressing the
-/// speaker grows a glass pill with the slider leftward over [covered],
-/// which fades out under it, and the pill folds once the pointer leaves.
-/// A click on the speaker while the pill is open mutes or unmutes.
-class _MosixVolume extends ConsumerStatefulWidget {
-  const _MosixVolume({required this.covered});
-
-  /// The buttons the open pill covers.
-  final Widget covered;
-
-  @override
-  ConsumerState<_MosixVolume> createState() => _MosixVolumeState();
-}
-
-class _MosixVolumeState extends ConsumerState<_MosixVolume>
-    with TickerProviderStateMixin {
-  // Measured on the reference app: a 40pt pill, 113pt wide when open, grows
-  // from a disc around the speaker, 1pt past the row's end. Its 54pt track
-  // ends 22.5pt and starts 76.5pt before the button's center.
-  static const _pillHeight = 40.0;
-  static const _openWidth = 113.0;
-  static const _speakerCenter = 18.5;
-  static const _trackEnd = 22.5;
-  static const _trackStart = 76.5;
-  static const _buttonSize = Size(37, 32);
-
-  final _cast = CastOutput.instance;
-  late final _pill = AnimationController(vsync: this);
-  late final _covers = AnimationController(vsync: this, value: 1);
-  bool _open = false;
-  bool _openedOnPress = false;
-  bool _hovered = false;
-  bool _dragging = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _cast.addListener(_castChanged);
-  }
-
-  @override
-  void dispose() {
-    _cast.removeListener(_castChanged);
-    _pill.dispose();
-    _covers.dispose();
-    super.dispose();
-  }
-
-  void _castChanged() {
-    if (mounted) setState(() {});
-  }
-
-  Duration _paced(int milliseconds) => MediaQuery.disableAnimationsOf(context)
-      ? Duration.zero
-      : MotionPace.duration(Duration(milliseconds: milliseconds));
-
-  // Measured: the pill opens in about 400ms as the buttons under it fade
-  // in 120; it folds in 100 and they come back over 300 after 50.
-  void _show() {
-    if (_open) return;
-    setState(() => _open = true);
-    _pill.animateTo(1, duration: _paced(400), curve: const _ExpoOut());
-    _covers.animateTo(0, duration: _paced(120));
-  }
-
-  void _hide() {
-    if (!_open) return;
-    setState(() => _open = false);
-    _pill.animateTo(0, duration: _paced(100));
-    _covers.animateTo(
-      1,
-      duration: _paced(350),
-      curve: const Interval(1 / 7, 1, curve: Curves.easeOutCubic),
-    );
-  }
-
-  void _endDrag() {
-    _dragging = false;
-    if (!_hovered) _hide();
-  }
-
-  /// A level raised since the mute counts as unmuted.
-  void _toggleMute() {
-    final write = ref.read(systemVolumeWriterProvider);
-    final muted = _volumeBeforeMute;
-    if (muted != null && playbackOutputVolume.value <= 0) {
-      _volumeBeforeMute = null;
-      unawaited(write(muted));
-      return;
-    }
-    final level = playbackOutputVolume.value;
-    if (level <= 0) return;
-    _volumeBeforeMute = level;
-    unawaited(write(0));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return MouseRegion(
-      onEnter: (_) => _hovered = true,
-      onExit: (_) {
-        _hovered = false;
-        if (!_dragging) _hide();
-      },
-      child: Padding(
-        // The pill's full height counts as over it.
-        padding: EdgeInsets.symmetric(
-          vertical: (_pillHeight - _buttonSize.height) / 2,
-        ),
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                FadeTransition(
-                  opacity: _covers,
-                  child: IgnorePointer(ignoring: _open, child: widget.covered),
-                ),
-                SizedBox.fromSize(size: _buttonSize),
-              ],
-            ),
-            _pillLayer(),
-            _trackLayer(colorScheme),
-            PositionedDirectional(
-              end: 0,
-              top: 0,
-              width: _buttonSize.width,
-              height: _buttonSize.height,
-              child: _speaker(colorScheme),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _pillLayer() => AnimatedBuilder(
-    animation: _pill,
-    builder: (context, _) {
-      final t = _pill.value;
-      return PositionedDirectional(
-        end: -1,
-        top: (_buttonSize.height - _pillHeight) / 2,
-        width: _pillHeight + (_openWidth - _pillHeight) * t,
-        height: _pillHeight,
-        child: t == 0
-            ? const SizedBox.shrink()
-            : IgnorePointer(
-                child: MosixGlassPanel(
-                  radius: _pillHeight / 2,
-                  highlightBorder: true,
-                  // About 40 levels lighter than the capsule, as measured,
-                  // and lighter at the top.
-                  tintColor: Colors.white,
-                  tintOpacity: 0.39,
-                  // It shows at once and fades as it folds.
-                  glassProgress: _open ? (t * 4).clamp(0.0, 1.0) : t,
-                  child: Opacity(
-                    opacity: _open ? 1 : t,
-                    child: const DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.all(
-                          Radius.circular(_pillHeight / 2),
-                        ),
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: [0, 0.5, 0.5, 1],
-                          colors: [
-                            Color(0x1BFFFFFF),
-                            Color(0x00FFFFFF),
-                            Color(0x00000000),
-                            Color(0x30000000),
-                          ],
-                        ),
-                      ),
-                      child: SizedBox.expand(),
-                    ),
-                  ),
-                ),
-              ),
-      );
-    },
-  );
-
-  Widget _trackLayer(ColorScheme colorScheme) => AnimatedBuilder(
-    animation: _pill,
-    child: Listener(
-      onPointerDown: (_) => _dragging = true,
-      onPointerUp: (_) => _endDrag(),
-      onPointerCancel: (_) => _endDrag(),
-      child: PlayerVolumeControl(
-        key: const ValueKey('desktop-player-volume-track'),
-        foreground: colorScheme.onSurface,
-        trackOnly: true,
-      ),
-    ),
-    builder: (context, track) {
-      final t = _pill.value;
-      // Both ends travel out from the speaker's center.
-      final end = _speakerCenter + _trackEnd * t;
-      final start = _speakerCenter + _trackStart * t;
-      return PositionedDirectional(
-        end: end,
-        top: (_buttonSize.height - 24) / 2,
-        width: start - end,
-        height: 24,
-        // The track leaves at once as the pill folds.
-        child: Visibility(
-          visible: _open && start - end >= 8,
-          maintainState: true,
-          child: track!,
-        ),
-      );
-    },
-  );
-
-  Widget _speaker(ColorScheme colorScheme) {
-    final icon = ref.watch(
-      systemVolumeProvider.select(
-        (state) => switch (state.value) {
-          null => CupertinoIcons.speaker_2_fill,
-          <= 0 => CupertinoIcons.speaker_slash_fill,
-          < 0.34 => CupertinoIcons.speaker_1_fill,
-          < 0.67 => CupertinoIcons.speaker_2_fill,
-          _ => CupertinoIcons.speaker_3_fill,
-        },
-      ),
-    );
-    final cast = _cast;
-    return Listener(
-      // The pill opens as the speaker is pressed, as the reference's.
-      onPointerDown: (event) {
-        if (_open ||
-            event.kind != PointerDeviceKind.mouse ||
-            event.buttons != kPrimaryMouseButton) {
-          return;
-        }
-        _openedOnPress = true;
-        _show();
-      },
-      // The button's click lands after this callback.
-      onPointerUp: (_) => scheduleMicrotask(() => _openedOnPress = false),
-      onPointerCancel: (_) => _openedOnPress = false,
-      child: DesktopVolumeScroll(
-        child: _CapsuleButton(
-          key: const ValueKey('desktop-player-volume'),
-          label: context.l10n.nowPlayingVolume,
-          color: cast.connected ? colorScheme.primary : colorScheme.onSurface,
-          icon: cast.connected ? mosixIconFor(Icons.cast_connected) : icon,
-          // The level's glyph changes as the volume moves, with no bounce.
-          animateSwap: false,
-          // Unlike the other buttons, the speaker greys while held, and a
-          // quick click still darkens its disc fully before it leaves fast.
-          pressDim: 0.22,
-          pressCompletes: true,
-          pressRelease: const Duration(milliseconds: 120),
-          // Measured: the reference's speaker is 23pt wide and 15.5 tall,
-          // its ink a little left of and above the button's center.
-          iconSize: 23,
-          glyphOffset: const Offset(-0.5, -0.5),
-          onPressed: () {
-            if (_openedOnPress) return;
-            // A key or screen reader, with no pointer to leave, closes it.
-            if (!_open) {
-              _show();
-            } else if (_hovered) {
-              _toggleMute();
-            } else {
-              _hide();
-            }
-          },
-        ),
-      ),
-    );
-  }
-}
-
 /// A trailing button of the Mosix capsule, as the reference app's: nothing
 /// under the pointer, no tooltip, and a 40pt dark disc while pressed.
 class _CapsuleButton extends StatelessWidget {
@@ -1867,11 +1441,7 @@ class _CapsuleButton extends StatelessWidget {
     required this.color,
     required this.onPressed,
     this.animateSwap = true,
-    this.pressDim = 0,
     this.iconSize = 19,
-    this.glyphOffset = Offset.zero,
-    this.pressCompletes = false,
-    this.pressRelease,
   });
 
   final IconData icon;
@@ -1879,11 +1449,7 @@ class _CapsuleButton extends StatelessWidget {
   final Color color;
   final VoidCallback? onPressed;
   final bool animateSwap;
-  final double pressDim;
   final double iconSize;
-  final Offset glyphOffset;
-  final bool pressCompletes;
-  final Duration? pressRelease;
 
   @override
   Widget build(BuildContext context) => MosixPlaybackButton(
@@ -1895,10 +1461,6 @@ class _CapsuleButton extends StatelessWidget {
     pointerPress: true,
     pressDiameter: 40,
     animateSwap: animateSwap,
-    pressDim: pressDim,
-    glyphOffset: glyphOffset,
-    pressCompletes: pressCompletes,
-    pressRelease: pressRelease,
     onPressed: onPressed,
   );
 }

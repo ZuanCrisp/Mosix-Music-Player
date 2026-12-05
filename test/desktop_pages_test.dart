@@ -21,6 +21,7 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
+import 'package:mosix/widgets/desktop/desktop_player_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart';
 import 'package:mosix/widgets/desktop/desktop_downloads_button.dart';
 import 'package:mosix/widgets/desktop/desktop_inspector.dart';
@@ -492,8 +493,13 @@ void main() {
           ),
         );
         expect(content.right, tester.getRect(lyrics).left);
-        // Mosix's side panel runs the window's height.
-        if (mosix) expect(tester.getRect(lyrics).height, 800);
+        // Mosix's side panel runs down to the docked player bar.
+        if (mosix) {
+          expect(
+            tester.getRect(lyrics).height,
+            800 - DesktopPlayerBar.dockedHeight,
+          );
+        }
 
         await pressShortcut(tester, LogicalKeyboardKey.keyU);
         expect(lyrics, findsNothing);
@@ -520,7 +526,10 @@ void main() {
           await pressShortcut(tester, LogicalKeyboardKey.keyU);
           final upNext = find.byKey(const ValueKey('desktop-inspector-upNext'));
           expect(tester.getSize(upNext).width, mosixInspectorWidth);
-          expect(tester.getRect(upNext).height, 800);
+          expect(
+            tester.getRect(upNext).height,
+            800 - DesktopPlayerBar.dockedHeight,
+          );
           expect(tester.takeException(), isNull);
         });
       }

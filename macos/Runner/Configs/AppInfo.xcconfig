@@ -2,7 +2,7 @@ PRODUCT_NAME = Mosix
 
 PRODUCT_BUNDLE_IDENTIFIER = com.zuancrisp.mosix
 
-PRODUCT_COPYRIGHT = Copyright © 2026 zarz. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 ZuanCrisp. All rights reserved.
 
 // Code signing: ad hoc, unless scripts/setup_macos_signing.sh wrote a stable
 // self-signed identity. A stable identity keeps keychain access across

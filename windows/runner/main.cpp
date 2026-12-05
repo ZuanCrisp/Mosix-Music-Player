@@ -1,5 +1,6 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <windows.h>
 
@@ -70,6 +71,29 @@ void RegisterUrlScheme(const wchar_t* scheme) {
   SetUserRegistryString(command_key.c_str(), nullptr, command);
 }
 
+// Moves %AppData%\zarz\Mosix (and the Local one) to the ZuanCrisp folder
+// the version resource now names, before Flutter reads settings from it.
+// Runs only while no other instance holds the folder, and never replaces a
+// folder that already exists.
+void MoveLegacyDataFolder(REFKNOWNFOLDERID folder_id) {
+  PWSTR base = nullptr;
+  if (FAILED(::SHGetKnownFolderPath(folder_id, 0, nullptr, &base))) return;
+  const std::wstring root(base);
+  ::CoTaskMemFree(base);
+  const std::wstring legacy = root + L"\\zarz\\Mosix";
+  const std::wstring company = root + L"\\ZuanCrisp";
+  const std::wstring current = company + L"\\Mosix";
+  if (::GetFileAttributesW(legacy.c_str()) == INVALID_FILE_ATTRIBUTES ||
+      ::GetFileAttributesW(current.c_str()) != INVALID_FILE_ATTRIBUTES) {
+    return;
+  }
+  ::CreateDirectoryW(company.c_str(), nullptr);
+  if (::MoveFileExW(legacy.c_str(), current.c_str(), 0)) {
+    // Leaves %AppData%\zarz in place only when something else is in it.
+    ::RemoveDirectoryW((root + L"\\zarz").c_str());
+  }
+}
+
 }  // namespace
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
@@ -90,6 +114,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   ::SetCurrentProcessExplicitAppUserModelID(kAppUserModelId);
+  MoveLegacyDataFolder(FOLDERID_RoamingAppData);
+  MoveLegacyDataFolder(FOLDERID_LocalAppData);
   RegisterUrlScheme(L"mosix");
   RegisterUrlScheme(L"mornye");
 

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
-import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +14,6 @@ import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/system_volume_provider.dart';
-import 'package:mosix/services/playback_deck.dart';
 import 'package:mosix/services/link/desktop/link_desktop_host.dart';
 import 'package:mosix/services/remote_playback.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
@@ -24,8 +22,6 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_icon.dart';
-import 'package:mosix/widgets/audio_quality_badges.dart';
-import 'package:mosix/widgets/desktop/compact_menu.dart' show CompactMenu;
 import 'package:mosix/widgets/desktop/desktop_commands.dart';
 import 'package:mosix/widgets/desktop/desktop_downloads_button.dart';
 import 'package:mosix/widgets/desktop/desktop_inspector.dart';
@@ -34,11 +30,9 @@ import 'package:mosix/widgets/desktop/desktop_now_playing.dart';
 import 'package:mosix/widgets/desktop/desktop_player_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_shortcuts.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart';
-import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/expressive_navigation_bar.dart';
 import 'package:mosix/widgets/mini_player.dart';
 import 'package:mosix/widgets/mosix_bottom_bar.dart';
-import 'package:mosix/widgets/mosix_chrome.dart' show MosixGlassPanel;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_settings.dart';
@@ -304,16 +298,8 @@ void main() {
       await tester.pumpAndSettle();
       desktopInspectorPanel.value = DesktopInspectorPanel.upNext;
       await tester.pumpAndSettle();
-      if (mosix) {
-        // The capsule offers it in the LCD's More, as the reference app's.
-        expect(findByTooltip('Dismiss'), findsNothing);
-        await tester.tap(find.byKey(const ValueKey('desktop-player-more')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Dismiss'));
-      } else {
-        expect(findByTooltip('Dismiss'), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('desktop-player-dismiss')));
-      }
+      if (!mosix) expect(findByTooltip('Dismiss'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('desktop-player-dismiss')));
       await tester.pumpAndSettle();
 
       expect(controller.calls, ['dismiss']);
@@ -350,15 +336,6 @@ void main() {
           find.byKey(const ValueKey('desktop-player-dismiss')),
           findsNothing,
         );
-        // A loading spinner never settles, so these pump a set time.
-        if (mosix && state != 'idle') {
-          await tester.tap(find.byKey(const ValueKey('desktop-player-more')));
-          await tester.pump(const Duration(milliseconds: 400));
-          expect(find.text('Downloads'), findsOneWidget);
-          expect(find.text('Dismiss'), findsNothing);
-          await tester.tapAt(Offset.zero);
-          await tester.pump(const Duration(milliseconds: 400));
-        }
         expect(controller.calls, isEmpty);
         expect(tester.takeException(), isNull);
       });
@@ -525,11 +502,6 @@ void main() {
     ) async {
       await pumpShell(tester, mosix: mosix, width: 1400);
       final button = find.byKey(const ValueKey('desktop-downloads-button'));
-      // The Mosix capsule keeps downloads in its More.
-      if (mosix) {
-        expect(button, findsNothing);
-        return;
-      }
       double popoverOpacity() => tester
           .widgetList<FadeTransition>(
             find.ancestor(
@@ -1247,213 +1219,21 @@ void main() {
       });
     }
 
-    testWidgets('player capsule floats centered over the content pane', (
-      tester,
-    ) async {
+    testWidgets('player bar docks along the window bottom', (tester) async {
       await pumpShell(tester, mosix: true, width: 1235);
 
       final player = tester.getRect(find.byType(DesktopPlayerBar));
       final pane = tester.getRect(
         find.byKey(const ValueKey('desktop-content')),
       );
-      expect(player.height, DesktopPlayerBar.mosixHeight);
-      expect(player.bottom, 800 - DesktopPlayerBar.floatingMargin);
-      expect(player.center.dx, closeTo(pane.center.dx, 0.5));
-      expect(
-        player.width,
-        closeTo(DesktopPlayerBar.floatingWidth(pane.width), 0.01),
-      );
-      expect(player.width, inInclusiveRange(650, 750));
-      // Pages scroll under it, so the pane reaches the window bottom.
-      expect(pane.bottom, 800);
-      expect(DesktopPlayerBar.floatingWidth(700), 676);
-      expect(DesktopPlayerBar.floatingWidth(500), 476);
-      expect(DesktopPlayerBar.floatingWidth(2000), 700);
-    });
-
-    testWidgets(
-      'capsule artwork grows and offers Now Playing under the mouse',
-      (tester) async {
-        await pumpShell(tester, mosix: true, width: 1400);
-
-        final overlay = find.byKey(
-          const ValueKey('desktop-player-artwork-overlay'),
-        );
-        expect(tester.widget<AnimatedOpacity>(overlay).opacity, 0);
-        final scale = find.ancestor(
-          of: overlay,
-          matching: find.byType(AnimatedScale),
-        );
-        expect(tester.widget<AnimatedScale>(scale).scale, 1);
-
-        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-        addTearDown(mouse.removePointer);
-        await mouse.addPointer(location: Offset.zero);
-        await mouse.moveTo(tester.getCenter(overlay));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 200));
-
-        expect(tester.widget<AnimatedOpacity>(overlay).opacity, 1);
-        expect(tester.widget<AnimatedScale>(scale).scale, 1.1);
-        // The arrows point up right and down left, as the reference's.
-        final flip = tester.widget<Transform>(
-          find
-              .ancestor(
-                of: find.byIcon(CupertinoIcons.arrow_up_left_arrow_down_right),
-                matching: find.byType(Transform),
-              )
-              .first,
-        );
-        expect(flip.transform.storage[0], -1);
-        // The arrow cursor, not a hand, as over Mac buttons.
-        expect(
-          find.ancestor(
-            of: overlay,
-            matching: find.byWidgetPredicate(
-              (widget) =>
-                  widget is MouseRegion &&
-                  widget.cursor == SystemMouseCursors.click,
-            ),
-          ),
-          findsNothing,
-        );
-
-        // Only the cover opens Now Playing; the lines do nothing.
-        addTearDown(() => desktopNowPlayingOpen.value = false);
-        await tester.tapAt(tester.getCenter(find.text('A song').first));
-        await tester.pump();
-        expect(desktopNowPlayingOpen.value, isFalse);
-        await tester.tap(find.byKey(const ValueKey('desktop-player-artwork')));
-        await tester.pump();
-        expect(desktopNowPlayingOpen.value, isTrue);
-        desktopNowPlayingOpen.value = false;
-        await tester.pumpAndSettle();
-      },
-    );
-
-    testWidgets('player capsule grows a volume pill over its buttons', (
-      tester,
-    ) async {
-      await pumpShell(tester, mosix: true, width: 1400);
-
-      final track = find.byKey(const ValueKey('desktop-player-volume-track'));
-      final speaker = find.byKey(const ValueKey('desktop-player-volume'));
-      expect(find.byType(Slider), findsOneWidget, reason: 'seek bar only');
-      playbackOutputVolume.value = 0.5;
-      addTearDown(() => playbackOutputVolume.value = 1);
-      tester.binding.handlePointerEvent(
-        PointerScrollEvent(
-          position: tester.getCenter(speaker),
-          scrollDelta: const Offset(0, -20),
-        ),
-      );
-      await tester.pump();
-      expect(volumeWrites.single, closeTo(0.55, 0.000001));
-      expect(track, findsNothing);
-
-      // The press opens it, and the release that follows leaves it open.
-      final center = tester.getCenter(speaker);
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      addTearDown(mouse.removePointer);
-      await mouse.addPointer(location: center);
-      await mouse.down(center);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(track, findsOneWidget);
-      await mouse.up();
-      await tester.pumpAndSettle();
-      expect(volumeWrites, hasLength(1), reason: 'no mute on the release');
-
-      final pill = find.byWidgetPredicate(
-        (widget) => widget is MosixGlassPanel && widget.radius == 20,
-      );
-      final pillRect = tester.getRect(pill);
-      expect(pillRect.size, const Size(113, 40));
-      expect(tester.getRect(track).width, closeTo(54, 0.01));
-      // The track's ink starts half a point inside its rect, 16.5pt in.
-      expect(tester.getRect(track).left - pillRect.left, closeTo(17, 0.01));
-      final glyph = tester.getRect(
-        find.descendant(of: speaker, matching: find.byType(Icon)),
-      );
-      expect(glyph.size, const Size.square(23));
-      expect(find.byType(Slider), findsNWidgets(2));
-      final lyrics = find.byKey(const ValueKey('desktop-player-lyrics'));
-      final fade = find.ancestor(
-        of: lyrics,
-        matching: find.byType(FadeTransition),
-      );
-      expect(tester.widget<FadeTransition>(fade.first).opacity.value, 0);
-
-      // A click on the speaker while open mutes, and the next restores.
-      await mouse.down(center);
-      await mouse.up();
-      await tester.pump();
-      expect(volumeWrites.last, 0);
-      playbackOutputVolume.value = 0;
-      await mouse.down(center);
-      await mouse.up();
-      await tester.pump();
-      expect(volumeWrites.last, 0.5);
-
-      await mouse.moveTo(Offset.zero);
-      await tester.pumpAndSettle();
-      expect(track, findsNothing);
-      expect(tester.widget<FadeTransition>(fade.first).opacity.value, 1);
-    });
-
-    testWidgets('a key opens and closes the capsule volume pill', (
-      tester,
-    ) async {
-      await pumpShell(tester, mosix: true, width: 1400);
-
-      final track = find.byKey(const ValueKey('desktop-player-volume-track'));
-      final speaker = find.byKey(const ValueKey('desktop-player-volume'));
-      final button = find.descendant(
-        of: speaker,
-        matching: find.byType(IconButton),
-      );
-      tester.widget<IconButton>(button).onPressed!();
-      await tester.pumpAndSettle();
-      expect(track, findsOneWidget);
-      tester.widget<IconButton>(button).onPressed!();
-      await tester.pumpAndSettle();
-      expect(track, findsNothing);
-      expect(volumeWrites, isEmpty);
-    });
-
-    testWidgets('the capsule title shows a favorite star under the pointer', (
-      tester,
-    ) async {
-      await pumpShell(tester, mosix: true, width: 1400);
-
-      final star = find.byKey(const ValueKey('desktop-player-favorite'));
-      final title = find.text('A song');
-      expect(star, findsNothing);
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      addTearDown(mouse.removePointer);
-      await mouse.addPointer(location: Offset.zero);
-      await mouse.moveTo(tester.getCenter(title.first));
-      await tester.pump();
-      expect(star, findsOneWidget);
-      expect(find.bySemanticsLabel('Add to Loved'), findsOneWidget);
-      final starRect = tester.getRect(star);
-      expect(starRect.left, tester.getRect(title.first).right);
-      expect(
-        find.descendant(of: star, matching: find.byType(Icon)),
-        findsOneWidget,
-      );
-
-      await mouse.moveTo(Offset.zero);
-      await tester.pump();
-      expect(star, findsNothing);
-    });
-
-    testWidgets('the capsule More menu holds Cast', (tester) async {
-      await pumpShell(tester, mosix: true, width: 1400);
-
-      await tester.tap(find.byKey(const ValueKey('desktop-player-more')));
-      await tester.pumpAndSettle();
-      expect(find.text('Cast to TV'), findsOneWidget);
+      expect(player.height, DesktopPlayerBar.dockedHeight);
+      expect(player.bottom, 800);
+      expect(player.left, 0);
+      expect(player.width, 1235);
+      // The pane ends where the bar starts.
+      expect(pane.bottom, player.top);
+      expect(find.byKey(const ValueKey('desktop-player-play')), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('idle capsule shows the glyph and dims its controls', (
@@ -1482,39 +1262,6 @@ void main() {
       await tester.tap(shuffle);
       await tester.tap(repeat);
       expect(controller.calls, ['shuffle true', 'repeat all']);
-    });
-
-    testWidgets('capsule buttons show no tooltip and More opens on release', (
-      tester,
-    ) async {
-      await pumpShell(tester, mosix: true, width: 1400);
-
-      // The reference app's capsule names its buttons to screen readers only.
-      expect(findByTooltip('Next track (Ctrl+Right)'), findsNothing);
-      expect(findByTooltip('Lyrics (Ctrl+Shift+L)'), findsNothing);
-      expect(find.bySemanticsLabel('Lyrics (Ctrl+Shift+L)'), findsOneWidget);
-
-      final more = find.byKey(const ValueKey('desktop-player-more'));
-      final center = tester.getCenter(more);
-      final mouse = await tester.startGesture(
-        center,
-        kind: PointerDeviceKind.mouse,
-      );
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Downloads'), findsNothing);
-      await mouse.up();
-      await tester.pumpAndSettle();
-      expect(find.text('Downloads'), findsOneWidget);
-      // Measured: the menu ends 40pt above the button's center.
-      final menu = find.ancestor(
-        of: find.text('Downloads'),
-        matching: find.byType(CompactMenu),
-      );
-      expect(tester.getRect(menu).bottom, closeTo(center.dy - 40, 0.5));
-      expect(
-        tester.getRect(menu).left,
-        closeTo(tester.getRect(more).left, 0.5),
-      );
     });
 
     testWidgets('sidebar rows select destinations without tooltips', (
@@ -1582,7 +1329,8 @@ void main() {
       final sidebar = tester.getRect(find.byType(DesktopSidebar));
       expect(sidebar.left, window.left);
       expect(sidebar.top, window.top);
-      expect(sidebar.bottom, window.bottom);
+      // It ends where the docked player bar starts.
+      expect(sidebar.bottom, tester.getRect(find.byType(DesktopPlayerBar)).top);
       expect(
         tester.getRect(find.byKey(const ValueKey('desktop-content'))).left,
         sidebar.right,
@@ -1977,117 +1725,4 @@ void main() {
     // The surface and its title lines share one sideways swipe.
     expect(touchGestures(), findsWidgets);
   });
-
-  testWidgets('the Mosix capsule marks an explicit song with the library '
-      'square', (tester) async {
-    await pumpShell(
-      tester,
-      mosix: true,
-      width: 1400,
-      item: const MediaItem(
-        id: 'explicit',
-        title: 'A loud song',
-        artist: 'An artist',
-        duration: Duration(minutes: 3),
-        extras: {'explicit': true},
-      ),
-    );
-    expect(find.byType(LibraryExplicitBadge), findsOneWidget);
-    expect(find.byType(ExplicitBadge), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('the Mosix capsule keeps downloads, the mini player and '
-      'dismiss in its More', (tester) async {
-    final owner = Object();
-    final links = <String>[];
-    ShellNavigationService.registerTabSelectionHandler(
-      owner: owner,
-      handler: (_) {},
-      libraryLinkHandler: (id) {
-        links.add(id);
-        return true;
-      },
-    );
-    addTearDown(
-      () => ShellNavigationService.unregisterTabSelectionHandler(owner),
-    );
-    await pumpShell(tester, mosix: true, width: 1400);
-    expect(find.byType(DesktopDownloadsButton), findsNothing);
-    expect(find.byKey(const ValueKey('desktop-player-mini')), findsNothing);
-    expect(find.byKey(const ValueKey('desktop-player-dismiss')), findsNothing);
-    for (final key in ['desktop-player-lyrics', 'desktop-player-up-next']) {
-      expect(find.byKey(ValueKey(key)), findsOneWidget);
-    }
-    // More ends the LCD, before the progress track's end.
-    final more = tester.getRect(
-      find.byKey(const ValueKey('desktop-player-more')),
-    );
-    expect(
-      more.right,
-      lessThan(
-        tester
-            .getRect(find.byKey(const ValueKey('desktop-player-lyrics')))
-            .left,
-      ),
-    );
-
-    Future<void> choose(String label) async {
-      await tester.tap(find.byKey(const ValueKey('desktop-player-more')));
-      await tester.pumpAndSettle();
-      // The bar's own rows end the song's menu.
-      expect(find.text('Get Info'), findsOneWidget);
-      for (final row in ['Downloads', 'Mini Player', 'Dismiss']) {
-        expect(find.text(row), findsOneWidget);
-      }
-      await tester.tap(find.text(label));
-      await tester.pumpAndSettle();
-    }
-
-    await choose('Downloads');
-    expect(links, ['downloads']);
-    await choose('Dismiss');
-    expect(controller.calls, ['dismiss']);
-    expect(desktopPlayerDismissed.value, isTrue);
-    expect(tester.takeException(), isNull);
-  });
-
-  for (final (format, mark) in [('flac', true), ('mp3', false)]) {
-    testWidgets('the Mosix capsule shows the lossless mark for $format', (
-      tester,
-    ) async {
-      final semantics = tester.ensureSemantics();
-      await pumpShell(
-        tester,
-        mosix: true,
-        width: 1400,
-        item: MediaItem(
-          id: 'quality-$format',
-          title: 'A song',
-          artist: 'An artist',
-          duration: const Duration(minutes: 3),
-          extras: {
-            'displayMetadata': const <String, Object?>{},
-            'format': format,
-          },
-        ),
-      );
-      await tester.pumpAndSettle();
-      final lossless = find.byKey(const ValueKey('desktop-player-lossless'));
-      expect(lossless, mark ? findsOneWidget : findsNothing);
-      if (mark) {
-        expect(
-          tester.getRect(lossless).right,
-          lessThan(
-            tester
-                .getRect(find.byKey(const ValueKey('desktop-player-more')))
-                .left,
-          ),
-        );
-        expect(find.bySemanticsLabel('Lossless'), findsOneWidget);
-      }
-      expect(tester.takeException(), isNull);
-      semantics.dispose();
-    });
-  }
 }

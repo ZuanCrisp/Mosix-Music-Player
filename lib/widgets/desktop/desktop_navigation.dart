@@ -263,30 +263,37 @@ class DesktopShellLayout extends ConsumerWidget {
     _ShellBreakpoints breakpoints,
   ) {
     if (context.isMosix) {
-      // The sidebar always shows, full height against the window's edges.
+      // The sidebar always shows, from the window's top edge down to the
+      // player bar, which runs the window's width along its bottom.
       return ColoredBox(
         color: Theme.of(context).colorScheme.surface,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Column(
           children: [
-            DesktopSidebar(
-              destinations: destinations,
-              selected: selected,
-              onSelected: onSelected,
-              libraryLinks: libraryLinks,
-              onOpenLibraryLink: onOpenLibraryLink,
-              onOpenProfile: onOpenProfile,
-            ),
             Expanded(
-              key: const ValueKey('desktop-content'),
-              child: _DesktopContentArea(
-                inspectorFitsBeside: breakpoints.besideFits,
-                body: body,
-                floatingPlayer: showPlayer ? playerBar : null,
-                showPlayer: showPlayer,
-                titleBarDrag: true,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DesktopSidebar(
+                    destinations: destinations,
+                    selected: selected,
+                    onSelected: onSelected,
+                    libraryLinks: libraryLinks,
+                    onOpenLibraryLink: onOpenLibraryLink,
+                    onOpenProfile: onOpenProfile,
+                  ),
+                  Expanded(
+                    key: const ValueKey('desktop-content'),
+                    child: _DesktopContentArea(
+                      inspectorFitsBeside: breakpoints.besideFits,
+                      body: body,
+                      showPlayer: showPlayer,
+                      titleBarDrag: true,
+                    ),
+                  ),
+                ],
               ),
             ),
+            if (showPlayer) playerBar,
           ],
         ),
       );
@@ -632,7 +639,6 @@ class _DesktopContentArea extends StatelessWidget {
   const _DesktopContentArea({
     required this.inspectorFitsBeside,
     required this.body,
-    this.floatingPlayer,
     this.showPlayer = true,
     this.titleBarDrag = false,
   });
@@ -641,8 +647,6 @@ class _DesktopContentArea extends StatelessWidget {
   final bool inspectorFitsBeside;
   final Widget body;
 
-  /// The Mosix player capsule, floating over the bottom of the pane.
-  final Widget? floatingPlayer;
   final bool showPlayer;
 
   /// Whether the top of the pane is the window's title bar row, where a
@@ -656,8 +660,7 @@ class _DesktopContentArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final player = floatingPlayer;
-    final playerInset = player == null ? 0.0 : DesktopPlayerBar.floatingInset;
+    const playerInset = 0.0;
     final mosix = context.isMosix;
     final pages = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -679,38 +682,10 @@ class _DesktopContentArea extends StatelessWidget {
         final panel = showPlayer ? desktopInspectorPanel.value : null;
         final overlayInspector = !inspectorFitsBeside;
         Widget buildContent(bool beside) {
-          final motion = desktopInspectorMotion(context);
           final stack = Stack(
             fit: StackFit.expand,
             children: [
               pages,
-              if (player != null)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: DesktopPlayerBar.floatingMargin,
-                  child: AnimatedPadding(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : motion.duration,
-                    curve: motion.curve,
-                    padding: EdgeInsetsDirectional.only(
-                      end: beside && panel != null
-                          ? mosixGlassInspectorWidth
-                          : 0,
-                    ),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) => Center(
-                        child: SizedBox(
-                          width: DesktopPlayerBar.floatingWidth(
-                            constraints.maxWidth,
-                          ),
-                          child: player,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
               // A narrow window's inspector floats above the player.
               PositionedDirectional(
                 top: 0,

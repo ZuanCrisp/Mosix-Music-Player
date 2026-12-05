@@ -27,9 +27,9 @@ class AppInfo {
   /// Desktop packages are published in the same repository as the phone ones,
   /// as their own releases tagged `vX.Y.Z-desktop`.
   static const String desktopGithubRepo = githubRepo;
-  // The server keeps the endpoint name from before the rename.
+  // Announcements and donate config: edit config/remote_config.json on main.
   static const String remoteConfigApiUrl =
-      'https://api.zarz.moe/v1/spotiflac-mobile/config';
+      'https://raw.githubusercontent.com/$githubRepo/main/config/remote_config.json';
 
   static const String kofiUrl = 'https://github.com/ZuanCrisp';
   static const String githubSponsorsUrl =

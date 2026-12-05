@@ -20,6 +20,37 @@ class _OfflineConfig extends AppRemoteConfigService {
       null;
 }
 
+/// The built-in methods plus a wallet, as a remote config can list one.
+final _withWallet = DonateConfig(
+  enabled: true,
+  title: 'Support',
+  methods: [
+    ...DonateConfig.fallback().methods,
+    const DonateMethod(
+      id: 'test-wallet',
+      title: 'Test Wallet',
+      subtitle: 'WALLET-ADDRESS-1',
+      walletAddress: 'WALLET-ADDRESS-1',
+      icon: 'crypto',
+    ),
+  ],
+  supporters: const [],
+  notices: DonateConfig.fallback().notices,
+);
+
+class _WalletConfig extends AppRemoteConfigService {
+  @override
+  Future<RemoteConfigSnapshot?> readCachedConfig() async => null;
+
+  @override
+  Future<RemoteConfigSnapshot?> fetchConfigSnapshot({String? locale}) async =>
+      RemoteConfigSnapshot(
+        config: AppRemoteConfig(donate: _withWallet),
+        rawJson: '{}',
+        changed: true,
+      );
+}
+
 void main() {
   const browser = MethodChannel('plugins.flutter.io/url_launcher');
   final l10n = lookupAppLocalizations(const Locale('en'));
@@ -84,14 +115,12 @@ void main() {
         locale: const Locale('id'),
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: DonatePage(remoteConfigService: _OfflineConfig()),
+        home: DonatePage(remoteConfigService: _WalletConfig()),
       ),
     );
     await tester.pump();
 
-    final method = DonateConfig.fallback().methods.firstWhere(
-      (method) => method.isWallet,
-    );
+    final method = _withWallet.methods.firstWhere((method) => method.isWallet);
     final row = find.text(method.title);
     await tester.ensureVisible(row);
     await tester.pump();
@@ -141,7 +170,7 @@ void main() {
               child: Navigator(
                 onGenerateRoute: (_) => MaterialPageRoute<void>(
                   builder: (_) =>
-                      DonatePage(remoteConfigService: _OfflineConfig()),
+                      DonatePage(remoteConfigService: _WalletConfig()),
                 ),
               ),
             ),
@@ -151,7 +180,7 @@ void main() {
     );
     await tester.pump();
 
-    final methods = DonateConfig.fallback().methods;
+    final methods = _withWallet.methods;
     expect(find.byType(SettingsFormLinkRow), findsNWidgets(methods.length));
     expect(find.byType(AppContentCard), findsNothing);
 

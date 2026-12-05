@@ -214,13 +214,14 @@ void main() {
     'refreshes remote config despite a legacy recent-fetch timestamp',
     () async {
       SharedPreferences.setMockInitialValues({
-        'app_remote_config_cached_json': jsonEncode(
+        'mosix_remote_config_cached_json': jsonEncode(
           _configPayload(
             announcementId: 'cached-announcement',
             donateTitle: 'Cached donation',
           ),
         ),
-        'app_remote_config_last_fetch_at': DateTime.now().toIso8601String(),
+        'mosix_remote_config_cached_fetched_at': DateTime.now()
+            .toIso8601String(),
       });
 
       var requestCount = 0;
@@ -279,7 +280,7 @@ void main() {
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({
-      'app_remote_config_cached_json': jsonEncode(
+      'mosix_remote_config_cached_json': jsonEncode(
         _configPayload(
           announcementId: 'cached-announcement',
           donateTitle: 'Cached donation',

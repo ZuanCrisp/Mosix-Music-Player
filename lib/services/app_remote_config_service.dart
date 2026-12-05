@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -185,7 +184,7 @@ class DonateConfig {
         DonateMethod(
           id: 'kofi',
           title: 'Ko-fi',
-          subtitle: 'ko-fi.com/zarzet',
+          subtitle: 'github.com/ZuanCrisp',
           url: AppInfo.kofiUrl,
           icon: 'kofi',
           color: 0xFFFF5E5B,
@@ -193,18 +192,10 @@ class DonateConfig {
         DonateMethod(
           id: 'github-sponsors',
           title: 'GitHub Sponsors',
-          subtitle: 'github.com/sponsors/zarzet',
+          subtitle: 'github.com/sponsors/ZuanCrisp',
           url: AppInfo.githubSponsorsUrl,
           icon: 'github',
           color: 0xFF2D333B,
-        ),
-        DonateMethod(
-          id: 'usdt-trc20',
-          title: 'USDT (TRC20)',
-          subtitle: 'TL7iAqjq9M8BwVMi9AtHvuAGHtdwEvsDta',
-          walletAddress: 'TL7iAqjq9M8BwVMi9AtHvuAGHtdwEvsDta',
-          icon: 'crypto',
-          color: 0xFF26A17B,
         ),
       ],
       supporters: [],
@@ -356,9 +347,11 @@ class DonateMethod {
 }
 
 class AppRemoteConfigService {
-  static const _cachedConfigJsonKey = 'app_remote_config_cached_json';
+  // Renamed when the config moved to this repository, so a config cached
+  // from the old server is never shown again.
+  static const _cachedConfigJsonKey = 'mosix_remote_config_cached_json';
   static const _cachedConfigFetchedAtKey =
-      'app_remote_config_cached_fetched_at';
+      'mosix_remote_config_cached_fetched_at';
   static const _dismissedAnnouncementIdsKey =
       'app_remote_config_dismissed_announcement_ids';
 
@@ -385,14 +378,8 @@ class AppRemoteConfigService {
     // its caller. Cached config and dismissal helpers need no HTTP resources.
     final client = _client ?? http.Client();
     try {
-      final uri = Uri.parse(endpoint).replace(
-        queryParameters: {
-          'platform': Platform.isAndroid ? 'android' : Platform.operatingSystem,
-          'version': AppInfo.version,
-          'build': AppInfo.buildNumber,
-          if (locale != null && locale.isNotEmpty) 'locale': locale,
-        },
-      );
+      // Plain file fetch: no device, version or locale details are sent.
+      final uri = Uri.parse(endpoint);
 
       final response = await client
           .get(

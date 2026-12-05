@@ -1,5 +1,6 @@
 #include "flutter_window.h"
 
+#include <commctrl.h>
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
 #include <windowsx.h>
@@ -81,6 +82,27 @@ std::wstring TaskbarLabel(const flutter::EncodableValue* arguments,
   return result;
 }
 
+// Answers accessibility queries for the Flutter view with the system's
+// default object, so they never turn on the engine's accessibility tree.
+// Programs that read windows (touch keyboard, IME, overlays, password
+// managers) turn it on without any screen reader, and the engine's
+// AccessibilityBridge then dereferences a null parent while the semantics
+// tree is rebuilt during startup (flutter/flutter#175041, #193715), which
+// ends the process with an access violation in flutter_windows.dll.
+constexpr UINT_PTR kNoAccessibilitySubclass = 0x4D41;
+
+LRESULT CALLBACK NoAccessibilityProc(HWND hwnd, UINT message, WPARAM wparam,
+                                     LPARAM lparam, UINT_PTR id,
+                                     DWORD_PTR) {
+  if (message == WM_GETOBJECT) {
+    return ::DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+  if (message == WM_NCDESTROY) {
+    ::RemoveWindowSubclass(hwnd, NoAccessibilityProc, id);
+  }
+  return ::DefSubclassProc(hwnd, message, wparam, lparam);
+}
+
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -157,6 +179,8 @@ bool FlutterWindow::OnCreate() {
         result->Success();
       });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  ::SetWindowSubclass(flutter_controller_->view()->GetNativeWindow(),
+                      NoAccessibilityProc, kNoAccessibilitySubclass, 0);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();

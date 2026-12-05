@@ -6,12 +6,33 @@ import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/utils/logger.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 final _log = AppLogger('ExtensionAutoUpdate');
 
 /// How old the last background store check must be before returning to the
 /// foreground checks again. The native registry cache absorbs closer calls.
 const extensionUpdateCheckInterval = Duration(hours: 6);
+
+/// Set once the starter extensions were installed, or the install already
+/// had extensions of its own.
+const _starterExtensionsDoneKey = 'store_starter_extensions_done';
+
+/// The extensions of the official Mosix store to install on an install that
+/// has none yet, in store order, so the app is ready to use straight away.
+List<RepoExtension> selectStarterExtensions({
+  required Iterable<RepoExtension> storeExtensions,
+  required Iterable<Extension> installed,
+}) {
+  if (installed.isNotEmpty) return const [];
+  return [
+    for (final candidate in storeExtensions)
+      if (!candidate.isInstalled &&
+          !candidate.sourceMissing &&
+          candidate.registryUrl == RepoNotifier.officialRegistryUrl)
+        candidate,
+  ];
+}
 
 String extensionUpdateTarget(RepoExtension extension) =>
     '${extension.id}@${extension.version}';
@@ -119,6 +140,12 @@ class ExtensionAutoUpdateNotifier extends Notifier<ExtensionAutoUpdateNotice?> {
         _log.w('Background store check failed: $error');
         return;
       }
+      try {
+        await _installStarterExtensions();
+      } catch (error) {
+        _log.w('Starter extension install failed: $error');
+      }
+      if (!ref.mounted) return;
       if (!ref.read(settingsProvider).autoUpdateExtensions) return;
       final updated = await _installUpdates();
       if (updated > 0 && ref.mounted) {
@@ -126,6 +153,44 @@ class ExtensionAutoUpdateNotifier extends Notifier<ExtensionAutoUpdateNotice?> {
       }
     } catch (error) {
       _log.w('Background store check failed: $error');
+    }
+  }
+
+  /// Installs every official store extension once, on an install that has
+  /// none, so a new install (desktop included) is ready to use. Tried again
+  /// on the next launch when nothing could be installed.
+  Future<void> _installStarterExtensions() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_starterExtensionsDoneKey) ?? false) return;
+    final installed = ref.read(extensionProvider).extensions;
+    if (installed.isNotEmpty) {
+      await prefs.setBool(_starterExtensionsDoneKey, true);
+      return;
+    }
+    final starters = selectStarterExtensions(
+      storeExtensions: ref.read(repoProvider).extensions,
+      installed: installed,
+    );
+    if (starters.isEmpty) return;
+    var count = 0;
+    for (final candidate in starters) {
+      await _waitForIdleDownloads();
+      if (!ref.mounted) return;
+      final success = await ref
+          .read(repoProvider.notifier)
+          .installExtensionToDefaultPaths(
+            candidate.id,
+            registryUrl: candidate.registryUrl,
+          );
+      if (success) {
+        count++;
+      } else {
+        _log.w('Starter extension install failed: ${candidate.id}');
+      }
+    }
+    if (count > 0) {
+      await prefs.setBool(_starterExtensionsDoneKey, true);
+      _log.i('Installed $count starter extensions');
     }
   }
 

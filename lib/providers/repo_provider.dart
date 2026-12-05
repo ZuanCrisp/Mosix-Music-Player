@@ -485,6 +485,9 @@ class RepoNotifier extends Notifier<RepoState> {
     return urls;
   }
 
+  /// The official Mosix store's registry URL.
+  static const officialRegistryUrl = _defaultRegistryUrl;
+
   /// Adds the official Mosix store on the first launch of a fresh install.
   /// Done once: a person who later removes every repository keeps none.
   static Future<void> seedDefaultRegistry(SharedPreferences prefs) async {

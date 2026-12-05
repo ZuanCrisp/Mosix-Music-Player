@@ -18,6 +18,8 @@ RepoExtension _store(
   String id, {
   String version = '2.0.0',
   bool hasUpdate = true,
+  bool installed = true,
+  String registryUrl = '',
 }) => RepoExtension(
   id: id,
   name: id,
@@ -26,8 +28,9 @@ RepoExtension _store(
   description: '',
   category: RepoCategory.metadata,
   updatedAt: '2026-01-01',
-  isInstalled: true,
+  isInstalled: installed,
   hasUpdate: hasUpdate,
+  registryUrl: registryUrl,
 );
 
 Extension _installed(String id, {String version = '1.0.0', bool on = true}) =>
@@ -191,6 +194,47 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({
       'store_registry_url': _registryUrl,
+    });
+  });
+
+  group('selectStarterExtensions', () {
+    test('picks every official store extension on an empty install', () {
+      final official = [
+        _store(
+          'ext-a',
+          installed: false,
+          registryUrl: RepoNotifier.officialRegistryUrl,
+        ),
+        _store(
+          'ext-b',
+          installed: false,
+          registryUrl: RepoNotifier.officialRegistryUrl,
+        ),
+      ];
+      final other = _store(
+        'ext-other',
+        installed: false,
+        registryUrl: 'https://example.com/r.json',
+      );
+      final picked = selectStarterExtensions(
+        storeExtensions: [...official, other],
+        installed: const [],
+      );
+      expect(picked.map((e) => e.id), ['ext-a', 'ext-b']);
+    });
+
+    test('picks nothing once any extension is installed', () {
+      final picked = selectStarterExtensions(
+        storeExtensions: [
+          _store(
+            'ext-a',
+            installed: false,
+            registryUrl: RepoNotifier.officialRegistryUrl,
+          ),
+        ],
+        installed: [_installed('ext-b')],
+      );
+      expect(picked, isEmpty);
     });
   });
 

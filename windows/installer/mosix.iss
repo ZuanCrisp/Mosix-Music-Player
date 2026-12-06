@@ -45,7 +45,9 @@
 #endif
 
 [Setup]
-AppId={{0FFEA5B8-69C1-423B-B38E-1E521494A286}
+; Mosix's own id. Installs up to 5.5.1 used the upstream id, which the
+; [Code] section below removes when it finds one named Mosix.
+AppId={{161CFA76-E04E-4C06-ADEC-C755046A6274}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
@@ -148,4 +150,49 @@ Filename: "{app}\{#AppExe}"; Flags: nowait; Check: ShouldRelaunch
 function ShouldRelaunch: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;
+
+const
+  LegacyUninstallKey =
+    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{0FFEA5B8-69C1-423B-B38E-1E521494A286}_is1';
+
+// The uninstall command of a Mosix installed under the upstream id, or ''.
+// Another app that uses that id is left alone.
+function LegacyMosixUninstaller(RootKey: Integer): String;
+var
+  DisplayName: String;
+begin
+  Result := '';
+  if not RegQueryStringValue(RootKey, LegacyUninstallKey, 'DisplayName', DisplayName) then
+    exit;
+  if CompareText(Copy(DisplayName, 1, 5), 'Mosix') <> 0 then
+    exit;
+  if not RegQueryStringValue(RootKey, LegacyUninstallKey, 'UninstallString', Result) then
+    Result := '';
+end;
+
+// Removes the old registration silently before the new files go in. The
+// library, settings and downloads in AppData stay where they are.
+procedure RemoveLegacyMosix(RootKey: Integer);
+var
+  Command: String;
+  ResultCode: Integer;
+begin
+  Command := RemoveQuotes(LegacyMosixUninstaller(RootKey));
+  if (Command = '') or not FileExists(Command) then
+    exit;
+  Log('Removing the earlier Mosix registration: ' + Command);
+  if not Exec(Command, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '',
+              SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Log('The earlier Mosix uninstaller did not start: ' + IntToStr(ResultCode));
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+  begin
+    RemoveLegacyMosix(HKEY_CURRENT_USER);
+    if IsAdminInstallMode then
+      RemoveLegacyMosix(HKEY_LOCAL_MACHINE);
+  end;
 end;

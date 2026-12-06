@@ -128,7 +128,16 @@ extension _HomeTabCsvImport on _HomeTabState {
                   children: [
                     Text(l10n.dialogImportPlaylistMessage(tracks.length)),
                     const SizedBox(height: 12),
-                    if (dialogCtx.isMosix)
+                    if (dialogCtx.isMosix && isDesktopPlatform)
+                      // A computer's alert asks with a small check box.
+                      DesktopCheckRow(
+                        title: l10n.homeSkipAlreadyDownloaded,
+                        value: skipDownloaded,
+                        onChanged: (value) => setDialogState(() {
+                          skipDownloaded = value;
+                        }),
+                      )
+                    else if (dialogCtx.isMosix)
                       AppSwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: Text(l10n.homeSkipAlreadyDownloaded),

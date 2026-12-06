@@ -17,6 +17,7 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/album_track_tile.dart';
+import 'package:mosix/widgets/mosix_context_menu.dart';
 import 'package:mosix/widgets/song_row_tap.dart';
 import 'package:mosix/widgets/track_card.dart';
 
@@ -86,6 +87,8 @@ void main() {
 
 /// With [tapPlays] the row tap does what the row's Play button does
 /// otherwise, and the row shows a details button instead of a play glyph.
+/// A Mosix phone row shows a More glyph instead, whose menu starts with
+/// Play or Pause.
 Future<void> _pauseAndResume(
   WidgetTester tester, {
   required bool mosix,
@@ -160,19 +163,48 @@ Future<void> _pauseAndResume(
   );
   Finder rowText(int number, String value) =>
       find.descendant(of: row(number), matching: find.text(value));
-  expect(rowText(1, 'Artist'), findsOneWidget);
+  // A Mosix phone row leaves out the album's own artist.
+  expect(rowText(1, 'Artist'), mosix ? findsNothing : findsOneWidget);
   expect(rowText(1, '3:46'), findsOneWidget);
   final settings = container.read(settingsProvider.notifier);
   settings.setAlbumTrackTime(AlbumTrackTime.padded);
   settings.setShowAlbumTrackFormat(true);
   await tester.pump();
-  expect(rowText(1, 'Artist • FLAC'), findsOneWidget);
+  expect(rowText(1, mosix ? 'FLAC' : 'Artist • FLAC'), findsOneWidget);
   expect(rowText(1, '03:46'), findsOneWidget);
   expect(rowText(2, '00:00'), findsNothing);
-  Finder rowButton(int number) => tapPlays
-      ? find.text('Song $number')
-      : find.descendant(of: row(number), matching: find.byType(IconButton));
-  final rowGlyph = tapPlays ? findsNothing : findsOneWidget;
+  Future<void> tapRow(int number, String menuLabel) async {
+    if (tapPlays || !mosix) {
+      final target = tapPlays
+          ? find.text('Song $number')
+          : find.descendant(of: row(number), matching: find.byType(IconButton));
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      return;
+    }
+    final more = find.descendant(
+      of: row(number),
+      matching: findByTooltip('Show menu'),
+    );
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+    await _settle(tester);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(MosixContextMenu),
+        matching: find.text(menuLabel),
+      ),
+    );
+  }
+
+  final rowGlyph = tapPlays || mosix ? findsNothing : findsOneWidget;
+  expect(
+    find.descendant(
+      of: find.byType(AlbumTrackTile),
+      matching: findByTooltip('Show menu'),
+    ),
+    mosix ? findsNWidgets(2) : findsNothing,
+  );
   // Material joins the album's rows as the Library does; Mosix rows stay
   // flat.
   TrackCard card(int number) => tester.widget(
@@ -191,7 +223,7 @@ Future<void> _pauseAndResume(
   expect((segment(2).first, segment(2).last), (false, true));
   expect(
     findByTooltip('Show details'),
-    tapPlays ? findsNWidgets(2) : findsNothing,
+    tapPlays && !mosix ? findsNWidgets(2) : findsNothing,
   );
   final pauseIcon = mosix ? CupertinoIcons.pause_fill : Icons.pause;
   final playIcon = mosix ? CupertinoIcons.play_fill : Icons.play_arrow;
@@ -228,8 +260,7 @@ Future<void> _pauseAndResume(
     rowGlyph,
   );
 
-  await tester.ensureVisible(rowButton(1));
-  await tester.tap(rowButton(1));
+  await tapRow(1, 'Play');
   await _settle(tester);
   expect(player._toggles, [true, false]);
   expect(playback._started, ['1']);
@@ -238,8 +269,7 @@ Future<void> _pauseAndResume(
     rowGlyph,
   );
 
-  await tester.ensureVisible(rowButton(2));
-  await tester.tap(rowButton(2));
+  await tapRow(2, 'Play');
   await _settle(tester);
   expect(playback._started, ['1', '2']);
   expect(
@@ -250,7 +280,7 @@ Future<void> _pauseAndResume(
     find.descendant(of: row(2), matching: findAppIcon(pauseIcon)),
     rowGlyph,
   );
-  await tester.tap(rowButton(2));
+  await tapRow(2, 'Pause');
   await _settle(tester);
   expect(player._toggles, [true, false, true]);
   expect(playback._started, ['1', '2']);
@@ -263,7 +293,7 @@ Future<void> _pauseAndResume(
     find.descendant(of: row(1), matching: findAppIcon(pauseIcon)),
     rowGlyph,
   );
-  await tester.tap(rowButton(1));
+  await tapRow(1, 'Pause');
   await _settle(tester);
   expect(player._toggles.last, isTrue);
   expect(playback._started, ['1', '2']);

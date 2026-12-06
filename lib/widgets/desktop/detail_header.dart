@@ -69,36 +69,50 @@ TextStyle desktopDetailSubtitleStyle(BuildContext context) {
 /// In Material, the artwork and details take the scheme of [paletteSource]
 /// (a cover URL or local path) through [PlayerArtworkTheme] and
 /// [HeaderPalette]; the toolbar and the page below keep the app scheme.
+///
+/// Without [artwork] the details and [actions] stack at the list's inset,
+/// as a page of files rather than an album.
+///
+/// A Mosix header with artwork sets [description] just over [actions];
+/// the header grows past the artwork when the two need more room.
 List<Widget> desktopDetailHeaderSlivers(
   BuildContext context, {
   required String title,
-  required Widget Function(BuildContext context, double size) artwork,
+  required Widget Function(BuildContext context, double size)? artwork,
   String? paletteSource,
   bool circularArtwork = false,
   Widget? subtitle,
   Widget? meta,
+  Widget? description,
   Widget? actions,
   List<Widget>? appBarActions,
   List<List<ContextMenuAction>> Function()? moreMenu,
   String? appBarTitle,
   Widget? leading,
   Color? backgroundColor,
+  double? compactArtworkSize,
 }) {
   final theme = Theme.of(context);
   final mosix = context.isMosix;
+  // A Mosix info page's smaller header: the cover at this side, a smaller
+  // title, and the details from the cover's top.
+  final compact = mosix ? compactArtworkSize : null;
   // Lines the artwork up with the description and track table below.
   final inset = wideListInset(context) + (mosix ? _mosixInset : 20);
   final more = moreMenu == null ? null : HeaderMoreButton(groups: moreMenu);
   final trailing = [...?appBarActions, ?more];
 
   Widget details(BuildContext context, BoxConstraints constraints) {
-    final side = desktopDetailArtworkSize(constraints.maxWidth, mosix: mosix);
-    final gap = mosix ? 32.0 : 28.0;
+    final side =
+        compact ?? desktopDetailArtworkSize(constraints.maxWidth, mosix: mosix);
+    final gap = compact != null ? 20.0 : (mosix ? 32.0 : 28.0);
     final textWidth = (constraints.maxWidth - side - gap).clamp(
       0.0,
       double.infinity,
     );
-    final radius = circularArtwork ? side / 2 : (mosix ? 8.0 : 20.0);
+    final radius = circularArtwork
+        ? side / 2
+        : (compact != null ? 6.0 : (mosix ? 8.0 : 20.0));
     // Mosix uses continuous corners on rectangular covers.
     final continuous = mosix && !circularArtwork;
     final corners = BorderRadius.circular(radius);
@@ -106,8 +120,8 @@ List<Widget> desktopDetailHeaderSlivers(
       mosix
           ? BoxShadow(
               color: Colors.black.withValues(alpha: 0.28),
-              blurRadius: 24,
-              offset: const Offset(0, 8),
+              blurRadius: compact != null ? 12 : 24,
+              offset: Offset(0, compact != null ? 4 : 8),
             )
           : BoxShadow(
               color: Colors.black.withValues(alpha: 0.18),
@@ -128,7 +142,7 @@ List<Widget> desktopDetailHeaderSlivers(
           style: mosix
               ? Theme.of(context).textTheme.headlineMedium?.copyWith(
                   color: Theme.of(context).colorScheme.onSurface,
-                  fontSize: 26,
+                  fontSize: compact != null ? 22 : 26,
                   fontWeight: FontWeight.w700,
                   height: 1.2,
                 )
@@ -139,38 +153,88 @@ List<Widget> desktopDetailHeaderSlivers(
                   fontWeight: FontWeight.w600,
                 ),
         ),
-        if (subtitle != null) ...[SizedBox(height: mosix ? 0 : 2), subtitle],
-        if (meta != null) ...[SizedBox(height: mosix ? 2 : 8), meta],
+        if (subtitle != null) ...[
+          SizedBox(height: compact != null ? 2 : (mosix ? 0 : 2)),
+          subtitle,
+        ],
+        if (meta != null) ...[
+          SizedBox(height: compact != null ? 4 : (mosix ? 2 : 8)),
+          meta,
+        ],
       ],
     );
+    if (artwork == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          text,
+          if (actions != null) ...[const SizedBox(height: 18), actions],
+        ],
+      );
+    }
     // Mosix sets the details from the artwork's top, Material centers them.
     final textAlignment = mosix
         ? AlignmentDirectional.topStart
         : AlignmentDirectional.centerStart;
+    final cover = Container(
+      width: side,
+      height: side,
+      decoration: continuous
+          ? ShapeDecoration(
+              shape: RoundedSuperellipseBorder(borderRadius: corners),
+              shadows: shadows,
+            )
+          : BoxDecoration(borderRadius: corners, boxShadow: shadows),
+      child: continuous
+          ? ClipRSuperellipse(
+              borderRadius: corners,
+              child: artwork(context, side),
+            )
+          : ClipRRect(borderRadius: corners, child: artwork(context, side)),
+    );
+    // The notes end 22 pt over the actions, as measured; the details keep
+    // at least 12 pt above them.
+    if (description != null && mosix && compact == null) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          cover,
+          SizedBox(width: gap),
+          Expanded(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: side),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 39.5, bottom: 12),
+                    child: text,
+                  ),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      description,
+                      if (actions != null) ...[
+                        const SizedBox(height: 22),
+                        actions,
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return SizedBox(
       height: side,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            width: side,
-            height: side,
-            decoration: continuous
-                ? ShapeDecoration(
-                    shape: RoundedSuperellipseBorder(borderRadius: corners),
-                    shadows: shadows,
-                  )
-                : BoxDecoration(borderRadius: corners, boxShadow: shadows),
-            child: continuous
-                ? ClipRSuperellipse(
-                    borderRadius: corners,
-                    child: artwork(context, side),
-                  )
-                : ClipRRect(
-                    borderRadius: corners,
-                    child: artwork(context, side),
-                  ),
-          ),
+          cover,
           SizedBox(width: gap),
           Expanded(
             child: Column(
@@ -178,7 +242,9 @@ List<Widget> desktopDetailHeaderSlivers(
               children: [
                 Expanded(
                   child: Padding(
-                    padding: EdgeInsets.only(top: mosix ? 39.5 : 0),
+                    padding: EdgeInsets.only(
+                      top: compact != null ? 2 : (mosix ? 39.5 : 0),
+                    ),
                     child: Align(
                       alignment: textAlignment,
                       // Large text scales down instead of overflowing the
@@ -288,7 +354,12 @@ List<Widget> desktopDetailHeaderSlivers(
     ),
     SliverToBoxAdapter(
       child: Padding(
-        padding: EdgeInsets.fromLTRB(inset, mosix ? 0 : 4, inset, 28),
+        padding: EdgeInsets.fromLTRB(
+          inset,
+          mosix ? 0 : 4,
+          inset,
+          compact != null ? 24 : 28,
+        ),
         child: mosix
             ? LayoutBuilder(builder: details)
             // Kept without a source too, so artwork that arrives later

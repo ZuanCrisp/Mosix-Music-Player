@@ -15,6 +15,7 @@ import 'package:mosix/services/media_progress.dart';
 import 'package:mosix/services/playable_media.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/podcasts/podcast_common.dart';
 import 'package:mosix/widgets/track_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -330,6 +331,7 @@ void main() {
         await _pump(tester, world, mosix: mosix);
 
         await _menuOf(tester, 'Episode 1');
+        expect(find.text('Show in File Manager'), findsNothing);
         await tester.tap(find.text('Remove download'));
         await _settle(tester);
         expect(world.actions!.removed, [_episode(1).id]);
@@ -343,6 +345,34 @@ void main() {
         await tester.tap(find.text('Remove').last);
         await _settle(tester);
         expect(world.actions!.removed, [_episode(1).id, _episode(1).id]);
+      });
+
+      testWidgets('a computer shows a downloaded file in its folder', (
+        tester,
+      ) async {
+        debugDesktopPlatformOverride = true;
+        addTearDown(() => debugDesktopPlatformOverride = null);
+        final world = _World(
+          latest: [_view(1), _view(2)],
+          states: {
+            _episode(1).id: const PodcastDownloadState(
+              phase: PodcastDownloadPhase.done,
+              path: '/podcasts/Show/Episode 1.mp3',
+            ),
+            _episode(2).id: const PodcastDownloadState(
+              phase: PodcastDownloadPhase.done,
+              path: 'content://storage/document/2',
+            ),
+          },
+        );
+        await _pump(tester, world, mosix: mosix);
+
+        await _menuOf(tester, 'Episode 1');
+        expect(find.text('Show in File Manager'), findsOneWidget);
+        await tester.tapAt(Offset.zero);
+        await _settle(tester);
+        await _menuOf(tester, 'Episode 2');
+        expect(find.text('Show in File Manager'), findsNothing);
       });
 
       testWidgets('details show notes and chapters that play from there', (

@@ -5,11 +5,16 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/radio_provider.dart';
 import 'package:mosix/screens/radio/radio_station_list_screen.dart';
 import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_search_field.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/desktop/desktop_plain_row.dart';
+import 'package:mosix/widgets/desktop/network_desktop_list.dart'
+    show networkDesktopInset;
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/radio/radio_common.dart';
 import 'package:mosix/widgets/track_card.dart';
@@ -125,6 +130,9 @@ class _RadioBrowsePageState extends State<_RadioBrowsePage> {
       for (final entry in entries.value ?? const <_BrowseEntry>[])
         if (query.isEmpty || entry.label.toLowerCase().contains(query)) entry,
     ];
+    // A Mosix computer lists plain rows at a list page's inset.
+    final desktop = context.isMosix && isDesktopPlatform;
+    final inset = desktop ? networkDesktopInset : wideListInset(context);
     final Widget body;
     if (entries.hasValue) {
       body = shown.isEmpty
@@ -133,15 +141,29 @@ class _RadioBrowsePageState extends State<_RadioBrowsePage> {
               child: EmptyState(icon: widget.icon, title: l10n.radioNoResults),
             )
           : SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
+              padding: EdgeInsets.symmetric(horizontal: inset),
               sliver: SliverList.builder(
                 itemCount: shown.length,
-                itemBuilder: (context, index) => TrackCardSegment.at(
-                  key: ValueKey(shown[index].key),
-                  index: index,
-                  count: shown.length,
-                  child: _row(context, shown[index]),
-                ),
+                itemBuilder: (context, index) => desktop
+                    ? DesktopPlainRow(
+                        key: ValueKey(shown[index].key),
+                        icon: widget.icon,
+                        title: shown[index].label,
+                        subtitle: l10n.radioStationCount(shown[index].count),
+                        trailing: AppIcon.adaptive(
+                          Icons.chevron_right,
+                          size: 13,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                        rule: index != shown.length - 1,
+                        onTap: () => widget.onOpen(shown[index]),
+                      )
+                    : TrackCardSegment.at(
+                        key: ValueKey(shown[index].key),
+                        index: index,
+                        count: shown.length,
+                        child: _row(context, shown[index]),
+                      ),
               ),
             );
     } else if (entries.hasError) {
@@ -153,6 +175,16 @@ class _RadioBrowsePageState extends State<_RadioBrowsePage> {
           onRetry: widget.onRetry,
         ),
       );
+    } else if (desktop) {
+      // Loading rows in the plain row's measures, so the list does not jump.
+      body = SliverPadding(
+        padding: EdgeInsets.symmetric(horizontal: inset),
+        sliver: SliverList.builder(
+          itemCount: 10,
+          itemBuilder: (context, index) =>
+              RadioPlainRowSkeleton(index: index, count: 10),
+        ),
+      );
     } else {
       body = radioStationSkeletonSliver(context, count: 10);
     }
@@ -161,17 +193,29 @@ class _RadioBrowsePageState extends State<_RadioBrowsePage> {
         slivers: [
           AppSliverHeader.page(title: widget.title),
           SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
+            padding: EdgeInsets.symmetric(horizontal: inset),
             sliver: SliverToBoxAdapter(
               child: Padding(
-                padding: EdgeInsets.all(tokens.gapLg),
-                child: AppSearchField(
-                  controller: _filter,
-                  hintText: widget.filterHint,
-                  clearTooltip: l10n.dialogClear,
-                  samplesBackdrop: false,
-                  onChanged: (_) => setState(() {}),
-                  onClear: () => setState(_filter.clear),
+                padding: desktop
+                    ? const EdgeInsets.only(top: 4, bottom: 10)
+                    : EdgeInsets.all(tokens.gapLg),
+                // A computer keeps the filter a short field at the start.
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: desktop ? 320 : double.infinity,
+                    ),
+                    child: AppSearchField(
+                      controller: _filter,
+                      hintText: widget.filterHint,
+                      clearTooltip: l10n.dialogClear,
+                      samplesBackdrop: false,
+                      compact: desktop,
+                      onChanged: (_) => setState(() {}),
+                      onClear: () => setState(_filter.clear),
+                    ),
+                  ),
                 ),
               ),
             ),

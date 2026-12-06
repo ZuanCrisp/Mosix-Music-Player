@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -5,16 +7,25 @@ import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/weekly_releases_provider.dart';
+import 'package:mosix/services/weekly_releases.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
+import 'package:mosix/widgets/animation_utils.dart'
+    show ShimmerLoading, SkeletonBox;
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_refresh_indicator.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/desktop/desktop_album_grid.dart';
+import 'package:mosix/widgets/desktop/desktop_page_controls.dart'
+    show DesktopTextAction;
 import 'package:mosix/widgets/error_card.dart';
+import 'package:mosix/widgets/mosix_chrome.dart' show MosixSegmentedControl;
+import 'package:mosix/widgets/player_artwork.dart';
+import 'package:mosix/widgets/radio/radio_common.dart' show RadioSectionHeading;
 import 'package:mosix/widgets/settings_group.dart';
 
 class WeeklyReleasesScreen extends ConsumerStatefulWidget {
@@ -54,6 +65,9 @@ class _WeeklyReleasesScreenState extends ConsumerState<WeeklyReleasesScreen> {
   @override
   Widget build(BuildContext context) {
     final feed = ref.watch(weeklyReleasesProvider(_refresh));
+    if (context.isMosix && isDesktopPlatform) {
+      return _buildDesktop(context, feed);
+    }
     return Scaffold(
       body: AppRefreshIndicator(
         onRefresh: _reload,
@@ -209,4 +223,294 @@ class _WeeklyReleasesScreenState extends ConsumerState<WeeklyReleasesScreen> {
       ),
     );
   }
+
+  /// Mosix on a computer: the releases as the Library's album grid, a
+  /// 15 pt heading over each week, on the window background.
+  Widget _buildDesktop(
+    BuildContext context,
+    AsyncValue<WeeklyReleaseFeed> feed,
+  ) {
+    final edge = wideListInset(context) + DesktopAlbumGrid.edge;
+    final l10n = context.l10n;
+    final gray = TextStyle(
+      fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily,
+      fontSize: 12,
+      height: 16 / 12,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    final data = feed.value;
+    return Scaffold(
+      body: AppRefreshIndicator(
+        onRefresh: _reload,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            AppSliverHeader.page(title: l10n.weeklyReleases),
+            AppRefreshIndicator.sliver(),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(edge, 4, edge, 0),
+              sliver: SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _desktopPeriodBar(context),
+                    const SizedBox(height: 18),
+                    Text(l10n.weeklyReleasesDescription, style: gray),
+                    if (data != null && data.unavailableArtists.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        '${l10n.weeklyReleasesUnavailable}\n'
+                        '${data.unavailableArtists.join(', ')}',
+                        style: gray,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(edge, 0, edge, 48),
+              sliver: feed.when(
+                loading: () => _desktopSkeleton(context),
+                error: (_, _) => _desktopNote(
+                  context,
+                  l10n.weeklyReleasesLoadErrorNoPull,
+                  action: DesktopTextAction(
+                    label: l10n.dialogRetry,
+                    onPressed: _reload,
+                  ),
+                ),
+                data: (data) {
+                  final releases = data.inPeriod(DateTime.now(), _days);
+                  if (releases.isEmpty) {
+                    return _noFavoriteArtists()
+                        ? _desktopNote(
+                            context,
+                            l10n.collectionFavoriteArtistsEmptyTitle,
+                            message: l10n.weeklyReleasesNoFavoritesMessage,
+                          )
+                        : _desktopNote(context, l10n.weeklyReleasesEmpty);
+                  }
+                  return SliverMainAxisGroup(
+                    slivers: [
+                      for (final week in _releaseWeeks(
+                        releases,
+                        MaterialLocalizations.of(context).firstDayOfWeekIndex,
+                      )) ...[
+                        SliverToBoxAdapter(
+                          child: RadioSectionHeading(
+                            title: _weekName(context, week.start),
+                            inset: 0,
+                          ),
+                        ),
+                        SliverDesktopAlbumGrid(
+                          itemCount: week.releases.length,
+                          itemBuilder: (context, index) =>
+                              _desktopTile(context, week.releases[index]),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
+            ),
+            const NavBarSliverSpacer(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The pointer-sized period switcher, centered as Radio's.
+  Widget _desktopPeriodBar(BuildContext context) {
+    final labels = [
+      for (final days in _periods) context.l10n.listeningStatsDays(days),
+    ];
+    final style = Theme.of(
+      context,
+    ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600);
+    var widest = 0.0;
+    for (final label in labels) {
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: style),
+        maxLines: 1,
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      widest = math.max(widest, painter.width);
+      painter.dispose();
+    }
+    return Center(
+      child: SizedBox(
+        width: (labels.length * (widest + 32) + 6).clamp(240.0, 480.0),
+        child: Semantics(
+          label: context.l10n.weeklyReleases,
+          child: MosixSegmentedControl(
+            compact: true,
+            labels: labels,
+            selectedIndex: math.max(0, _periods.indexOf(_days)),
+            onChanged: (index) => setState(() => _days = _periods[index]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// A week's name: the dates it spans, ending today for the current one.
+  String _weekName(BuildContext context, DateTime start) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final last = DateTime(start.year, start.month, start.day + 6);
+    final end = last.isAfter(today) ? today : last;
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    String date(DateTime day) => day.year == now.year
+        ? DateFormat.MMMd(locale).format(day)
+        : DateFormat.yMMMd(locale).format(day);
+    if (!end.isAfter(start)) return date(start);
+    return '${date(start)} – ${date(end)}';
+  }
+
+  Widget _desktopTile(BuildContext context, WeeklyRelease release) {
+    final cacheWidth =
+        ((220 * MediaQuery.devicePixelRatioOf(context)).round() + 63) ~/
+        64 *
+        64;
+    return DesktopAlbumTile(
+      cover: PlayerArtwork(
+        artUri: release.coverUrl,
+        colorScheme: Theme.of(context).colorScheme,
+        cacheWidth: cacheWidth,
+        iconSize: 40,
+      ),
+      title: release.name,
+      subtitle: release.artist,
+      onTap: () => navigateToAlbum(
+        context,
+        albumName: release.name,
+        albumId: release.id,
+        artistName: release.artist,
+        coverUrl: release.coverUrl,
+        extensionId: release.providerId,
+      ),
+    );
+  }
+
+  /// A short centered gray line in place of the grid, with an optional
+  /// second line and action.
+  Widget _desktopNote(
+    BuildContext context,
+    String text, {
+    String? message,
+    Widget? action,
+  }) {
+    final theme = Theme.of(context);
+    final style = TextStyle(
+      fontFamily: theme.textTheme.bodyMedium?.fontFamily,
+      fontSize: 13,
+      height: 18 / 13,
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 64),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              children: [
+                Text(
+                  text,
+                  textAlign: TextAlign.center,
+                  style: message == null
+                      ? style
+                      : style.copyWith(
+                          color: theme.colorScheme.onSurface,
+                          fontWeight: FontWeight.w600,
+                        ),
+                ),
+                if (message != null) ...[
+                  const SizedBox(height: 4),
+                  Text(message, textAlign: TextAlign.center, style: style),
+                ],
+                if (action != null) ...[const SizedBox(height: 8), action],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// A heading and a row of covers in the grid's shape while the first
+  /// check runs.
+  Widget _desktopSkeleton(BuildContext context) => SliverMainAxisGroup(
+    slivers: [
+      const SliverToBoxAdapter(
+        child: Padding(
+          padding: EdgeInsets.only(top: 24, bottom: 16),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: ExcludeSemantics(
+              child: ShimmerLoading(child: SkeletonBox(width: 120, height: 14)),
+            ),
+          ),
+        ),
+      ),
+      SliverDesktopAlbumGrid(
+        itemCount: DesktopAlbumGrid.columns(
+          MediaQuery.widthOf(context) - 2 * DesktopAlbumGrid.edge,
+        ),
+        itemBuilder: (context, _) => ExcludeSemantics(
+          child: ShimmerLoading(
+            child: LayoutBuilder(
+              builder: (context, constraints) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SkeletonBox(
+                    width: constraints.maxWidth,
+                    height: constraints.maxWidth,
+                    borderRadius: DesktopAlbumGrid.radius,
+                  ),
+                  const SizedBox(height: 9),
+                  SkeletonBox(
+                    width: constraints.maxWidth * 0.7,
+                    height: 10,
+                    borderRadius: 3,
+                  ),
+                  const SizedBox(height: 7),
+                  SkeletonBox(
+                    width: constraints.maxWidth * 0.45,
+                    height: 10,
+                    borderRadius: 3,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+const _periods = [7, 30];
+
+/// [releases] by the week they came out in, newest week first; a week
+/// starts on the locale's [firstDay] (0 is Sunday).
+List<({DateTime start, List<WeeklyRelease> releases})> _releaseWeeks(
+  List<WeeklyRelease> releases,
+  int firstDay,
+) {
+  final weeks = <DateTime, List<WeeklyRelease>>{};
+  final sorted = [...releases]..sort((a, b) => b.date.compareTo(a.date));
+  for (final release in sorted) {
+    final day = release.date;
+    final offset = (day.weekday % 7 - firstDay) % 7;
+    final start = DateTime(day.year, day.month, day.day - offset);
+    weeks.putIfAbsent(start, () => []).add(release);
+  }
+  return [
+    for (final MapEntry(:key, :value) in weeks.entries)
+      (start: key, releases: value),
+  ];
 }

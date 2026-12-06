@@ -4,7 +4,11 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/services/link/desktop/link_desktop_host.dart';
 import 'package:mosix/services/link/link_library_jobs.dart';
 import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/desktop/network_desktop_list.dart'
+    show NetworkDesktopNote;
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/link/link_library_actions.dart';
 import 'package:mosix/widgets/settings_group.dart';
@@ -36,6 +40,32 @@ class DesktopLinkLibraryJobsView extends ConsumerWidget {
         )
         .toList();
     final tokens = context.tokens;
+    // Mosix on a computer: plain rows with hairlines, and a gray line
+    // while there are none.
+    if (context.isMosix && isDesktopPlatform) {
+      return ListView(
+        controller: scrollController,
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(22, 0, 22, 14),
+        children: [
+          if (jobs.isEmpty)
+            NetworkDesktopNote(
+              message: context.l10n.linkFileJobsEmpty,
+              detail: context.l10n.linkDesktopFileJobsEmptyMessage,
+            )
+          else
+            for (final (i, entry) in jobs.indexed)
+              LinkLibraryJobRow(
+                key: ValueKey('${entry.deviceId}:${entry.job.id}'),
+                job: entry.job,
+                deviceName: host.deviceName(entry.deviceId),
+                showDivider: i < jobs.length - 1,
+                onCancel: () =>
+                    host.cancelLibraryJob(entry.deviceId, entry.job.id),
+              ),
+        ],
+      );
+    }
     return ListView(
       controller: scrollController,
       shrinkWrap: true,

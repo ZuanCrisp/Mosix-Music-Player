@@ -15,6 +15,7 @@ import 'package:mosix/services/media_progress.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_search_field.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart' show ExplicitCutMark;
 import 'package:mosix/widgets/desktop/desktop_row_grid.dart';
 import 'package:mosix/widgets/error_card.dart';
@@ -603,6 +604,10 @@ void main() {
         home: _mainView(),
         size: const Size(1000, 1400),
       );
+      // The search is a short toolbar field, not a bar across the page.
+      final search = tester.getSize(find.byType(AppSearchField));
+      expect(search.height, AppSearchField.compactHeight);
+      expect(search.width, lessThanOrEqualTo(320));
 
       expect(find.byType(DesktopRowGrid), findsNWidgets(2));
       expect(find.byType(PodcastEpisodeGridCell), findsNWidgets(5));

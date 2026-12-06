@@ -20,6 +20,9 @@ import 'package:mosix/services/artist_snapshot_store.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/desktop/desktop_page_controls.dart'
+    show DesktopTextAction;
 import 'package:mosix/widgets/desktop/detail_header.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/utils/editorial_notes.dart';
@@ -170,6 +173,48 @@ class _LoadingOrErrorScaffold extends StatelessWidget {
       );
     }
 
+    if (context.isMosix && isDesktopPlatform) {
+      // A short gray line with a Retry text button, under the page toolbar.
+      final theme = Theme.of(context);
+      return Scaffold(
+        body: CustomScrollView(
+          slivers: [
+            AppSliverHeader.page(title: title),
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(32, 0, 32, 64),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          error ?? '',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: theme.textTheme.bodyMedium?.fontFamily,
+                            fontSize: 13,
+                            height: 18 / 13,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        DesktopTextAction(
+                          label: context.l10n.dialogRetry,
+                          onPressed: onRetry,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: Text(title)),
       body: Center(

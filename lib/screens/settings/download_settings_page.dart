@@ -9,6 +9,7 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/screens/settings/download_fallback_extensions_page.dart';
 import 'package:mosix/services/local_network_access.dart';
+import 'package:mosix/theme/mosix_theme.dart' show MosixSettingsTheme;
 import 'package:mosix/utils/audio_format_utils.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';

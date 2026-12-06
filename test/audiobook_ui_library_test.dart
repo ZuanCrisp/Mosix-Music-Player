@@ -16,10 +16,14 @@ import 'package:mosix/services/network_storage_service.dart';
 import 'package:mosix/services/playable_media.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/audiobooks/audiobook_add_folder.dart';
 import 'package:mosix/widgets/audiobooks/audiobook_view_data.dart';
 import 'package:mosix/widgets/audiobooks/audiobooks_view.dart';
+import 'package:mosix/widgets/desktop/desktop_plain_row.dart';
+import 'package:mosix/widgets/desktop/network_desktop_list.dart';
+import 'package:mosix/widgets/settings_group.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart' show Database;
 
@@ -575,6 +579,54 @@ void main() {
     await tester.pumpAndSettle();
     expect(harness.books.removed, isEmpty);
 
+    await tester.tap(findByTooltip('Remove'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(AppDialogAction, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(harness.books.removed, ['bookfolder:one']);
+  });
+
+  _forBothStyles('the folders page is a plain list on a computer', (
+    tester,
+    mosix,
+  ) async {
+    debugDesktopPlatformOverride = true;
+    addTearDown(() => debugDesktopPlatformOverride = null);
+    final harness = await _pump(
+      tester,
+      mosix: mosix,
+      home: const AudiobookFoldersScreen(),
+      state: AudiobooksState(
+        isLoaded: true,
+        folders: [_folder],
+        books: [_book('Novel')],
+        failures: const {'bookfolder:one': AudiobookScanFailure.failed},
+      ),
+    );
+    await tester.pumpAndSettle();
+    if (!mosix) {
+      expect(find.byType(DesktopPlainRow), findsNothing);
+      expect(find.byType(SettingsGroup), findsWidgets);
+      return;
+    }
+    // Rows on the window: no group card and no Add row.
+    expect(find.byType(SettingsGroup), findsNothing);
+    expect(find.text('Add another folder'), findsNothing);
+    final row = find.byType(DesktopPlainRow);
+    expect(row, findsOneWidget);
+    expect(tester.getSize(row).height, greaterThanOrEqualTo(48));
+    expect(tester.widget<Text>(find.text('Books')).style?.fontSize, 13);
+    expect(
+      tester
+          .widget<Text>(find.textContaining('/storage/books'))
+          .style
+          ?.fontSize,
+      11,
+    );
+    expect(findByTooltip('Add a folder'), findsOneWidget);
+    await tester.tap(find.widgetWithText(NetworkDesktopCapsule, 'Retry'));
+    await tester.pumpAndSettle();
+    expect(harness.books.rescans, ['bookfolder:one']);
     await tester.tap(findByTooltip('Remove'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(AppDialogAction, 'Remove'));

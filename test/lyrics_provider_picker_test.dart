@@ -6,7 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/desktop/desktop_plain_row.dart';
+import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/lyrics_provider_picker.dart';
+import 'package:mosix/widgets/settings_group.dart';
 
 class _NoExtensions extends ExtensionNotifier {
   @override
@@ -124,5 +128,91 @@ void main() {
       await tester.pumpAndSettle();
       expect(chosen, '[00:01.00]From LRCLIB');
     });
+  }
+
+  for (final computer in [true, false]) {
+    testWidgets(
+      computer
+          ? 'a Mosix computer panel lists providers as plain rows'
+          : 'a Mosix phone keeps its grouped provider list',
+      (tester) async {
+        debugDesktopPlatformOverride = computer;
+        addTearDown(() => debugDesktopPlatformOverride = null);
+        tester.view.physicalSize = const Size(1400, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        String? chosen;
+        var done = false;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [extensionProvider.overrideWith(_NoExtensions.new)],
+            child: MaterialApp(
+              theme: MosixTheme.build(Brightness.dark),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: TextButton(
+                    onPressed: () async {
+                      chosen = await showLyricsProviderPicker(
+                        context,
+                        title: 'Song',
+                        artist: 'Artist',
+                        loadProviders: () async => ['lrclib', 'netease'],
+                        fetch: (provider) async => provider == 'lrclib'
+                            ? {
+                                'lyrics': '[00:01.00]From LRCLIB',
+                                'sync_type': 'LINE_SYNCED',
+                              }
+                            : const {},
+                      );
+                      done = true;
+                    },
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final panel = find.byKey(const ValueKey('lyrics-picker-desktop'));
+        if (!computer) {
+          expect(panel, findsNothing);
+          expect(find.byType(SettingsGroup), findsOneWidget);
+          return;
+        }
+        expect(panel, findsOneWidget);
+        expect(find.byType(SettingsGroup), findsNothing);
+        expect(find.byType(DesktopPlainRow), findsNWidgets(2));
+        final name = tester.widget<Text>(find.text('LRCLIB'));
+        expect(name.style?.fontSize, 13);
+        expect(
+          tester.widget<Text>(find.textContaining('Synced')).style?.fontSize,
+          11,
+        );
+        // Contents line up with the panel title, 24 pt in.
+        expect(
+          tester.getTopLeft(find.byType(DesktopPlainRow).first).dx -
+              tester.getTopLeft(panel).dx,
+          24,
+        );
+
+        // Cancel closes the panel without lyrics; a result returns its own.
+        await tester.tap(find.widgetWithText(DesktopPushButton, 'Cancel'));
+        await tester.pumpAndSettle();
+        expect(done, isTrue);
+        expect(chosen, isNull);
+        await tester.tap(find.text('open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.text('From LRCLIB'));
+        await tester.pumpAndSettle();
+        expect(chosen, '[00:01.00]From LRCLIB');
+      },
+    );
   }
 }

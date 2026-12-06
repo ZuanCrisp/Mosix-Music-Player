@@ -29,6 +29,7 @@ import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/player_motion_artwork_provider.dart';
 import 'package:mosix/providers/player_artwork_video_provider.dart';
+import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/services/motion_artwork_store.dart';
 import 'package:mosix/services/network_metadata_service.dart';
 import 'package:mosix/services/network_storage_service.dart';
@@ -55,6 +56,8 @@ import 'package:mosix/widgets/mosix_player_favorite_button.dart';
 import 'package:mosix/widgets/mosix_player_details_sheet.dart';
 import 'package:mosix/widgets/mosix_metadata_row.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/mosix_cover_glow.dart';
+import 'package:mosix/widgets/mosix_motion_glow.dart';
 import 'package:mosix/widgets/mosix_player_background.dart';
 import 'package:mosix/widgets/mosix_player_artwork.dart';
 import 'package:mosix/widgets/mosix_artwork_contrast.dart';
@@ -197,6 +200,7 @@ void main() {
     MusicPlayerController? controller,
     List<MediaItem> queue = const [],
     RemotePlayback? remote,
+    bool? liquidGlass,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -210,6 +214,8 @@ void main() {
             musicPlayerControllerProvider.overrideWithValue(controller),
           if (remote != null)
             activeRemotePlaybackProvider.overrideWithValue(remote),
+          if (liquidGlass != null)
+            deviceSupportsLiquidGlassProvider.overrideWithValue(liquidGlass),
           currentMediaItemProvider.overrideWithBuild(
             (ref, notifier) => mediaItems.stream,
           ),
@@ -681,11 +687,10 @@ void main() {
       expect(find.text('Playing on Studio PC'), findsOneWidget);
       expect(playing.title, idle.title);
       expect(playing.toolbar, idle.toolbar);
-      // The toolbar sits on the row in both styles, and the header does not
-      // drop with Mosix's shorter row. Its title starts lower than
-      // Material's only because its two lines sit closer together.
+      // The toolbar sits on the row in both styles. Mosix sets its title and
+      // timeline lower, where the reference phone has them.
       expect(915 - idle.toolbar.bottom, 36);
-      expect(idle.title.top, closeTo(mosix ? 526 : 509, 0.5));
+      expect(idle.title.top, closeTo(mosix ? 568 : 509, 0.5));
       expect(tester.takeException(), isNull);
     });
   }
@@ -722,12 +727,12 @@ void main() {
     }),
   );
 
-  testWidgets('landscape artwork preference leaves a wide portrait player '
+  testWidgets('landscape artwork preference leaves a tablet held upright '
       'unchanged', (tester) async {
     await pumpNowPlaying(
       tester,
       theme: AppTheme.light(),
-      size: const Size(900, 1000),
+      size: const Size(800, 1280),
     );
     mediaItems.add(item('first'));
     await settlePlayer(tester);
@@ -745,6 +750,41 @@ void main() {
     expect(find.byType(SyncedLyricsView), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  // Foldable inner screens held upright and on their side, then a tablet
+  // held upright.
+  for (final (size, twoPane) in [
+    (const Size(750, 832), true),
+    (const Size(859, 954), true),
+    (const Size(933, 704), true),
+    (const Size(800, 1280), false),
+  ]) {
+    for (final mosix in [false, true]) {
+      testWidgets('the player at $size puts the cover beside the controls: '
+          '$twoPane (Mosix: $mosix)', (tester) async {
+        await pumpNowPlaying(
+          tester,
+          theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+          size: size,
+        );
+        mediaItems.add(item('first'));
+        await settlePlayer(tester);
+        if (!mosix) {
+          ProviderScope.containerOf(
+            tester.element(find.byType(NowPlayingScreen)),
+          ).read(settingsProvider.notifier).setLandscapeLyricsArtwork(true);
+          await settlePlayer(tester);
+        }
+        expect(
+          mosix
+              ? find.byType(MosixLandscapePlayer)
+              : find.byKey(const ValueKey('material-landscape-artwork-lyrics')),
+          twoPane ? findsOneWidget : findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
 
   testWidgets('Material plays motion artwork only as the full-screen cover', (
     tester,
@@ -994,6 +1034,33 @@ void main() {
     await settlePlayer(tester);
     expect(player(), same(failed));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Mosix starts the background tint under the opaque blur '
+      'at each cover fade length', (tester) async {
+    await pumpNowPlaying(
+      tester,
+      theme: MosixTheme.build(Brightness.dark),
+      size: const Size(390, 844),
+    );
+    final settings = ProviderScope.containerOf(
+      tester.element(find.byType(NowPlayingScreen)),
+    ).read(settingsProvider.notifier);
+    settings.setPlayerCoverStyle('fullscreen');
+    mediaItems.add(item('first').copyWith(artUri: Uri.file('/covers/one.png')));
+    for (final length in ['short', 'medium', 'long']) {
+      settings.setPlayerCoverFade(length);
+      await settlePlayer(tester);
+      final glow = tester.widget<MosixCoverGlow>(find.byType(MosixCoverGlow));
+      final background = tester.widget<MosixPlayerBackground>(
+        find.byType(MosixPlayerBackground),
+      );
+      expect(glow.visible, isTrue);
+      expect(
+        (background.fadeStart - glow.fadeStart) / (1 - glow.fadeStart),
+        closeTo(MosixMotionGlow.colourStart, 0.001),
+      );
+    }
   });
 
   for (final mosix in [false, true]) {
@@ -4795,6 +4862,62 @@ void main() {
     }
   }
 
+  for (final liquid in [false, true]) {
+    testWidgets('a Mosix animated cover lands as the mini player shows it '
+        '(liquid glass: $liquid)', (tester) async {
+      await pumpNowPlaying(
+        tester,
+        theme: MosixTheme.build(Brightness.dark),
+        size: const Size(393, 852),
+        playback: PlaybackState(playing: true),
+        liquidGlass: liquid,
+        motionArtwork: const MotionArtwork('file:///cover.mp4', aspectRatio: 1),
+        wrapPlayer: (_) => const Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(12, 0, 12, 90),
+              child: MiniPlayer(),
+            ),
+          ),
+        ),
+      );
+      mediaItems.add(item('first'));
+      await settlePlayer(tester);
+      final mini = find.byType(MiniPlayer);
+      await tester.tap(find.descendant(of: mini, matching: find.text('First')));
+      await settlePlayer(tester);
+      final player = find.byType(NowPlayingScreen);
+      Navigator.of(tester.element(player)).pop();
+      await tester.pump();
+      final turn = find.descendant(
+        of: find.byKey(const ValueKey('player-minimize-artwork')),
+        matching: find.byKey(const ValueKey('player-landing-cover-turn')),
+      );
+      if (liquid) {
+        // The bar plays the same video, so the cover lands as it is.
+        expect(turn, findsNothing);
+      } else {
+        // The bar shows the still cover, which the landing one turns into.
+        double opacity() => tester.widget<FadeTransition>(turn).opacity.value;
+        expect(opacity(), 0);
+        var shown = 0.0;
+        for (
+          var frame = 0;
+          frame < 120 && turn.evaluate().isNotEmpty;
+          frame++
+        ) {
+          shown = math.max(shown, opacity());
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expect(shown, greaterThan(0.9));
+      }
+      await settlePlayer(tester);
+      expect(player, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final mosix in [false, true]) {
     testWidgets('a sheet over the player leaves the player unbuilt '
         '(Mosix: $mosix)', (tester) async {
@@ -5050,9 +5173,21 @@ void main() {
           await tester.tap(toggle);
           await tester.pump();
           expect(tester.getRect(header), expandedBounds);
+          final title = find.descendant(
+            of: header,
+            matching: find.byType(PlayerMetadataTitle),
+          );
+          final preview = find.descendant(
+            of: header,
+            matching: find.byType(PlayerLyricPreview),
+          );
+          final titles = <Widget>{};
+          final previews = <Widget>{};
           var previous = expandedBounds;
           for (var frame = 0; frame < 3; frame++) {
             await tester.pump(const Duration(milliseconds: 80));
+            titles.add(tester.widget(title));
+            previews.add(tester.widget(preview));
             final bounds = tester.getRect(header);
             expect(bounds.top, lessThan(previous.top));
             expect(bounds.left, greaterThan(previous.left));
@@ -5062,6 +5197,8 @@ void main() {
             expect(tester.getRect(play), controlsBounds);
             previous = bounds;
           }
+          expect(titles, hasLength(1));
+          expect(previews, hasLength(1));
           await settlePlayer(tester);
           final cover = tester.getRect(
             find.byKey(const ValueKey('compact-player-artwork')),

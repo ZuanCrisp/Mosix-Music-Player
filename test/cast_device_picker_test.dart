@@ -10,7 +10,9 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/cast_output.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/cast_device_picker.dart';
+import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 
 /// A sender whose `connect` reports a session of the chosen device's kind.
 class _FakeSender implements CastTransport {
@@ -212,6 +214,57 @@ void main() {
       expect(lastCall('connect'), {'deviceId': 'fcast:den'});
       expect(output.kind, CastKind.fcast);
     });
+  }
+
+  for (final computer in [true, false]) {
+    testWidgets(
+      computer
+          ? 'a Mosix computer panel searches quietly and ends in Done'
+          : 'a Mosix phone keeps its searching row',
+      (tester) async {
+        debugDesktopPlatformOverride = computer;
+        addTearDown(() => debugDesktopPlatformOverride = null);
+        output.dispose();
+        output = CastOutput(
+          transport: _FailingConnect(sender),
+          nativePicker: false,
+        );
+        await open(tester, mosix: true);
+        final panel = find.byKey(const ValueKey('cast-device-desktop'));
+        if (!computer) {
+          expect(panel, findsNothing);
+          expect(find.byType(DesktopPushButton), findsNothing);
+          return;
+        }
+        expect(panel, findsOneWidget);
+        final searching = tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(const ValueKey('cast-device-searching')),
+            matching: find.byType(Text),
+          ),
+        );
+        expect(searching.style?.fontSize, 12);
+        expect(searching.textAlign, TextAlign.center);
+
+        sender.devices(_receivers);
+        await tester.pump();
+        await tester.tap(find.text('Den'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        final notice = find.descendant(
+          of: find.byKey(const ValueKey('cast-notice')),
+          matching: find.byType(Text),
+        );
+        expect(tester.widget<Text>(notice).style?.fontSize, 12);
+        // The notice lines up with the panel title, 24 pt in.
+        expect(tester.getTopLeft(notice).dx - tester.getTopLeft(panel).dx, 24);
+
+        await tester.tap(find.widgetWithText(DesktopPushButton, 'Done'));
+        await tester.pumpAndSettle();
+        expect(panel, findsNothing);
+        expect(lastCall('discover'), {'on': false});
+      },
+    );
   }
 
   testWidgets('a search that finds nothing says what to check', (tester) async {

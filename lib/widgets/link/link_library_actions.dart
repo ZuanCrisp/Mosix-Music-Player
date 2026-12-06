@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -14,7 +15,10 @@ import 'package:mosix/services/link/link_library_jobs.dart';
 import 'package:mosix/services/link/link_client_api.dart';
 import 'package:mosix/services/link/link_protocol.dart';
 import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/mosix_icons.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/audio_conversion_utils.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
@@ -24,6 +28,9 @@ import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/batch_convert_sheet.dart';
 import 'package:mosix/widgets/batch_progress_dialog.dart';
+import 'package:mosix/widgets/desktop/desktop_plain_row.dart';
+import 'package:mosix/widgets/desktop/network_desktop_list.dart'
+    show NetworkDesktopGlyphButton;
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/re_enrich_field_dialog.dart';
 import 'package:mosix/widgets/re_enrich_review_sheet.dart';
@@ -692,18 +699,28 @@ class LinkLibraryJobRow extends StatelessWidget {
             result['title'] as String,
     ];
     final detailStyle = theme.textTheme.bodySmall;
+    final subtitle = [
+      if (deviceName != null) l10n.linkFileJobRequestedBy(deviceName!),
+      if (job.status == LinkLibraryJobStatus.queued)
+        l10n.linkFileJobQueued
+      else if (job.active && job.currentTitle.isNotEmpty)
+        job.currentTitle,
+      progress,
+      if (job.failed > 0) l10n.linkFileJobFailedCount(job.failed),
+    ].join(' · ');
+    if (context.isMosix && isDesktopPlatform) {
+      return _desktop(
+        context,
+        subtitle: subtitle,
+        failures: failures,
+        saved: saved,
+        changed: changed,
+      );
+    }
     return SettingsItem(
       icon: linkLibraryActionIcon(job.action),
       title: linkLibraryActionLabel(context, job.action),
-      subtitle: [
-        if (deviceName != null) l10n.linkFileJobRequestedBy(deviceName!),
-        if (job.status == LinkLibraryJobStatus.queued)
-          l10n.linkFileJobQueued
-        else if (job.active && job.currentTitle.isNotEmpty)
-          job.currentTitle,
-        progress,
-        if (job.failed > 0) l10n.linkFileJobFailedCount(job.failed),
-      ].join(' · '),
+      subtitle: subtitle,
       showDivider: showDivider,
       trailing: job.active && onCancel != null
           ? AppIconButton(
@@ -750,6 +767,69 @@ class LinkLibraryJobRow extends StatelessWidget {
                         color: colorScheme.onSurfaceVariant,
                       ),
                     ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  /// Mosix on a computer: a plain row with 11 pt detail lines, a gray
+  /// status or a stop glyph at its end and a thin progress bar.
+  Widget _desktop(
+    BuildContext context, {
+    required String subtitle,
+    required List<String> failures,
+    required List<String> saved,
+    required List<String> changed,
+  }) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    TextStyle detail(Color color) =>
+        TextStyle(fontSize: 11, height: 14 / 11, color: color);
+    return DesktopPlainRow(
+      icon: mosixIconFor(linkLibraryActionIcon(job.action)),
+      title: linkLibraryActionLabel(context, job.action),
+      subtitle: subtitle,
+      rule: showDivider,
+      trailing: job.active && onCancel != null
+          ? NetworkDesktopGlyphButton(
+              tooltip: l10n.linkFileCancelHint,
+              icon: CupertinoIcons.stop_circle,
+              onPressed: onCancel,
+            )
+          : Text(switch (job.status) {
+              LinkLibraryJobStatus.cancelled => l10n.linkFileJobCancelled,
+              _ => l10n.linkFileJobCompleted,
+            }, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+      footer: job.active
+          ? Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
+                child: AppProgressIndicator.linear(
+                  value:
+                      job.total == 0 ||
+                          job.status == LinkLibraryJobStatus.queued
+                      ? null
+                      : job.finished / job.total,
+                  minHeight: 4,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            )
+          : failures.isEmpty && saved.isEmpty && changed.isEmpty
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final title in changed)
+                    Text(title, style: detail(scheme.onSurfaceVariant)),
+                  for (final line in failures)
+                    Text(line, style: detail(scheme.error)),
+                  for (final line in saved)
+                    Text(line, style: detail(scheme.onSurfaceVariant)),
                 ],
               ),
             ),

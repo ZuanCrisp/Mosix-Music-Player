@@ -58,18 +58,20 @@ String _paintFingerprint(WidgetTester tester) {
 /// chips dropped content-layer Liquid Glass. Re-recorded when a short window
 /// kept its title in the toolbar (landscape phones), Mosix tab titles moved
 /// under the status bar and the desktop search bar cleared the title bar.
+/// The Mosix phone and tablet values were re-recorded for the reference
+/// phone's 20pt margin, 44pt search field and higher tab title.
 /// A narrow layout must paint exactly these.
 /// A deliberate change to
 /// the phone rows records new values; the failure prints the fingerprint.
 const _baseFingerprints = {
   'phone Material': '626980f9bd20df8bab6ea9801af4a443382b677c',
-  'phone Mosix': '1558e2070357ace9c20c5377e844cbac9893c1b0',
+  'phone Mosix': '77a774285bc7c74bf9f9e33f41f813ead652c542',
   'landscape phone Material': '447d352a8108de7cf949d2f62f94f17a9811ba6a',
-  'landscape phone Mosix': 'a0141ab4bb7b329f99f47e46a92d39165e6b6def',
+  'landscape phone Mosix': '53fa75a06649e4ed64cf685c71e7f9a069acc988',
   'portrait tablet Material': '8ca861072d7c1d1c2de404e16f2fc753c9f44a52',
-  'portrait tablet Mosix': 'fd80e6db9e933a930bb257fc39abb9fb05919bd7',
+  'portrait tablet Mosix': 'c97a25b634fb5f5daee252f0b8a99f2e38712247',
   'narrow desktop window Material': 'f9a1688de56a7c829a9f11857f2590e2d70b31b7',
-  'narrow desktop window Mosix': '38cfb81fed2348c96dec301007f5083ff1f485aa',
+  'narrow desktop window Mosix': '4b1a2773fa57cf4ac5a420a3b3a922ef0cac45d0',
 };
 
 void main() {
@@ -91,7 +93,11 @@ void main() {
           desktop: desktop,
         );
         expect(find.text('Found artist 0'), findsOneWidget);
-        expect(find.byType(SliverGrid), findsNothing);
+        // A Mosix computer sets collections as flat rows in columns.
+        expect(
+          find.byType(SliverGrid),
+          desktop && mosix ? findsWidgets : findsNothing,
+        );
 
         final fingerprint = _paintFingerprint(tester);
         final hash = sha1.convert(utf8.encode(fingerprint)).toString();

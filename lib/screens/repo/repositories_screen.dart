@@ -1,16 +1,22 @@
 import 'package:cupertino_ui/cupertino_ui.dart'
-    show CupertinoIcons, CupertinoTextField;
+    show CupertinoColors, CupertinoIcons, CupertinoTextField;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/app_text_field.dart';
+import 'package:mosix/widgets/desktop/desktop_page_controls.dart'
+    show DesktopGlyphButton;
+import 'package:mosix/widgets/desktop/desktop_plain_row.dart';
+import 'package:mosix/widgets/desktop/network_desktop_list.dart'
+    show networkDesktopInset;
 import 'package:mosix/widgets/settings_group.dart';
 
 /// Why a repository was not added: plain words for text that is not an
@@ -43,6 +49,85 @@ class RepositoriesScreen extends ConsumerWidget {
         if (source.registryUrl == url) return source;
       }
       return null;
+    }
+
+    if (context.isMosix && isDesktopPlatform) {
+      // A computer lists repositories as plain rows, with Add in the toolbar.
+      final red = Theme.of(context).brightness == Brightness.dark
+          ? CupertinoColors.systemRed.darkColor
+          : CupertinoColors.systemRed.highContrastColor;
+      return Scaffold(
+        body: CustomScrollView(
+          slivers: [
+            AppSliverHeader.page(
+              title: l10n.storeRepositoriesTitle,
+              actions: [
+                IconButton(
+                  key: const ValueKey('repository-add'),
+                  tooltip: l10n.storeAddRepoButton,
+                  onPressed: () => showAddRepositoryDialog(context),
+                  icon: const Icon(CupertinoIcons.add),
+                ),
+              ],
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                networkDesktopInset,
+                8,
+                networkDesktopInset,
+                32,
+              ),
+              sliver: SliverList.builder(
+                itemCount: urls.length,
+                itemBuilder: (context, index) {
+                  final url = urls[index];
+                  final source = sourceFor(url);
+                  final name = source?.name ?? url;
+                  final failed = source?.hasError ?? false;
+                  // A repository not read yet is named by its link alone.
+                  final details = [
+                    if (name != url) url,
+                    if (source != null && !failed)
+                      l10n.storeExtensionsCount(source.extensionCount),
+                  ];
+                  return ConstrainedBox(
+                    // The Downloads page's row height.
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: DesktopPlainRow(
+                      key: ValueKey('repository-$url'),
+                      icon: CupertinoIcons.square_stack_3d_up,
+                      title: name,
+                      subtitle: details.isEmpty ? null : details.join(' · '),
+                      rule: index < urls.length - 1,
+                      footer: failed
+                          ? Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                context.friendlyError(source?.error),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  height: 14 / 11,
+                                  color: red,
+                                ),
+                              ),
+                            )
+                          : null,
+                      trailing: DesktopGlyphButton(
+                        icon: CupertinoIcons.minus_circle,
+                        label: l10n.storeRemoveRepoTooltip,
+                        color: red,
+                        onPressed: () =>
+                            _confirmRemove(context, ref, url, name),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const NavBarSliverSpacer(),
+          ],
+        ),
+      );
     }
 
     return MosixSettingsTheme(

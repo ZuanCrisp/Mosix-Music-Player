@@ -15,11 +15,13 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart';
 import 'package:mosix/widgets/desktop/desktop_inspector.dart';
 import 'package:mosix/widgets/desktop/desktop_now_playing.dart';
 import 'package:mosix/widgets/desktop/desktop_player_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_row_ink.dart';
+import 'package:mosix/widgets/desktop/desktop_sidebar_playlist_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart';
 import 'package:mosix/widgets/profile_avatar.dart';
 import 'package:mosix/widgets/no_scrollbars.dart';
@@ -252,9 +254,26 @@ class DesktopShellLayout extends ConsumerWidget {
           nowPlaying: nowPlaying,
         ),
         child: _WindowBreakpoints(
-          builder: (context, breakpoints) =>
-              _shell(context, showPlayer, breakpoints),
+          builder: (context, breakpoints) => _titleBarColored(
+            context,
+            _shell(context, showPlayer, breakpoints),
+          ),
         ),
+      );
+
+  /// A native title bar takes the navigation's color, so the two read as one
+  /// frame around the content.
+  Widget _titleBarColored(BuildContext context, Widget shell) =>
+      ValueListenableBuilder<Color?>(
+        valueListenable: ShellNavigationService.chromeSurface,
+        builder: (context, tint, shell) => DesktopTitleBarColor(
+          layer: 1,
+          color: context.isMosix
+              ? DesktopSidebar.panelColor(context, tint)
+              : Theme.of(context).colorScheme.surfaceContainer,
+          child: shell!,
+        ),
+        child: shell,
       );
 
   Widget _shell(
@@ -1530,7 +1549,12 @@ class DesktopSidebar extends ConsumerWidget {
   static Color panelColor(BuildContext context, Color? tint) {
     final scheme = Theme.of(context).colorScheme;
     final dark = scheme.brightness == Brightness.dark;
-    final base = dark ? const Color(0xff282828) : const Color(0xffefeff3);
+    // Pure black keeps the sidebar gray it had before 5.5.
+    final base = !dark
+        ? const Color(0xffefeff3)
+        : MosixTheme.pureBlackOf(context)
+        ? const Color(0xff1e1e20)
+        : const Color(0xff282828);
     if (tint == null) return base;
     return Color.lerp(base, tint, dark ? 0.32 : 0.18)!;
   }
@@ -1589,35 +1613,53 @@ class DesktopSidebar extends ConsumerWidget {
           selected: link.id == current,
           onTap: () => openLink!(link.id),
         );
-        // The source list scrolls without a scrollbar.
+        final navigationRows = [
+          for (final destination in topLevel) destinationRow(destination),
+          if (links.isNotEmpty) ...[
+            _SidebarSectionHeader(l10n.navLibrary),
+            for (final link in links) linkRow(link),
+          ],
+          if (openLink != null) ...[
+            _SidebarSectionHeader(l10n.searchPlaylists),
+            linkRow(
+              DesktopSidebarLink(
+                id: DesktopSidebarLink.allPlaylistsId,
+                icon: CupertinoIcons.square_grid_2x2,
+                label: l10n.desktopAllPlaylists,
+              ),
+            ),
+          ],
+        ];
         return NoScrollbars(
-          child: ListView(
+          child: ListView.builder(
             padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-            children: [
-              for (final destination in topLevel) destinationRow(destination),
-              if (links.isNotEmpty) ...[
-                _SidebarSectionHeader(l10n.navLibrary),
-                for (final link in links) linkRow(link),
-              ],
-              if (openLink != null) ...[
-                _SidebarSectionHeader(l10n.searchPlaylists),
-                linkRow(
+            itemCount: navigationRows.length + playlists.length,
+            itemBuilder: (_, index) {
+              if (index < navigationRows.length) return navigationRows[index];
+              final playlist = playlists[index - navigationRows.length];
+              final id = DesktopSidebarLink.playlistId(playlist.id);
+              return DesktopContextMenuRegion(
+                onContextMenu: (position) => showSidebarPlaylistMenu(
+                  context,
+                  ref,
+                  playlist,
+                  position,
+                  onOpen: () => openLink!(id),
+                  onDeleted: () {
+                    if (desktopSidebarLink.value == id) {
+                      openLink!(DesktopSidebarLink.allPlaylistsId);
+                    }
+                  },
+                ),
+                child: linkRow(
                   DesktopSidebarLink(
-                    id: DesktopSidebarLink.allPlaylistsId,
-                    icon: CupertinoIcons.square_grid_2x2,
-                    label: l10n.desktopAllPlaylists,
+                    id: id,
+                    icon: CupertinoIcons.music_note_list,
+                    label: playlist.name,
                   ),
                 ),
-                for (final playlist in playlists)
-                  linkRow(
-                    DesktopSidebarLink(
-                      id: DesktopSidebarLink.playlistId(playlist.id),
-                      icon: CupertinoIcons.music_note_list,
-                      label: playlist.name,
-                    ),
-                  ),
-              ],
-            ],
+              );
+            },
           ),
         );
       },

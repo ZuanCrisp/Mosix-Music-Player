@@ -408,6 +408,20 @@ class _MosixAccentPicker extends StatelessWidget {
           const count = 7;
           assert(MosixAccent.values.length == count);
           final width = constraints.maxWidth;
+          if (MosixSettingsTheme.desktopList(context)) {
+            // A computer sets small swatches from the row's leading edge.
+            return Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final accent in MosixAccent.values)
+                    _swatch(context, accent, labels[accent]!, _desktop),
+                ],
+              ),
+            );
+          }
           final roomy = width >= count * _full + (count - 1) * 8;
           // A phone is a little too narrow for seven full swatches: shrink
           // them to one row rather than leave the last one on its own.
@@ -432,6 +446,7 @@ class _MosixAccentPicker extends StatelessWidget {
 
   static const double _full = 48;
   static const double _smallest = 36;
+  static const double _desktop = 24;
 
   Widget _formSwatch(BuildContext context, MosixAccent accent, String label) {
     final color = MosixTheme.accentColor(accent, Theme.of(context).brightness);
@@ -500,8 +515,8 @@ class _MosixAccentPicker extends StatelessWidget {
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
         icon: selected == accent
-            ? const AppIcon(Icons.check)
-            : const SizedBox.square(dimension: 24),
+            ? AppIcon(Icons.check, size: size < _smallest ? 14 : null)
+            : SizedBox.square(dimension: size < _smallest ? 14 : 24),
       ),
     );
   }

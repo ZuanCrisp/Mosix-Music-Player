@@ -26,6 +26,7 @@ import 'package:mosix/models/artist_concert.dart';
 import 'package:mosix/widgets/artist_concerts_button.dart';
 import 'package:mosix/widgets/artist_featured_album_card.dart';
 import 'package:mosix/providers/extension_provider.dart';
+import 'package:mosix/routes/mosix_zoom_route.dart';
 import 'package:mosix/providers/track_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
@@ -528,7 +529,7 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen>
 
   /// Opens a saved page's album from this device when it is there, since
   /// the provider cannot be reached.
-  Future<bool> _openLibraryAlbum(ArtistAlbum album) async {
+  Future<bool> _openLibraryAlbum(ArtistAlbum album, TappedCard card) async {
     try {
       for (final artist in {widget.artistName, album.artists}) {
         final downloaded = await HistoryDatabase.instance.getAlbumTracks(
@@ -537,13 +538,14 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen>
         );
         if (!mounted) return true;
         if (downloaded.isNotEmpty) {
-          await pushPage<void>(
+          await pushCardPage<void>(
             context,
             (_) => DownloadedAlbumScreen(
               albumName: album.name,
               artistName: artist,
               coverUrl: album.coverUrl,
             ),
+            card: card,
           );
           return true;
         }
@@ -553,13 +555,14 @@ class _ArtistScreenState extends ConsumerState<ArtistScreen>
         );
         if (!mounted) return true;
         if (local.isNotEmpty) {
-          await pushPage<void>(
+          await pushCardPage<void>(
             context,
             (_) => LocalAlbumScreen(
               albumName: album.name,
               artistName: artist,
               tracks: local.map(LocalLibraryItem.fromJson).toList(),
             ),
+            card: card,
           );
           return true;
         }

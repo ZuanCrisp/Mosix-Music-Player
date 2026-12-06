@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/theme_provider.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -642,17 +643,20 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final playback = StreamController<PlaybackState>();
       addTearDown(playback.close);
+      final items = StreamController<MediaItem?>();
+      addTearDown(items.close);
       PlaybackState pausedAt(int seconds) => PlaybackState(
         processingState: AudioProcessingState.ready,
         updatePosition: Duration(seconds: seconds),
       );
       playback.add(pausedAt(6));
+      items.add(_track);
       desktopMiniPlayerOpen.value = true;
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             currentMediaItemProvider.overrideWithBuild(
-              (ref, notifier) => Stream.value(_track),
+              (ref, notifier) => items.stream,
             ),
             playbackStateProvider.overrideWith((ref) => playback.stream),
           ],
@@ -664,7 +668,13 @@ void main() {
             supportedLocales: AppLocalizations.supportedLocales,
             home: DesktopMiniPlayer(
               metadataControllerFactory: () => PlayerMetadataController(
-                readMetadata: (_) async => {'lyrics': _lrc},
+                readMetadata: (path) async => {
+                  'lyrics': path.endsWith('next.flac')
+                      ? '[00:00.00]New opening\n[00:12.00]New ending'
+                      : '[00:10.00]Third line\n[00:00.00]First line\n'
+                            '[00:05.00]Other singer\n[00:05.00]Second line\n'
+                            '[bg:[00:05.00]Backing voice]\n[00:07.00]',
+                },
                 parseLyrics: (raw) async => LyricsParser.parse(raw!),
               ),
             ),
@@ -683,11 +693,39 @@ void main() {
       expect(calls.last.arguments, {'width': 360.0, 'height': 248.0});
       expect(find.text('Second line'), findsOneWidget);
       expect(find.text('Third line'), findsOneWidget);
+      expect(find.text('Other singer'), findsNothing);
+      expect(find.text('Backing voice'), findsNothing);
 
       playback.add(pausedAt(11));
       await tester.pumpAndSettle();
       expect(find.text('Second line'), findsNothing);
       expect(find.text('Third line'), findsOneWidget);
+
+      playback.add(pausedAt(5));
+      await tester.pumpAndSettle();
+      expect(find.text('Second line'), findsOneWidget);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(DesktopMiniPlayer)),
+      );
+      await container
+          .read(themeProvider.notifier)
+          .setLyricsOffsetMs(1000, persist: false);
+      await tester.pumpAndSettle();
+      expect(find.text('First line'), findsOneWidget);
+      expect(find.text('Other singer'), findsOneWidget);
+      expect(find.text('Second line'), findsNothing);
+
+      items.add(
+        _track.copyWith(
+          id: 'next',
+          title: 'Next song',
+          extras: {'source': '/music/next.flac'},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('New opening'), findsOneWidget);
+      expect(find.text('New ending'), findsOneWidget);
+      expect(find.text('First line'), findsNothing);
 
       await tester.tap(
         find.byKey(const ValueKey('desktop-mini-player-expand')),

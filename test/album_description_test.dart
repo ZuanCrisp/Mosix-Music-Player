@@ -3,8 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/editorial_notes.dart';
 import 'package:mosix/widgets/album_description.dart';
+import 'package:mosix/widgets/album_detail_header.dart' show HeaderCircleButton;
+import 'package:mosix/widgets/desktop/desktop_page_controls.dart'
+    show DesktopTextAction;
+import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 
 import 'support/tooltip_finder.dart';
 
@@ -274,4 +279,127 @@ void main() {
     expect(editorialNotesLine('  Plain\n\ntext  '), 'Plain text');
     expect(editorialNotesLine(''), '');
   });
+
+  testWidgets('a Mosix computer shows 13 pt notes, a More link and a '
+      'panel with a Close capsule', (tester) async {
+    debugDesktopPlatformOverride = true;
+    addTearDown(() => debugDesktopPlatformOverride = null);
+    await tester.binding.setSurfaceSize(const Size(1000, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: MosixTheme.build(Brightness.dark),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: AlbumDescription(
+              title: 'Example Album',
+              description: List.filled(
+                8,
+                '<p>The artists explore melodies and new ideas.</p>',
+              ).join(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('album-description-desktop-preview')),
+      findsOneWidget,
+    );
+    expect(find.byType(InkWell), findsNothing);
+    final preview = tester.widget<Text>(
+      find.byWidgetPredicate((w) => w is Text && w.textSpan != null),
+    );
+    expect(preview.style?.fontSize, 13);
+    final more = find.byType(DesktopTextAction);
+    expect(more, findsOneWidget);
+    expect(find.text('MORE'), findsNothing);
+
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('album-description-desktop')),
+      findsOneWidget,
+    );
+    final body = tester.widget<Text>(
+      find.descendant(
+        of: find.byType(SelectionArea),
+        matching: find.byWidgetPredicate(
+          (w) => w is Text && w.textSpan != null,
+        ),
+      ),
+    );
+    expect(body.style?.fontSize, 13);
+    // No round close disc in the header: a capsule ends the panel.
+    expect(find.byType(HeaderCircleButton), findsNothing);
+    final close = find.byType(DesktopPushButton);
+    expect(close, findsOneWidget);
+    expect(tester.getSize(close).height, 28);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectionArea), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final long in [false, true]) {
+    testWidgets('header notes take three lines and end with MORE only when '
+        'longer (long: $long)', (tester) async {
+      debugDesktopPlatformOverride = true;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      await tester.binding.setSurfaceSize(const Size(1000, 700));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: MosixTheme.build(Brightness.dark),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 500,
+                  child: AlbumDescription(
+                    title: 'Example Album',
+                    description: long
+                        ? List.filled(
+                            8,
+                            '<p>The artists explore melodies and new ideas.</p>',
+                          ).join()
+                        : 'Short notes.',
+                    inHeader: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final header = find.byKey(const ValueKey('album-description-header'));
+      expect(header, findsOneWidget);
+      final more = find.text('MORE');
+      expect(more, long ? findsOneWidget : findsNothing);
+      expect(find.byType(DesktopTextAction), findsNothing);
+      final lines = tester.getSize(header).height / 16;
+      expect(lines, long ? 3 : 1);
+      if (long) {
+        // MORE ends the third line at the column's end.
+        final box = tester.getRect(header);
+        final label = tester.getRect(more);
+        expect(label.right, moreOrLessEquals(box.right));
+        expect(label.top, greaterThan(box.top + 32));
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('album-description-desktop')),
+          findsOneWidget,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

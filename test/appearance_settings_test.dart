@@ -10,7 +10,10 @@ import 'package:mosix/providers/theme_provider.dart';
 import 'package:mosix/screens/settings/appearance_settings_page.dart';
 import 'package:mosix/theme/dynamic_color_wrapper.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_slider.dart';
+import 'package:mosix/widgets/desktop/desktop_navigation.dart'
+    show DesktopSidebar;
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
@@ -112,6 +115,49 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a Mosix computer can go pure black in the dark', (tester) async {
+    debugDesktopPlatformOverride = true;
+    addTearDown(() => debugDesktopPlatformOverride = null);
+    SharedPreferences.setMockInitialValues({
+      kThemeStyleKey: 'mosix',
+      kThemeModeKey: ThemeMode.dark.name,
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await openSettings(tester, prefs);
+    final toggle = find.text('AMOLED Dark');
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    var context = tester.element(toggle);
+    expect(
+      MosixTheme.fromContext(context).colorScheme.surface,
+      const Color(0xff232323),
+    );
+    expect(DesktopSidebar.panelColor(context, null), const Color(0xff282828));
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(prefs.getBool(kUseAmoledKey), isTrue);
+    context = tester.element(toggle);
+    expect(MosixTheme.pureBlackOf(context), isTrue);
+    final local = MosixTheme.fromContext(context).colorScheme;
+    expect(local.surface, Colors.black);
+    expect(local.onSurface, Colors.white);
+    expect(DesktopSidebar.panelColor(context, null), const Color(0xff1e1e20));
+  });
+
+  testWidgets('a Mosix phone has no AMOLED switch: it is black already', (
+    tester,
+  ) async {
+    debugDesktopPlatformOverride = false;
+    addTearDown(() => debugDesktopPlatformOverride = null);
+    SharedPreferences.setMockInitialValues({
+      kThemeStyleKey: 'mosix',
+      kThemeModeKey: ThemeMode.dark.name,
+    });
+    await openSettings(tester, await SharedPreferences.getInstance());
+    expect(find.text('AMOLED Dark'), findsNothing);
+  });
 
   testWidgets('switching theme style updates the app in place', (tester) async {
     SharedPreferences.setMockInitialValues({});

@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/material_expressive.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_content_card.dart';
@@ -16,7 +18,11 @@ import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
+import 'package:mosix/widgets/desktop/compact_menu.dart';
+import 'package:mosix/widgets/desktop/desktop_push_button.dart';
+import 'package:mosix/widgets/desktop/desktop_step_panel.dart';
 import 'package:mosix/widgets/extension_storage_setting.dart';
+import 'package:mosix/widgets/mosix_context_menu.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:path_provider/path_provider.dart';
@@ -38,6 +44,7 @@ import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/widgets/scroll_edge_fade.dart';
 import 'package:mosix/utils/logger.dart';
 
+part 'setup_desktop.dart';
 part 'setup_steps.dart';
 
 final _log = AppLogger('SetupScreen');
@@ -783,6 +790,10 @@ class _SetupScreenState extends ConsumerState<SetupScreen>
     if (_initializing) {
       return const Scaffold(body: Center(child: AppLoadingIndicator()));
     }
+    // A Mosix computer shows setup as one small centered panel.
+    if (_isDesktop && context.isMosix) {
+      return _buildFrame(colorScheme, _buildDesktopPanel(colorScheme), null);
+    }
 
     final progress = (_currentStep + 1) / _totalSteps;
     final stepMotion = AppMotion.spatial(
@@ -913,7 +924,14 @@ class _SetupScreenState extends ConsumerState<SetupScreen>
         ),
       );
     }
+    return _buildFrame(colorScheme, content, nextButton);
+  }
 
+  Widget _buildFrame(
+    ColorScheme colorScheme,
+    Widget content,
+    Widget? nextButton,
+  ) {
     // System back goes to the previous step, as the on-screen arrow does;
     // the first step still leaves normally.
     final scaffold = PopScope(

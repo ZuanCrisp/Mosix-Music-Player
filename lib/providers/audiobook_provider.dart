@@ -17,6 +17,7 @@ import 'package:mosix/services/audiobooks/audiobook_scanner.dart';
 import 'package:mosix/services/media_kind.dart';
 import 'package:mosix/services/media_progress.dart';
 import 'package:mosix/services/playable_media.dart';
+import 'package:mosix/services/spoken_playables.dart';
 import 'package:mosix/utils/ios_container_paths.dart';
 import 'package:mosix/utils/logger.dart';
 
@@ -24,6 +25,7 @@ export 'package:mosix/services/audiobooks/audiobook_models.dart';
 export 'package:mosix/services/audiobooks/audiobook_progress.dart';
 export 'package:mosix/services/audiobooks/audiobook_scanner.dart'
     show AudiobookScanProgress;
+export 'package:mosix/services/spoken_playables.dart' show bookPlayables;
 
 final _log = AppLogger('Audiobooks');
 
@@ -578,25 +580,6 @@ final audiobookBookmarksProvider = FutureProvider.autoDispose
       });
       return resolved;
     });
-
-/// The queue items of [book]: every part, in order.
-List<PlayableMedia> bookPlayables(Audiobook book) {
-  final art = book.coverPath == null ? null : Uri.file(book.coverPath!);
-  return [
-    for (final part in book.parts)
-      PlayableMedia(
-        id: book.partMediaId(part.index),
-        source: part.source,
-        title: part.title.isNotEmpty ? part.title : book.title,
-        artist: book.author,
-        album: book.title,
-        artUri: art?.toString(),
-        duration: part.duration,
-        kind: MediaKind.book,
-        collectionId: book.id,
-      ),
-  ];
-}
 
 /// Playing and marking books.
 class AudiobookActions {

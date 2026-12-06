@@ -16,6 +16,7 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/album_track_tile.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
+import 'package:mosix/widgets/mosix_context_menu.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/now_playing_indicator.dart';
 import 'package:mosix/widgets/song_row_tap.dart';
@@ -162,7 +163,9 @@ Future<void> _rowsFollowPlayback(
   expect(row('Second'), findsOneWidget);
   Finder rowText(String value) =>
       find.descendant(of: row('Second'), matching: find.text(value));
-  expect(rowText('Artist'), findsOneWidget);
+  // A Mosix phone row leaves out the album's own artist.
+  final credit = mosix ? 'FLAC' : 'Artist • FLAC';
+  expect(rowText('Artist'), mosix ? findsNothing : findsOneWidget);
   expect(rowText('3:00'), findsOneWidget);
   final settings = ProviderScope.containerOf(
     tester.element(row('Second')),
@@ -170,26 +173,28 @@ Future<void> _rowsFollowPlayback(
   settings.setShowAlbumTrackFormat(true);
   settings.setAlbumTrackTime(AlbumTrackTime.padded);
   await tester.pump();
-  expect(rowText('Artist • FLAC'), findsOneWidget);
+  expect(rowText(credit), findsOneWidget);
   expect(rowText('03:00'), findsOneWidget);
   settings.setAlbumTrackTime(AlbumTrackTime.hidden);
   await tester.pump();
   expect(rowText('03:00'), findsNothing);
-  expect(rowText('Artist • FLAC'), findsOneWidget);
+  expect(rowText(credit), findsOneWidget);
   expect(tester.widget<AlbumTrackTile>(row('Second')).isCurrent, isTrue);
   expect(tester.widget<AlbumTrackTile>(row('First')).isCurrent, isFalse);
+  // A Mosix phone row shows a More glyph in place of the play button.
+  final rowGlyph = tapPlays || mosix ? findsNothing : findsOneWidget;
   expect(
     find.descendant(of: row('Second'), matching: findByTooltip('Pause')),
-    tapPlays ? findsNothing : findsOneWidget,
+    rowGlyph,
   );
   expect(
     find.descendant(of: row('First'), matching: findByTooltip('Play')),
-    tapPlays ? findsNothing : findsOneWidget,
+    rowGlyph,
   );
   // A tap plays, so each row's button opens the details instead.
   expect(
     findByTooltip('Show details'),
-    tapPlays ? findsNWidgets(2) : findsNothing,
+    tapPlays && !mosix ? findsNWidgets(2) : findsNothing,
   );
   expect(
     find.descendant(
@@ -203,6 +208,15 @@ Future<void> _rowsFollowPlayback(
       of: row('Second'),
       matching: findAppIcon(mosix ? CupertinoIcons.pause_fill : Icons.pause),
     ),
-    tapPlays ? findsNothing : findsOneWidget,
+    rowGlyph,
   );
+  if (!mosix) return;
+  // Its menu offers Pause for the playing row.
+  await tester.tap(
+    find.descendant(of: row('Second'), matching: findByTooltip('Show menu')),
+  );
+  await tester.pumpAndSettle();
+  final menu = find.byType(MosixContextMenu);
+  expect(find.descendant(of: menu, matching: find.text('Pause')), findsOne);
+  expect(find.descendant(of: menu, matching: find.text('Play')), findsNothing);
 }

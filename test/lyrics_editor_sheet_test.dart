@@ -13,7 +13,9 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
+import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/lyrics_editor_sheet.dart';
+import 'package:mosix/widgets/mosix_player_slider.dart';
 import 'package:mosix/widgets/playback_seek_slider.dart';
 
 import 'support/tooltip_finder.dart';
@@ -70,6 +72,7 @@ void main() {
     String lyrics, {
     bool desktop = false,
     bool mosix = false,
+    Brightness brightness = Brightness.dark,
     MediaItem item = _item,
     Future<void> Function(PlayerMetadataController metadata)? beforeBuild,
   }) async {
@@ -100,7 +103,7 @@ void main() {
           musicPlayerControllerProvider.overrideWithValue(player),
         ],
         child: MaterialApp(
-          theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
+          theme: mosix ? MosixTheme.build(brightness) : AppTheme.dark(),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
@@ -359,6 +362,83 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('lyrics-editor-save')));
     await tester.pumpAndSettle();
     expect(saved, ['[00:02.00]Two']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a light Mosix editor draws its seek bar in the panel\'s ink', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      'First line',
+      desktop: true,
+      mosix: true,
+      brightness: Brightness.light,
+    );
+    final slider = find.byType(MosixPlayerSlider);
+    final ink = Theme.of(tester.element(slider)).colorScheme.onSurface;
+    // White, the player's color, would not show on the light panel.
+    expect(tester.widget<MosixPlayerSlider>(slider).activeColor, ink);
+    expect(ink, isNot(Colors.white));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a Mosix computer edits lines as plain rows with capsules', (
+    tester,
+  ) async {
+    await open(tester, 'First line\nSecond line', desktop: true, mosix: true);
+    expect(find.byKey(const ValueKey('app-sheet-dialog')), findsOneWidget);
+    // Small text in rows of the panel's height, and no close button beside
+    // Cancel.
+    final field = tester.widget<TextField>(
+      find.widgetWithText(TextField, 'First line'),
+    );
+    expect(field.style?.fontSize, 13);
+    final first = tester.getRect(find.widgetWithText(TextField, 'First line'));
+    final second = tester.getRect(
+      find.widgetWithText(TextField, 'Second line'),
+    );
+    expect(second.top - first.top, 30);
+    expect(findByTooltip('Close'), findsNothing);
+    final save = find.byKey(const ValueKey('lyrics-editor-save'));
+    expect(tester.widget(save), isA<DesktopPushButton>());
+    expect(tester.getSize(save).height, DesktopPushButton.height);
+    expect(tester.widget<DesktopPushButton>(save).onPressed, isNull);
+
+    // The same tools: stamp a line, nudge it, play from it, save.
+    playback.add(PlaybackState(updatePosition: const Duration(seconds: 12)));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('lyrics-editor-set-time')));
+    await tester.pump();
+    expect(find.text('00:12.00'), findsOneWidget);
+    await tester.tap(find.text('00:12.00'));
+    await tester.pump();
+    expect(player.seeks, [const Duration(seconds: 12)]);
+    await tester.tap(find.text('+0.1'));
+    await tester.pump();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(saved, ['[00:12.10]First line\nSecond line']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a Mosix computer deletes a line from its small menu button', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      '[00:01.00]One\n[00:02.00]Two',
+      desktop: true,
+      mosix: true,
+    );
+    await tester.tap(findByTooltip('Line actions').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete line'));
+    await tester.pumpAndSettle();
+    expect(find.text('One'), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Discard Changes?'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

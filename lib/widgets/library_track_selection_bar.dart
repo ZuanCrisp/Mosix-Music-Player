@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/destructive_selection_button.dart';
 import 'package:mosix/widgets/selection_action_button.dart';
@@ -78,9 +79,15 @@ class LibraryTrackSelectionBar extends StatelessWidget {
             // A muted caption, so the group name is not read as a button.
             child: Text(
               context.l10n.trackEditMetadata,
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
+              // A computer's group caption is a small gray line.
+              style: context.isMosix && isDesktopPlatform
+                  ? Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontSize: 11,
+                      color: colorScheme.onSurfaceVariant,
+                    )
+                  : Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
             ),
           ),
         SelectionActionGrid(

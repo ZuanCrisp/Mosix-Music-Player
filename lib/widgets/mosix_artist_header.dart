@@ -9,6 +9,7 @@ import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
+import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/image_cache_utils.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
@@ -403,7 +404,12 @@ class MosixArtistHeader extends StatelessWidget {
                   Align(
                     alignment: Alignment.bottomCenter,
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+                      padding: EdgeInsets.fromLTRB(
+                        mosixPageMargin(),
+                        0,
+                        mosixPageMargin(),
+                        32,
+                      ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [

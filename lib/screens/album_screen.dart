@@ -124,6 +124,14 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen>
   List<Track>? _commonQualitySource;
   Track? _commonQualityCache;
 
+  /// Whether the header shows the centered cover of a Mosix phone.
+  bool _centeredCover = false;
+
+  @override
+  double get titleRevealOffset => _centeredCover
+      ? mosixCenteredTitleOffset(context)
+      : super.titleRevealOffset;
+
   late final _selection = CatalogTrackSelection(_trackSelectionId);
   ValueChanged<int>? _activateDesktopRow;
 
@@ -485,7 +493,8 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen>
         commonQualityTrack,
       ),
       slivers: [
-        if (_description != null)
+        // A Mosix computer shows the notes in the header.
+        if (_description != null && !(context.isMosix && isDesktopPlatform))
           SliverToBoxAdapter(
             child: AlbumDescription(
               title: widget.albumName,
@@ -529,6 +538,7 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen>
             CollectionSuggestionsSliver(
               collectionKey: 'album:${widget.extensionId}:${widget.albumId}',
               tracks: tracks,
+              albumLayout: true,
             ),
           if (!isSelectionMode)
             CatalogAlbumRelatedShelves(
@@ -608,9 +618,15 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen>
         ? MotionHeaderBanner(videoUrl: motionUrl, fallback: headerBgImage())
         : headerBgImage();
 
+    // A Mosix album centers its cover; an animated cover or a service's own
+    // banner fills the top.
+    final immersive =
+        context.isMosix && (hasMotion || headerBgUrl != coverThumbUrl);
+    _centeredCover = context.isMosix && !immersive && !isDesktopPlatform;
+
     return AlbumDetailHeader(
       title: widget.albumName,
-      immersive: context.isMosix,
+      immersive: immersive,
       squareArtwork: !hasMotion && headerBgUrl == coverThumbUrl,
       expandedHeight: expandedHeight,
       showTitleInAppBar: false,
@@ -680,6 +696,13 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen>
             )
           : null,
       meta: _buildHeaderMeta(context, releaseDate, commonQualityTrack),
+      desktopDescription: _description != null && context.isMosix
+          ? AlbumDescription(
+              title: widget.albumName,
+              description: _description!,
+              inHeader: true,
+            )
+          : null,
       actions: isSelectionMode
           ? null
           : CollectionHeaderActions(
@@ -919,38 +942,39 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen>
     double bottomPadding,
   ) {
     final selectedCount = selectedIds.length;
+    final addToPlaylist = SelectionActionButton(
+      icon: Icons.playlist_add,
+      label: barContext.l10n.collectionAddToPlaylist,
+      colorScheme: colorScheme,
+      onPressed: selectedCount == 0
+          ? null
+          : () {
+              final selected = _selectedTracks(tracks);
+              exitSelectionMode();
+              showAddTracksToPlaylistSheet(context, ref, selected);
+            },
+    );
+    final download = SelectionActionButton(
+      icon: Icons.download_rounded,
+      label: '${barContext.l10n.dialogDownload} ($selectedCount)',
+      onPressed: selectedCount == 0
+          ? null
+          : () => _downloadSelected(context, tracks),
+      colorScheme: colorScheme,
+    );
     return buildSelectionBar(
       ids: ids,
       bottomPadding: bottomPadding,
-      children: [
-        SizedBox(
-          width: double.infinity,
-          child: SelectionActionButton(
-            icon: Icons.playlist_add,
-            label: barContext.l10n.collectionAddToPlaylist,
-            colorScheme: colorScheme,
-            onPressed: selectedCount == 0
-                ? null
-                : () {
-                    final selected = _selectedTracks(tracks);
-                    exitSelectionMode();
-                    showAddTracksToPlaylistSheet(context, ref, selected);
-                  },
-          ),
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          width: double.infinity,
-          child: SelectionActionButton(
-            icon: Icons.download_rounded,
-            label: '${barContext.l10n.dialogDownload} ($selectedCount)',
-            onPressed: selectedCount == 0
-                ? null
-                : () => _downloadSelected(context, tracks),
-            colorScheme: colorScheme,
-          ),
-        ),
-      ],
+      // A Mosix computer lays the capsules in one row, as the Library's.
+      children: barContext.isMosix && isDesktopPlatform
+          ? [
+              SelectionActionGrid(children: [addToPlaylist, download]),
+            ]
+          : [
+              SizedBox(width: double.infinity, child: addToPlaylist),
+              const SizedBox(height: 8),
+              SizedBox(width: double.infinity, child: download),
+            ],
     );
   }
 

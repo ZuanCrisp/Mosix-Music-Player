@@ -21,6 +21,7 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/album_track_tile.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
+import 'package:mosix/widgets/mosix_context_menu.dart';
 
 import 'support/fixed_settings.dart';
 import 'support/tooltip_finder.dart';
@@ -238,9 +239,26 @@ Future<void> _albumRowTapTest(
   final button = find.descendant(of: row, matching: find.byType(IconButton));
   expect(
     find.descendant(of: row, matching: findByTooltip('Show details')),
-    tapPlays ? findsOneWidget : findsNothing,
+    tapPlays && !mosix ? findsOneWidget : findsNothing,
   );
-  await tester.tap(tapPlays ? button : find.text('Song 2'));
+  // A Mosix phone row's More glyph opens a menu with details and Play.
+  Future<void> tapButton(String menuLabel) async {
+    await tester.tap(button);
+    if (!mosix) return;
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(MosixContextMenu),
+        matching: find.text(menuLabel),
+      ),
+    );
+  }
+
+  if (tapPlays) {
+    await tapButton('Show details');
+  } else {
+    await tester.tap(find.text('Song 2'));
+  }
   // Details wait a moment for the picture inside the file.
   await tester.pump(const Duration(milliseconds: 300));
   await tester.pumpAndSettle();
@@ -253,7 +271,11 @@ Future<void> _albumRowTapTest(
   expect(playback.played, isEmpty);
   navigator.currentState!.pop();
   await tester.pumpAndSettle();
-  await tester.tap(tapPlays ? find.text('Song 2') : button);
+  if (tapPlays) {
+    await tester.tap(find.text('Song 2'));
+  } else {
+    await tapButton('Play');
+  }
   await tester.pumpAndSettle();
   expect(playback.played, ['2']);
   expect(find.byType(TrackMetadataScreen), findsNothing);

@@ -3,7 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/desktop/desktop_push_button.dart'
+    show DesktopScopeCapsule;
 
 /// A single tonal selection inside a sheet, without a second glass layer.
 class AppChoiceChip extends StatelessWidget {
@@ -63,6 +66,23 @@ class AppChoiceChip extends StatelessWidget {
       );
     }
     final scheme = Theme.of(context).colorScheme;
+    if (isDesktopPlatform) {
+      // A computer's scope capsule: small and gray, the chosen one darker.
+      return Semantics(
+        selected: selected,
+        child: DesktopScopeCapsule(
+          selected: selected,
+          onPressed: onSelected == null ? null : () => onSelected!(!selected),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: label),
+              if (count != null) ...[const SizedBox(width: 5), Text('$count')],
+            ],
+          ),
+        ),
+      );
+    }
     final foreground = onSelected == null
         ? scheme.onSurfaceVariant
         : selected

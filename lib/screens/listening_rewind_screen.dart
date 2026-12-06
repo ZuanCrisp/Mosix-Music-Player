@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io' show File;
 import 'dart:math' as math;
 
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoButton, CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
@@ -19,6 +21,7 @@ import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/page_transitions.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/widget_capture.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
@@ -28,6 +31,14 @@ import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_shape.dart';
 import 'package:mosix/widgets/decorative_phase.dart';
+import 'package:mosix/widgets/desktop/desktop_push_button.dart';
+import 'package:mosix/widgets/desktop/desktop_window.dart'
+    show
+        DesktopWindowDragArea,
+        desktopTitleBarHeightFor,
+        desktopTitleBarInContentFor,
+        desktopWindowControlsWidthFor,
+        desktopWindowFullScreen;
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/settled_blur.dart';
@@ -67,18 +78,32 @@ Future<void> showListeningRewind(BuildContext context) async {
     title: context.l10n.listeningRewindChoosePeriod,
     builder: (sheetContext) => Padding(
       padding: EdgeInsets.only(bottom: sheetContext.tokens.gapLg),
-      child: SettingsGroup(
-        children: [
-          for (final period in ListeningRewindPeriod.values)
-            SettingsItem(
-              icon: icons[period],
-              showIconInMosix: true,
-              title: listeningRewindPeriodLabel(sheetContext, period),
-              showDivider: period != ListeningRewindPeriod.values.last,
-              onTap: () => Navigator.pop(sheetContext, period),
+      // A computer's panel lists the windows as its small option rows.
+      child: sheetContext.isMosix && isDesktopPlatform
+          ? AppSheetOptions(
+              children: [
+                for (final period in ListeningRewindPeriod.values)
+                  AppSheetOption(
+                    leading: Icon(icons[period]),
+                    title: Text(
+                      listeningRewindPeriodLabel(sheetContext, period),
+                    ),
+                    onTap: () => Navigator.pop(sheetContext, period),
+                  ),
+              ],
+            )
+          : SettingsGroup(
+              children: [
+                for (final period in ListeningRewindPeriod.values)
+                  SettingsItem(
+                    icon: icons[period],
+                    showIconInMosix: true,
+                    title: listeningRewindPeriodLabel(sheetContext, period),
+                    showDivider: period != ListeningRewindPeriod.values.last,
+                    onTap: () => Navigator.pop(sheetContext, period),
+                  ),
+              ],
             ),
-        ],
-      ),
     ),
   );
   if (period == null || !context.mounted) return;
@@ -391,7 +416,41 @@ class _RewindMessage extends StatelessWidget {
   final Color foreground;
 
   @override
-  Widget build(BuildContext context) => SafeArea(
+  Widget build(BuildContext context) {
+    if (_desktopChrome(context)) {
+      // A short centered gray line under the window's title bar row.
+      return Stack(
+        children: [
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Text(
+                  text,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    fontSize: 13,
+                    height: 1.35,
+                    color: foreground.withValues(alpha: 0.6),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: _DesktopRewindBar(color: foreground),
+          ),
+        ],
+      );
+    }
+    return _phoneMessage(context);
+  }
+
+  Widget _phoneMessage(BuildContext context) => SafeArea(
     child: Stack(
       children: [
         Center(

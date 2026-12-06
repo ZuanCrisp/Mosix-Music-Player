@@ -130,6 +130,7 @@ class DynamicColorWrapper extends ConsumerWidget {
               fontFamily: fontFamily,
               glassClarity: themeSettings.mosixGlassClarity,
               glassOutlines: themeSettings.mosixGlassOutlines,
+              pureBlack: themeSettings.useAmoled,
             ),
             themeSettings.themeMode,
           );

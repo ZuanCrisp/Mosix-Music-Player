@@ -8,7 +8,8 @@ import 'package:cupertino_ui/cupertino_ui.dart'
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:mosix/controllers/clickable_metadata.dart' show pushPage;
+import 'package:mosix/controllers/clickable_metadata.dart'
+    show pushViaPreferredNavigator;
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/controllers/player_track_navigation.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -18,9 +19,12 @@ import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart'
     show lowEndDeviceProvider;
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/providers/song_lyrics_offset_provider.dart';
 import 'package:mosix/screens/equalizer_screen.dart';
+import 'package:mosix/screens/lyrics_share_screen.dart';
 import 'package:mosix/services/playback_deck.dart' show playbackTempoSupport;
 import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/theme/cover_palette.dart' show CoverSourceColorBuilder;
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/player_artwork_theme.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
@@ -31,6 +35,7 @@ import 'package:mosix/widgets/desktop/desktop_inspector.dart';
 import 'package:mosix/widgets/desktop/desktop_player_bar.dart'
     show toggleDesktopMiniPlayer;
 import 'package:mosix/widgets/desktop/desktop_window.dart';
+import 'package:mosix/widgets/desktop/playing_song_file_actions.dart';
 import 'package:mosix/widgets/lyrics_options_button.dart';
 import 'package:mosix/widgets/material_player_backdrop.dart';
 import 'package:mosix/widgets/mini_player_glyph.dart';
@@ -46,6 +51,7 @@ import 'package:mosix/widgets/player_kinds/player_chapters_sheet.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_actions.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_widgets.dart';
+import 'package:mosix/widgets/player_kinds/player_sleep_timer.dart';
 import 'package:mosix/widgets/player_lyrics_section.dart';
 import 'package:mosix/widgets/player_metadata_title.dart';
 import 'package:mosix/widgets/playback_source_label.dart';
@@ -135,14 +141,35 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
   @override
   Widget build(BuildContext context) {
     final mediaItem = ref.watch(currentMediaItemProvider).value;
-    if (context.isMosix) return _buildPlayer(context, mediaItem);
+    if (context.isMosix) {
+      final player = _buildPlayer(context, mediaItem);
+      if (!desktopNativeTitleBarColored) return player;
+      // A native title bar takes the color the page's gradient starts on.
+      return CoverSourceColorBuilder(
+        imageSource: mediaItem?.artUri?.toString(),
+        builder: (context, sourceColor) => DesktopTitleBarColor(
+          layer: 2,
+          color: mosixPlayerGradient(
+            sourceColor,
+            fullBleed: false,
+          ).colors.first,
+          child: player,
+        ),
+      );
+    }
     // Material takes the track's artwork scheme. Providers are read above,
     // so the scoped builder reads none. The scheme swaps in one step and
     // only the page background moves, as on the phone player.
     return PlayerArtworkTheme(
       artUri: mediaItem?.artUri?.toString(),
       fadesSurfaceOnly: true,
-      child: Builder(builder: (context) => _buildPlayer(context, mediaItem)),
+      child: Builder(
+        builder: (context) => DesktopTitleBarColor(
+          layer: 2,
+          color: Theme.of(context).colorScheme.surface,
+          child: _buildPlayer(context, mediaItem),
+        ),
+      ),
     );
   }
 
@@ -251,6 +278,8 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                 child: PlayerVolumeControl(
                   foreground: mosix ? Colors.white : colorScheme.onSurface,
                   compact: mosix,
+                  // No room above the title bar row for the level.
+                  levelBelow: true,
                 ),
               ),
             ),
@@ -606,6 +635,7 @@ class _PlayerColumn extends StatelessWidget {
     final corners = BorderRadius.circular(mosix ? 12 : 28);
     final artwork = PlayerArtwork(
       artUri: mediaItem.artUri?.toString(),
+      trackAnimation: mediaItem.extras?['trackArtworkAnimation'] as String?,
       colorScheme: colorScheme,
       iconSize: 96,
       cacheWidth: (decodeSize * MediaQuery.devicePixelRatioOf(context)).round(),
@@ -837,6 +867,52 @@ class DesktopPlayerMenuExtra {
 
 /// Opens the playing song's actions, including the desktop Equalizer entry,
 /// above the button at [context] or [anchor]; [extras] end the menu.
+/// Opens the lyric card page for the playing song, with the line being sung
+/// selected. Reads the lyrics first when no lyrics panel has.
+Future<void> _sharePlayingLyrics(
+  BuildContext context,
+  WidgetRef ref,
+  MediaItem mediaItem,
+  PlayerMetadataController metadata,
+) async {
+  if (metadata.lyrics.isEmpty) {
+    await metadata.load(mediaItem, inspectUnresolvedContentUri: true);
+    if (metadata.loading) {
+      final loaded = Completer<void>();
+      void listener() {
+        if (metadata.loading || loaded.isCompleted) return;
+        loaded.complete();
+      }
+
+      metadata.addListener(listener);
+      await loaded.future.timeout(
+        const Duration(seconds: 10),
+        onTimeout: () {},
+      );
+      metadata.removeListener(listener);
+    }
+  }
+  if (!context.mounted ||
+      ref.read(currentMediaItemProvider).value?.id != mediaItem.id) {
+    return;
+  }
+  if (metadata.lyrics.isEmpty) {
+    showAppSnackBar(context, content: Text(context.l10n.nowPlayingNoLyrics));
+    return;
+  }
+  await openLyricsShare(
+    context,
+    mediaItem: mediaItem,
+    lyrics: metadata.lyrics,
+    position: ref.read(playbackStateProvider).value?.position,
+    offset: Duration(
+      milliseconds: ref.read(
+        lyricsOffsetMsForSongProvider(songLyricsOffsetKeyOf(mediaItem)),
+      ),
+    ),
+  );
+}
+
 Future<void> showDesktopPlayerMoreMenu(
   BuildContext context,
   WidgetRef ref, {
@@ -859,6 +935,7 @@ Future<void> showDesktopPlayerMoreMenu(
     String? subtitle,
     bool disclosure = false,
     bool selected = false,
+    bool destructive = false,
   }) {
     menu = menuContext;
     return MosixMenuAction(
@@ -867,6 +944,7 @@ Future<void> showDesktopPlayerMoreMenu(
       subtitle: subtitle,
       disclosure: disclosure,
       selected: selected,
+      destructive: destructive,
       onPressed: () => Navigator.of(menuContext).pop(value),
     );
   }
@@ -882,6 +960,8 @@ Future<void> showDesktopPlayerMoreMenu(
     }
   });
   final kind = mediaKindOf(mediaItem);
+  // The song's own file, when it is a plain file on this computer.
+  final songFile = kind.isSong ? playingSongFile(mediaItem) : null;
   final stationSaved =
       kind.isLive &&
       ref.read(
@@ -889,6 +969,14 @@ Future<void> showDesktopPlayerMoreMenu(
           mediaCollectionOf(mediaItem) ?? mediaItem.id,
         ),
       );
+  final player = ref.read(musicPlayerControllerProvider);
+  // The sleep timer, with when it stops playback while one runs.
+  MosixMenuAction sleepRow(BuildContext menuContext) => row(
+    menuContext,
+    'sleep',
+    l10n.nowPlayingSleepTimer,
+    subtitle: playerSleepTimerSubtitle(context, player, kind: kind),
+  );
   List<MosixMenuAction> extraGroup(BuildContext menuContext) => [
     for (final (index, extra) in extras.indexed)
       row(menuContext, 'extra:$index', extra.label),
@@ -915,6 +1003,7 @@ Future<void> showDesktopPlayerMoreMenu(
     ],
     [
       row(menuContext, 'equalizer', l10n.equalizerTitle),
+      sleepRow(menuContext),
       if (kind.isSpoken)
         row(
           menuContext,
@@ -965,6 +1054,7 @@ Future<void> showDesktopPlayerMoreMenu(
                     support: playbackTempoSupport.value,
                   ),
                 ),
+                sleepRow(menuContext),
               ],
               [
                 if ((mediaItem.album ?? '').trim().isNotEmpty)
@@ -980,7 +1070,26 @@ Future<void> showDesktopPlayerMoreMenu(
                   icon: CupertinoIcons.share,
                   disclosure: true,
                 ),
+                row(menuContext, 'shareLyrics', l10n.lyricsShareTitle),
+                if (songFile != null && playerFileShareSupported)
+                  row(
+                    menuContext,
+                    'shareFile',
+                    l10n.playerShareFile,
+                    icon: CupertinoIcons.doc,
+                  ),
               ],
+              // The extras end the menu, below the one destructive row.
+              if (songFile != null)
+                [
+                  row(
+                    menuContext,
+                    'delete',
+                    l10n.playerDeleteSong,
+                    icon: CupertinoIcons.trash,
+                    destructive: true,
+                  ),
+                ],
               if (extras.isNotEmpty) extraGroup(menuContext),
             ],
     ),
@@ -1019,9 +1128,18 @@ Future<void> showDesktopPlayerMoreMenu(
         ),
       );
     case 'equalizer':
-      await pushPage<void>(context, (_) => const EqualizerScreen());
+      // In the content pane, beside the sidebar, as the album page opens.
+      pushViaPreferredNavigator(context, (_) => const EqualizerScreen());
     case 'tempo':
       await showPlaybackTempoSheet(context);
+    case 'sleep':
+      await showPlayerSleepTimerSheet(
+        context,
+        player,
+        colorScheme,
+        kind: kind,
+        chapters: ref.read(playerChaptersProvider).isNotEmpty,
+      );
     case 'album':
       await openPlayingAlbum(
         context,
@@ -1037,6 +1155,16 @@ Future<void> showDesktopPlayerMoreMenu(
         title: mediaItem.title,
         artist: mediaItem.artist ?? '',
       );
+    case 'shareLyrics':
+      await _sharePlayingLyrics(context, ref, mediaItem, metadata);
+    case 'shareFile':
+      if (songFile != null) {
+        await sharePlayingSongFile(context, mediaItem, songFile);
+      }
+    case 'delete':
+      if (songFile != null) {
+        await deletePlayingSong(context, mediaItem, songFile);
+      }
   }
 }
 

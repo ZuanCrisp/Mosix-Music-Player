@@ -415,7 +415,7 @@ class _WordHighlightedLyricLineState
     final highlightedColor = widget.colorScheme.onSurface;
     final mosix = context.isMosix;
     final pendingColor = mosix
-        ? Colors.white.withValues(alpha: 0.4)
+        ? _mosixLyricInk(widget.colorScheme).withValues(alpha: 0.4)
         : widget.colorScheme.onSurfaceVariant.withValues(alpha: 0.6);
     return _SweepingTimedLyricText(
       segments: [for (final word in words) word.text],

@@ -6,7 +6,12 @@ import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/services/batch_metadata_re_enrich.dart';
 import 'package:mosix/services/library_database.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_action_button.dart';
+import 'package:mosix/widgets/desktop/desktop_page_controls.dart';
+import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart';
+import 'package:mosix/widgets/metadata_editor_fields.dart';
 import 'package:mosix/widgets/re_enrich_candidate_sheet.dart';
 import 'package:mosix/widgets/re_enrich_review_sheet.dart';
 
@@ -171,6 +176,84 @@ void main() {
     await tester.pumpAndSettle();
     expect((await picked)?['id'], '4');
   });
+
+  for (final computer in [true, false]) {
+    testWidgets(
+      computer
+          ? 'a Mosix computer panel lists results as plain rows'
+          : 'a Mosix phone keeps its result tiles',
+      (tester) async {
+        debugDesktopPlatformOverride = computer;
+        addTearDown(() => debugDesktopPlatformOverride = null);
+        tester.view.physicalSize = const Size(1400, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        Future<Map<String, dynamic>?>? picked;
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: MosixTheme.build(Brightness.dark),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => picked = showReEnrichCandidateSheet(
+                      context,
+                      candidates: [
+                        _candidate('1', 'exact'),
+                        _candidate('2', 'weak'),
+                        _candidate('3', 'other'),
+                      ],
+                      title: 'Re-enrich',
+                      providerName: (id) => 'Provider A',
+                    ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        final desktop = find.byKey(
+          const ValueKey('re-enrich-candidates-desktop'),
+        );
+        if (!computer) {
+          expect(desktop, findsNothing);
+          expect(find.byType(ListTile), findsWidgets);
+          return;
+        }
+        expect(desktop, findsOneWidget);
+        expect(find.byType(ListTile), findsNothing);
+        expect(find.byType(MetadataEditorOptions), findsNothing);
+        expect(tester.widget<Text>(find.text('Song 1')).style?.fontSize, 13);
+        final line = tester.widget<Text>(find.text('Provider A · Same ISRC'));
+        expect(line.style?.fontSize, 11);
+        expect(
+          find.widgetWithText(DesktopTextAction, 'Show 1 more result'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Show 1 more result'));
+        await tester.pumpAndSettle();
+        expect(find.text('Song 3'), findsOneWidget);
+        expect(find.byType(DesktopHairline), findsOneWidget);
+
+        await tester.tap(find.text('Song 3'));
+        await tester.pumpAndSettle();
+        expect((await picked)?['id'], '3');
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(DesktopPushButton, 'Cancel'));
+        await tester.pumpAndSettle();
+        expect(await picked, isNull);
+        expect(desktop, findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('with nothing close, the other results show at once', (
     tester,

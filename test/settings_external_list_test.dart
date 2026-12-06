@@ -210,8 +210,7 @@ void main() {
         settings: _external,
         mosix: mosix,
         linkInUse: null,
-        // Wide enough for every Mosix tab in the test font's wide glyphs.
-        size: Size(mosix ? 4000 : 1400, 2400),
+        size: const Size(1400, 2400),
         prefs: {linkDesktopEnabledKey: true, linkDesktopNameKey: 'Studio'},
         overrides: linkHostOverrides(
           backend: FakeLinkBackend(),

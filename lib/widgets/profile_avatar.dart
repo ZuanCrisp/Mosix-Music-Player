@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/user_profile_provider.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
+import 'package:mosix/widgets/mosix_bar_anchor.dart';
 
 class ProfileAvatar extends StatelessWidget {
   const ProfileAvatar({
@@ -91,17 +92,20 @@ class HomeProfileButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(userProfileProvider).value;
-    return IconButton(
-      tooltip: context.l10n.settingsTitle,
-      iconSize: 44,
-      padding: const EdgeInsets.all(6),
-      constraints: const BoxConstraints(minWidth: 56, minHeight: 56),
-      visualDensity: VisualDensity.standard,
-      onPressed: () => ShellNavigationService.requestTab(ShellTab.settings),
-      icon: ProfileAvatar(
-        name: profile?.name ?? '',
-        photoPath: profile?.photoPath,
-        size: 44,
+    // Stays put while its tab's page slides, as the glass buttons do.
+    return MosixBarAnchor(
+      child: IconButton(
+        tooltip: context.l10n.settingsTitle,
+        iconSize: 44,
+        padding: const EdgeInsets.all(6),
+        constraints: const BoxConstraints(minWidth: 56, minHeight: 56),
+        visualDensity: VisualDensity.standard,
+        onPressed: () => ShellNavigationService.requestTab(ShellTab.settings),
+        icon: ProfileAvatar(
+          name: profile?.name ?? '',
+          photoPath: profile?.photoPath,
+          size: 44,
+        ),
       ),
     );
   }

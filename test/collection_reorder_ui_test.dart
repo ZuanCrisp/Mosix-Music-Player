@@ -15,7 +15,9 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/collection_reorder_sliver.dart';
+import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/expressive_button.dart';
+import 'package:mosix/widgets/track_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_settings.dart';
@@ -220,6 +222,19 @@ void main() {
                 holdRow: !desktop,
               );
               expect(collections._writes, 0);
+              // A computer has no touch to hold.
+              expect(
+                find.text('Drag a track by its handle to move it.'),
+                desktop && mosix ? findsOneWidget : findsNothing,
+              );
+              // A Mosix computer saves from a capsule push button.
+              expect(
+                find.descendant(
+                  of: find.byKey(const ValueKey('collection-order-save')),
+                  matching: find.byType(DesktopPushButton),
+                ),
+                desktop && mosix ? findsOneWidget : findsNothing,
+              );
               await tester.tap(
                 find.byKey(const ValueKey('collection-order-save')),
               );
@@ -279,6 +294,55 @@ void main() {
       }
       // Nothing to remove without a cover of the listener's own.
       expect(find.text('Remove cover image'), findsNothing);
+    });
+  }
+
+  for (final (desktop, mosix) in [(true, true), (true, false), (false, true)]) {
+    testWidgets('order rows (desktop: $desktop, Mosix: $mosix)', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        desktop: desktop,
+        mosix: mosix,
+        mode: LibraryTracksFolderMode.playlist,
+      );
+      final sliver = find.byType(CollectionReorderSliver);
+      final cards = find.descendant(
+        of: sliver,
+        matching: find.byType(TrackCard),
+      );
+      final handle = find.byKey(const ValueKey('collection-order-handle-a'));
+      if (!(desktop && mosix)) {
+        // Phones and the Material style keep the track cards.
+        expect(cards, findsNWidgets(3));
+        return;
+      }
+      // Mosix on a computer: 44 pt rows numbered in the table's column, a
+      // 13 pt title, a 28 pt handle and a 12 pt note above.
+      expect(cards, findsNothing);
+      expect(tester.getSize(find.byKey(const ValueKey('a')).first).height, 44);
+      expect(
+        find.descendant(of: sliver, matching: find.text('1')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(of: sliver, matching: find.text('Song a')),
+            )
+            .style
+            ?.fontSize,
+        13,
+      );
+      expect(tester.getSize(handle), const Size.square(28));
+      expect(
+        tester
+            .widget<Text>(find.text('Drag a track by its handle to move it.'))
+            .style
+            ?.fontSize,
+        12,
+      );
     });
   }
 

@@ -15,6 +15,8 @@ import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/providers/local_library_provider.dart'
+    show localLibraryProvider;
 import 'package:mosix/providers/download_lyrics_translation_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/player_motion_artwork_provider.dart';
@@ -939,6 +941,17 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
     if (status == DownloadStatus.completed &&
         current.status != DownloadStatus.completed) {
       _translateLyricsOf(next);
+      final settings = ref.read(settingsProvider);
+      final path = next.filePath;
+      if (Platform.isAndroid &&
+          settings.localLibraryEnabled &&
+          !settings.saveDownloadHistory &&
+          path != null &&
+          isContentUri(path)) {
+        unawaited(
+          ref.read(localLibraryProvider.notifier).indexDownloadedDocument(path),
+        );
+      }
     }
 
     if (Platform.isAndroid && status == DownloadStatus.finalizing) {

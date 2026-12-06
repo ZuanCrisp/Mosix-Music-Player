@@ -3,6 +3,8 @@ import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_action_button.dart';
+import 'package:mosix/widgets/desktop/desktop_push_button.dart'
+    show DesktopPushButton;
 import 'package:mosix/widgets/expressive_button.dart';
 
 /// Responsive rows shared by selection-mode action buttons.
@@ -59,6 +61,14 @@ class SelectionActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (context.isMosix && isDesktopPlatform) {
+      // A computer's toolbar: small gray capsules, delete in red text.
+      return DesktopPushButton(
+        label: label,
+        destructive: destructive,
+        onPressed: onPressed,
+      );
+    }
     if (context.isMosix) {
       return AppActionButton(
         outlined: !destructive,

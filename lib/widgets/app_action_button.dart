@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/settings_form.dart';
@@ -44,6 +45,20 @@ class AppActionButton extends StatelessWidget {
         widthFactor: 1,
         heightFactor: 1,
         child: SettingsFormPushButton(title: label.data!, onPressed: onPressed),
+      );
+    }
+    // A computer's Settings takes the capsule push button at its own width.
+    if (MosixSettingsTheme.desktopList(context)) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        widthFactor: 1,
+        heightFactor: 1,
+        child: DesktopPushButton(
+          onPressed: onPressed,
+          accent: !isDestructive && !outlined && !tonal,
+          destructive: isDestructive,
+          child: label,
+        ),
       );
     }
     if (!context.isMosix) {

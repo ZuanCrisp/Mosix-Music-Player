@@ -10,6 +10,7 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/desktop_link_devices_button.dart';
 import 'package:mosix/widgets/desktop/desktop_link_devices_sheet.dart';
+import 'package:mosix/widgets/desktop/desktop_plain_row.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
 import 'support/tooltip_finder.dart';
@@ -71,8 +72,26 @@ void main() {
 
   Finder row(String key) => find.byKey(ValueKey(key));
   Finder together() => row('desktop-link-together');
-  SettingsItem item(WidgetTester tester, String key) =>
-      tester.widget<SettingsItem>(row(key));
+  // Mosix on a computer draws plain rows; Material keeps settings rows.
+  ({bool selected, VoidCallback? onTap, Widget? trailing}) rowOf(
+    Widget widget,
+  ) => switch (widget) {
+    SettingsItem(:final selected, :final onTap, :final trailing) => (
+      selected: selected ?? false,
+      onTap: onTap,
+      trailing: trailing,
+    ),
+    DesktopPlainRow(:final selected, :final onTap, :final trailing) => (
+      selected: selected,
+      onTap: onTap,
+      trailing: trailing,
+    ),
+    _ => throw StateError('Not a device row: $widget'),
+  };
+  ({bool selected, VoidCallback? onTap, Widget? trailing}) item(
+    WidgetTester tester,
+    String key,
+  ) => rowOf(tester.widget(row(key)));
 
   Future<_Host> pump(
     WidgetTester tester, {
@@ -135,8 +154,21 @@ void main() {
         findsOneWidget,
       );
       // The phone starts and times it: the row is checked and no button.
-      final status = tester.widget<SettingsItem>(
-        find.descendant(of: together(), matching: find.byType(SettingsItem)),
+      final status = rowOf(
+        tester.widget(
+          find.descendant(
+            of: together(),
+            matching: find.byType(mosix ? DesktopPlainRow : SettingsItem),
+          ),
+        ),
+      );
+      // No card around the rows on a Mosix computer.
+      expect(
+        find.descendant(
+          of: row('desktop-link-devices-sheet'),
+          matching: find.byType(SettingsGroup),
+        ),
+        mosix ? findsNothing : findsWidgets,
       );
       expect(status.selected, isTrue);
       expect(status.trailing, isNotNull);

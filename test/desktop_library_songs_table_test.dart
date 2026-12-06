@@ -25,14 +25,17 @@ import 'package:mosix/services/playable_media.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_choice_chip.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_search_field.dart';
 import 'package:mosix/widgets/desktop/compact_menu.dart' show CompactMenu;
+import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
 import 'package:mosix/widgets/desktop/desktop_table_columns.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/library_track_selection_bar.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
+import 'package:mosix/widgets/settings_form_choice.dart' show SettingsFormPopUp;
 import 'package:mosix/widgets/song_row_tap.dart';
 import 'package:mosix/widgets/track_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -42,10 +45,11 @@ import 'support/app_icon_finder.dart';
 import 'support/tooltip_finder.dart';
 
 class _Settings extends SettingsNotifier {
-  _Settings(this.viewMode, {this.filterMode = 'all'});
+  _Settings(this.viewMode, {this.filterMode = 'all', this.songsTable = true});
 
   final String viewMode;
   final String filterMode;
+  final bool songsTable;
 
   // The Rewind banner animates for as long as it is shown; keep it off so
   // the page settles.
@@ -55,6 +59,7 @@ class _Settings extends SettingsNotifier {
     historyFilterMode: filterMode,
     historyViewMode: viewMode,
     listeningStatisticsEnabled: false,
+    desktopSongsTable: songsTable,
   );
 }
 
@@ -223,6 +228,7 @@ void main() {
     String filterMode = 'all',
     bool withPlaylistTracks = false,
     bool root = false,
+    bool songsTable = true,
     PlaybackController? playback,
     MusicPlayerController? player,
     MediaItem? currentItem,
@@ -256,7 +262,11 @@ void main() {
       ProviderScope(
         overrides: [
           settingsProvider.overrideWith(
-            () => _Settings(viewMode, filterMode: filterMode),
+            () => _Settings(
+              viewMode,
+              filterMode: filterMode,
+              songsTable: songsTable,
+            ),
           ),
           downloadHistoryProvider.overrideWith(_History.new),
           localLibraryProvider.overrideWith(_Local.new),
@@ -757,6 +767,44 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('the filters are a form of pop-ups with capsule buttons', (
+      tester,
+    ) async {
+      await pumpLibrary(tester, desktop: true, mosix: true);
+      final l10n = AppLocalizations.of(tester.element(find.byType(QueueTab)));
+      await click(tester, findByTooltip(l10n.libraryFilterTitle));
+      expect(
+        find.byKey(const ValueKey('library-filter-desktop')),
+        findsOneWidget,
+      );
+      // One pop-up per group in place of rows of chips.
+      expect(find.byType(SettingsFormPopUp), findsNWidgets(5));
+      expect(find.byType(AppChoiceChip), findsNothing);
+      final buttons = find.byType(DesktopPushButton);
+      expect(buttons, findsNWidgets(3));
+      // Nothing to reset yet; Apply is the accent capsule at the end.
+      expect(tester.widget<DesktopPushButton>(buttons.first).onPressed, isNull);
+      expect(tester.widget<DesktopPushButton>(buttons.last).accent, isTrue);
+      expect(tester.getSize(buttons.last).height, 28);
+      await click(tester, find.text(l10n.dialogCancel));
+      expect(find.text(l10n.libraryFilterApply), findsNothing);
+    });
+
+    testWidgets('Material on a computer keeps the filter chips', (
+      tester,
+    ) async {
+      await pumpLibrary(tester, desktop: true);
+      final l10n = AppLocalizations.of(tester.element(find.byType(QueueTab)));
+      await tester.tap(find.text(l10n.libraryFilterTitle).hitTestable());
+      await _settle(tester);
+      expect(find.byType(AppChoiceChip), findsWidgets);
+      expect(find.byType(SettingsFormPopUp), findsNothing);
+      expect(
+        find.byKey(const ValueKey('library-filter-desktop')),
+        findsNothing,
+      );
+    });
+
     testWidgets('a click marks a row, a double click or Enter plays', (
       tester,
     ) async {
@@ -910,6 +958,25 @@ void main() {
         tester.widget<AppSearchField>(find.byType(AppSearchField)).compact,
         isFalse,
       );
+    });
+
+    testWidgets('turned off in Appearance, Songs is the earlier list', (
+      tester,
+    ) async {
+      await pumpLibrary(tester, desktop: true, mosix: true, songsTable: false);
+      final table = tester.widget<SliverTrackTable>(
+        find.byType(SliverTrackTable),
+      );
+      expect(table.libraryLayout, isFalse);
+      expect(table.columns, [
+        TrackTableColumn.title,
+        TrackTableColumn.artist,
+        TrackTableColumn.album,
+        TrackTableColumn.quality,
+        TrackTableColumn.duration,
+      ]);
+      expect(find.byType(SliverTrackTableFill), findsNothing);
+      expect(find.text('Alpha'), findsOneWidget);
     });
   });
 

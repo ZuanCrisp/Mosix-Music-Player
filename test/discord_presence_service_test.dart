@@ -246,9 +246,9 @@ void main() {
         resolveArtwork: (item) =>
             (requests[item.title] = Completer<String?>()).future,
       );
-      List<Map> updates() => [
+      List<Map<Object?, Object?>> updates() => [
         for (final call in calls)
-          if (call.method == 'update') call.arguments as Map,
+          if (call.method == 'update') call.arguments as Map<Object?, Object?>,
       ];
       final player = BaseAudioHandler();
       service.bind(player);

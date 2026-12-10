@@ -166,7 +166,20 @@ lisensi** dan harus tetap ada.
 
 ---
 
-## 6. Catatan kerja
+## 6. Update dari Mornye (pipeline)
+
+Versi Mornye baru dimasukkan dengan satu perintah:
+
+```bash
+python3 scripts/upstream/merge_upstream.py app v5.5.2
+```
+
+Script mengunduh versi lama dan baru, mengganti nama ke Mosix, lalu merge 3
+arah sehingga kustomisasi Mosix tetap ada. Langkah lengkap (bentrok, tes,
+versi, rilis) dan checklist kustomisasi ada di `scripts/upstream/README.md`.
+Versi upstream terakhir yang dimasukkan tercatat di `scripts/upstream/upstream.json`.
+
+## 7. Catatan kerja
 
 - Branch: kerja di `dev`, rilis dari `main`.
 - Rilis: GitHub → Actions → **Release** → Run workflow, isi versi (misalnya `v5.5.1`) dan

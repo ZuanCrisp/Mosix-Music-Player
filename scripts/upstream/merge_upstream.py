@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Bring a new upstream Mornye version into Mosix.
+
+    python3 scripts/upstream/merge_upstream.py app v5.5.2
+    python3 scripts/upstream/merge_upstream.py extension main
+
+"app" is the player (github.com/mornyeapp/Mornye, a release tag),
+"extension" is the extension store (github.com/mornyeapp/Mornye-Extension, a
+branch or commit, merged into extension-store/).
+
+What it does, without touching git history:
+  1. Downloads the upstream version Mosix is based on (scripts/upstream/
+     upstream.json) and the new one.
+  2. Renames both to Mosix with rebrand.py.
+  3. Merges three ways in a temporary repository: base = old upstream,
+     ours = this Mosix checkout, theirs = new upstream. Mosix changes and
+     upstream changes are combined; where both changed the same lines the file
+     gets conflict markers (<<<<<<< ======= >>>>>>>).
+  4. Writes the result into this checkout, stages it (also files upstream
+     tracks that this repository's .gitignore would skip) and records the new
+     upstream version in upstream.json.
+
+Afterwards: resolve the conflicts it lists, check, test, commit. See
+scripts/upstream/README.md. Needs git and Python 3.9+, and a clean checkout.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from rebrand import rebrand_tree  # noqa: E402
+
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+STATE = os.path.join(HERE, "upstream.json")
+
+
+def run(*args: str, cwd: str | None = None, check: bool = True) -> str:
+    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    if check and result.returncode != 0:
+        sys.exit(f"command failed: {' '.join(args)}\n{result.stdout}{result.stderr}")
+    return result.stdout
+
+
+def export(repository: str, ref: str, target: str, prefix: str = "") -> None:
+    """Every file git tracks at ref (ignored-but-tracked ones included)."""
+    os.makedirs(target, exist_ok=True)
+    tree = f"{ref}:{prefix}" if prefix else ref
+    archive = os.path.join(target, "..", os.path.basename(target) + ".tar")
+    run("git", "archive", "--format=tar", "-o", archive, tree, cwd=repository)
+    run("tar", "-xf", archive, "-C", target)
+    os.remove(archive)
+
+
+def replace_tree(repository: str, source: str) -> None:
+    for name in os.listdir(repository):
+        if name != ".git":
+            path = os.path.join(repository, name)
+            shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.remove(path)
+    shutil.copytree(source, repository, dirs_exist_ok=True, symlinks=True)
+
+
+def commit_all(repository: str, message: str) -> None:
+    run("git", "add", "-A", "-f", ".", cwd=repository)
+    run("git", "commit", "-q", "--allow-empty", "-m", message, cwd=repository)
+
+
+def files_under(directory: str) -> set[str]:
+    found = set()
+    for current, subdirectories, files in os.walk(directory):
+        if ".git" in subdirectories:
+            subdirectories.remove(".git")
+        for name in files:
+            found.add(os.path.relpath(os.path.join(current, name), directory))
+    return found
+
+
+def main() -> None:
+    if len(sys.argv) != 3 or sys.argv[1] not in ("app", "extension"):
+        sys.exit(__doc__)
+    part, new_ref = sys.argv[1], sys.argv[2]
+    with open(STATE, encoding="utf-8") as handle:
+        state = json.load(handle)
+    config = state[part]
+    prefix = config.get("prefix", "")
+    old_ref = config["ref"]
+
+    if run("git", "status", "--porcelain", "--untracked-files=no", cwd=ROOT).strip():
+        sys.exit("The checkout has uncommitted changes. Commit or stash them first.")
+
+    work = tempfile.mkdtemp(prefix="mosix-upstream-")
+    try:
+        print(f"Downloading {config['repository']} ...")
+        upstream = os.path.join(work, "upstream")
+        run("git", "clone", "-q", "--filter=blob:none", "--no-checkout", config["repository"], upstream)
+        run("git", "fetch", "-q", "--tags", "origin", cwd=upstream)
+        for ref in (old_ref, new_ref):
+            run("git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", cwd=upstream)
+        new_commit = run("git", "rev-parse", f"{new_ref}^{{commit}}", cwd=upstream).strip()
+        old_commit = run("git", "rev-parse", f"{old_ref}^{{commit}}", cwd=upstream).strip()
+        if old_commit == new_commit:
+            print(f"Mosix already has {part} {old_ref}; nothing to merge.")
+            return
+
+        print(f"Renaming {old_ref} and {new_ref} to Mosix ...")
+        trees = {}
+        for name, ref in (("base", old_ref), ("theirs", new_ref)):
+            raw = os.path.join(work, f"{name}-raw")
+            export(upstream, ref, raw)
+            trees[name] = os.path.join(work, name)
+            rebrand_tree(raw, trees[name])
+        trees["ours"] = os.path.join(work, "ours")
+        export(ROOT, "HEAD", trees["ours"], prefix)
+        if part == "app":
+            # The extension store has its own upstream.
+            shutil.rmtree(os.path.join(trees["ours"], "extension-store"), ignore_errors=True)
+
+        print("Merging ...")
+        merge = os.path.join(work, "merge")
+        os.makedirs(merge)
+        run("git", "init", "-q", "-b", "base", cwd=merge)
+        run("git", "config", "user.email", "mosix@localhost", cwd=merge)
+        run("git", "config", "user.name", "Mosix upstream merge", cwd=merge)
+        run("git", "config", "core.autocrlf", "false", cwd=merge)
+        run("git", "config", "merge.renames", "true", cwd=merge)
+        replace_tree(merge, trees["base"])
+        commit_all(merge, f"upstream {old_ref}")
+        run("git", "checkout", "-q", "-b", "theirs", cwd=merge)
+        replace_tree(merge, trees["theirs"])
+        commit_all(merge, f"upstream {new_ref}")
+        run("git", "checkout", "-q", "-b", "ours", "base", cwd=merge)
+        replace_tree(merge, trees["ours"])
+        commit_all(merge, "mosix")
+        run("git", "merge", "-q", "--no-edit", "theirs", cwd=merge, check=False)
+        conflicts = sorted(
+            line[3:]
+            for line in run("git", "status", "--porcelain", cwd=merge).splitlines()
+            if line[:2] in ("UU", "AA", "DU", "UD", "AU", "UA", "DD")
+        )
+
+        print("Writing the result into the checkout ...")
+        destination = os.path.join(ROOT, prefix) if prefix else ROOT
+        before = files_under(trees["ours"])
+        after = files_under(merge)
+        for removed in sorted(before - after):
+            path = os.path.join(destination, removed)
+            os.remove(path)
+            parent = os.path.dirname(path)
+            while parent != destination and not os.listdir(parent):
+                os.rmdir(parent)
+                parent = os.path.dirname(parent)
+        for relative in sorted(after):
+            source = os.path.join(merge, relative)
+            target = os.path.join(destination, relative)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            if os.path.lexists(target):
+                os.remove(target)
+            shutil.copy2(source, target, follow_symlinks=False)
+
+        config["ref"] = new_ref
+        with open(STATE, "w", encoding="utf-8") as handle:
+            json.dump(state, handle, indent=2)
+            handle.write("\n")
+
+        run("git", "add", "-A", cwd=ROOT)
+        # Upstream tracks a few files this repository's .gitignore skips.
+        candidates = [
+            os.path.join(prefix, relative) if prefix else relative
+            for relative in sorted(files_under(trees["theirs"]) & after)
+        ]
+        ignored = subprocess.run(
+            ["git", "check-ignore", "--no-index", "--stdin"],
+            cwd=ROOT, input="\n".join(candidates), capture_output=True, text=True,
+        ).stdout
+        forced = [path for path in ignored.splitlines() if path]
+        for start in range(0, len(forced), 200):
+            run("git", "add", "-f", "--", *forced[start:start + 200], cwd=ROOT)
+
+        changed = run("git", "diff", "--cached", "--name-only", cwd=ROOT).splitlines()
+        print()
+        print(f"{part}: {old_ref} -> {new_ref}. {len(changed)} files changed and staged.")
+        if conflicts:
+            print(f"{len(conflicts)} files need a decision (search for <<<<<<<):")
+            for path in conflicts:
+                print("  " + (os.path.join(prefix, path) if prefix else path))
+        else:
+            print("No conflicts.")
+        print("Next: resolve conflicts, then follow scripts/upstream/README.md (check, test, commit).")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

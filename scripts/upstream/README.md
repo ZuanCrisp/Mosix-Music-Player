@@ -1,0 +1,109 @@
+# Update Mosix dari versi Mornye baru
+
+Panduan untuk memasukkan versi baru Mornye (aplikasi) dan Mornye-Extension
+(store extension) ke Mosix, tanpa kehilangan branding dan fitur khas Mosix.
+Bisa dikerjakan oleh manusia atau agent AI yang punya terminal.
+
+## Isi folder ini
+
+| File | Gunanya |
+|---|---|
+| `merge_upstream.py` | Satu perintah: unduh versi lama + baru, ganti nama ke Mosix, merge 3 arah, tulis hasilnya ke repo |
+| `rebrand.py` | Aturan ganti nama Mornye → Mosix (ID `com.zarz.mornye` → `com.zuancrisp.mosix`, path file, nama repo) |
+| `upstream.json` | Versi upstream yang terakhir dimasukkan. Diperbarui otomatis oleh `merge_upstream.py` |
+
+Butuh: `git`, Python 3.9+, Flutter dan Rust (untuk tes). Checkout harus bersih
+(tidak ada perubahan yang belum di-commit).
+
+## Langkah singkat
+
+```bash
+git checkout dev && git pull
+python3 scripts/upstream/merge_upstream.py app v5.5.2        # ganti dengan tag baru
+```
+
+Untuk store extension (branch `main` atau commit tertentu):
+
+```bash
+python3 scripts/upstream/merge_upstream.py extension main
+```
+
+Script mencetak jumlah file yang berubah dan **daftar file yang bentrok**.
+Semua hasil sudah di-stage, tapi belum di-commit.
+
+## Setelah script selesai
+
+1. **Selesaikan bentrok.** Cari penanda di file yang didaftar script:
+   ```bash
+   git grep -n -e '^<<<<<<<' -e '^>>>>>>>'
+   ```
+   Bagian `ours` = Mosix, bagian `theirs` = Mornye baru. Ambil perbaikan dari
+   Mornye, tapi pertahankan kustomisasi Mosix (lihat checklist di bawah).
+2. **Cek kode ganda.** Merge yang "bersih" pun bisa membuat blok kode yang
+   sama muncul dua kali (pernah terjadi di `windows/runner/main.cpp` dan tes
+   link settings). Karena itu langkah 3–5 wajib walaupun tidak ada bentrok.
+3. **Regenerasi dan cek Flutter:**
+   ```bash
+   dart scripts/gen_l10n.dart
+   flutter pub get
+   flutter analyze
+   dart format lib test integration_test
+   flutter test
+   ```
+4. **Cek Rust:**
+   ```bash
+   cd rust_backend && cargo test --workspace && cd ..
+   ```
+5. **Cari nama lama yang bocor ke tampilan:**
+   ```bash
+   git grep -n -i "mornye" -- lib android ios macos windows linux | grep -v "mornye://\|mornye_lyrics\|mornye-preview\|mornye-backup"
+   ```
+   Yang tersisa harus termasuk daftar "Nama lama yang sengaja tidak diganti"
+   di `docs/MOSIX.md`.
+6. **Versi dan catatan rilis:** `pubspec.yaml` mengikuti versi Mornye
+   (misal `5.5.2+183`), tambahkan entri di `CHANGELOG.md`.
+7. **Commit di `dev`, lalu push ke `main`:**
+   ```bash
+   git commit -m "Merge upstream 5.5.2"
+   git push origin dev && git push origin dev:main
+   ```
+   Pesan commit **jangan menyebut "Mornye"** (pakai "upstream").
+8. **Rilis:** GitHub → Actions → Release → Run workflow, isi `v5.5.2`.
+
+## Checklist kustomisasi Mosix (jangan sampai hilang)
+
+- ID `com.zuancrisp.mosix`, nama Mosix, `mosix.exe`, logo M, Mosix Theme.
+- Installer Windows: publisher ZuanCrisp, AppId `{161CFA76-E04E-4C06-ADEC-C755046A6274}`,
+  folder data `ZuanCrisp\Mosix` (dan pemindahan folder lama di `windows/runner/main.cpp`).
+- Tanpa paksaan update dan tanpa menu donasi.
+- Update, pengumuman (`config/remote_config.json`), store extension dan
+  AltStore dari repo ZuanCrisp/Mosix-Music-Player.
+- Format extension hanya `.mosix-ext` dan `.sflx`.
+- Discord: Application ID `808019919231909898`, "Listening to Mosix", SDK
+  Android di `third_party/discord/`.
+- Folder playlist ("Create playlist from folder") jangan disentuh.
+- Server zarz dan identitas kompatibilitas (`mornye://`, `X-Zarz-Ticket`,
+  dan lain-lain) tetap seperti upstream.
+- `NOTICE` (credit zarzet) wajib tetap ada.
+
+## Kalau ada yang salah
+
+Sebelum commit, semua perubahan bisa dibatalkan dengan:
+
+```bash
+git reset --hard HEAD && git clean -fd
+```
+
+Perintah ini juga mengembalikan `upstream.json`. Lalu jalankan ulang script.
+Hati-hati: perintah ini membuang **semua** perubahan yang belum di-commit.
+
+## Catatan teknis
+
+- Base merge = versi upstream di `upstream.json`, versi Mornye baru di-rebrand
+  dulu sebelum digabung, jadi yang tampil sebagai bentrok hanya baris yang
+  diubah oleh Mosix **dan** oleh Mornye.
+- File yang sengaja dihapus Mosix tetap terhapus, kecuali Mornye mengubahnya
+  lagi (muncul sebagai bentrok `DU`/`UD`).
+- Store extension Mosix memang berbeda dari upstream (misal `minAppVersion`
+  dihapus, user agent `Mosix`). Perbedaan itu dipertahankan oleh merge.
+- Kalau aturan ganti nama perlu ditambah, ubah `rebrand.py`.

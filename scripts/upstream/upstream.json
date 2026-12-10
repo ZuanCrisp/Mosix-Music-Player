@@ -1,0 +1,11 @@
+{
+  "app": {
+    "repository": "https://github.com/mornyeapp/Mornye",
+    "ref": "v5.5.1"
+  },
+  "extension": {
+    "repository": "https://github.com/mornyeapp/Mornye-Extension",
+    "ref": "0700737340fa7d4ab26f630ac8ad74857af397ea",
+    "prefix": "extension-store"
+  }
+}

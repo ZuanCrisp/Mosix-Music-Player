@@ -700,10 +700,6 @@ mod tests {
     fn downloaded_packages_use_current_brand_and_keep_sflx_extension() {
         for (url, name) in [
             (
-                "https://example.test/example.spotiflac-ext",
-                "example.mosix-ext",
-            ),
-            (
                 "https://example.test/example.mosix-ext",
                 "example.mosix-ext",
             ),

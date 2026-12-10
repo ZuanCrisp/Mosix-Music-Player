@@ -32,10 +32,7 @@ fn io_error(message: &str, cause: impl std::fmt::Display) -> PackageError {
 
 pub fn is_package_path(path: &Path) -> bool {
     let name = lowercase(&path.to_string_lossy());
-    name.ends_with(".mosix-ext")
-        || name.ends_with(".mornye-ext")
-        || name.ends_with(".spotiflac-ext")
-        || name.ends_with(".sflx")
+    name.ends_with(".mosix-ext") || name.ends_with(".sflx")
 }
 
 struct Entry {
@@ -354,16 +351,13 @@ mod branding_tests {
     use super::*;
 
     #[test]
-    fn current_and_legacy_package_extensions_remain_supported() {
-        for name in [
-            "example.mosix-ext",
-            "example.mornye-ext",
-            "example.spotiflac-ext",
-            "example.sflx",
-        ] {
+    fn only_mosix_and_sflx_packages_are_supported() {
+        for name in ["example.mosix-ext", "example.sflx"] {
             assert!(is_package_path(Path::new(name)), "{name}");
             assert!(is_package_path(Path::new(&name.to_uppercase())), "{name}");
         }
-        assert!(!is_package_path(Path::new("example.zip")));
+        for name in ["example.zip", "example.mornye-ext", "example.spotiflac-ext"] {
+            assert!(!is_package_path(Path::new(name)), "{name}");
+        }
     }
 }

@@ -183,7 +183,17 @@ fetch_btbn() {
   rm -rf "$WORK_DIR/extract"
   mkdir -p "$WORK_DIR/extract"
   if [[ "$ext" == "zip" ]]; then
-    unzip -q "$WORK_DIR/$asset" -d "$WORK_DIR/extract"
+    # Some runner images ship without unzip; 7-Zip or Python can stand in.
+    if command -v unzip >/dev/null 2>&1; then
+      unzip -q "$WORK_DIR/$asset" -d "$WORK_DIR/extract"
+    elif command -v 7z >/dev/null 2>&1; then
+      7z x -y -bd "-o$WORK_DIR/extract" "$WORK_DIR/$asset" >/dev/null
+    else
+      local python
+      python="$(command -v python3 || command -v python)"
+      "$python" -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+        "$WORK_DIR/$asset" "$WORK_DIR/extract"
+    fi
   else
     tar -xJf "$WORK_DIR/$asset" -C "$WORK_DIR/extract"
   fi

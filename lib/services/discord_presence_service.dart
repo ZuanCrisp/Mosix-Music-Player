@@ -158,6 +158,12 @@ class DiscordPresenceService {
   String? _artworkKey;
   String? _artwork;
   int _artworkRequest = 0;
+
+  /// A new song waits this long for its cover before it is shown without
+  /// one, so the card does not flash the Mosix logo first.
+  static const _artworkWait = Duration(seconds: 3);
+  bool _awaitingArtwork = false;
+  Timer? _artworkTimer;
   final status = ValueNotifier(DiscordPresenceStatus.disabled);
   final _subscriptions = <StreamSubscription<dynamic>>[];
   AudioHandler? _handler;
@@ -200,6 +206,8 @@ class DiscordPresenceService {
     _artworkRequest++;
     _artworkKey = null;
     _artwork = null;
+    _awaitingArtwork = false;
+    _artworkTimer?.cancel();
     _pending?.cancel();
     _retry?.cancel();
     _refresh?.cancel();
@@ -383,9 +391,7 @@ class DiscordPresenceService {
       now,
     );
     if (payload == null) {
-      _artworkRequest++;
-      _artworkKey = null;
-      _artwork = null;
+      // The cover found for this song is kept for when it plays again.
       _pending?.cancel();
       _pending = null;
       _lastPayload = null;
@@ -398,27 +404,46 @@ class DiscordPresenceService {
     }
     if (!_ready) return;
     final item = handler.mediaItem.value!;
+    // Not the artwork URI: it changes from the online cover to a cached file
+    // while the same song plays, and the cover found for it stays valid.
     final key = [
       item.id,
       item.title,
       item.artist,
       item.album,
-      item.artUri,
       item.duration,
     ].join('\u0000');
     if (_artworkKey != key) {
       _artworkKey = key;
       _artwork = null;
+      _artworkTimer?.cancel();
+      _awaitingArtwork = false;
       final request = ++_artworkRequest;
       if (payload['artwork'] == '') {
+        _awaitingArtwork = true;
+        _artworkTimer = Timer(_artworkWait, () {
+          if (request != _artworkRequest) return;
+          _awaitingArtwork = false;
+          _schedule();
+        });
         unawaited(_loadArtwork(item, request));
       }
     }
     if (payload['artwork'] == '' && _artwork != null) {
       payload['artwork'] = _artwork!;
     }
+    // Shown with its cover, or without one once the lookup gave up.
+    if (payload['artwork'] == '' && _awaitingArtwork) return;
     if (_samePayload(payload)) return;
-    final elapsed = _lastUpdate == null
+    // The cover of the song already shown goes out at once.
+    final previous = _lastPayload;
+    final coverArrived =
+        previous != null &&
+        previous['artwork'] == '' &&
+        payload['artwork'] != '' &&
+        previous['title'] == payload['title'] &&
+        previous['artist'] == payload['artist'];
+    final elapsed = _lastUpdate == null || coverArrived
         ? const Duration(seconds: 15)
         : now.difference(_lastUpdate!);
     if (elapsed < const Duration(seconds: 15)) {
@@ -439,12 +464,15 @@ class DiscordPresenceService {
   Future<void> _loadArtwork(MediaItem item, int request) async {
     try {
       final url = discordPublicArtwork(await _resolveArtwork(item));
-      if (!_enabled || request != _artworkRequest || url == null) return;
+      if (!_enabled || request != _artworkRequest) return;
       _artwork = url;
-      _schedule();
     } catch (_) {
       // Artwork is optional; an offline lookup cannot interrupt playback.
+      if (!_enabled || request != _artworkRequest) return;
     }
+    _artworkTimer?.cancel();
+    _awaitingArtwork = false;
+    _schedule();
   }
 
   Future<void> _invoke(String method, [Map<String, Object>? arguments]) async {

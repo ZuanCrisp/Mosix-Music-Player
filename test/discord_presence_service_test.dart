@@ -202,7 +202,9 @@ void main() {
       requests['Second']!.complete('https://example.com/second.jpg');
       await tester.pump(const Duration(seconds: 15));
       final updates = calls.where((call) => call.method == 'update').toList();
-      expect(updates, hasLength(2));
+      // The first song never showed without its cover: it was replaced while
+      // its lookup ran, so the card went straight to the second with its own.
+      expect(updates, hasLength(1));
       expect((updates.last.arguments as Map)['title'], 'Second');
       expect(
         (updates.last.arguments as Map)['artwork'],
@@ -222,7 +224,65 @@ void main() {
       await service.setEnabled(false);
       requests['Third']!.complete('https://example.com/third.jpg');
       await tester.pump(const Duration(seconds: 30));
-      expect(calls.where((call) => call.method == 'update'), hasLength(2));
+      expect(calls.where((call) => call.method == 'update'), hasLength(1));
+      await tester.runAsync(service.dispose);
+      messenger.setMockMethodCallHandler(channel, null);
+    },
+  );
+
+  testWidgets(
+    'a new song waits briefly for its cover and keeps it across a pause',
+    (tester) async {
+      final calls = <MethodCall>[];
+      final requests = <String, Completer<String?>>{};
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'initialize' ? true : null;
+      });
+      final service = DiscordPresenceService(
+        channel: channel,
+        requiresLink: false,
+        now: tester.binding.clock.now,
+        resolveArtwork: (item) =>
+            (requests[item.title] = Completer<String?>()).future,
+      );
+      List<Map> updates() => [
+        for (final call in calls)
+          if (call.method == 'update') call.arguments as Map,
+      ];
+      final player = BaseAudioHandler();
+      service.bind(player);
+      player.mediaItem.add(track('Found'));
+      player.playbackState.add(playing(tester.binding.clock.now()));
+      await service.setEnabled(true);
+      await tester.pump(const Duration(seconds: 1));
+      expect(updates(), isEmpty);
+      requests['Found']!.complete('https://example.com/found.jpg');
+      await tester.pump();
+      expect(updates(), hasLength(1));
+      expect(updates().last['artwork'], 'https://example.com/found.jpg');
+
+      // Paused and played again: the same cover, no second lookup.
+      player.playbackState.add(PlaybackState());
+      await tester.pump();
+      player.playbackState.add(playing(tester.binding.clock.now()));
+      await tester.pump(const Duration(seconds: 15));
+      expect(requests, hasLength(1));
+      expect(updates().last['artwork'], 'https://example.com/found.jpg');
+
+      // A cover that takes too long: shown without it after the wait, and
+      // with it as soon as it arrives, without the 15 second spacing.
+      final shown = updates().length;
+      player.mediaItem.add(track('Slow'));
+      await tester.pump(const Duration(seconds: 2));
+      expect(updates(), hasLength(shown));
+      await tester.pump(const Duration(seconds: 16));
+      expect(updates(), hasLength(shown + 1));
+      expect(updates().last['artwork'], '');
+      requests['Slow']!.complete('https://example.com/slow.jpg');
+      await tester.pump();
+      expect(updates(), hasLength(shown + 2));
+      expect(updates().last['artwork'], 'https://example.com/slow.jpg');
       await tester.runAsync(service.dispose);
       messenger.setMockMethodCallHandler(channel, null);
     },

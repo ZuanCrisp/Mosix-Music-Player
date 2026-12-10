@@ -26,6 +26,8 @@ const OP_PONG: u32 = 4;
 /// Discord rejects larger frames; ours are a few hundred bytes.
 const MAX_FRAME: usize = 64 * 1024;
 const ACTIVITY_TYPE_LISTENING: u8 = 2;
+/// Discord shows the `details` field (the song title) as the short status.
+const STATUS_DISPLAY_DETAILS: u8 = 2;
 
 pub(crate) trait Ipc: Read + Write + Send {}
 
@@ -162,6 +164,8 @@ pub(crate) fn activity(payload: &Value) -> Value {
     };
     let mut activity = Map::new();
     activity.insert("type".into(), json!(ACTIVITY_TYPE_LISTENING));
+    // "Listening to <song>" in the member list, not "Listening to Mosix".
+    activity.insert("status_display_type".into(), json!(STATUS_DISPLAY_DETAILS));
     if let Some(title) = text("title") {
         activity.insert("details".into(), json!(title));
     }
@@ -349,6 +353,7 @@ mod tests {
             activity,
             json!({
                 "type": 2,
+                "status_display_type": 2,
                 "details": "Song",
                 "state": "Artist",
                 "assets": {"large_image": "https://example.com/cover.jpg"},
@@ -360,7 +365,10 @@ mod tests {
     #[test]
     fn omits_empty_fields_and_pads_short_text() {
         let activity = activity(&json!({"title": "X", "artist": "", "artwork": ""}));
-        assert_eq!(activity, json!({"type": 2, "details": "X\u{2800}"}));
+        assert_eq!(
+            activity,
+            json!({"type": 2, "status_display_type": 2, "details": "X\u{2800}"})
+        );
     }
 
     #[test]

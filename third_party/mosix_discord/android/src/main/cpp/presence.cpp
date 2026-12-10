@@ -79,6 +79,8 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nativeUpdate)(
     discordpp::Activity activity;
     activity.SetName("Mosix");
     activity.SetType(discordpp::ActivityTypes::Listening);
+    // "Listening to <song>" in the member list, not "Listening to Mosix".
+    activity.SetStatusDisplayType(discordpp::StatusDisplayTypes::Details);
     activity.SetDetails(utf8(env, title));
     activity.SetState(utf8(env, artist));
     const auto image = utf8(env, artwork);

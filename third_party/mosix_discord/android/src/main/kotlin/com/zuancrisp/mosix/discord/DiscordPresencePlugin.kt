@@ -46,6 +46,11 @@ class DiscordPresencePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
         }
     }
 
+    // Turning presence off clears the card first and keeps the client running
+    // until Discord has received that: stopping at once drops the request and
+    // leaves the last song on the profile.
+    private val delayedStop = Runnable { stop() }
+
     private fun boostPolling() {
         fastUntilMs = SystemClock.elapsedRealtime() + FAST_POLL_WINDOW_MS
         if (running) {
@@ -63,6 +68,7 @@ class DiscordPresencePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
         try {
             when (call.method) {
                 "initialize" -> {
+                    handler.removeCallbacks(delayedStop)
                     val host = activity
                     if (host == null) { result.success(false); return }
                     // Only load/start the SDK after the user enables presence.
@@ -96,7 +102,17 @@ class DiscordPresencePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
                     }
                     result.success(null)
                 }
-                "shutdown" -> { stop(); result.success(null) }
+                "shutdown" -> {
+                    handler.removeCallbacks(delayedStop)
+                    if (running) {
+                        nativeClear()
+                        boostPolling()
+                        handler.postDelayed(delayedStop, STOP_DELAY_MS)
+                    } else {
+                        stop()
+                    }
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         } catch (_: ClassNotFoundException) {
@@ -160,6 +176,7 @@ class DiscordPresencePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
     }
 
     private fun stop() {
+        handler.removeCallbacks(delayedStop)
         handler.removeCallbacks(tick)
         if (running) nativeStop()
         running = false
@@ -202,5 +219,6 @@ class DiscordPresencePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
         const val FAST_POLL_MS = 100L
         const val IDLE_POLL_MS = 1500L
         const val FAST_POLL_WINDOW_MS = 3000L
+        const val STOP_DELAY_MS = 2000L
     }
 }

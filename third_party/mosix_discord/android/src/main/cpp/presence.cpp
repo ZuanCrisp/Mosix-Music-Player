@@ -78,7 +78,7 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nativeUpdate)(
     if (!client) return;
     discordpp::Activity activity;
     activity.SetName("Mosix");
-    activity.SetType(discordpp::ActivityTypes::Playing);
+    activity.SetType(discordpp::ActivityTypes::Listening);
     activity.SetDetails(utf8(env, title));
     activity.SetState(utf8(env, artist));
     const auto image = utf8(env, artwork);

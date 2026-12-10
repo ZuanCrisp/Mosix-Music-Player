@@ -50,11 +50,8 @@ void main() {
       now,
     )!;
     expect(payload['start'], now.millisecondsSinceEpoch ~/ 1000 - 25);
-    // "Playing Mosix" shows the elapsed time only.
-    expect(payload.containsKey('end'), isFalse);
-    expect(payload['title'], '\u266B Title');
-    expect(payload['state'], 'by Artist');
-    expect(payload['artist'], 'by Artist');
+    expect(payload['end'], now.millisecondsSinceEpoch ~/ 1000 + 215);
+    expect(payload['state'], 'Artist');
     expect(payload.containsKey('album'), isFalse);
     expect(payload['artwork'], '');
     expect(payload.toString(), isNot(contains('/private')));
@@ -64,7 +61,7 @@ void main() {
       playing(now, speed: 2),
       now,
     )!;
-    expect(fast['start'], now.millisecondsSinceEpoch ~/ 1000 - 10);
+    expect(fast['end'], now.millisecondsSinceEpoch ~/ 1000 + 110);
   });
 
   test('only public HTTPS artwork is eligible; metadata handles Unicode', () {
@@ -126,7 +123,7 @@ void main() {
       await tester.pump(const Duration(seconds: 12));
       final updates = calls.where((c) => c.method == 'update').toList();
       expect(updates, hasLength(2));
-      expect((updates.last.arguments as Map)['title'], '\u266B Latest');
+      expect((updates.last.arguments as Map)['title'], 'Latest');
       player.mediaItem.add(track('Must not send'));
       player.playbackState.add(PlaybackState());
       await tester.pump();
@@ -206,7 +203,7 @@ void main() {
       await tester.pump(const Duration(seconds: 15));
       final updates = calls.where((call) => call.method == 'update').toList();
       expect(updates, hasLength(2));
-      expect((updates.last.arguments as Map)['title'], '\u266B Second');
+      expect((updates.last.arguments as Map)['title'], 'Second');
       expect(
         (updates.last.arguments as Map)['artwork'],
         'https://example.com/second.jpg',

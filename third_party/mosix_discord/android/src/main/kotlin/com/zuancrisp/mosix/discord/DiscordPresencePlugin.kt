@@ -81,8 +81,9 @@ class DiscordPresencePlugin : FlutterPlugin, MethodChannel.MethodCallHandler, Ac
                             call.argument<String>("state") ?: "",
                             call.argument<String>("album") ?: "",
                             call.argument<String>("artwork") ?: "",
-                            call.argument<Number>("start")?.toLong() ?: 0L,
-                            call.argument<Number>("end")?.toLong() ?: 0L,
+                            // Dart sends seconds; the SDK documents milliseconds.
+                            (call.argument<Number>("start")?.toLong() ?: 0L) * 1000L,
+                            (call.argument<Number>("end")?.toLong() ?: 0L) * 1000L,
                         )
                         boostPolling()
                     }

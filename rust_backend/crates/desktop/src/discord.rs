@@ -25,7 +25,8 @@ const OP_PING: u32 = 3;
 const OP_PONG: u32 = 4;
 /// Discord rejects larger frames; ours are a few hundred bytes.
 const MAX_FRAME: usize = 64 * 1024;
-const ACTIVITY_TYPE_LISTENING: u8 = 2;
+/// "Playing Mosix", as the owner wants the card to read.
+const ACTIVITY_TYPE_PLAYING: u8 = 0;
 
 pub(crate) trait Ipc: Read + Write + Send {}
 
@@ -161,7 +162,7 @@ pub(crate) fn activity(payload: &Value) -> Value {
         }
     };
     let mut activity = Map::new();
-    activity.insert("type".into(), json!(ACTIVITY_TYPE_LISTENING));
+    activity.insert("type".into(), json!(ACTIVITY_TYPE_PLAYING));
     if let Some(title) = text("title") {
         activity.insert("details".into(), json!(title));
     }
@@ -348,7 +349,7 @@ mod tests {
         assert_eq!(
             activity,
             json!({
-                "type": 2,
+                "type": 0,
                 "details": "Song",
                 "state": "Artist",
                 "assets": {"large_image": "https://example.com/cover.jpg"},
@@ -360,7 +361,7 @@ mod tests {
     #[test]
     fn omits_empty_fields_and_pads_short_text() {
         let activity = activity(&json!({"title": "X", "artist": "", "artwork": ""}));
-        assert_eq!(activity, json!({"type": 2, "details": "X\u{2800}"}));
+        assert_eq!(activity, json!({"type": 0, "details": "X\u{2800}"}));
     }
 
     #[test]

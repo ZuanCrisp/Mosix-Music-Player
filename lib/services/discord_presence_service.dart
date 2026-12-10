@@ -42,21 +42,19 @@ Map<String, Object>? discordPresencePayload(
               elapsed.clamp(0, 1 << 50) * state.speed)
           .clamp(0, item.duration?.inMilliseconds ?? (1 << 50));
   final speed = state.speed;
+  // Reads as "Playing Mosix", then "♫ Title", "by Artist" and the elapsed
+  // time, so no end time is sent.
+  final title = text(item.title);
+  final artist = text(item.artist);
+  final byArtist = artist.isEmpty ? '' : text('by $artist');
   return {
-    'title': text(item.title),
-    'artist': text(item.artist),
-    'state': text(item.artist),
+    'title': title.isEmpty ? '' : text('\u266B $title'),
+    'artist': byArtist,
+    'state': byArtist,
     'artwork': artwork,
-    // A station plays live: no elapsed time, no end.
-    if (speed > 0 && !mediaKindOf(item).isLive) ...{
+    // A station plays live: no elapsed time.
+    if (speed > 0 && !mediaKindOf(item).isLive)
       'start': ((now.millisecondsSinceEpoch - position / speed) / 1000).floor(),
-      if (item.duration != null)
-        'end':
-            ((now.millisecondsSinceEpoch +
-                        (item.duration!.inMilliseconds - position) / speed) /
-                    1000)
-                .floor(),
-    },
   };
 }
 

@@ -63,7 +63,7 @@ def _load_android_pins() -> None:
     if not ANDROID_PINS.is_file():
         return
     import json
-    pins = json.loads(ANDROID_PINS.read_text(encoding="utf-8"))
+    pins = json.loads(ANDROID_PINS.read_text(encoding="utf-8-sig"))
     version = str(pins["version"])
     files = {str(name): str(digest).lower() for name, digest in pins["files"].items()}
     if sorted(files) != sorted(ANDROID_FILES) or not all(

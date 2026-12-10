@@ -40,6 +40,19 @@ $required = @(
   'lib/release/discord_partner_sdk.aar'
 )
 
+# Windows PowerShell 5.1 turns anything a program writes to stderr into an
+# error, which 'Stop' makes fatal even when the program succeeds. Run external
+# programs with 'Continue' and judge them by their exit code instead.
+function Invoke-Native([scriptblock]$Block) {
+  $ErrorActionPreference = 'Continue'
+  & $Block
+}
+
+# UTF-8 without a byte order mark, which Windows PowerShell 5.1 would add.
+function Write-Utf8([string]$Path, [string]$Text) {
+  [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding $false))
+}
+
 function New-Secret([int]$Length = 48) {
   $alphabet = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   $bytes = New-Object byte[] $Length
@@ -106,21 +119,23 @@ if (Test-Path $encrypted) { Remove-Item -Force $encrypted }
 # A file without a trailing newline, so the passphrase is exactly what CI gets.
 $passFile = Join-Path $Directory 'passphrase.tmp'
 [IO.File]::WriteAllText($passFile, $passphrase)
-& $gpg --batch --yes --quiet --no-symkey-cache --pinentry-mode loopback `
-  --passphrase-file $passFile --symmetric --cipher-algo AES256 --output $encrypted $payload
+Invoke-Native {
+  & $gpg --batch --yes --quiet --no-symkey-cache --pinentry-mode loopback `
+    --passphrase-file $passFile --symmetric --cipher-algo AES256 --output $encrypted $payload 2>&1 |
+    ForEach-Object { Write-Host "$_" }
+}
 $encryptFailed = $LASTEXITCODE -ne 0
 Remove-Item -Force $passFile
 if ($encryptFailed -or -not (Test-Path $encrypted)) { throw 'GnuPG could not encrypt the SDK.' }
 Remove-Item -Force $payload
 
 $pinFile = Join-Path $Directory 'discord-android-sdk.json'
-([ordered]@{ version = $Version; files = $pins } | ConvertTo-Json -Depth 3) |
-  Set-Content -Path $pinFile -Encoding UTF8
-@(
+Write-Utf8 $pinFile ((([ordered]@{ version = $Version; files = $pins }) | ConvertTo-Json -Depth 3) + "`n")
+Write-Utf8 (Join-Path $Directory 'KEEP-THIS-SAFE.txt') ((@(
   'Mosix Discord SDK passphrase - keep it private, it is also the GitHub secret',
   'DISCORD_MOBILE_SDK_PASSPHRASE. You only need it again to re-encrypt the SDK.',
   "Passphrase: $passphrase"
-) | Set-Content -Path (Join-Path $Directory 'KEEP-THIS-SAFE.txt') -Encoding UTF8
+) -join "`r`n") + "`r`n")
 
 $sizeMb = [math]::Round((Get-Item $encrypted).Length / 1MB, 1)
 Write-Host "Encrypted Android SDK $Version ($sizeMb MB): $encrypted"
@@ -128,35 +143,36 @@ Write-Host "Encrypted Android SDK $Version ($sizeMb MB): $encrypted"
 $gh = Get-Command gh -ErrorAction SilentlyContinue
 $automatic = $false
 if ($gh) {
-  & gh auth status *> $null
+  Invoke-Native { & gh auth status *> $null }
   if ($LASTEXITCODE -eq 0) { $automatic = $true }
 }
 
 if ($automatic) {
-  & gh secret set DISCORD_MOBILE_SDK_PASSPHRASE --repo $Repository --body $passphrase
+  Invoke-Native { & gh secret set DISCORD_MOBILE_SDK_PASSPHRASE --repo $Repository --body $passphrase 2>&1 | ForEach-Object { Write-Host "$_" } }
   if ($LASTEXITCODE -ne 0) { throw 'Could not set the secret DISCORD_MOBILE_SDK_PASSPHRASE.' }
   foreach ($file in @($encrypted, $pinFile)) {
     $name = [IO.Path]::GetFileName($file)
     $path = "third_party/discord/$name"
     $body = Join-Path $Directory "$name.upload.json"
-    $existing = & gh api "repos/$Repository/contents/$path?ref=$Branch" --jq .sha 2>$null
+    $existing = Invoke-Native { & gh api "repos/$Repository/contents/${path}?ref=${Branch}" --jq .sha 2>$null }
+    $found = $LASTEXITCODE -eq 0
     $request = [ordered]@{
       message = "chore: add the Discord SDK for Android ($name)"
       content = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
       branch  = $Branch
     }
-    if ($LASTEXITCODE -eq 0 -and $existing) { $request.sha = $existing.Trim() }
-    $request | ConvertTo-Json -Compress | Set-Content -Path $body -Encoding ASCII
-    & gh api -X PUT "repos/$Repository/contents/$path" --input $body | Out-Null
+    if ($found -and $existing) { $request.sha = "$existing".Trim() }
+    Write-Utf8 $body ($request | ConvertTo-Json -Compress)
+    $output = Invoke-Native { & gh api -X PUT "repos/$Repository/contents/$path" --input $body 2>&1 }
     $failed = $LASTEXITCODE -ne 0
     Remove-Item -Force $body
-    if ($failed) { throw "Could not upload $path." }
+    if ($failed) { $output | ForEach-Object { Write-Host "$_" }; throw "Could not upload $path." }
     Write-Host "Uploaded $path to $Branch."
   }
   Write-Host "`nDone. The secret is set and the SDK files are on $Branch. Tell your assistant to rebuild." -ForegroundColor Green
 } else {
   Write-Host "`nGitHub CLI is not installed or not logged in. Two steps by hand:" -ForegroundColor Yellow
-  Write-Host "1. Upload these two files into the folder third_party/discord on branch $Branch:"
+  Write-Host "1. Upload these two files into the folder third_party/discord on branch ${Branch}:"
   Write-Host "   $encrypted"
   Write-Host "   $pinFile"
   Write-Host "   https://github.com/$Repository/upload/$Branch/third_party/discord"

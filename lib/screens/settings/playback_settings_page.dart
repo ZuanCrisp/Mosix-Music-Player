@@ -921,9 +921,9 @@ class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage>
                 ],
               ],
             ),
-            // Phone builds ship without the Discord SDK, so only desktop
-            // (which talks to the Discord app directly) offers it.
-            if (isDesktopPlatform) ...[
+            // Desktop talks to the Discord app directly; Android needs a
+            // build that bundles the Discord SDK; iOS does not offer it.
+            if (discordPresenceSupported) ...[
               const SliverToBoxAdapter(
                 child: SettingsSectionHeader(title: 'Discord'),
               ),

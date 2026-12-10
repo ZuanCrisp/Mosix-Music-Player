@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The Mosix application registered with Discord (same as mobile).
-pub(crate) const CLIENT_ID: &str = "1549854098801692862";
+pub(crate) const CLIENT_ID: &str = "808019919231909898";
 
 const OP_HANDSHAKE: u32 = 0;
 const OP_FRAME: u32 = 1;

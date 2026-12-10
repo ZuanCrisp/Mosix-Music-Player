@@ -282,7 +282,7 @@ class _MainShellState extends ConsumerState<MainShell>
     playback.configure(settings);
     unawaited(
       DiscordPresenceService.instance.setEnabled(
-        isDesktopPlatform && settings.discordRichPresenceEnabled,
+        discordPresenceSupported && settings.discordRichPresenceEnabled,
       ),
     );
     listeningRecorder.setEnabled(settings.listeningStatisticsEnabled);
@@ -1129,7 +1129,7 @@ class _MainShellState extends ConsumerState<MainShell>
     ) {
       unawaited(
         DiscordPresenceService.instance.setEnabled(
-          isDesktopPlatform && enabled,
+          discordPresenceSupported && enabled,
         ),
       );
     });

@@ -50,6 +50,32 @@ for slice_name, plist, binary in (
     })
 MAX_FILE_BYTES = 64 * 1024 * 1024
 
+# Mosix ships Discord on Android only. scripts/setup_discord_sdk_windows.ps1
+# writes this pin file next to an Android-only encrypted archive; when it is
+# present it replaces the pins above.
+ANDROID_PINS = PROJECT_ROOT / "third_party" / "discord" / "discord-android-sdk.json"
+ANDROID_FILES = ("License-Notices.txt", "include/discordpp.h",
+                 "lib/release/discord_partner_sdk.aar")
+
+
+def _load_android_pins() -> None:
+    global VERSION, FILES, ENCRYPTED_ARCHIVE, DEFAULT_OUTPUT
+    if not ANDROID_PINS.is_file():
+        return
+    import json
+    pins = json.loads(ANDROID_PINS.read_text(encoding="utf-8"))
+    version = str(pins["version"])
+    files = {str(name): str(digest).lower() for name, digest in pins["files"].items()}
+    if sorted(files) != sorted(ANDROID_FILES) or not all(
+            len(digest) == 64 for digest in files.values()):
+        raise SystemExit(f"error: {ANDROID_PINS} must pin exactly {', '.join(ANDROID_FILES)}")
+    VERSION, FILES = version, files
+    ENCRYPTED_ARCHIVE = PROJECT_ROOT / "third_party" / "discord" / f"discord-android-{version}.zip.gpg"
+    DEFAULT_OUTPUT = PROJECT_ROOT / ".dart_tool" / "discord-social-sdk" / f"android-{version}"
+
+
+_load_android_pins()
+
 
 class SdkError(Exception):
     pass

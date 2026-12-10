@@ -305,7 +305,8 @@ jobs:
       - name: Prepare pinned Discord SDK
         uses: ./.github/actions/discord-sdk
         with:
-          passphrase: ${{ secrets.DISCORD_MOBILE_SDK_PASSPHRASE }}
+          # Mosix offers Discord on Android and desktop only; iOS stays Lite.
+          passphrase: ''
 
       - name: Select Xcode 27.1
         run: |

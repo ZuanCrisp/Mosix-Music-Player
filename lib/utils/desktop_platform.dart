@@ -17,3 +17,17 @@ final bool _hostIsDesktop =
 bool get isDesktopPlatform => kMosixMobileBuild
     ? false
     : (debugDesktopPlatformOverride ?? _hostIsDesktop);
+
+/// Set with `--dart-define=MOSIX_DISCORD_SDK=true` by Android builds that
+/// bundle the Discord Social SDK.
+const bool kDiscordSdkBuild = bool.fromEnvironment('MOSIX_DISCORD_SDK');
+
+/// Overrides [discordPresenceSupported] in tests.
+bool? debugDiscordPresenceSupportedOverride;
+
+/// Whether this build can show the playing song on Discord: every desktop
+/// build (it talks to the Discord app directly), and Android builds that
+/// bundle the Discord SDK. iOS does not offer it.
+bool get discordPresenceSupported =>
+    debugDiscordPresenceSupportedOverride ??
+    (isDesktopPlatform || (kDiscordSdkBuild && Platform.isAndroid));

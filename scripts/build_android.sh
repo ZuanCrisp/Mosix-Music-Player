@@ -70,8 +70,10 @@ if [[ "$PRODUCTION_BUILD" == "1" ]]; then
 fi
 
 AUDIT_FLAGS=()
+DISCORD_SDK_BUILD=false
 if [[ "${MOSIX_DISCORD_SDK:-1}" != "0" && -f "$PROJECT_DIR/third_party/mosix_discord/sdk/discord_partner_sdk.aar" ]]; then
   AUDIT_FLAGS+=(--discord-sdk)
+  DISCORD_SDK_BUILD=true
 fi
 
 cd "$PROJECT_DIR"
@@ -105,6 +107,7 @@ BUILD_GIT_COMMIT="$(git rev-parse --short=8 HEAD)"
   --target-platform "$TARGET_PLATFORM_LIST" \
   --dart-define="GIT_COMMIT=$BUILD_GIT_COMMIT" \
   --dart-define="MOSIX_MOBILE=true" \
+  --dart-define="MOSIX_DISCORD_SDK=$DISCORD_SDK_BUILD" \
   ${FLUTTER_ARGS[@]+"${FLUTTER_ARGS[@]}"}
 
 for target in "${ANDROID_ABIS[@]}" universal; do

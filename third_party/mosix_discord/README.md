@@ -57,7 +57,7 @@ Flutter's normal simulator architecture support.
 Configure the application as a **Public Client**, and register exactly:
 
 ```text
-discord-1549854098801692862:/authorize/callback
+discord-808019919231909898:/authorize/callback
 ```
 
 The Application ID is public. Never embed a client secret or a Discord user

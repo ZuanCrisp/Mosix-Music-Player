@@ -247,7 +247,8 @@ jobs:
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: ./.github/actions/discord-sdk
         with:
-          passphrase: ${{ secrets.DISCORD_MOBILE_SDK_PASSPHRASE }}
+          # Mosix offers Discord on Android and desktop only; iOS stays Lite.
+          passphrase: ''
 
       - name: Configure Rust application pods
         run: |

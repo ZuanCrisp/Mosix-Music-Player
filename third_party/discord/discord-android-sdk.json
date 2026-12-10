@@ -1,0 +1,8 @@
+{
+    "version":  "1.11.24259",
+    "files":  {
+                  "License-Notices.txt":  "e8afa66340c225431e69768543cc34a7240f3494a9d759189fe118620ea8eebf",
+                  "include/discordpp.h":  "ae07d992c03a73dc3d45a02eb9a7c58e511688a73f010049cd1ce1c6e1ee4691",
+                  "lib/release/discord_partner_sdk.aar":  "ea4c080cc7c5ddeccab58f3bdf5682a3e18a7a84a815bb0f33609bfcafba3f99"
+              }
+}

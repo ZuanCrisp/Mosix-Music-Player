@@ -50,12 +50,11 @@ void main() {
     }
   });
 
-  test('rejects a different remix, artist, album or recording length', () {
+  test('rejects a different remix, artist or recording length', () {
     expect(
       discordMatchedArtwork(item, [
         candidate(name: 'Song (Remix)'),
         candidate(artist: 'Other Artist'),
-        candidate(album: 'Other Album'),
         candidate(duration: 300),
       ]),
       isNull,
@@ -63,6 +62,73 @@ void main() {
     expect(
       discordMatchedArtwork(item, [candidate(name: ' song ')]),
       'https://example.com/cover.jpg',
+    );
+  });
+
+  test('prefers the same album and falls back to another release', () {
+    Track release(String album, String cover) => Track(
+      id: 'catalog:$album',
+      name: 'Song',
+      artistName: 'Artist',
+      albumName: album,
+      duration: 240,
+      coverUrl: cover,
+    );
+    expect(
+      discordMatchedArtwork(item, [
+        release('Single', 'https://example.com/single.jpg'),
+        release('Album', 'https://example.com/album.jpg'),
+      ]),
+      'https://example.com/album.jpg',
+    );
+    expect(
+      discordMatchedArtwork(item, [
+        release('Single', 'https://example.com/single.jpg'),
+      ]),
+      'https://example.com/single.jpg',
+    );
+  });
+
+  test('matches featured artists however they are written', () {
+    final local = MediaItem(
+      id: 'local:2',
+      title: "We Don't Talk Anymore (feat. Selena Gomez)",
+      artist: 'Charlie Puth; Selena Gomez',
+      album: 'Nine Track Mind',
+      duration: const Duration(seconds: 217),
+    );
+    Track found(String name, String artist) => Track(
+      id: 'catalog:2',
+      name: name,
+      artistName: artist,
+      albumName: 'Nine Track Mind',
+      duration: 218,
+      coverUrl: 'https://example.com/ntm.jpg',
+    );
+    for (final (name, artist) in [
+      (
+        "We Don't Talk Anymore (feat. Selena Gomez)",
+        'Charlie Puth, Selena Gomez',
+      ),
+      ("We Don't Talk Anymore", 'Charlie Puth & Selena Gomez'),
+      ("We Don't Talk Anymore (feat. Selena Gomez)", 'Charlie Puth'),
+      (
+        "We Don't Talk Anymore [ft. Selena Gomez]",
+        'Charlie Puth feat. Selena Gomez',
+      ),
+    ]) {
+      expect(
+        discordMatchedArtwork(local, [found(name, artist)]),
+        'https://example.com/ntm.jpg',
+        reason: '$name / $artist',
+      );
+    }
+    expect(
+      discordMatchedArtwork(local, [
+        found("We Don't Talk Anymore (Remix)", 'Charlie Puth'),
+        found("We Don't Talk Anymore", 'Selena Gomez'),
+      ]),
+      isNull,
     );
   });
 

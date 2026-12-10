@@ -55,14 +55,51 @@ String? discordPublicArtwork(String? value) {
 String _normalized(String? text) =>
     (text ?? '').trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
-/// Strictly retain version/album qualifiers: a remix or reissue must not borrow
-/// a different track's cover merely because it ranked first in search.
+final _featuring = RegExp(
+  r'\s*[\(\[]?\s*\b(?:feat|ft|featuring|with)\b\.?\s+[^\)\]]*[\)\]]?',
+  caseSensitive: false,
+);
+
+/// The title without a "(feat. ...)" part, which catalogs write differently.
+String _normalizedTitle(String? text) =>
+    _normalized((text ?? '').replaceAll(_featuring, ' '));
+
+/// Artist lists are joined with ";", ",", "&", "x" or "feat." depending on the
+/// tagger or catalog, so compare them as sets of names.
+final _artistSeparator = RegExp(
+  r'\s*(?:;|,|/|&|\band\b|\bx\b|\b(?:feat|ft|featuring|with)\b\.?)\s*',
+  caseSensitive: false,
+);
+
+/// The credited names as written, in order.
+List<String> _artistNames(String? text) => [
+  for (final name in (text ?? '').split(_artistSeparator))
+    if (name.trim().isNotEmpty) name.trim(),
+];
+
+Set<String> _artists(String? text) => {
+  for (final name in _artistNames(text)) _normalized(name),
+};
+
+bool _sameArtists(String? a, String? b) {
+  final left = _artists(a);
+  final right = _artists(b);
+  if (left.isEmpty || right.isEmpty) return false;
+  // Same lead artist, and one credit list contains the other: catalogs often
+  // leave guests out of the artist field.
+  return left.first == right.first &&
+      (left.containsAll(right) || right.containsAll(left));
+}
+
+/// Strictly retain version qualifiers: a remix must not borrow a different
+/// track's cover merely because it ranked first in search. A matching album
+/// wins; otherwise the same recording from another release (a single or a
+/// compilation) is used, since its cover is the closest available.
 String? discordMatchedArtwork(MediaItem item, Iterable<Track> candidates) {
+  String? fallback;
   for (final track in candidates) {
-    if (_normalized(track.name) != _normalized(item.title) ||
-        _normalized(track.artistName) != _normalized(item.artist) ||
-        (item.album?.trim().isNotEmpty == true &&
-            _normalized(track.albumName) != _normalized(item.album))) {
+    if (_normalizedTitle(track.name) != _normalizedTitle(item.title) ||
+        !_sameArtists(track.artistName, item.artist)) {
       continue;
     }
     if (item.duration != null &&
@@ -71,9 +108,15 @@ String? discordMatchedArtwork(MediaItem item, Iterable<Track> candidates) {
       continue;
     }
     final cover = discordPublicArtwork(track.coverUrl);
-    if (cover != null) return cover;
+    if (cover == null) continue;
+    final album = item.album?.trim() ?? '';
+    if (album.isEmpty ||
+        _normalizedTitle(track.albumName) == _normalizedTitle(album)) {
+      return cover;
+    }
+    fallback ??= cover;
   }
-  return null;
+  return fallback;
 }
 
 class DiscordArtworkResolver {
@@ -141,7 +184,10 @@ class DiscordArtworkResolver {
     try {
       return discordMatchedArtwork(
         item,
-        await _search('${item.title} ${item.artist}'),
+        await _search(
+          '${item.title.replaceAll(_featuring, ' ').trim()} '
+          '${_artistNames(item.artist).firstOrNull ?? item.artist}',
+        ),
       );
     } catch (_) {
       return null;

@@ -6,6 +6,20 @@
   "extension": {
     "repository": "https://github.com/mornyeapp/Mornye-Extension",
     "ref": "0700737340fa7d4ab26f630ac8ad74857af397ea",
-    "prefix": "extension-store"
+    "prefix": "extension-store",
+    "keep_deleted": [
+      ".github/",
+      "registry-python.json",
+      "registry-unified.json",
+      "scripts/build_unified_registry.py",
+      "extensions/utilities.sflx",
+      "*.spotiflac-ext",
+      "tests/*.py"
+    ],
+    "ours": [
+      "registry.json",
+      "extensions/*.sflx"
+    ],
+    "after": "python3 scripts/build_packages.py"
   }
 }

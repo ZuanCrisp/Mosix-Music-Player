@@ -26,6 +26,7 @@ scripts/upstream/README.md. Needs git and Python 3.9+, and a clean checkout.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import shutil
@@ -145,6 +146,28 @@ def main() -> None:
             if line[:2] in ("UU", "AA", "DU", "UD", "AU", "UA", "DD")
         )
 
+        # Per-part rules from upstream.json (paths relative to the part):
+        #   keep_deleted: files Mosix removed stay removed, even if upstream
+        #                 changed them.
+        #   ours:         generated files keep the Mosix side when both sides
+        #                 changed; the "after" command regenerates them from
+        #                 the merged sources.
+        def matches(path: str, patterns: list[str]) -> bool:
+            return any(fnmatch.fnmatch(path, pattern) or path.startswith(pattern.rstrip("/") + "/")
+                       for pattern in patterns)
+
+        ours_files = files_under(trees["ours"])
+        for path in sorted(files_under(merge)):
+            if path not in ours_files and matches(path, config.get("keep_deleted", [])):
+                run("git", "rm", "-q", "-f", "--cached", "--ignore-unmatch", "--", path, cwd=merge)
+                os.remove(os.path.join(merge, path))
+        generated = [path for path in conflicts
+                     if path in ours_files and matches(path, config.get("ours", []))]
+        for path in generated:
+            run("git", "checkout", "-q", "--ours", "--", path, cwd=merge)
+        conflicts = [path for path in conflicts
+                     if path not in generated and os.path.lexists(os.path.join(merge, path))]
+
         print("Writing the result into the checkout ...")
         destination = os.path.join(ROOT, prefix) if prefix else ROOT
         before = files_under(trees["ours"])
@@ -168,6 +191,10 @@ def main() -> None:
         with open(STATE, "w", encoding="utf-8") as handle:
             json.dump(state, handle, indent=2)
             handle.write("\n")
+
+        if config.get("after"):
+            print(f"Running {config['after']} ...")
+            subprocess.run(config["after"], shell=True, check=True, cwd=destination)
 
         run("git", "add", "-A", cwd=ROOT)
         # Upstream tracks a few files this repository's .gitignore skips.

@@ -15,7 +15,20 @@ Bisa dikerjakan oleh manusia atau agent AI yang punya terminal.
 Butuh: `git`, Python 3.9+, Flutter dan Rust (untuk tes). Checkout harus bersih
 (tidak ada perubahan yang belum di-commit).
 
-## Langkah singkat
+## Otomatis (tanpa AI)
+
+Workflow `.github/workflows/upstream.yml` jalan tiap hari jam 08:17 WIB (atau
+manual: Actions → Upstream update → Run workflow). Kalau ada versi baru, dia
+menjalankan langkah di bawah di branch `upstream/app-vX.Y.Z` atau
+`upstream/extension-<commit>` lalu membuka **pull request** berisi daftar
+bentrok, nama lama yang lolos, dan checklist. Tidak ada yang masuk ke `main`
+sebelum PR di-merge. PR yang ditutup tidak ditawarkan lagi; PR lama otomatis
+ditutup kalau ada versi yang lebih baru. Untuk mematikan otomatisasi, hapus
+file workflow itu.
+
+Setelah PR di-merge: jalankan Actions → Release dengan versi yang sama.
+
+## Langkah singkat (manual)
 
 ```bash
 git checkout dev && git pull
@@ -107,3 +120,11 @@ Hati-hati: perintah ini membuang **semua** perubahan yang belum di-commit.
 - Store extension Mosix memang berbeda dari upstream (misal `minAppVersion`
   dihapus, user agent `Mosix`). Perbedaan itu dipertahankan oleh merge.
 - Kalau aturan ganti nama perlu ditambah, ubah `rebrand.py`.
+- Aturan per bagian di `upstream.json`:
+  - `keep_deleted`: file yang dihapus Mosix tetap terhapus walaupun upstream
+    mengubahnya (misal `registry-unified.json`, tes Python, `.github/`);
+  - `ours`: file hasil generate (`registry.json`, `extensions/*.sflx`) tetap
+    versi Mosix kalau bentrok, lalu dibuat ulang oleh perintah `after`
+    (`python3 scripts/build_packages.py`), jadi versi dan hash ikut terbaru.
+- `latest.py` mencari versi upstream terbaru yang belum masuk (tag stabil
+  `vX.Y.Z` untuk aplikasi, commit terbaru `main` untuk store extension).

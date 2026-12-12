@@ -1,0 +1,172 @@
+# Checks every day whether upstream has a new version and, if so, merges it
+# into a branch with scripts/upstream/merge_upstream.py and opens a pull
+# request for review. Nothing reaches main until the pull request is merged.
+# No AI involved. Guide: scripts/upstream/README.md.
+#
+# To undo this automation, delete this file.
+
+name: Upstream update
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # every day, 08:17 WIB
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Update ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [app, extension]
+    env:
+      PART: ${{ matrix.part }}
+      REPO: ${{ github.repository }}
+      # MOSIX_TOKEN (when set) lets the pull request start the CI checks;
+      # pull requests opened with GITHUB_TOKEN do not start other workflows.
+      GH_TOKEN: ${{ secrets.MOSIX_TOKEN || secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.MOSIX_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Find a new upstream version
+        id: find
+        run: |
+          set -euo pipefail
+          new="$(python3 scripts/upstream/latest.py "$PART")"
+          if [ -z "$new" ]; then
+            echo "Mosix already has the newest upstream $PART."
+            exit 0
+          fi
+          if [ "$PART" = app ]; then
+            branch="upstream/app-$new"
+            label="$new"
+          else
+            branch="upstream/extension-${new:0:7}"
+            label="extension store ${new:0:7}"
+          fi
+          # A pull request for this version already exists (open, merged or
+          # closed): do not offer it again.
+          existing="$(gh api "repos/$REPO/pulls?state=all&head=${REPO%%/*}:$branch" --jq 'length')"
+          if [ "$existing" != "0" ]; then
+            echo "A pull request for $branch already exists; nothing to do."
+            exit 0
+          fi
+          {
+            echo "new=$new"
+            echo "branch=$branch"
+            echo "label=$label"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Merge upstream
+        if: steps.find.outputs.new != ''
+        env:
+          NEW: ${{ steps.find.outputs.new }}
+          BRANCH: ${{ steps.find.outputs.branch }}
+          LABEL: ${{ steps.find.outputs.label }}
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          python3 scripts/upstream/merge_upstream.py "$PART" "$NEW" | tee "$RUNNER_TEMP/merge.txt"
+          git commit -q -m "Update upstream $LABEL"
+
+          # The script lists the files that need a decision (binary files
+          # included, which carry no <<<<<<< markers).
+          conflicts="$(sed -n '/files need a decision/,/^Next:/p' "$RUNNER_TEMP/merge.txt" | grep '^  ' | sed 's/^  //' || true)"
+          # Old names that the renaming did not catch, in added lines only
+          # (ytmusic-spotiflac is an extension id kept on purpose).
+          leaks="$(git diff -U0 origin/main HEAD -- . ':!CHANGELOG.md' \
+            | grep -E '^\+[^+]' | grep -i -E 'mornye|spotiflac' | grep -v -i 'ytmusic-spotiflac' | head -40 || true)"
+
+          {
+            echo "Pembaruan otomatis dari upstream: **$LABEL** (tanpa AI)."
+            echo
+            echo "Belum ada yang masuk ke \`main\`. Review dulu, lalu klik **Merge** atau **Close**."
+            echo
+            if [ -n "$conflicts" ]; then
+              echo "## ⚠️ File bentrok (perlu keputusan)"
+              echo
+              echo "Cari penanda \`<<<<<<<\` di file berikut. Bagian \`ours\` = Mosix, \`theirs\` = upstream. File biner (tanpa penanda) berisi versi Mosix; pilih manual."
+              echo
+              echo "$conflicts" | sed 's/^/- `/; s/$/`/'
+            else
+              echo "## ✅ Tidak ada bentrok"
+            fi
+            echo
+            if [ -n "$leaks" ]; then
+              echo "## 🔎 Nama lama di baris baru (cek apakah boleh)"
+              echo
+              echo "Harus termasuk daftar \"Nama lama yang sengaja tidak diganti\" di \`docs/MOSIX.md\`; kalau bukan, ganti atau tambahkan aturan di \`scripts/upstream/rebrand.py\`."
+              echo
+              echo '```diff'
+              echo "$leaks"
+              echo '```'
+              echo
+            fi
+            echo "## Hasil merge"
+            echo
+            echo '```'
+            tail -n 40 "$RUNNER_TEMP/merge.txt"
+            echo '```'
+            echo
+            echo "## Checklist sebelum Merge"
+            echo
+            echo "- [ ] Semua bentrok sudah diselesaikan (tidak ada \`<<<<<<<\`)"
+            echo "- [ ] Cek CI hijau (analyze, tes Flutter, tes Rust)"
+            echo "- [ ] Branding Mosix utuh (nama, logo, installer, Discord, tanpa donasi)"
+            echo "- [ ] Versi di \`pubspec.yaml\` dan \`CHANGELOG.md\` sudah sesuai"
+            echo
+            echo "Setelah Merge: jalankan **Actions → Release** dengan versi yang sama."
+            echo "Panduan lengkap: \`scripts/upstream/README.md\`."
+          } > "$RUNNER_TEMP/body.md"
+
+          git push -f origin "$BRANCH"
+
+      - name: Open the pull request
+        if: steps.find.outputs.new != ''
+        env:
+          BRANCH: ${{ steps.find.outputs.branch }}
+          LABEL: ${{ steps.find.outputs.label }}
+          FALLBACK_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          open_pr() {
+            gh api "repos/$REPO/pulls" \
+              -f title="Update upstream $LABEL" \
+              -f head="$BRANCH" -f base=main \
+              -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
+          }
+          if ! url="$(open_pr)"; then
+            echo "MOSIX_TOKEN could not open the pull request; trying GITHUB_TOKEN."
+            if ! url="$(GH_TOKEN="$FALLBACK_TOKEN" open_pr)"; then
+              echo "::error::Could not open the pull request. Turn on Settings → Actions → General → 'Allow GitHub Actions to create and approve pull requests', then run this workflow again. The branch $BRANCH is already pushed."
+              exit 1
+            fi
+          fi
+          echo "Opened $url"
+          echo "Pull request: $url" >> "$GITHUB_STEP_SUMMARY"
+
+          # Close older, still open pull requests for this part: the new one
+          # already contains their changes.
+          gh api "repos/$REPO/pulls?state=open&per_page=100" \
+            --jq ".[] | select(.head.ref | startswith(\"upstream/$PART-\")) | select(.head.ref != \"$BRANCH\") | .number" |
+          while read -r number; do
+            gh api "repos/$REPO/issues/$number/comments" -f body="Digantikan oleh $url (versi upstream yang lebih baru)." >/dev/null
+            gh api -X PATCH "repos/$REPO/pulls/$number" -f state=closed >/dev/null
+            echo "Closed #$number (superseded)."
+          done

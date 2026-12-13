@@ -1,4 +1,5 @@
-# Checks every day whether upstream has a new version and, if so, merges it
+# Run by hand (Actions → Upstream update → Run workflow). Checks whether
+# upstream has a new version and, if so, merges it
 # into a branch with scripts/upstream/merge_upstream.py and opens a pull
 # request for review. Nothing reaches main until the pull request is merged.
 # No AI involved. Guide: scripts/upstream/README.md.
@@ -8,8 +9,6 @@
 name: Upstream update
 
 on:
-  schedule:
-    - cron: "17 1 * * *" # every day, 08:17 WIB
   workflow_dispatch:
 
 permissions:

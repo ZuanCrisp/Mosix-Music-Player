@@ -179,7 +179,8 @@ arah sehingga kustomisasi Mosix tetap ada. Langkah lengkap (bentrok, tes,
 versi, rilis) dan checklist kustomisasi ada di `scripts/upstream/README.md`.
 Versi upstream terakhir yang dimasukkan tercatat di `scripts/upstream/upstream.json`.
 
-Ini juga otomatis: workflow **Upstream update** cek tiap hari dan membuka pull
+Ini juga bisa lewat tombol: Actions → **Upstream update** → Run workflow (manual,
+tidak terjadwal) mengecek versi baru dan membuka pull
 request kalau ada versi baru (tanpa AI). Lu tinggal review, Merge, lalu Release.
 Hapus `.github/workflows/upstream.yml` untuk mematikannya.
 

@@ -15,10 +15,10 @@ Bisa dikerjakan oleh manusia atau agent AI yang punya terminal.
 Butuh: `git`, Python 3.9+, Flutter dan Rust (untuk tes). Checkout harus bersih
 (tidak ada perubahan yang belum di-commit).
 
-## Otomatis (tanpa AI)
+## Lewat tombol di GitHub (tanpa AI)
 
-Workflow `.github/workflows/upstream.yml` jalan tiap hari jam 08:17 WIB (atau
-manual: Actions → Upstream update → Run workflow). Kalau ada versi baru, dia
+Workflow `.github/workflows/upstream.yml` dijalankan manual (tidak terjadwal):
+Actions → Upstream update → Run workflow. Kalau ada versi baru, dia
 menjalankan langkah di bawah di branch `upstream/app-vX.Y.Z` atau
 `upstream/extension-<commit>` lalu membuka **pull request** berisi daftar
 bentrok, nama lama yang lolos, dan checklist. Tidak ada yang masuk ke `main`

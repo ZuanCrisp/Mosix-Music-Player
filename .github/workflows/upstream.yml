@@ -123,14 +123,20 @@ jobs:
             tail -n 40 "$RUNNER_TEMP/merge.txt"
             echo '```'
             echo
-            echo "## Checklist sebelum Merge"
+            echo "## Pengingat sebelum Merge (tidak wajib dicentang)"
             echo
             echo "- [ ] Semua bentrok sudah diselesaikan (tidak ada \`<<<<<<<\`)"
-            echo "- [ ] Cek CI hijau (analyze, tes Flutter, tes Rust)"
-            echo "- [ ] Branding Mosix utuh (nama, logo, installer, Discord, tanpa donasi)"
-            echo "- [ ] Versi di \`pubspec.yaml\` dan \`CHANGELOG.md\` sudah sesuai"
-            echo
-            echo "Setelah Merge: jalankan **Actions → Release** dengan versi yang sama."
+            if [ "$PART" = app ]; then
+              echo "- [ ] Cek CI hijau (analyze, tes Flutter, tes Rust)"
+              echo "- [ ] Branding Mosix utuh (nama, logo, installer, Discord, tanpa donasi)"
+              echo "- [ ] Versi di \`pubspec.yaml\` dan \`CHANGELOG.md\` sudah sesuai"
+              echo
+              echo "Setelah Merge: jalankan **Actions → Release** dengan versi yang sama."
+            else
+              echo "- [ ] Tes store hijau (\`cd extension-store && node --test tests/*.test.cjs\` dan \`python3 scripts/build_packages.py --check\`)"
+              echo
+              echo "Setelah Merge: **tidak perlu Release**. Store Mosix langsung menawarkan update extension dari \`main\`."
+            fi
             echo "Panduan lengkap: \`scripts/upstream/README.md\`."
           } > "$RUNNER_TEMP/body.md"
 

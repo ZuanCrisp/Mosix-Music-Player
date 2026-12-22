@@ -56,7 +56,6 @@ Versions 4.9.7 to 5.4.0 have their notes on the
 - **Link uses the home network first**: When you saved a public address for your computer, a phone now connects over the home network whenever it can and switches to the public address within seconds when you are away, instead of trying the public address first. It goes back to the home network when you come home. A public address that passes the connection straight through to the computer, such as a port forward, now works with the certificate saved at pairing. Thanks @BartolomeoRusso9.
 - **Simplified Chinese**: The Simplified Chinese translation now covers almost the whole app. Thanks @sige1991.
 - **Playing from a NAS during a scan**: Songs on an SMB or WebDAV share keep playing while a large scan runs, because playback now has a connection of its own. Reading from a share adjusts to how fast the network answers, and a NAS that limits sign-ins no longer refuses Mosix while it is already connected.
-- **Settings opens on your settings**: Support Development moved from the top of Settings to sit beside About, and its row no longer shows the monthly goal. The goal and its percentage are still on the Support Development page.
 - **Loved and playlists from Now Playing in the Material style**: The player's menu now starts with *Add to Loved* and *Add to playlist* for the playing song. Before, the Material player had no way to do either without leaving the page.
 
 ### Fixed

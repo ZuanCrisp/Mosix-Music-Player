@@ -127,7 +127,7 @@ for your desktop (`xdg-desktop-portal-gtk` or `-kde`).
 
 </details>
 
-### Check the APK signature
+### APK signature verification
 
 The ARM64 and ARM32 APKs from [Mosix releases](https://github.com/ZuanCrisp/Mosix-Music-Player/releases)
 share one package name and signing certificate. Compare them with

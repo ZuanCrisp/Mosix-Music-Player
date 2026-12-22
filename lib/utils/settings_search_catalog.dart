@@ -1548,18 +1548,6 @@ class SettingsSearchCatalog {
            subtitle: l10n.aboutFeatureRequestSubtitle,
            keywords: const ['suggestion', 'idea'],
          ),
-         SettingsSearchEntry(
-           icon: Icons.telegram,
-           title: l10n.aboutTelegramChannel,
-           subtitle: l10n.aboutTelegramChannelSubtitle,
-           keywords: const ['social'],
-         ),
-         SettingsSearchEntry(
-           icon: Icons.forum_outlined,
-           title: l10n.aboutTelegramChat,
-           subtitle: l10n.aboutTelegramChatSubtitle,
-           keywords: const ['community', 'support chat'],
-         ),
        ];
 
   /// [entries], without those titled in [playerOnly] when another app plays.

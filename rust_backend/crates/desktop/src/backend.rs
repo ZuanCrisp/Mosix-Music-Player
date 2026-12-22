@@ -591,8 +591,7 @@ impl Backend {
         if let Some(operation) = args.opt_string("operation")
             && operation != "library_scan_incremental"
         {
-            return mosix_mobile::run_native_data_job(raw.to_owned(), bytes, Some(lease))
-                .or_fail();
+            return mosix_mobile::run_native_data_job(raw.to_owned(), bytes, Some(lease)).or_fail();
         }
         let mut request: Value = serde_json::from_str(raw).or_fail()?;
         if !request.is_object() {

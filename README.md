@@ -127,6 +127,18 @@ for your desktop (`xdg-desktop-portal-gtk` or `-kde`).
 
 </details>
 
+### Check the APK signature
+
+The ARM64 and ARM32 APKs from [Mosix releases](https://github.com/ZuanCrisp/Mosix-Music-Player/releases)
+share one package name and signing certificate. Compare them with
+[AppVerifier](https://github.com/soupslurpr/AppVerifier), or with
+`apksigner verify --print-certs`:
+
+```text
+com.zuancrisp.mosix
+F4:00:9D:B0:18:02:1C:BE:D8:A2:C0:CC:70:85:DE:43:16:69:65:F6:47:36:DF:19:A2:C9:E6:38:2A:53:5A:0C
+```
+
 ## Extensions
 
 Mosix reads this extension repository by default:

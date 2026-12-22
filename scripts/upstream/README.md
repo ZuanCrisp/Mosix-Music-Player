@@ -65,7 +65,7 @@ Semua hasil sudah di-stage, tapi belum di-commit.
    ```
 4. **Cek Rust:**
    ```bash
-   cd rust_backend && cargo test --workspace && cd ..
+   cd rust_backend && cargo fmt --all && cargo test --workspace && cd ..
    ```
 5. **Cari nama lama yang bocor ke tampilan:**
    ```bash

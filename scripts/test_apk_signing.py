@@ -8,7 +8,7 @@ import apk_signing
 
 PACKAGE = "com.zuancrisp.mosix"
 # apksigner verify --verbose --print-certs on the official v5.5.1 APKs.
-DIGEST = "b23dfbb115ef3a8e10028f72a1f891ef0038d6ee93e8f4d905da04cca99d7316"
+DIGEST = "f4009db018021cbed8a2c0cc7085de43166965f64736df19a2c9e6382a535a0c"
 REPORT = f"""Verifies
 Number of signers: 1
 V3.0 Signer: certificate SHA-256 digest: {DIGEST}

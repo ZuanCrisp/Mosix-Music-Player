@@ -53,9 +53,8 @@ impl CastBridge {
     pub fn new() -> Result<Arc<Self>, CastBridgeError> {
         let events = Arc::new(Events::default());
         let sink = Arc::clone(&events);
-        let service =
-            mosix_cast::CastService::new(move |event, payload| sink.push(event, payload))
-                .map_err(|error| CastBridgeError::Failed(error.to_string()))?;
+        let service = mosix_cast::CastService::new(move |event, payload| sink.push(event, payload))
+            .map_err(|error| CastBridgeError::Failed(error.to_string()))?;
         Ok(Arc::new(Self { service, events }))
     }
 

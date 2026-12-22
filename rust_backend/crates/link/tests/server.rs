@@ -560,18 +560,13 @@ fn info_reports_the_identity_without_auth() {
         fixture.host.wait_event("linkPairingEnded", 1)["reason"],
         "cancelled"
     );
-    assert_eq!(
-        fixture.get("/mosix/v1/info", None).json()["pairing"],
-        false
-    );
+    assert_eq!(fixture.get("/mosix/v1/info", None).json()["pairing"], false);
 
     let missing = fixture.get("/elsewhere", None);
     assert_eq!(missing.status, 404);
     assert_eq!(missing.json(), json!({"error": "not_found"}));
     assert_eq!(
-        fixture
-            .post_json("/mosix/v1/info", None, &json!({}))
-            .status,
+        fixture.post_json("/mosix/v1/info", None, &json!({})).status,
         405
     );
 

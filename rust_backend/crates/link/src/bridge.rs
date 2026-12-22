@@ -639,9 +639,7 @@ mod tests {
         )));
         assert_eq!(
             bridge.call(&paths, "linkBeginPairing", &json!({})),
-            Err(BridgeError::Failure(
-                "Mosix Link is not running".to_owned()
-            ))
+            Err(BridgeError::Failure("Mosix Link is not running".to_owned()))
         );
     }
 

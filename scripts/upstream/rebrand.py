@@ -20,6 +20,14 @@ import sys
 
 # Order matters: the most specific names first.
 CONTENT = [
+    # The Android release certificate: Mosix signs with its own key. The colon
+    # form is split over two lines in scripts/apk_signing.py.
+    ("b23dfbb115ef3a8e10028f72a1f891ef0038d6ee93e8f4d905da04cca99d7316",
+     "f4009db018021cbed8a2c0cc7085de43166965f64736df19a2c9e6382a535a0c"),
+    ("B2:3D:FB:B1:15:EF:3A:8E:10:02:8F:72:A1:F8:91:EF",
+     "F4:00:9D:B0:18:02:1C:BE:D8:A2:C0:CC:70:85:DE:43"),
+    ("00:38:D6:EE:93:E8:F4:D9:05:DA:04:CC:A9:9D:73:16",
+     "16:69:65:F6:47:36:DF:19:A2:C9:E6:38:2A:53:5A:0C"),
     (r"com\.zarz\.mornye", "com.zuancrisp.mosix"),
     (r"com/zarz/mornye", "com/zuancrisp/mosix"),
     (r"com_zarz_mornye", "com_zuancrisp_mosix"),

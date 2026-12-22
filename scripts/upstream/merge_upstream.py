@@ -193,8 +193,13 @@ def main() -> None:
             handle.write("\n")
 
         if config.get("after"):
-            print(f"Running {config['after']} ...")
-            subprocess.run(config["after"], shell=True, check=True, cwd=destination)
+            if conflicts:
+                # Generated files cannot be rebuilt from sources that still
+                # carry conflict markers.
+                print(f"Skipped {config['after']}: run it after resolving the conflicts.")
+            else:
+                print(f"Running {config['after']} ...")
+                subprocess.run(config["after"], shell=True, check=True, cwd=destination)
 
         run("git", "add", "-A", cwd=ROOT)
         # Upstream tracks a few files this repository's .gitignore skips.

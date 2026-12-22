@@ -126,5 +126,11 @@ Hati-hati: perintah ini membuang **semua** perubahan yang belum di-commit.
   - `ours`: file hasil generate (`registry.json`, `extensions/*.sflx`) tetap
     versi Mosix kalau bentrok, lalu dibuat ulang oleh perintah `after`
     (`python3 scripts/build_packages.py`), jadi versi dan hash ikut terbaru.
+- Kalau `after` tidak jalan karena masih ada bentrok, jalankan sendiri setelah
+  bentrok selesai: `cd extension-store && python3 scripts/build_packages.py`.
+- Setelah merge store, bandingkan versi tiap extension dengan upstream. Kalau
+  ada yang tertinggal (pernah terjadi pada Apple Music), ambil versi upstream
+  utuh lalu terapkan lagi kustomisasi Mosix (homepage, deskripsi, tanpa
+  `minAppVersion`, user agent `Mosix`).
 - `latest.py` mencari versi upstream terbaru yang belum masuk (tag stabil
   `vX.Y.Z` untuk aplikasi, commit terbaru `main` untuk store extension).

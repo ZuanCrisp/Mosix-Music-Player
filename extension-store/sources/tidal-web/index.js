@@ -64,6 +64,7 @@ function metadataCacheSet(key, value, ttlMs) {
 }
 
 function initialize(settings) {
+  trackVersions.configure(settings);
   settings = settings || {};
   var publicToken = String(settings.publicToken || "").trim();
   if (publicToken) {
@@ -907,16 +908,20 @@ function cleanTitle(value) {
 
 function splitArtists(value) {
   var normalized = String(value || "").toLowerCase()
-    .replace(/\bfeat\b/g, "|")
-    .replace(/\bfeaturing\b/g, "|")
-    .replace(/\bft\b/g, "|")
-    .replace(/\band\b/g, "|")
-    .replace(/[,&;]/g, "|")
-    .replace(/\bx\b/g, "|");
-  var parts = normalized.split("|");
+    .replace(/\b(?:feat(?:uring)?|ft)\b\.?/g, "|")
+    .replace(/[,;]|\s+x\s+/g, "|");
+  var parts = normalized.split(/(\||\s+(?:&|and)\s+)/);
   var results = [];
-  for (var i = 0; i < parts.length; i++) {
+  for (var i = 0; i < parts.length; i += 2) {
     var part = normalizeSearchText(parts[i]);
+    // Match complete group credits even when followed by a guest artist.
+    if (i + 2 < parts.length && parts[i + 1] !== "|") {
+      var pair = part + " and " + normalizeSearchText(parts[i + 2]);
+      if (pair === "above and beyond" || pair === "simon and garfunkel") {
+        part = pair;
+        i += 2;
+      }
+    }
     if (part) results.push(part);
   }
   return results;
@@ -1024,8 +1029,8 @@ function normalizeTrackIdentityTitle(value) {
 }
 
 function trackTitlesMatch(expected, found) {
-  expected = stripTrackTitleAnnotations(expected);
-  found = stripTrackTitleAnnotations(found);
+  expected = stripTrackTitleAnnotations(trackVersions.title(expected));
+  found = stripTrackTitleAnnotations(trackVersions.title(found));
   var a = normalizeLooseTitle(expected);
   var b = normalizeLooseTitle(found);
   if (a && a === b) return true;
@@ -1507,12 +1512,14 @@ function fetchDownloadInfo(trackID, quality, rejectedCandidates, allowFallback) 
   var allErrors = [];
   var maxRetries = CONFIG.maxDownloadAttempts;
   var hasMirrors = !!(CONFIG.mirrorBaseURLs && CONFIG.mirrorBaseURLs.length);
+  var missingTrack = false;
   var candidate;
   var i;
   rejectedCandidates = rejectedCandidates || {};
 
   for (i = 0; i < fallbacks.length; i++) {
     candidate = fallbacks[i];
+    missingTrack = false;
     var qualityErrors = [];
     var confirmedUnavailable = false;
     var apiCandidateKey = sourceCandidateKey("api", CONFIG.downloadAPIURL, candidate);
@@ -1563,6 +1570,8 @@ function fetchDownloadInfo(trackID, quality, rejectedCandidates, allowFallback) 
             (retryMode && retryMode !== "new_ticket" && retryMode !== "poll_existing") ||
             (!!(apiError && apiError.code) && !apiError.retryable);
           deterministic = isDeterministicDownloadError(apiError) || contractStopsRetry;
+          missingTrack = apiError && !apiError.retryable &&
+            /^(TRACK_NOT_FOUND|TRACK_UNAVAILABLE|TRACK_NOT_AVAILABLE)$/.test(String(apiError.code || "").toUpperCase());
           retryAfterMs = Math.max(retryAfterMs, Number(apiError && apiError.retryAfterMs || 0));
           if (isDeterministicDownloadError(apiError)) confirmedUnavailable = true;
           if (deterministic) apiExhausted = true;
@@ -1599,9 +1608,11 @@ function fetchDownloadInfo(trackID, quality, rejectedCandidates, allowFallback) 
     }
   }
 
-  throw new Error(
+  var failure = new Error(
     "No TIDAL download source returned a usable payload | " + allErrors.join("; ")
   );
+  if (missingTrack) failure.code = "TRACK_UNAVAILABLE";
+  throw failure;
 }
 
 function deleteQuietly(path) {
@@ -1730,6 +1741,7 @@ function tryFetchLyricsLRC(track) {
 function selectBestSearchTrack(tracks, isrc, trackName, artistName, expectedDurationMs) {
   if (!tracks || !tracks.length) return null;
 
+  tracks = trackVersions.order(tracks, trackName);
   var normalizedISRC = String(isrc || "").trim().toUpperCase();
   if (normalizedISRC) {
     var identifiedTrack = null;
@@ -1821,6 +1833,10 @@ function mergeAlbumData(primary, fallback) {
 function albumArtistsDisplay(album) {
   if (!album) return "";
   return joinArtistNames(album.artists || []);
+}
+
+function albumUPC(album) {
+  return firstNonEmpty(album.upc, album.barcodeId, album.barcode);
 }
 
 function trackArtistID(track) {
@@ -2061,6 +2077,7 @@ function formatTrack(track, context) {
     disc_number: Number(track.volumeNumber || 0),
     total_discs: totalDiscs,
     isrc: String(track.isrc || ""),
+    upc: firstNonEmpty(albumUPC(album), track.upc),
     provider_id: "tidal-web",
     item_type: "track",
     external_urls: externalTrackURL(track),
@@ -2112,6 +2129,7 @@ function formatAlbumInfo(album, label) {
     album_url: externalAlbumURL(album),
     external_urls: externalAlbumURL(album),
     label: String(label || ""),
+    upc: albumUPC(album),
     copyright: String(album.copyright || ""),
     comment: externalAlbumURL(album),
     explicit: album.explicit === true
@@ -2159,6 +2177,7 @@ function formatArtistAlbum(album, fallbackType) {
     item_type: "album",
     album_url: externalAlbumURL(album),
     external_urls: externalAlbumURL(album),
+    upc: albumUPC(album),
     copyright: String(album.copyright || ""),
     comment: externalAlbumURL(album),
     explicit: album.explicit === true
@@ -2662,7 +2681,7 @@ function formatSearchPlaylist(item) {
   };
 }
 
-function searchOne(query, filter, limit) {
+function searchOne(query, filter, limit, strictHiRes) {
   var response;
   var items;
   var results = [];
@@ -2675,9 +2694,10 @@ function searchOne(query, filter, limit) {
       items = response.items || [];
       for (var i = 0; i < items.length; i++) {
         var track = formatTrack(items[i]);
+        if (track && strictHiRes) track.qualityMismatch = tidalHiResState(items[i]) === false;
         if (track) results.push(track);
       }
-      return results;
+      return trackVersions.order(results, query);
     case "artist":
       response = searchEndpoint("artists", query, limit);
       items = response.items || [];
@@ -2873,6 +2893,7 @@ function applyTrackMetadataToDownloadResult(result, track) {
   result.release_date = track.release_date || "";
   result.cover_url = track.cover_url || "";
   result.isrc = track.isrc || "";
+  result.upc = track.upc || "";
   result.genre = track.genre || "";
   result.label = track.label || "";
   result.copyright = track.copyright || "";
@@ -2880,6 +2901,11 @@ function applyTrackMetadataToDownloadResult(result, track) {
   result.comment = track.comment || track.album_url || "";
   result.explicit = track.explicit === true;
   return result;
+}
+
+function recordingCode(value) {
+  var code = String(value || "").trim().toUpperCase();
+  return /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(code) ? code : "";
 }
 
 function checkAvailability(isrc, trackName, artistName, options) {
@@ -2934,7 +2960,8 @@ function checkAvailability(isrc, trackName, artistName, options) {
       simplerQueries.push((strippedTitleQuery + " " + (artistName || "")).trim());
       simplerQueries.push(strippedTitleQuery);
     }
-    simplerQueries.push(normalizedTitleQuery);
+    var code = recordingCode(isrc);
+    simplerQueries.push(normalizedTitleQuery, code);
     simplerQueries.forEach(function(candidateQuery) {
       if (candidateQuery && queries.indexOf(candidateQuery) < 0) {
         queries.push(candidateQuery);
@@ -2942,11 +2969,16 @@ function checkAvailability(isrc, trackName, artistName, options) {
     });
 
     var best = null;
+    var searchedByCode = false;
     for (var queryIndex = 0; queryIndex < queries.length; queryIndex++) {
       if (utils && typeof utils.isDownloadCancelled === "function" && utils.isDownloadCancelled()) {
         throw new Error("download cancelled");
       }
-      var tracks = searchOne(queries[queryIndex], "track", 8);
+      var tracks = searchOne(queries[queryIndex], "track", 8, availabilityStrictHiRes(options));
+      searchedByCode = !!code && queries[queryIndex].toUpperCase() === code;
+      if (searchedByCode) {
+        tracks = tracks.filter(function(item) { return recordingCode(item.isrc) === code; });
+      }
       // Simplify only the search query. Keep the original recording identity
       // for validation so another mix or artist cannot qualify by accident.
       best = selectBestSearchTrack(tracks, isrc, trackName, artistName, expectedDurationMs);
@@ -2965,7 +2997,8 @@ function checkAvailability(isrc, trackName, artistName, options) {
     var bestTrackId = stripPrefix(best.id);
     var preparedRawTrack = fetchTrack(bestTrackId);
     var preparedFormattedTrack = hydrateRawTrack(preparedRawTrack);
-    if (!tidalTrackMatchesRequest(preparedFormattedTrack, isrc, trackName, artistName, expectedDurationMs)) {
+    if ((searchedByCode && recordingCode(preparedFormattedTrack && preparedFormattedTrack.isrc) !== code) ||
+        !tidalTrackMatchesRequest(preparedFormattedTrack, isrc, trackName, artistName, expectedDurationMs)) {
       return {
         available: false,
         reason: "Prepared TIDAL track no longer matched the request"
@@ -2994,6 +3027,44 @@ function checkAvailability(isrc, trackName, artistName, options) {
       reason: e && e.message ? e.message : String(e)
     };
   }
+}
+
+// A track can have separate single and album IDs in the same catalog.
+// Only switch the stream, keeping tags and artwork from the selected release.
+function alternateReleaseID(track, strictHiRes) {
+  var isrc = recordingCode(track.isrc);
+  if (!isrc || !track.name || !track.artists || !(track.duration_ms > 0)) return "";
+  var title = track.name;
+  if (!isLatinScript(title) && /[a-z]/i.test(title)) {
+    title = normalizeTrackIdentityTitle(title) || title;
+  }
+  var queries = [isrc, (title + " " + track.artists).trim()];
+  function sameRecording(candidate) {
+    return candidate && recordingCode(candidate.isrc) === isrc &&
+      candidate.explicit === track.explicit && candidate.duration_ms > 0 &&
+      Math.abs(candidate.duration_ms - track.duration_ms) <= 2000 &&
+      trackTitlesMatch(track.name, candidate.name) && artistNamesMatch(track.artists, candidate.artists);
+  }
+  function checkLookup() {
+    if (utils && typeof utils.isDownloadCancelled === "function" && utils.isDownloadCancelled()) {
+      throw new Error("download cancelled");
+    }
+    requireResolutionBudget(0, 0);
+  }
+  for (var i = 0; i < queries.length; i++) {
+    checkLookup();
+    var tracks = searchOne(queries[i], "track", 12);
+    for (var j = 0; j < tracks.length; j++) {
+      var id = parseTrackID(tracks[j].id);
+      if (!id || id === parseTrackID(track.id) || !sameRecording(tracks[j])) continue;
+      checkLookup();
+      var raw = fetchTrack(id);
+      if (!raw || String(raw.id) !== id || raw.allowStreaming === false || raw.streamReady === false ||
+          (strictHiRes && tidalHiResState(raw) === false) || !sameRecording(formatTrack(raw))) return "";
+      return id;
+    }
+  }
+  return "";
 }
 
 function download(trackID, quality, outputPath, onProgress, options) {
@@ -3048,8 +3119,18 @@ function download(trackID, quality, outputPath, onProgress, options) {
     var maxTransfers = CONFIG.preferMirrors ? 3 : 2;
     var refreshedExpiredStream = false;
 
+    var streamID = parseTrackID(trackID);
     for (var attempt = 0; attempt < maxTransfers; attempt++) {
-      downloadInfo = fetchDownloadInfo(trackID, downloadQuality, rejectedCandidates, options.allowFallback);
+      try {
+        downloadInfo = fetchDownloadInfo(streamID, downloadQuality, rejectedCandidates, options.allowFallback);
+      } catch (lookupError) {
+        if (attempt !== 0 || !lookupError || lookupError.code !== "TRACK_UNAVAILABLE") throw lookupError;
+        var alternateID = alternateReleaseID(formattedTrack, strictHiRes);
+        if (!alternateID) throw lookupError;
+        streamID = alternateID;
+        downloadQuality = quality;
+        downloadInfo = fetchDownloadInfo(streamID, downloadQuality, rejectedCandidates, options.allowFallback);
+      }
       actualOutputPath = ensureOutputExtension(
         outputPath,
         inferOutputExtension(downloadInfo, downloadQuality)
@@ -3147,6 +3228,7 @@ function download(trackID, quality, outputPath, onProgress, options) {
       success: false,
       error_message: errorMessage,
       error_type: isVerificationRequiredError(e) ? "verification_required" :
+        (e && e.code === "TRACK_UNAVAILABLE") ? "not_found" :
         (/returned lower tier than requested/.test(errorMessage) ? "quality_unavailable" :
         (e && e.code === "RESOLUTION_TIMEOUT" ? "timeout" :
           (/download cancelled/i.test(errorMessage) ? "cancelled" : "runtime_error"))),
@@ -3219,6 +3301,83 @@ function completeGrant() {
   }
   return session.completeGrant();
 }
+
+// BEGIN generated from scripts/track_versions.js
+// Rank only equivalent tracks within a search page. Keep provider ranking for
+// all other results, and never mutate cached arrays or the tracks themselves.
+var trackVersions = (function () {
+  var preferExplicit = true;
+  var suffix = /(?:\s*[(\[]\s*(explicit|clean)(?:\s+(?:version|edit))?\s*[)\]]|\s+[-\u2013\u2014]\s+(explicit|clean)(?:\s+(?:version|edit))?)\s*$/i;
+
+  function configure(config) {
+    var settings = (config && config.settings) || config || {};
+    preferExplicit = settings.preferExplicit !== false;
+  }
+
+  function title(value) {
+    var text = String(value || "").trim();
+    return text.replace(suffix, "").trim() || text;
+  }
+
+  function label(value) {
+    var match = suffix.exec(String(value || ""));
+    return match ? (match[1] || match[2]).toLowerCase() : "";
+  }
+
+  function key(value) {
+    return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+  }
+
+  function preference(query) {
+    return label(query) || (preferExplicit ? "explicit" : "clean");
+  }
+
+  function order(rows, query, describe) {
+    if (!Array.isArray(rows) || rows.length < 2) return rows;
+    var wanted = preference(query);
+    var groups = Object.create(null);
+    var result = rows.slice();
+    rows.forEach(function (row, index) {
+      if (!row || (row.item_type && row.item_type !== "track")) return;
+      var track = describe ? describe(row) : row;
+      if (!track || !track.name || !track.artists) return;
+      var artist = key(track.artists);
+      var name = key(title(track.name));
+      if (!artist || !name) return;
+      var id = JSON.stringify([artist, name]);
+      var buckets = groups[id] || (groups[id] = []);
+      var ms = Number(track.duration_ms || 0);
+      var group = buckets.find(function (item) {
+        return !ms || !item.min || (ms >= item.max - 5000 && ms <= item.min + 5000);
+      });
+      if (!group) {
+        group = { min: ms, max: ms, slots: [], tracks: [] };
+        buckets.push(group);
+      }
+      if (ms > 0) {
+        group.min = Math.min(group.min || ms, ms);
+        group.max = Math.max(group.max, ms);
+      }
+      var rating = track.explicit === true ? "explicit" : track.clean === true ? "clean" : label(track.name);
+      var rank = rating === wanted ? 2 : wanted === "clean" && !rating ? 1 : 0;
+      // A hard quality requirement takes precedence over a preference.
+      if (track.qualityMismatch === true) rank -= 3;
+      group.slots.push(index);
+      group.tracks.push({ row: row, rank: rank, index: index });
+    });
+    Object.keys(groups).forEach(function (id) {
+      groups[id].forEach(function (group) {
+        if (group.slots.length < 2) return;
+        group.tracks.sort(function (a, b) { return b.rank - a.rank || a.index - b.index; });
+        group.slots.forEach(function (slot, i) { result[slot] = group.tracks[i].row; });
+      });
+    });
+    return result;
+  }
+
+  return { configure: configure, title: title, preference: preference, order: order };
+})();
+// END generated track versions
 
 registerExtension({
   initialize: initialize,

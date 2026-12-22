@@ -56,6 +56,39 @@ test('successful first query needs no extra searches', () => {
   assert.equal(app.queries.length, 1);
 });
 
+test('album details carry the UPC through album tracks and prepared downloads', () => {
+  const { context } = load(() => [track]);
+  const upc = '001234567890';
+  const album = { id: '456', title: 'Album', label: 'Label' };
+  const item = { ...track, album };
+  context.fetchTrack = () => item;
+  context.fetchAlbumDetails = () => ({ ...album, upc: ' ' + upc + ' ' });
+  context.fetchAlbumPage = () => ({ rows: [{ modules: [
+    { type: 'ALBUM_HEADER', album },
+    { type: 'ALBUM_ITEMS', pagedList: { items: [{ item }] } },
+  ] }] });
+  context.fetchAllAlbumItemsWithCredits = () => [];
+  const release = context.getAlbum(album.id);
+  assert.equal(release.upc, upc);
+  assert.equal(release.tracks[0].upc, upc);
+  const checked = context.checkAvailability(track.isrc, title, artists, { tidal_id: track.id });
+  assert.equal(checked.prepared_context.formatted_track.upc, upc);
+  context.gobackend = { checkISRCExists: () => ({ exists: true, filePath: '/out/song.flac' }) };
+  const download = context.download(track.id, 'LOSSLESS', '/out/song.flac', null, {
+    preparedContext: checked.prepared_context,
+  });
+  assert.equal(download.upc, upc);
+});
+
+test('missing album details keep an embedded barcode and never substitute an ISRC', () => {
+  const { context } = load(() => [track]);
+  context.fetchAlbumDetails = () => null;
+  const album = { id: '123', label: 'Label', barcodeId: '0001234567890' };
+  assert.equal(context.hydrateRawTrack({ ...track, album }).upc, album.barcodeId);
+  assert.equal(context.formatArtistAlbum(album).upc, album.barcodeId);
+  assert.equal(context.formatTrack(track).upc, '');
+});
+
 test('simplified queries cannot accept another mix, artist, or unsupported duration', () => {
   for (const candidate of [
     { ...track, version: 'Club Mix', isrc: '', duration: 243 },
@@ -64,8 +97,23 @@ test('simplified queries cannot accept another mix, artist, or unsupported durat
   ]) {
     const app = load(() => [candidate]);
     assert.equal(app.check().available, false);
-    assert.equal(app.queries.length, 3);
+    assert.equal(app.queries.length, 4);
     assert.deepEqual(app.fetched, []);
+  }
+});
+
+test('a final ISRC query can find a localized release and rechecks its recording code', () => {
+  const raw = {
+    id: '78', title: 'Becoming Luca', artists: [{ name: 'Gesu No Kiwami Otome' }],
+    isrc: 'JP92E2601962', duration: 230,
+  };
+  for (const stage of ['matched', 'search', 'details']) {
+    const wrong = { ...raw, isrc: 'JP92E2601963' };
+    const app = load(query => query === raw.isrc ? [stage === 'search' ? wrong : raw] : []);
+    app.context.fetchTrack = () => stage === 'details' ? wrong : raw;
+    const result = app.context.checkAvailability(raw.isrc, 'ルカになる - Becoming Luca', raw.artists[0].name, { duration_ms: 230000 });
+    assert.equal(result.available, stage === 'matched');
+    assert.equal(app.queries.at(-1), raw.isrc);
   }
 });
 

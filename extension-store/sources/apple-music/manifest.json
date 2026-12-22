@@ -1,35 +1,83 @@
 {
   "name": "apple-music",
   "displayName": "Apple Music",
-  "version": "1.4.17",
-  "description": "Apple Music metadata and lyrics provider for Mosix with guarded track matching, bounded caching, resilient requests, and complete release metadata.",
+  "version": "1.5.9",
+  "description": "Apple Music search, metadata and lyrics for Mosix, with lossless, Dolby and AAC downloads.",
   "homepage": "https://github.com/ZuanCrisp/Mosix-Music-Player",
   "type": [
     "metadata_provider",
-    "lyrics_provider"
+    "lyrics_provider",
+    "download_provider"
   ],
-  "skipMetadataEnrichment": false,
-  "capabilities": {
-    "homeFeed": true,
-    "homeFeedRegionSetting": "storefront",
-    "relatedTracks": true,
-    "browseCategories": false,
-    "shareUrlTemplates": {
-      "track": "https://music.apple.com/us/song/{id}",
-      "album": "https://music.apple.com/us/album/{id}",
-      "artist": "https://music.apple.com/us/artist/{id}",
-      "playlist": "https://music.apple.com/us/playlist/{id}"
-    },
-    "networkTimeoutSeconds": 15
+  "requiredRuntimeFeatures": [
+    "signedSession@3",
+    "sessionGrant@1",
+    "preparedContext@1"
+  ],
+  "signedSession": {
+    "namespace": "zarz-v2",
+    "baseUrl": "https://api.zarz.moe/v2",
+    "appVersion": "apple-music@1.5.2",
+    "platform": "extension",
+    "schemeLabel": "ZARZ-HMAC-V1",
+    "headerPrefix": "X-Zarz-",
+    "timeWindowSeconds": 300,
+    "endpoints": {
+      "bootstrap": "/bootstrap",
+      "challenge": "/challenge",
+      "exchange": "/session/exchange",
+      "refresh": "/session/refresh"
+    }
   },
+  "skipMetadataEnrichment": false,
   "permissions": {
     "network": [
+      "api.zarz.moe",
+      "media.zarz.moe",
       "music.apple.com",
       "amp-api.music.apple.com",
       "*.mzstatic.com"
     ],
-    "storage": true
+    "storage": true,
+    "file": true
   },
+  "qualityOptions": [
+    {
+      "id": "ALAC_LOSSLESS",
+      "label": "ALAC Lossless (Beta)",
+      "description": "Apple Lossless, still in testing",
+      "kind": "lossless"
+    },
+    {
+      "id": "DOLBY_ATMOS",
+      "label": "Dolby Atmos",
+      "description": "Immersive spatial audio",
+      "kind": "spatial"
+    },
+    {
+      "id": "DOLBY_DIGITAL",
+      "label": "Dolby Digital (AC-3)",
+      "description": "Surround sound",
+      "kind": "spatial"
+    },
+    {
+      "id": "AAC_256",
+      "label": "AAC 256 kbps",
+      "description": "AAC audio at 256 kbps",
+      "kind": "lossy"
+    }
+  ],
+  "serviceHealth": [
+    {
+      "id": "zarz-api",
+      "label": "Zarz API",
+      "url": "https://api.zarz.moe/v2/health",
+      "method": "GET",
+      "timeoutMs": 4000,
+      "cacheTtlSeconds": 60,
+      "required": true
+    }
+  ],
   "searchBehavior": {
     "enabled": true,
     "placeholder": "Search Apple Music...",
@@ -70,7 +118,22 @@
       "label": "Storefront / Region",
       "type": "string",
       "default": "us",
-      "options": ["us", "gb", "jp", "id", "kr", "fr", "de", "it", "es", "in", "br", "mx", "au", "ca"],
+      "options": [
+        "us",
+        "gb",
+        "jp",
+        "id",
+        "kr",
+        "fr",
+        "de",
+        "it",
+        "es",
+        "in",
+        "br",
+        "mx",
+        "au",
+        "ca"
+      ],
       "description": "Country used for Home recommendations, search, and catalog availability. No VPN is required."
     },
     {
@@ -93,6 +156,41 @@
       "type": "string",
       "default": "",
       "description": "Language code for romanized pronunciation (e.g. ja-Latn for romaji, ko-Latn for Korean). Leave empty to disable."
+    },
+    {
+      "key": "preferExplicit",
+      "label": "Prefer explicit versions",
+      "type": "boolean",
+      "default": true,
+      "description": "When a song has multiple versions, prefer explicit tracks when on and clean tracks when off. If only one version is available, keep it."
     }
-  ]
+  ],
+  "capabilities": {
+    "homeFeed": true,
+    "homeFeedRegionSetting": "storefront",
+    "relatedTracks": true,
+    "browseCategories": false,
+    "shareUrlTemplates": {
+      "track": "https://music.apple.com/us/song/{id}",
+      "album": "https://music.apple.com/us/album/{id}",
+      "artist": "https://music.apple.com/us/artist/{id}",
+      "playlist": "https://music.apple.com/us/playlist/{id}"
+    },
+    "networkTimeoutSeconds": 120,
+    "downloadOutputExtension": ".m4a",
+    "downloadTransfer": {
+      "maxAttempts": 2,
+      "initialRetryDelayMs": 500,
+      "maxRetryDelayMs": 2000,
+      "resumePolicy": "validated",
+      "persistentCheckpoint": true,
+      "refreshStreamOnStatus": [
+        401,
+        403,
+        404,
+        410
+      ],
+      "maxConcurrentDownloads": 2
+    }
+  }
 }

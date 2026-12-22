@@ -1,6 +1,6 @@
 # Mosix: branding, ketergantungan, dan rencana kalau Mornye tutup
 
-Dokumen pemilik proyek. Kondisi per 10 Desember 2026, versi **5.5.1+182**.
+Dokumen pemilik proyek. Kondisi per 22 Desember 2026, versi **5.5.5+183**.
 
 Mosix adalah fork dari pemutar musik open source **Mornye** karya zarzet
 (`mornyeapp/Mornye` untuk aplikasi, `mornyeapp/Mornye-Extension` untuk store
@@ -98,7 +98,7 @@ lisensi** dan harus tetap ada.
 
 | Bagian | Server |
 |---|---|
-| Download lewat extension Amazon, Tidal, Qobuz, Deezer, Beatport | `api.zarz.moe` |
+| Download lewat extension Amazon, Tidal, Qobuz, Deezer, Beatport, Apple Music | `api.zarz.moe` |
 | Download YouTube Music | `api.zarz.moe/v1/dl/cobalt` |
 | Lirik bawaan, termasuk lirik Apple Music | `lyrics.zarz.moe` |
 | Cek status server dan bantuan cover di backend | `api.zarz.moe`, `status.zarz.moe` |
@@ -108,7 +108,7 @@ lisensi** dan harus tetap ada.
 
 - Memutar musik lokal, library, playlist, dan penyimpanan jaringan (SMB, WebDAV,
   Subsonic, dan sebagainya).
-- Extension yang langsung menghubungi layanannya: Spotify Web, Apple Music, JioSaavn,
+- Extension yang langsung menghubungi layanannya: Spotify Web, metadata dan lirik Apple Music, JioSaavn,
   SoundCloud, Jellyfin, Melon, Bugs, Genie.
 - Discord, Link (HP ↔ PC), Cast, equalizer, radio, podcast.
 

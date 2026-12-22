@@ -250,7 +250,7 @@ void main() {
           expect(preview, findsNothing);
           await tester.pumpAndSettle();
         }
-        expect(find.text('Mosix').hitTestable(), findsOneWidget);
+        expect(find.text('Mosix Theme').hitTestable(), findsOneWidget);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );

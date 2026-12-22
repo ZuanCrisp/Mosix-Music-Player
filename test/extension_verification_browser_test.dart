@@ -39,7 +39,7 @@ void main() {
       expect(call.method, 'startWebAuthSession');
       expect(call.arguments, {
         'url': uri.toString(),
-        'callback_scheme': 'mosix',
+        'callback_scheme': 'mornye',
       });
       attempts.add('web-auth');
       return startSession == null ? true : await startSession();

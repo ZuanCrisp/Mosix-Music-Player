@@ -14,7 +14,7 @@ default = ["uniffi"]
 uniffi = ["dep:uniffi", "dep:mosix-cast", "dep:mosix-link"]
 
 [dependencies]
-containr = { version = "=0.1.1", features = ["mp4"] }
+containr = { version = "=0.1.2", features = ["mp4"] }
 mosix-cast = { workspace = true, optional = true }
 mosix-core.workspace = true
 mosix-link = { path = "../link", default-features = false, optional = true }

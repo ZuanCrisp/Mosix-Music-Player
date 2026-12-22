@@ -77,8 +77,10 @@ MOSIX_PERFORMANCE_REPORT=build/perf/mosix.json \
 | `TEST_SMB_ADDRESS` | `network_smb_file_actions_test.dart` | SMB address of `smb2_fixture_server.py --deletion`; skipped when empty |
 | `REPLAYGAIN_COMPLETION_BASELINE` | `album_replaygain_completion_test.dart` | Records a baseline run and skips the album-gain assertions |
 | `GLASS_PREVIEW` | `mosix_liquid_glass_test.dart` | Holds the Home screen for 25 s for manual viewing |
-| `MOSIX_GLASS_FOCUS` | `mosix_rendering_performance_test.dart` | Measures only clarity 0.6 and 1.0 |
+| `MOSIX_GLASS_FOCUS` | `mosix_rendering_performance_test.dart` | Measures the default 75% and 100% clarity |
 | `MOSIX_GLASS_FLAT_BACKDROP` | `mosix_glass_visual_test.dart` | Flat surfaces instead of the generated stripes and grid |
+| `MOSIX_GLASS_FOLD_VISUAL_ONLY` | `mosix_glass_visual_test.dart` | Capture the adaptive blur default and full glass preference in both themes, including matching adaptive positions in motion and at rest |
+| `MOSIX_GLASS_ANDROID_TIER` | `mosix_glass_visual_test.dart` | Use `high`, `standard`, or `low` to check both materials across Android profiles |
 | `DOWNLOAD_GLASS_LEVEL` | `mosix_download_picker_test.dart` | Forces `flat`, `frosted` or `liquid` |
 | `DOWNLOAD_BRIGHTNESS` | `mosix_download_picker_test.dart` | Runs only `light` or `dark` |
 | `DOWNLOAD_QUALITY_COUNT` | `mosix_download_picker_test.dart` | Number of fixture quality options (default 16) |

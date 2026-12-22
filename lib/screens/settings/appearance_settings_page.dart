@@ -17,6 +17,7 @@ import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
+import 'package:mosix/widgets/transition_snapshot.dart';
 import 'package:mosix/widgets/settings_choice_item.dart';
 import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_form_choice.dart';
@@ -35,7 +36,23 @@ class AppearanceSettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final themeSettings = ref.watch(themeProvider);
-    final settings = ref.watch(settingsProvider);
+    // Returning from Edit Home only needs to refresh the settings shared
+    // with this page. Moving or hiding other shelves leaves the preview alone.
+    final settings = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          heroAnimationsEnabled: s.heroAnimationsEnabled,
+          forceBackdropBlur: s.forceBackdropBlur,
+          locale: s.locale,
+          hideStatusBar: s.hideStatusBar,
+          historyViewMode: s.historyViewMode,
+          desktopSongsTable: s.desktopSongsTable,
+          usesBuiltInPlayer: s.usesBuiltInPlayer,
+          homeContinueListening: s.homeContinueListening,
+          homeRecommendations: s.homeRecommendations,
+        ),
+      ),
+    );
 
     return PopScope(
       canPop: true,
@@ -84,7 +101,7 @@ class AppearanceSettingsPage extends ConsumerWidget {
                     horizontal: 16 + wideListInset(context),
                     vertical: 8,
                   ),
-                  child: _ThemePreviewCard(),
+                  child: _appearancePreview(ref, child: _ThemePreviewCard()),
                 ),
               ),
 
@@ -97,6 +114,16 @@ class AppearanceSettingsPage extends ConsumerWidget {
                     onChanged: ref.read(themeProvider.notifier).setMosixAccent,
                   ),
                   const _MosixGlassClaritySlider(),
+                  if (usesMosixPhoneGlassSettings)
+                    SettingsSwitchItem(
+                      key: const ValueKey('mosix-full-liquid-glass'),
+                      title: context.l10n.appearanceFullLiquidGlass,
+                      subtitle: context.l10n.appearanceFullLiquidGlassSubtitle,
+                      value: themeSettings.mosixFullLiquidGlass,
+                      onChanged: ref
+                          .read(themeProvider.notifier)
+                          .setMosixFullLiquidGlass,
+                    ),
                   SettingsSwitchItem(
                     key: const ValueKey('mosix-glass-outlines'),
                     icon: Icons.rounded_corner,

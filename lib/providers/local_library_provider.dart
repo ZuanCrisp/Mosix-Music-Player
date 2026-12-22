@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:mosix/models/library_scan_failure.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/providers/library_album_artwork_provider.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/cover_store.dart';
 import 'package:mosix/services/library_cleanup.dart';

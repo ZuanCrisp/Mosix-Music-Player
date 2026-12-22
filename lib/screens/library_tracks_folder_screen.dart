@@ -32,9 +32,11 @@ import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/header_toolbar_actions.dart';
 import 'package:mosix/widgets/song_share_sheet.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/cover_viewer.dart';
 import 'package:mosix/widgets/track_artwork_thumbnail.dart';
 import 'package:mosix/services/track_artwork_folder.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/home_pin.dart';
 import 'package:mosix/models/track.dart';
@@ -533,19 +535,20 @@ class _LibraryTracksFolderScreenState
         ),
     };
     final folderTracks = _folderData.tracks;
-    final existingHistoryKeys = _editingOrder
-        ? const <String>{}
-        : ref.watch(
-            downloadHistoryVisibleBatchExistsProvider(
-              _folderData.historyRequest,
+    // The desktop table and its keyboard actions share all the flags.
+    // Phone rows subscribe individually in the displayed order.
+    final inHistory = isDesktopPlatform && !_editingOrder
+        ? _folderData.inHistory(
+            ref.watch(
+              downloadHistoryVisibleBatchExistsProvider(
+                _folderData.historyRequest,
+              ),
             ),
-          );
-
-    final bottomPadding = isSelectionMode
-        ? MediaQuery.paddingOf(context).bottom
-        : 0.0;
-
-    final inHistory = _folderData.inHistory(existingHistoryKeys);
+          )
+        : null;
+    final rowHistory = !isDesktopPlatform && !_editingOrder
+        ? _folderData.historyForRows
+        : null;
     final artworkSources =
         TrackArtworkFolder.instance.enabled && folderTracks.isNotEmpty
         ? ref.watch(collectionArtworkSourcesProvider(folderTracks)).value
@@ -566,13 +569,9 @@ class _LibraryTracksFolderScreenState
       scrollController: scrollController,
       isSelectionMode: showsSelectionBar,
       onExitSelectionMode: exitSelectionMode,
-      selectionBar: _buildSelectionBottomBar(
-        context,
-        colorScheme,
-        entries,
-        ids,
-        bottomPadding,
-      ),
+      selectionBarBuilder: showsSelectionBar
+          ? _selectionBarBuilder(context, colorScheme, entries, ids)
+          : null,
       appBar: _buildAppBar(context, colorScheme, title, allEntries, playlist),
       slivers: [
         if (_editingOrder && isDesktopPlatform && context.isMosix)
@@ -656,7 +655,7 @@ class _LibraryTracksFolderScreenState
               });
             },
           )
-        else if (isDesktopPlatform)
+        else if (inHistory != null)
           TrackListTable(
             tracks: folderTracks,
             ids: ids,
@@ -681,7 +680,7 @@ class _LibraryTracksFolderScreenState
             covers: _folderData.desktopCovers(resolvedCovers),
             artworkSources: artworkSources,
           )
-        else
+        else if (rowHistory != null)
           SliverPadding(
             padding: EdgeInsets.symmetric(
               horizontal: wideListInset(context),
@@ -690,7 +689,6 @@ class _LibraryTracksFolderScreenState
               delegate: SliverChildBuilderDelegate((context, index) {
                 final entry = entries[index];
                 final isSelected = selectedIds.contains(entry.key);
-                final isInHistory = inHistory[index];
                 return TrackCardSegment.at(
                   key: ValueKey(entry.key),
                   index: index,
@@ -705,7 +703,7 @@ class _LibraryTracksFolderScreenState
                         mode: widget.mode,
                         folderTracks: folderTracks,
                         trackIndex: index,
-                        isInHistory: isInHistory,
+                        history: rowHistory(index),
                         isSelectionMode: isSelectionMode,
                         isSelected: isSelected,
                         onTap: isSelectionMode
@@ -723,11 +721,16 @@ class _LibraryTracksFolderScreenState
             when playlist.tracks.isNotEmpty &&
                 !showsSelectionBar &&
                 !_editingOrder)
-          CollectionSuggestionsSliver(
-            collectionKey: 'playlist:${playlist.id}',
-            // The newest additions say most about where the playlist goes.
-            tracks: _folderData.newestFirstTracks,
-            playlistId: playlist.id,
+          CollectionEndSliver(
+            key: ValueKey(playlist.id),
+            builder: (_) => [
+              CollectionSuggestionsSliver(
+                collectionKey: 'playlist:${playlist.id}',
+                // The newest additions say most about where the playlist goes.
+                tracks: _folderData.newestFirstTracks,
+                playlistId: playlist.id,
+              ),
+            ],
           ),
       ],
     );
@@ -747,7 +750,7 @@ class _LibraryTracksFolderScreenState
             : null,
         onDelete: isSelectionMode ? () => _removeSelected(entries) : null,
         onActivate: () {
-          if (_editingOrder) return;
+          if (inHistory == null) return;
           final index = entries.indexWhere(
             (entry) => entry.key == selectionAnchorId,
           );
@@ -986,12 +989,11 @@ class _LibraryTracksFolderScreenState
     );
   }
 
-  Widget _buildSelectionBottomBar(
+  CollectionSelectionBarBuilder _selectionBarBuilder(
     BuildContext context,
     ColorScheme colorScheme,
     List<CollectionTrackEntry> entries,
     List<String> ids,
-    double bottomPadding,
   ) {
     final selectedCount = selectedIds.length;
     final isWishlist = widget.mode == LibraryTracksFolderMode.wishlist;
@@ -1013,7 +1015,7 @@ class _LibraryTracksFolderScreenState
     final canPlay = files.isNotEmpty && !_trackActionInProgress;
     final deleteLabel = context.l10n.selectionDeleteTracksCount(localCount);
 
-    return buildSelectionBar(
+    return (bottomPadding) => buildSelectionBar(
       ids: ids,
       bottomPadding: bottomPadding,
       children: [
@@ -1311,26 +1313,35 @@ class _LibraryTracksFolderScreenState
       blurAndScrimBackground: hasCustomCover || hasCoverUrl,
       coverBuilder: (context, coverSize) {
         if (hasCustomCover) {
-          return Image.file(
-            File(customCoverPath),
-            fit: BoxFit.cover,
-            width: coverSize,
-            height: coverSize,
-            cacheWidth: cacheWidth,
-            gaplessPlayback: true,
-            errorBuilder: (_, _, _) => squarePlaceholder(),
+          return CoverViewerTap(
+            cover: customCoverPath,
+            title: title,
+            child: Image.file(
+              File(customCoverPath),
+              fit: BoxFit.cover,
+              width: coverSize,
+              height: coverSize,
+              cacheWidth: cacheWidth,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => squarePlaceholder(),
+            ),
           );
         }
         if (hasCoverUrl) {
-          return LocalOrNetworkCoverImage(
-            url: coverUrl,
-            fit: BoxFit.cover,
-            width: coverSize,
-            height: coverSize,
-            localCacheWidth: cacheWidth,
-            networkCacheWidth: cacheWidth,
-            urlTransform: (u) => highResCoverUrl(u) ?? u,
-            placeholder: (_) => squarePlaceholder(),
+          // The first song's cover stands in for the playlist's.
+          return CoverViewerTap(
+            cover: highResCoverUrl(coverUrl) ?? coverUrl,
+            title: title,
+            child: LocalOrNetworkCoverImage(
+              url: coverUrl,
+              fit: BoxFit.cover,
+              width: coverSize,
+              height: coverSize,
+              localCacheWidth: cacheWidth,
+              networkCacheWidth: cacheWidth,
+              urlTransform: (u) => highResCoverUrl(u) ?? u,
+              placeholder: (_) => squarePlaceholder(),
+            ),
           );
         }
         return squarePlaceholder();
@@ -1476,7 +1487,6 @@ class _LibraryTracksFolderScreenState
         LibraryTracksFolderMode.playlist => context.l10n.collectionPlaylist,
       },
       playlistName: playlistName,
-      resolveDefaultService: false,
     );
   }
 
@@ -1604,7 +1614,7 @@ class _CollectionTrackTile extends ConsumerWidget {
   final LibraryTracksFolderMode mode;
   final List<Track> folderTracks;
   final int trackIndex;
-  final bool isInHistory;
+  final ProviderListenable<bool> history;
   final bool isSelectionMode;
   final bool isSelected;
   final VoidCallback? onTap;
@@ -1616,7 +1626,7 @@ class _CollectionTrackTile extends ConsumerWidget {
     required this.mode,
     required this.folderTracks,
     required this.trackIndex,
-    required this.isInHistory,
+    required this.history,
     this.isSelectionMode = false,
     this.isSelected = false,
     this.onTap,
@@ -1635,8 +1645,7 @@ class _CollectionTrackTile extends ConsumerWidget {
               )
               .maybeWhen(data: (cover) => cover, orElse: () => rawCoverUrl);
 
-    // Fine-grained provider watches – only this tile rebuilds when its own
-    // history / local-library entry changes.
+    final isInHistory = ref.watch(history);
     final inMemoryHistoryItem = ref.watch(
       downloadHistoryProvider.select((state) {
         final byId = state.getBySpotifyId(track.id);

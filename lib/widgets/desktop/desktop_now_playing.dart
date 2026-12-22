@@ -30,6 +30,7 @@ import 'package:mosix/theme/player_artwork_theme.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
+import 'package:mosix/widgets/cover_viewer.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart';
 import 'package:mosix/widgets/desktop/desktop_inspector.dart';
 import 'package:mosix/widgets/desktop/desktop_player_bar.dart'
@@ -47,11 +48,11 @@ import 'package:mosix/widgets/mosix_player_queue.dart';
 import 'package:mosix/widgets/no_scrollbars.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/player_details_sheet.dart';
-import 'package:mosix/widgets/player_kinds/player_chapters_sheet.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_actions.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_widgets.dart';
 import 'package:mosix/widgets/player_kinds/player_sleep_timer.dart';
+import 'package:mosix/widgets/player_kinds/player_transcript.dart';
 import 'package:mosix/widgets/player_lyrics_section.dart';
 import 'package:mosix/widgets/player_metadata_title.dart';
 import 'package:mosix/widgets/playback_source_label.dart';
@@ -292,9 +293,6 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                   child: Consumer(
                     builder: (context, ref, upNext) {
                       final kind = ref.watch(playerMediaKindProvider);
-                      final chapters =
-                          kind.isSpoken &&
-                          ref.watch(playerChaptersProvider).isNotEmpty;
                       return Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -306,21 +304,24 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                               key: const ValueKey('desktop-now-playing-tempo'),
                               tooltip: context.l10n.playbackTempoTitle,
                               icon: Icons.speed,
+                              // Also while the song keeps its own values.
                               selected: kind.isSpoken
                                   ? ref.watch(playerSpokenSpeedProvider) != 1
-                                  : ref.watch(
-                                      settingsProvider.select(
-                                        (settings) =>
-                                            settings.playbackSpeed != 1 ||
-                                            settings.playbackPitch != 0,
-                                      ),
-                                    ),
+                                  : ref.watch(playerSongTempoProvider) !=
+                                            null ||
+                                        ref.watch(
+                                          playerSongEffectiveTempoProvider
+                                              .select(
+                                                (tempo) =>
+                                                    tempo.speed != 1 ||
+                                                    tempo.pitch != 0,
+                                              ),
+                                        ),
                               onPressed: () => showPlaybackTempoSheet(context),
                             ),
                             const SizedBox(width: 4),
                           ],
-                          // Talk lists its chapters where songs show lyrics.
-                          if (kind.isSong || chapters) ...[
+                          if (!kind.isLive) ...[
                             _RoundButton(
                               tooltip: kind.isSong
                                   ? desktopTooltip(
@@ -328,11 +329,11 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                                       context.l10n.nowPlayingTabLyrics,
                                       DesktopCommand.lyrics,
                                     )
-                                  : context.l10n.playerChapters,
+                                  : context.l10n.nowPlayingTranscript,
                               icon: !kind.isSong
                                   ? (mosix
-                                        ? CupertinoIcons.list_number
-                                        : Icons.format_list_numbered)
+                                        ? CupertinoIcons.quote_bubble
+                                        : Icons.subtitles_outlined)
                                   : mosix
                                   ? CupertinoIcons.quote_bubble
                                   : Icons.lyrics_outlined,
@@ -550,14 +551,18 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                 duration: switchDuration,
                 curve: crossFade.curve,
                 child: NoScrollbars(
-                  // An episode's or book's chapters take the lyrics' place.
                   child: Consumer(
                     builder: (context, ref, lyrics) =>
                         ref.watch(playerMediaKindProvider).isSpoken
-                        ? const Align(
-                            alignment: AlignmentDirectional.topStart,
-                            child: PlayerChaptersList(padding: EdgeInsets.zero),
-                          )
+                        ? showsLyrics
+                              ? PlayerTranscript(
+                                  seekPreview: _seekPreview,
+                                  colorScheme: colorScheme,
+                                  options: TranscriptOptionsButton(
+                                    colorScheme: colorScheme,
+                                  ),
+                                )
+                              : const SizedBox.shrink()
                         : lyrics!,
                     child: PlayerLyricsSection(
                       metadata: _metadata,
@@ -735,16 +740,9 @@ class _PlayerColumn extends StatelessWidget {
                     item: mediaItem,
                     color: colorScheme.onSurfaceVariant,
                   ),
-                  // The chapter list opens in the side panel.
                   PlayerSpokenDetails(
                     kind: kind,
                     color: colorScheme.onSurfaceVariant,
-                    onChaptersTap: () {
-                      if (desktopInspectorPanel.value !=
-                          DesktopInspectorPanel.lyrics) {
-                        toggleDesktopInspector(DesktopInspectorPanel.lyrics);
-                      }
-                    },
                   ),
                 ],
               ),
@@ -1037,6 +1035,8 @@ Future<void> showDesktopPlayerMoreMenu(
               ],
               [
                 row(menuContext, 'details', l10n.mosixGetInfo),
+                if (mediaItem.artUri != null)
+                  row(menuContext, 'viewCover', l10n.coverViewerOpen),
                 row(
                   menuContext,
                   'favorite',
@@ -1052,6 +1052,7 @@ Future<void> showDesktopPlayerMoreMenu(
                     l10n,
                     ref.read(settingsProvider),
                     support: playbackTempoSupport.value,
+                    own: ref.read(playerSongTempoProvider),
                   ),
                 ),
                 sleepRow(menuContext),
@@ -1127,6 +1128,8 @@ Future<void> showDesktopPlayerMoreMenu(
           mediaItem: mediaItem,
         ),
       );
+    case 'viewCover':
+      await openPlayingCoverViewer(context, mediaItem);
     case 'equalizer':
       // In the content pane, beside the sidebar, as the album page opens.
       pushViaPreferredNavigator(context, (_) => const EqualizerScreen());

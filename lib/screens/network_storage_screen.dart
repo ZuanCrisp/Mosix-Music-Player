@@ -9,6 +9,7 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/link/link_source_names.dart';
 import 'package:mosix/services/music_player_service.dart';
 import 'package:mosix/services/network_storage_service.dart';
+import 'package:mosix/services/network_stream_quality.dart';
 import 'package:mosix/services/network_storage_error.dart';
 import 'package:mosix/services/network_certificate.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
@@ -252,6 +253,17 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
     await _load();
   }
 
+  Future<void> _editQuality(NetworkConnection connection) async {
+    await Navigator.of(context).push(
+      SteadyPageRoute<void>(
+        builder: (_) =>
+            _LinkStreamQualityPage(service: service, connection: connection),
+      ),
+    );
+    if (!mounted) return;
+    await _load();
+  }
+
   Future<void> _open(
     NetworkConnection connection, [
     String path = '',
@@ -387,7 +399,7 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
         : widget.displayName ??
               widget.path.split('/').where((p) => p.isNotEmpty).last;
     // Paired computers are served over Subsonic but are Mosix Link, which
-    // manages them, so they show as that and are not edited here.
+    // manages them: they show as that, and only their quality is edited here.
     final links = ref.watch(linkSourceNamesProvider);
     final visible = _entries
         .where((e) => e.directory || (e.audio && !widget.pickUploadFolder))
@@ -644,8 +656,16 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
                                     '${_kindLabel(c, links)} · ${c.root.host}',
                                 onTap: () => _open(c),
                                 showDivider: index < _connections.length - 1,
+                                // Link manages a paired computer: only its
+                                // streaming quality is chosen here.
                                 trailing: links.containsKey(c.id)
-                                    ? null
+                                    ? _NetworkIconAction(
+                                        tooltip:
+                                            context.l10n.networkStreamQuality,
+                                        onPressed: () => _editQuality(c),
+                                        icon: Icons.edit_outlined,
+                                        cupertinoIcon: CupertinoIcons.pencil,
+                                      )
                                     : _NetworkIconAction(
                                         tooltip:
                                             context.l10n.networkEditConnection,
@@ -957,11 +977,13 @@ class _NetworkStorageScreenState extends ConsumerState<NetworkStorageScreen> {
                           NetworkDesktopColumn(c.root.host, 240),
                         ],
                         trailing: [
-                          // Link manages a paired computer, so it is not
-                          // edited here.
+                          // Link manages a paired computer: only its
+                          // streaming quality is chosen here.
                           if (link)
-                            const SizedBox(
-                              width: NetworkDesktopGlyphButton.size,
+                            NetworkDesktopGlyphButton(
+                              tooltip: l10n.networkStreamQuality,
+                              icon: CupertinoIcons.pencil,
+                              onPressed: () => _editQuality(c),
                             )
                           else
                             NetworkDesktopGlyphButton(
@@ -1052,6 +1074,8 @@ class _NetworkConnectionFormState extends State<_NetworkConnectionForm> {
   late var _auth = widget.connection?.subsonicAuth ?? SubsonicAuth.saltedToken;
   late var _protocol = widget.connection?.protocol ?? NetworkProtocol.smb;
   late var _smbEncrypt = widget.connection?.smbEncrypt ?? false;
+  late var _wifiKbps = widget.connection?.streamWifiKbps ?? 0;
+  late var _mobileKbps = widget.connection?.streamMobileKbps ?? 0;
   late String? _trustedCertificate =
       widget.connection?.trustedCertificateSha256;
   late String? _trustedOrigin = widget.connection?.root.scheme == 'https'
@@ -1080,6 +1104,8 @@ class _NetworkConnectionFormState extends State<_NetworkConnectionForm> {
     _protocol.name,
     _auth.name,
     _smbEncrypt,
+    _wifiKbps,
+    _mobileKbps,
   ].join('\u0000');
 
   bool get _changed => _snapshot() != _initial;
@@ -1133,6 +1159,10 @@ class _NetworkConnectionFormState extends State<_NetworkConnectionForm> {
         domain: _domain.text.trim(),
         smbEncrypt: _protocol == NetworkProtocol.smb && _smbEncrypt,
         subsonicAuth: _auth,
+        streamWifiKbps: _protocol == NetworkProtocol.subsonic ? _wifiKbps : 0,
+        streamMobileKbps: _protocol == NetworkProtocol.subsonic
+            ? _mobileKbps
+            : 0,
         apiKey:
             _protocol == NetworkProtocol.subsonic &&
                 _auth == SubsonicAuth.apiKey
@@ -1361,7 +1391,20 @@ class _NetworkConnectionFormState extends State<_NetworkConnectionForm> {
         ),
       );
 
-  /// A pop-up of [labels] on the control column, unusable while busy.
+  String _kbpsLabel(BuildContext context, int kbps) =>
+      _streamKbpsLabel(context, kbps);
+
+  /// Wi-Fi and mobile data qualities of a Subsonic connection, as chips.
+  List<Widget> _streamQualityChips(BuildContext context) =>
+      _streamQualityChipList(
+        context,
+        wifiKbps: _wifiKbps,
+        mobileKbps: _mobileKbps,
+        busy: _busy,
+        onWifi: (kbps) => setState(() => _wifiKbps = kbps),
+        onMobile: (kbps) => setState(() => _mobileKbps = kbps),
+      );
+
   Widget _desktopChoice(
     String label,
     List<String> labels,
@@ -1537,6 +1580,46 @@ class _NetworkConnectionFormState extends State<_NetworkConnectionForm> {
                             ],
                           ],
                         ),
+                        if (subsonic) ...[
+                          const SizedBox(height: 14),
+                          DesktopInfoSection(
+                            title: l10n.networkStreamQuality,
+                            children: [
+                              for (final (label, value, set) in [
+                                (
+                                  l10n.networkStreamOnWifi,
+                                  _wifiKbps,
+                                  (int kbps) => _wifiKbps = kbps,
+                                ),
+                                (
+                                  l10n.networkStreamOnMobile,
+                                  _mobileKbps,
+                                  (int kbps) => _mobileKbps = kbps,
+                                ),
+                              ])
+                                _desktopChoice(
+                                  label,
+                                  [
+                                    for (final kbps in networkStreamBitrates)
+                                      _kbpsLabel(context, kbps),
+                                  ],
+                                  networkStreamBitrates.indexOf(value),
+                                  (index) => setState(
+                                    () => set(networkStreamBitrates[index]),
+                                  ),
+                                ),
+                              _desktopRow(
+                                '',
+                                Text(
+                                  l10n.networkStreamQualityDescription,
+                                  style: desktopInfoNoteStyle(
+                                    context,
+                                  ).copyWith(fontSize: 11),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                         if (_failed) ...[
                           const SizedBox(height: 10),
                           _desktopRow(
@@ -1794,6 +1877,8 @@ class _NetworkConnectionFormState extends State<_NetworkConnectionForm> {
                               ),
                           ],
                         ),
+                        if (_protocol == NetworkProtocol.subsonic)
+                          ..._streamQualityChips(context),
                         Padding(
                           padding: const EdgeInsets.all(24),
                           child: Text(
@@ -2244,4 +2329,124 @@ class _NetworkMessage extends StatelessWidget {
       ],
     );
   }
+}
+
+String _streamKbpsLabel(BuildContext context, int kbps) => kbps <= 0
+    ? context.l10n.networkStreamOriginal
+    : context.l10n.networkStreamKbps(kbps);
+
+/// Wi-Fi and mobile data qualities of a Subsonic connection, as chips.
+List<Widget> _streamQualityChipList(
+  BuildContext context, {
+  required int wifiKbps,
+  required int mobileKbps,
+  required ValueChanged<int> onWifi,
+  required ValueChanged<int> onMobile,
+  bool busy = false,
+}) => [
+  for (final (title, value, set) in [
+    (context.l10n.networkStreamOnWifi, wifiKbps, onWifi),
+    (context.l10n.networkStreamOnMobile, mobileKbps, onMobile),
+  ]) ...[
+    SettingsSectionHeader(title: title),
+    Padding(
+      padding: EdgeInsets.symmetric(horizontal: context.tokens.gapLg),
+      child: AbsorbPointer(
+        absorbing: busy,
+        child: SettingsChoiceGrid(
+          children: [
+            for (final kbps in networkStreamBitrates)
+              SettingsChoiceChip(
+                label: _streamKbpsLabel(context, kbps),
+                isSelected: kbps == value,
+                onTap: () => set(kbps),
+              ),
+          ],
+        ),
+      ),
+    ),
+  ],
+  Padding(
+    padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+    child: Text(
+      context.l10n.networkStreamQualityDescription,
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+  ),
+];
+
+/// The streaming quality of a computer paired over Mosix Link. Link
+/// manages its address and key, so only the quality is chosen here; each
+/// choice is saved at once.
+class _LinkStreamQualityPage extends StatefulWidget {
+  const _LinkStreamQualityPage({
+    required this.service,
+    required this.connection,
+  });
+  final NetworkStorageService service;
+  final NetworkConnection connection;
+  @override
+  State<_LinkStreamQualityPage> createState() => _LinkStreamQualityPageState();
+}
+
+class _LinkStreamQualityPageState extends State<_LinkStreamQualityPage> {
+  late var _wifiKbps = widget.connection.streamWifiKbps;
+  late var _mobileKbps = widget.connection.streamMobileKbps;
+  bool _busy = false;
+
+  Future<void> _set({int? wifi, int? mobile}) async {
+    setState(() {
+      _busy = true;
+      _wifiKbps = wifi ?? _wifiKbps;
+      _mobileKbps = mobile ?? _mobileKbps;
+    });
+    try {
+      // Read again: Link may have saved a new address or certificate since
+      // the page opened.
+      final current = await widget.service.connection(widget.connection.id);
+      await widget.service.save(
+        current.copyWith(
+          streamWifiKbps: _wifiKbps,
+          streamMobileKbps: _mobileKbps,
+        ),
+      );
+    } catch (error) {
+      AppLogger(
+        'NetworkConnection',
+      ).w('Stream quality not saved: type=${error.runtimeType}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => MosixSettingsTheme(
+    child: Scaffold(
+      body: CustomScrollView(
+        slivers: [
+          // The page title names the setting, so On Wi-Fi is the first header.
+          AppSliverHeader.page(title: context.l10n.networkStreamQuality),
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ..._streamQualityChipList(
+                    context,
+                    wifiKbps: _wifiKbps,
+                    mobileKbps: _mobileKbps,
+                    busy: _busy,
+                    onWifi: (kbps) => _set(wifi: kbps),
+                    onMobile: (kbps) => _set(mobile: kbps),
+                  ),
+                  const SizedBox(height: 32),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

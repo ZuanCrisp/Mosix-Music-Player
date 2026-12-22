@@ -23,11 +23,13 @@ class MosixArtistSurface extends StatefulWidget {
     super.key,
     required this.imageSource,
     required this.child,
+    this.previewSource,
     this.logoSource,
     this.neutralActions = false,
   });
 
   final String? imageSource;
+  final String? previewSource;
   final String? logoSource;
   final Widget child;
 
@@ -230,6 +232,7 @@ class _MosixArtistSurfaceState extends State<MosixArtistSurface> {
       );
     }
 
+    final preview = widget.previewSource;
     return Theme(
       data: _outerTheme,
       child: widget.neutralActions
@@ -238,7 +241,11 @@ class _MosixArtistSurfaceState extends State<MosixArtistSurface> {
               builder: (context, sourceColor) => buildFromPalette(
                 context,
                 palette: _outerTheme.colorScheme,
-                resolvedSourceColor: sourceColor,
+                resolvedSourceColor:
+                    sourceColor ??
+                    (preview == null
+                        ? null
+                        : CoverPalette.peekSourceColor(preview)),
               ),
             )
           : CoverPaletteBuilder(

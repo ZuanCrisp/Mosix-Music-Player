@@ -16,41 +16,27 @@ import 'package:mosix/providers/library_search_provider.dart';
 import 'package:mosix/providers/library_lyrics_search_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/screens/local_album_screen.dart';
 import 'package:mosix/screens/track_metadata_screen.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/services/library_search.dart';
 import 'package:mosix/services/library_lyrics_search.dart';
-import 'package:mosix/services/music_player_service.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_choice_chip.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
+import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/desktop/desktop_media_row.dart';
 import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/library_search_results.dart';
 import 'package:mosix/widgets/song_row_tap.dart';
 import 'package:mosix/widgets/track_card.dart';
 
+import 'support/empty_library_lyrics.dart';
 import 'support/app_icon_finder.dart';
 import 'support/fixed_settings.dart';
+import 'support/library_playback_recorder.dart';
 import 'support/tooltip_finder.dart';
-
-class _PlaybackRecorder extends PlaybackController {
-  final paths = <String>[];
-  final queues = <List<String>>[];
-  final starts = <int>[];
-
-  @override
-  Future<void> playMediaQueue(
-    Iterable<PlayableMedia> queue, {
-    required int startIndex,
-    required String externalPath,
-  }) async {
-    paths.add(externalPath);
-    queues.add([for (final media in queue) media.source]);
-    starts.add(startIndex);
-  }
-}
 
 LibrarySearchHit _hit(
   LibrarySearchKind kind,
@@ -63,6 +49,60 @@ LibrarySearchHit _hit(
 );
 
 void main() {
+  testWidgets('a local album opens while its tracks are still loading', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final databaseDirectory = Completer<String>();
+    messenger.setMockMethodCallHandler(paths, (_) => databaseDirectory.future);
+    addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ...emptyLibraryLyrics,
+          librarySearchProvider.overrideWith(
+            (_, request) async => request.kind == LibrarySearchKind.albums
+                ? const [
+                    LibrarySearchHit(
+                      kind: LibrarySearchKind.albums,
+                      id: 'local-album',
+                      title: 'Example album',
+                      artist: 'Example artist',
+                      source: 'local',
+                    ),
+                  ]
+                : [],
+          ),
+        ],
+        child: MaterialApp(
+          theme: MosixTheme.build(Brightness.dark),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                LibrarySearchResults(query: 'Example', onOpenArtist: (_) {}),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Example album'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.byType(LocalAlbumScreen), findsOneWidget);
+    expect(find.byType(AlbumTrackListSkeleton), findsOneWidget);
+    // The album shows its own retry action if the pending read fails.
+    databaseDirectory.completeError(PlatformException(code: 'unavailable'));
+    await tester.pumpAndSettle();
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
   testWidgets('typo fallback waits for all visible literal results', (
     tester,
   ) async {
@@ -71,6 +111,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ...emptyLibraryLyrics,
           librarySearchProvider.overrideWith(
             (ref, request) async => request.kind == LibrarySearchKind.playlists
                 ? lastSection.future
@@ -120,6 +161,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ...emptyLibraryLyrics,
           librarySearchProvider.overrideWith((ref, request) {
             final results = Completer<List<LibrarySearchHit>>();
             pending[request.kind] = results;
@@ -165,10 +207,97 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'Songs paginates overlapping title and lyric matches within the selected source',
+    (tester) async {
+      LibrarySearchHit song(String id, String title, String source) =>
+          LibrarySearchHit(
+            kind: LibrarySearchKind.songs,
+            id: id,
+            title: title,
+            source: source,
+          );
+      final titleHit = song('shared', 'Title match', 'local');
+      final lyricHits = [
+        titleHit,
+        song('shared', 'Downloaded lyric match', 'downloaded'),
+        for (var i = 1; i <= 42; i++) song('lyric-$i', 'Lyric $i', 'local'),
+      ];
+      final lyricsRequests = <LibrarySearchRequest>[];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            librarySearchProvider.overrideWith(
+              (ref, request) async =>
+                  request.kind == LibrarySearchKind.songs ? [titleHit] : [],
+            ),
+            libraryLyricsIndexProvider.overrideWith(
+              (ref) => Stream.value(
+                const LibraryLyricsIndexProgress(complete: true),
+              ),
+            ),
+            libraryLyricsSearchProvider.overrideWithBuild((
+              ref,
+              notifier,
+            ) async {
+              final request = notifier.request;
+              lyricsRequests.add(request);
+              return lyricHits
+                  .skip(request.offset)
+                  .take(request.limit)
+                  .toList();
+            }),
+          ],
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: CustomScrollView(
+                slivers: [
+                  LibrarySearchResults(
+                    query: 'chorus',
+                    source: 'on-device',
+                    onOpenArtist: (_) {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Title match'), findsOneWidget);
+      expect(find.text('Downloaded lyric match'), findsOneWidget);
+      await tester.tap(find.widgetWithText(AppChoiceChip, 'Songs'));
+      await tester.pumpAndSettle();
+      final scrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        findByTooltip('Show more'),
+        500,
+        scrollable: scrollable,
+      );
+      expect(find.text('Lyric 38'), findsOneWidget);
+      expect(find.text('Lyric 39'), findsNothing);
+      await tester.tap(findByTooltip('Show more'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Lyric 42'),
+        200,
+        scrollable: scrollable,
+      );
+      for (var i = 39; i <= 42; i++) {
+        expect(find.text('Lyric $i'), findsOneWidget);
+      }
+      expect(findByTooltip('Show more'), findsNothing);
+      expect(lyricsRequests.every((r) => r.source == 'on-device'), isTrue);
+      expect(lyricsRequests.any((r) => r.offset == 41), isTrue);
+    },
+  );
+
   for (final desktop in [false, true]) {
     for (final mosix in [false, true]) {
       testWidgets(
-        'Lyrics filter is explicit, reuses indexing while typing, and cancels on exit ($desktop/$mosix)',
+        'All includes saved lyrics, reuses indexing while typing, and cancels on exit ($desktop/$mosix)',
         (tester) async {
           debugDesktopPlatformOverride = desktop;
           addTearDown(() => debugDesktopPlatformOverride = null);
@@ -182,11 +311,18 @@ void main() {
           var stopped = 0;
           final progress = StreamController<LibraryLyricsIndexProgress>();
           addTearDown(progress.close);
+          final firstLyrics = Completer<void>();
           final queries = <String>[];
           await tester.pumpWidget(
             ProviderScope(
               overrides: [
-                librarySearchProvider.overrideWith((ref, request) async => []),
+                librarySearchProvider.overrideWith(
+                  (ref, request) async =>
+                      request.kind == LibrarySearchKind.songs &&
+                          request.query == 'moonlight'
+                      ? [_hit(request.kind, 0, query: 'Title')]
+                      : [],
+                ),
                 libraryTypoSearchProvider.overrideWith(
                   (ref, request) async => [],
                 ),
@@ -200,7 +336,14 @@ void main() {
                   notifier,
                 ) async {
                   queries.add(notifier.request.query);
-                  return [_hit(LibrarySearchKind.songs, 0, query: 'Matching')];
+                  if (notifier.request.query == 'moonlight') {
+                    await firstLyrics.future;
+                  }
+                  return [
+                    if (notifier.request.query == 'moonlight')
+                      _hit(LibrarySearchKind.songs, 0, query: 'Duplicate'),
+                    _hit(LibrarySearchKind.songs, 1, query: 'Matching'),
+                  ];
                 }),
               ],
               child: MaterialApp(
@@ -224,21 +367,20 @@ void main() {
               ),
             ),
           );
-          await tester.pumpAndSettle();
-          expect(started, 0);
-          expect(queries, isEmpty);
-          final lyrics = find.widgetWithText(AppChoiceChip, 'Lyrics');
-          await tester.ensureVisible(lyrics);
-          await tester.pumpAndSettle();
-          await tester.tap(lyrics);
           await tester.pump();
           await tester.pump();
+          expect(find.text('Title songs 0'), findsOneWidget);
+          expect(find.text('Matching songs 1'), findsNothing);
+          firstLyrics.complete();
           progress.add(const LibraryLyricsIndexProgress(checked: 8));
           await tester.pump();
           await tester.pump();
           expect(started, 1);
           expect(find.textContaining('8 songs checked'), findsOneWidget);
-          expect(find.text('Matching songs 0'), findsOneWidget);
+          expect(find.widgetWithText(AppChoiceChip, 'Lyrics'), findsNothing);
+          expect(find.text('Title songs 0'), findsOneWidget);
+          expect(find.text('Duplicate songs 0'), findsNothing);
+          expect(find.text('Matching songs 1'), findsOneWidget);
           // A Mosix computer draws its own list row.
           final rowType = desktop && mosix ? DesktopMediaRow : TrackCard;
           expect(find.byType(rowType), findsWidgets);
@@ -259,11 +401,10 @@ void main() {
           await tester.pump();
           await tester.pump();
           expect(queries, ['moonlight', 'dancing']);
+          expect(find.text('Title songs 0'), findsNothing);
+          expect(find.text('Matching songs 1'), findsOneWidget);
           expect(started, 1);
-          final all = find.widgetWithText(AppChoiceChip, 'All');
-          await tester.ensureVisible(all);
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.tap(all);
+          await tester.pumpWidget(const SizedBox.shrink());
           await tester.pumpAndSettle();
           expect(stopped, 1);
           expect(find.textContaining('songs checked'), findsNothing);
@@ -327,7 +468,7 @@ void main() {
                     downloadedAt: DateTime(2026),
                   ),
                 );
-          final player = _PlaybackRecorder();
+          final player = LibraryPlaybackRecorder();
           await tester.pumpWidget(
             ProviderScope(
               overrides: [
@@ -341,6 +482,7 @@ void main() {
                     ),
                   ),
                 ),
+                ...emptyLibraryLyrics,
                 librarySearchProvider.overrideWith(
                   (ref, request) async =>
                       request.kind == LibrarySearchKind.songs
@@ -448,17 +590,19 @@ void main() {
           includeLocal: true,
         );
         final lists = <LibrarySongListRequest>[];
-        final player = _PlaybackRecorder();
+        final player = LibraryPlaybackRecorder();
+        final slow = Completer<UnifiedLibraryItem>();
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
               librarySongTapPlaysProvider.overrideWithValue(true),
               playbackProvider.overrideWith(() => player),
+              ...emptyLibraryLyrics,
               librarySearchProvider.overrideWith(
                 (ref, request) async => request.kind == LibrarySearchKind.songs
                     ? [
                         // The second song is one the Hi-Res filter hides.
-                        for (final id in ['b', 'x'])
+                        for (final id in ['b', 'x', 'slow'])
                           LibrarySearchHit(
                             kind: LibrarySearchKind.songs,
                             id: id,
@@ -469,7 +613,8 @@ void main() {
                     : [],
               ),
               librarySearchTrackProvider.overrideWith(
-                (ref, key) async => local(key.id),
+                (ref, key) async =>
+                    key.id == 'slow' ? slow.future : local(key.id),
               ),
               librarySongListProvider.overrideWith((ref, request) async {
                 lists.add(request);
@@ -478,7 +623,7 @@ void main() {
                       in request == filtered
                           ? ['a', 'b', 'c']
                           : ['w', 'x', 'a', 'b', 'c'])
-                    local(id),
+                    libraryPlaybackSong(local(id)),
                 ];
               }),
             ],
@@ -504,10 +649,15 @@ void main() {
         // Typing searched only; no list was read for playback yet.
         expect(lists, isEmpty);
 
-        // A tap on a song plays it as its Play button did.
+        // A slow lookup from an earlier tap must not replace the new song.
+        await tester.tap(find.text('Song slow'));
+        await tester.pump();
         await tester.tap(find.text('Song b'));
         await tester.pumpAndSettle();
+        slow.complete(local('slow'));
+        await tester.pumpAndSettle();
         expect(lists, [filtered]);
+        expect(player.paths, ['/music/b.mp3']);
         expect(player.queues.last, [
           '/music/a.mp3',
           '/music/b.mp3',
@@ -543,6 +693,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            ...emptyLibraryLyrics,
             librarySearchProvider.overrideWith((ref, request) async {
               requests.add(request);
               return List.generate(
@@ -600,6 +751,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ...emptyLibraryLyrics,
           librarySearchProvider.overrideWith(
             (ref, request) async => List.generate(
               request.limit,
@@ -667,6 +819,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ...emptyLibraryLyrics,
           librarySearchProvider.overrideWith((ref, request) {
             if (request.kind != LibrarySearchKind.songs) {
               return Future.value([]);
@@ -727,12 +880,13 @@ void main() {
           );
       final query = ValueNotifier('Song');
       addTearDown(query.dispose);
-      final player = _PlaybackRecorder();
+      final player = LibraryPlaybackRecorder();
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             librarySongTapPlaysProvider.overrideWithValue(true),
             playbackProvider.overrideWith(() => player),
+            ...emptyLibraryLyrics,
             librarySearchProvider.overrideWith(
               (ref, request) async => switch (request.kind) {
                 LibrarySearchKind.songs => [
@@ -824,6 +978,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            ...emptyLibraryLyrics,
             librarySearchProvider.overrideWith((ref, request) async {
               requests.add(request);
               return List.generate(request.limit, (i) {
@@ -929,6 +1084,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ...emptyLibraryLyrics,
           librarySearchProvider.overrideWith(
             (ref, request) async => List.generate(
               request.limit,
@@ -984,6 +1140,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          ...emptyLibraryLyrics,
           librarySearchProvider.overrideWith((ref, request) async {
             requests.add(request);
             return List.generate(
@@ -1033,6 +1190,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            ...emptyLibraryLyrics,
             librarySearchProvider.overrideWith((ref, request) async => []),
             libraryTypoSearchProvider.overrideWith((ref, request) async {
               fallback.add(request.kind);
@@ -1078,6 +1236,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            ...emptyLibraryLyrics,
             librarySearchProvider.overrideWith((ref, request) async {
               requests.add(request);
               return [for (var i = 0; i < 3; i++) _hit(request.kind, i)];
@@ -1137,6 +1296,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            ...emptyLibraryLyrics,
             librarySearchProvider.overrideWith((ref, request) async {
               if (request.kind == LibrarySearchKind.songs) {
                 calls++;

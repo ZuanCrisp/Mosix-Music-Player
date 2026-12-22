@@ -8,11 +8,11 @@ import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/lyrics_output_offset_provider.dart';
 import 'package:mosix/providers/lyrics_translation_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/song_lyrics_offset_provider.dart';
-import 'package:mosix/providers/theme_provider.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
@@ -230,9 +230,7 @@ class _LyricPreviewLineState extends ConsumerState<_LyricPreviewLine> {
         (settings) => settings.playerLyricSnippetTranslation,
       ),
     );
-    final appOffsetMs = ref.watch(
-      themeProvider.select((theme) => theme.lyricsOffsetMs),
-    );
+    final outputOffsetMs = ref.watch(lyricsOutputOffsetMsProvider);
     // The song is only known inside the builder below, which follows the
     // metadata; a change of any song's offset is rare.
     final songOffsets = ref.watch(songLyricsOffsetsProvider);
@@ -281,7 +279,7 @@ class _LyricPreviewLineState extends ConsumerState<_LyricPreviewLine> {
           _heldLyrics = null;
         }
         final offsetMs =
-            appOffsetMs +
+            outputOffsetMs +
             (songOffsets[songLyricsOffsetKeyOf(metadata.item)]?.offsetMs ?? 0);
         final lines = lyrics == null
             ? const <LyricLine>[]

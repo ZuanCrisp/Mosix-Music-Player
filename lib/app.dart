@@ -7,6 +7,7 @@ import 'package:mosix/screens/main_shell.dart';
 import 'package:mosix/screens/setup_screen.dart';
 import 'package:mosix/screens/tutorial_screen.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/providers/equalizer_provider.dart';
 import 'package:mosix/services/app_navigation_service.dart';
 import 'package:mosix/services/app_orientation.dart';
@@ -23,6 +24,7 @@ import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_scroll_physics.dart';
 import 'package:mosix/theme/dynamic_color_wrapper.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/l10n/supported_locales.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
@@ -33,6 +35,7 @@ import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_shortcuts.dart';
 import 'package:mosix/widgets/desktop/library_drop_target.dart';
 import 'package:mosix/widgets/link/link_actions.dart';
+import 'package:mosix/widgets/link/link_pair_request_dialog.dart';
 import 'package:mosix/widgets/mosix_glass_preparation.dart';
 import 'package:mosix/widgets/playback_feedback.dart';
 import 'package:mosix/widgets/tv_navigation.dart';
@@ -269,7 +272,13 @@ class _AppMediaQuery extends ConsumerWidget {
             : mediaQuery.navigationMode,
       ),
       child: MosixGlassPreparation(
-        child: AdaptiveUiScaler(userScale: interfaceScale, child: child),
+        child: AdaptiveUiScaler(
+          userScale: interfaceScale,
+          child: PageScalePolicy(
+            lowEnd: ref.watch(lowEndDeviceProvider),
+            child: child,
+          ),
+        ),
       ),
     );
   }
@@ -304,6 +313,10 @@ class MosixApp extends ConsumerWidget {
       ref.listen(linkSourcePresenceProvider, (_, _) {});
       // Shares this phone with other phones when the owner turned it on.
       if (!isDesktopPlatform) ref.listen(linkDesktopHostProvider, (_, _) {});
+    }
+    // On computers, asks the owner about phones that pair without a PIN.
+    if (isDesktopPlatform) {
+      ref.listen(linkPairRequestNoticesProvider, (_, _) {});
     }
     final router = ref.watch(_routerProvider);
     final localeString = ref.watch(settingsProvider.select((s) => s.locale));

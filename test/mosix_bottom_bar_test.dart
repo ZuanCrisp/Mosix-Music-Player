@@ -5,12 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show AdaptiveGlass, GlassBackdropGroup;
 import 'package:mosix/widgets/mosix_selection_pill.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
+import 'package:mosix/providers/theme_provider.dart';
 import 'package:mosix/screens/settings/settings_tab.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
@@ -20,7 +23,10 @@ import 'package:mosix/widgets/mini_player.dart';
 import 'package:mosix/widgets/mosix_artist_header.dart';
 import 'package:mosix/widgets/mosix_bottom_bar.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/mosix_glass_press.dart';
 import 'package:mosix/widgets/mosix_liquid_backdrop.dart';
+import 'package:mosix/widgets/overflow_marquee.dart';
+import 'package:mosix/widgets/player_track_swipe.dart';
 
 import 'support/tooltip_finder.dart';
 
@@ -45,6 +51,8 @@ void main() {
     bool withPlayer = true,
     bool blur = false,
     bool liquidGlass = true,
+    bool? lowEnd,
+    bool fullLiquidGlass = false,
     Brightness brightness = Brightness.light,
     Color? backdrop,
     Color? chromeSurface,
@@ -56,6 +64,9 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({
+      kMosixFullLiquidGlassKey: fullLiquidGlass,
+    });
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -71,9 +82,11 @@ void main() {
             ),
           ),
           playbackStateProvider.overrideWith((ref) => const Stream.empty()),
-          lowEndDeviceProvider.overrideWithValue(!blur),
-          backdropBlurEnabledProvider.overrideWithValue(blur),
-          mosixLiquidGlassProvider.overrideWithValue(liquidGlass),
+          lowEndDeviceProvider.overrideWithValue(lowEnd ?? !blur),
+          backdropBlurEnabledProvider.overrideWithValue(
+            blur && liquidGlass && lowEnd != true,
+          ),
+          deviceSupportsLiquidGlassProvider.overrideWithValue(liquidGlass),
         ],
         child: MaterialApp(
           theme: MosixTheme.build(
@@ -150,6 +163,7 @@ void main() {
           tester,
           blur: true,
           liquidGlass: false,
+          fullLiquidGlass: true,
           withPlayer: withPlayer,
         );
         List<BackdropKey?> filterKeys() => tester
@@ -186,71 +200,240 @@ void main() {
       },
     );
 
+    for (final (profile, lowEnd, liquidGlass, platforms) in [
+      ('flagship', false, true, {TargetPlatform.android, TargetPlatform.iOS}),
+      ('midrange', false, false, {TargetPlatform.android}),
+      ('low end', true, false, {TargetPlatform.android}),
+    ]) {
+      for (final full in [false, true]) {
+        testWidgets(
+          'glass groups backdrop reads through a fold ($profile, full: $full, player: $withPlayer)',
+          (tester) async {
+            MosixGlass.debugShaderFilterSupport = true;
+            addTearDown(() => MosixGlass.debugShaderFilterSupport = null);
+            await pumpShell(
+              tester,
+              blur: true,
+              withPlayer: withPlayer,
+              lowEnd: lowEnd,
+              liquidGlass: liquidGlass,
+              fullLiquidGlass: full,
+            );
+            // Every lens of the bar sits in a backdrop group, and lenses with the
+            // same key share one read.
+            List<Element> lenses() => find
+                .descendant(
+                  of: find.byType(MosixBottomBar),
+                  matching: find.byType(AdaptiveGlass),
+                )
+                .evaluate()
+                .toList();
+            List<BackdropKey> keys(List<Element> lenses) => [
+              for (final lens in lenses) GlassBackdropGroup.keyOf(lens)!,
+            ];
+
+            final adaptiveBlur = !full;
+            List<BackdropKey> backdropKeys() {
+              if (!adaptiveBlur) return keys(lenses());
+              expect(lenses(), isEmpty);
+              return tester
+                  .renderObjectList<RenderBackdropFilter>(
+                    find.descendant(
+                      of: find.byType(MosixBottomBar),
+                      matching: find.byType(BackdropFilter),
+                    ),
+                  )
+                  .map((filter) => filter.backdropKey!)
+                  .toList();
+            }
+
+            final swipeRegion = find.byType(PlayerTrackSwipeRegion).first;
+            final playerContent = withPlayer
+                ? tester.element(swipeRegion)
+                : null;
+            final expanded = backdropKeys();
+            expect(expanded, hasLength(withPlayer ? 2 : 1));
+            expect(expanded.toSet(), hasLength(1));
+            // At the default clarity the bar and the player are the material's
+            // own glass, not a tint of the app's.
+            for (final lens in lenses()) {
+              final settings = (lens.widget as AdaptiveGlass).settings;
+              final material = MosixLiquidBackdrop.material(
+                Theme.of(lens).brightness,
+              );
+              expect(settings.glassColor, material.glassColor);
+              expect(settings.bodyMode, material.bodyMode);
+              expect(settings.frost, material.frost);
+            }
+
+            chrome.value = true;
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 190));
+            final folding = lenses();
+            void expectMovingPasses() {
+              if (withPlayer) {
+                expect(tester.element(swipeRegion), same(playerContent));
+              }
+              final movingKeys = backdropKeys();
+              expect(movingKeys, hasLength(withPlayer ? 3 : 2));
+              expect(movingKeys.toSet(), hasLength(withPlayer ? 3 : 2));
+              expect(movingKeys.where(expanded.contains), hasLength(1));
+            }
+
+            expectMovingPasses();
+
+            await tester.pumpAndSettle();
+            final resting = backdropKeys();
+            expect(resting, hasLength(withPlayer ? 3 : 2));
+            expect(resting.toSet(), expanded.toSet());
+            if (withPlayer) {
+              expect(tester.element(swipeRegion), same(playerContent));
+            }
+            if (!adaptiveBlur) {
+              // Switching groups reparents the search lens.
+              expect(
+                lenses().where(folding.contains),
+                hasLength(withPlayer ? 2 : 1),
+              );
+            }
+
+            chrome.expand();
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 190));
+            expectMovingPasses();
+            await tester.pumpAndSettle();
+            expect(backdropKeys(), expanded);
+            expect(tester.takeException(), isNull);
+          },
+          variant: TargetPlatformVariant(platforms),
+        );
+      }
+    }
+  }
+
+  for (final full in [false, true]) {
     testWidgets(
-      'liquid side capsules join the bar read only at rest (player: $withPlayer)',
+      'pressing a tab updates only the active glass effects (full: $full)',
       (tester) async {
         MosixGlass.debugShaderFilterSupport = true;
-        addTearDown(() => MosixGlass.debugShaderFilterSupport = null);
-        await pumpShell(tester, blur: true, withPlayer: withPlayer);
-        // Every lens of the bar sits in a backdrop group, and lenses with the
-        // same key share one read.
-        List<Element> lenses() => find
-            .descendant(
-              of: find.byType(MosixBottomBar),
-              matching: find.byType(AdaptiveGlass),
-            )
-            .evaluate()
-            .toList();
-        List<BackdropKey> keys(List<Element> lenses) => [
-          for (final lens in lenses) GlassBackdropGroup.keyOf(lens)!,
-        ];
-
-        final expanded = keys(lenses());
-        expect(expanded, hasLength(withPlayer ? 2 : 1));
-        expect(expanded.toSet(), hasLength(1));
-        // At the default clarity the bar and the player are the material's
-        // own glass, not a tint of the app's.
-        for (final lens in lenses()) {
-          final settings = (lens.widget as AdaptiveGlass).settings;
-          final material = MosixLiquidBackdrop.material(
-            Theme.of(lens).brightness,
-          );
-          expect(settings.glassColor, material.glassColor);
-          expect(settings.bodyMode, material.bodyMode);
-          expect(settings.frost, material.frost);
-        }
-
-        chrome.value = true;
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 190));
-        final folding = lenses();
-        final foldingKeys = keys(folding);
-        expect(foldingKeys, hasLength(withPlayer ? 3 : 2));
-        // The search capsule crosses the tabs, so it samples on its own.
-        expect(foldingKeys.toSet(), hasLength(2));
-        expect(
-          foldingKeys.where(expanded.contains),
-          hasLength(folding.length - 1),
+        debugSelectionLensSupported = true;
+        addTearDown(() {
+          MosixGlass.debugShaderFilterSupport = null;
+          debugSelectionLensSupported = null;
+        });
+        await pumpShell(tester, blur: true, fullLiquidGlass: full);
+        final glass = find.descendant(
+          of: find.byType(MosixTabBar),
+          matching: find.byType(MosixGlass),
         );
-
-        await tester.pumpAndSettle();
-        final resting = lenses();
-        expect(resting, hasLength(withPlayer ? 3 : 2));
-        expect(keys(resting).toSet(), expanded.toSet());
-        // Switching groups reparents the search capsule's lens instead of
-        // rebuilding it. The leading circle takes over from the bar only here.
-        expect(resting.where(folding.contains), hasLength(withPlayer ? 2 : 1));
-
-        chrome.expand();
+        final rest = tester.getTopLeft(glass);
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.text('Home')),
+        );
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 190));
-        expect(keys(lenses()).toSet(), hasLength(2));
+        final initial = tester.widget<MosixGlass>(glass);
+        final capsule = tester
+            .element(glass)
+            .findAncestorRenderObjectOfType<RenderRepaintBoundary>()!;
+        final shadow = capsule.debugLayer!.firstChild;
+        await tester.pump(const Duration(milliseconds: 80));
+        final pressed = tester.widget<MosixGlass>(glass);
+        expect(tester.getTopLeft(glass).dy, lessThan(rest.dy));
+        if (full) {
+          expect(pressed.refractionDepth, greaterThan(initial.refractionDepth));
+        } else {
+          expect(pressed, same(initial));
+          expect(shadow, isA<PictureLayer>());
+          expect(capsule.debugLayer!.firstChild, same(shadow));
+        }
+        await gesture.up();
         await tester.pumpAndSettle();
-        expect(keys(lenses()), expanded);
-        expect(tester.takeException(), isNull);
+        expect(tester.getTopLeft(glass), rest);
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
   }
+
+  testWidgets(
+    'a flat phone bar lifts the selection and honours full glass in place',
+    (tester) async {
+      MosixGlass.debugShaderFilterSupport = true;
+      debugSelectionLensSupported = true;
+      addTearDown(() {
+        MosixGlass.debugShaderFilterSupport = null;
+        debugSelectionLensSupported = null;
+      });
+      await pumpShell(tester, lowEnd: true, liquidGlass: false);
+      final bar = find.byType(MosixBottomBar);
+      final player = tester.state(find.byType(MiniPlayer));
+      final lenses = find.descendant(
+        of: bar,
+        matching: find.byType(AdaptiveGlass),
+      );
+      final filters = find.descendant(
+        of: bar,
+        matching: find.byType(BackdropFilter),
+      );
+      final capsule = find.descendant(
+        of: find.byType(MosixTabBar),
+        matching: find.byType(MosixGlass),
+      );
+      final rest = tester.getRect(capsule);
+      expect(lenses, findsNothing);
+      expect(filters, findsNothing);
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('Home')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.getTopLeft(capsule).dy, lessThan(rest.top));
+      expect(lenses, findsNothing);
+      expect(filters, findsNothing);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      final theme = ProviderScope.containerOf(
+        tester.element(bar),
+      ).read(themeProvider.notifier);
+      await theme.setMosixFullLiquidGlass(true);
+      await tester.pumpAndSettle();
+      expect(lenses, findsNWidgets(2));
+      expect(tester.getRect(capsule), rest);
+      expect(tester.state(find.byType(MiniPlayer)), same(player));
+      await theme.setMosixFullLiquidGlass(false);
+      await tester.pumpAndSettle();
+      expect(lenses, findsNothing);
+      expect(filters, findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'full phone glass applies immediately without replacing the player',
+    (tester) async {
+      MosixGlass.debugShaderFilterSupport = true;
+      addTearDown(() => MosixGlass.debugShaderFilterSupport = null);
+      await pumpShell(tester, blur: true, lowEnd: true, liquidGlass: false);
+      final bar = find.byType(MosixBottomBar);
+      final player = tester.state(find.byType(MiniPlayer));
+      final lenses = find.descendant(
+        of: bar,
+        matching: find.byType(AdaptiveGlass),
+      );
+      final theme = ProviderScope.containerOf(
+        tester.element(bar),
+      ).read(themeProvider.notifier);
+      expect(lenses, findsNothing);
+      await theme.setMosixFullLiquidGlass(true);
+      await tester.pumpAndSettle();
+      expect(lenses, findsNWidgets(2));
+      expect(tester.state(find.byType(MiniPlayer)), same(player));
+      await theme.setMosixFullLiquidGlass(false);
+      await tester.pumpAndSettle();
+      expect(lenses, findsNothing);
+      expect(tester.state(find.byType(MiniPlayer)), same(player));
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   for (final liquidGlass in [false, true]) {
     testWidgets(
@@ -378,6 +561,13 @@ void main() {
                 )
                 .first,
           ),
+        );
+        // The hidden button should already match the active tab when the
+        // next scroll starts, even if the selection pill is still moving.
+        await tester.pump();
+        expect(
+          iconColor('mosix-compact-search', Icons.search),
+          index == 3 ? primary : scheme.onSurface,
         );
         await tester.pumpAndSettle();
         expect(activeTab.value, index);
@@ -717,13 +907,24 @@ void main() {
       find.byKey(const ValueKey('mosix-compact-search')),
     ];
     final made = <Widget>{};
+    final controls = <Widget>{};
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(milliseconds: 16));
       for (final button in buttons) {
         made.add(tester.widget(button));
+        controls.add(
+          tester.widget(
+            find.ancestor(of: button, matching: find.byType(MosixGlassPress)),
+          ),
+        );
       }
     }
     expect(made, hasLength(2));
+    expect(
+      controls.length,
+      lessThanOrEqualTo(4),
+      reason: 'Only the handoff from the tab glass changes the controls',
+    );
     await tester.pumpAndSettle();
 
     // The kept buttons still act.
@@ -756,24 +957,70 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('hidden tabs rest while the compact glass keeps settling', (
+    tester,
+  ) async {
+    await pumpShell(tester, blur: true);
+    chrome.value = true;
+    await tester.pump();
+    for (
+      var i = 0;
+      i < 40 && find.byType(MosixTabBar).evaluate().isNotEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.byType(MosixTabBar), findsNothing);
+    final hidden = find.descendant(
+      of: find.byType(MosixTabBar, skipOffstage: false),
+      matching: find.byType(MosixGlass, skipOffstage: false),
+      skipOffstage: false,
+    );
+    final search = find.descendant(
+      of: find.ancestor(
+        of: find.byKey(const ValueKey('mosix-compact-search')),
+        matching: find.byType(MosixGlassPress),
+      ),
+      matching: find.byType(MosixGlass),
+    );
+    final tabs = tester.widget(hidden);
+    final corner = tester.getTopLeft(search);
+    await tester.pump(const Duration(milliseconds: 48));
+    expect(tester.getTopLeft(search), isNot(corner));
+    expect(tester.widget(hidden), same(tabs));
+    await tester.pumpAndSettle();
+    chrome.expand();
+    await tester.pumpAndSettle();
+    expect(find.byType(MosixTabBar), findsOneWidget);
+  });
+
   testWidgets(
     'collapse keeps the player and tab contents out of frame rebuilds',
     (tester) async {
       await pumpShell(tester);
       var tabBuilds = 0;
       var playerBuilds = 0;
+      var marqueeBuilds = 0;
       final previous = debugOnRebuildDirtyWidget;
       debugOnRebuildDirtyWidget = (element, builtOnce) {
         previous?.call(element, builtOnce);
         if (element.widget is MosixTabBar) tabBuilds++;
         if (element.widget is MiniPlayer) playerBuilds++;
+        if (element.widget is OverflowMarquee) marqueeBuilds++;
       };
       addTearDown(() => debugOnRebuildDirtyWidget = previous);
       chrome.value = true;
       await tester.pump();
+      expect(find.byType(OverflowMarquee), findsNWidgets(2));
+      final compactBuilds = marqueeBuilds;
       for (var frame = 0; frame < 25; frame++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
+      expect(
+        marqueeBuilds,
+        compactBuilds,
+        reason: 'The changing width only lays out the title and artist',
+      );
       expect(
         tabBuilds,
         lessThanOrEqualTo(2),

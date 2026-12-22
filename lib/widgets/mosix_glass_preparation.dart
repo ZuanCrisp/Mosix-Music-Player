@@ -22,7 +22,8 @@ class MosixGlassPreparation extends ConsumerWidget {
     );
     if (!MosixGlassWarmup.isReady &&
         context.isMosix &&
-        ref.watch(mosixGlassLevelProvider) == MosixGlassLevel.liquid &&
+        (usesMosixPhoneGlassSettings ||
+            ref.watch(mosixGlassLevelProvider) == MosixGlassLevel.liquid) &&
         MosixTheme.glassClarityOf(context) > 0.2 &&
         !contrastBlocked) {
       final view = View.maybeOf(context);

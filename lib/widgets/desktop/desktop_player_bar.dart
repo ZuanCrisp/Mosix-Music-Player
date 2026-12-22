@@ -1245,7 +1245,7 @@ class _TrailingControls extends ConsumerWidget {
             children: _inspectorToggles(
               context,
               panel,
-              lyrics: ref.watch(playerMediaKindProvider).isSong,
+              kind: ref.watch(playerMediaKindProvider),
             ),
           ),
         ),
@@ -1297,9 +1297,9 @@ class _TrailingControls extends ConsumerWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final appTheme = this.appTheme ?? Theme.of(context);
     final link = ref.watch(linkDevicesAvailableProvider);
-    final lyrics = ref.watch(playerMediaKindProvider).isSong;
+    final kind = ref.watch(playerMediaKindProvider);
     final buttons =
-        (lyrics ? 3 : 2) +
+        (kind.isLive ? 2 : 3) +
         (desktopMiniPlayerSupported ? 1 : 0) +
         (link ? 1 : 0);
     Widget group(bool cast) => ValueListenableBuilder<DesktopInspectorPanel?>(
@@ -1307,7 +1307,7 @@ class _TrailingControls extends ConsumerWidget {
       builder: (context, panel, _) => ConnectedIconButtons(
         colorScheme: colorScheme,
         children: [
-          ..._inspectorToggles(context, panel, lyrics: lyrics),
+          ..._inspectorToggles(context, panel, kind: kind),
           if (desktopMiniPlayerSupported) _miniPlayerButton(context),
           // The menus and sheets these open keep the app scheme.
           if (link)
@@ -1361,13 +1361,12 @@ class _TrailingControls extends ConsumerWidget {
   List<Widget> _inspectorToggles(
     BuildContext context,
     DesktopInspectorPanel? panel, {
-    required bool lyrics,
+    required MediaKind kind,
   }) {
     final mosix = context.isMosix;
     final l10n = context.l10n;
     return [
-      // A station or talk has no lyrics.
-      if (lyrics)
+      if (!kind.isLive)
         _InspectorToggle(
           key: const ValueKey('desktop-player-lyrics'),
           panel: DesktopInspectorPanel.lyrics,
@@ -1375,7 +1374,9 @@ class _TrailingControls extends ConsumerWidget {
           enabled: enabled,
           tooltip: desktopTooltip(
             context,
-            l10n.nowPlayingTabLyrics,
+            kind.isSpoken
+                ? l10n.nowPlayingTranscript
+                : l10n.nowPlayingTabLyrics,
             DesktopCommand.lyrics,
           ),
           icon: mosix ? CupertinoIcons.quote_bubble : Icons.lyrics_outlined,

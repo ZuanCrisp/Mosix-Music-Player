@@ -12,8 +12,10 @@ import 'package:mosix/models/home_pin.dart';
 import 'package:mosix/models/library_layout.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
+import 'package:mosix/models/library_source.dart';
 import 'package:mosix/providers/library_browse_provider.dart';
 import 'package:mosix/providers/library_genres_provider.dart';
+import 'package:mosix/providers/library_source_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
@@ -28,9 +30,11 @@ import 'package:mosix/services/album_completeness.dart';
 import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/library_artist_name.dart';
+import 'package:mosix/utils/library_source_options.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
@@ -55,6 +59,7 @@ import 'package:mosix/widgets/home_pin_action.dart';
 import 'package:mosix/widgets/library_artist_picture.dart';
 import 'package:mosix/widgets/local_library_artwork_builder.dart';
 import 'package:mosix/widgets/library_search_results.dart';
+import 'package:mosix/widgets/library_source_note.dart';
 import 'package:mosix/widgets/library_selection_playback_actions.dart'
     show enqueueLibraryItemsWithFeedback;
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
@@ -190,6 +195,14 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
 
   /// Whether the edit rows show, including on their way in or out.
   bool get _editShown => _editing || _edit.value > 0;
+
+  /// Albums and Artists follow the Library's source choice. An artist's
+  /// own albums, Recently Added and the overview's shelf show every source.
+  bool get _followsSource =>
+      widget.artist == null &&
+      (_artists || widget.page == MosixLibraryPage.albums);
+  String? get _source =>
+      _followsSource ? ref.read(librarySourceProvider) : null;
   LibraryBrowseRequest get _request => (
     artists: _artists,
     artist: widget.artist,
@@ -197,6 +210,7 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
     sort: _sort,
     limit: 40,
     completeness: _completeness,
+    source: _source,
   );
 
   /// Repaints the split list's shown row when the window goes to the back.
@@ -793,6 +807,146 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
     _scroll.jumpTo(0);
   }
 
+  IconData _sourceIcon(LibrarySourceOption option) => option.folder
+      ? Icons.folder_outlined
+      : switch (option.value) {
+          LibrarySource.onDevice => Icons.devices,
+          LibrarySource.downloaded => Icons.download_outlined,
+          LibrarySource.local => Icons.folder_copy_outlined,
+          _ => Icons.library_music_outlined,
+        };
+
+  /// Albums' filters: the Library's source, which Songs, Artists and the
+  /// search share, then the albums to show. Each applies on tap.
+  Future<void> _chooseFilters(BuildContext buttonContext) async {
+    final l10n = context.l10n;
+    final sources = readLibrarySourceOptions(context, ref);
+    final source = ref.read(librarySourceProvider);
+    final completeness = _completeness ?? '';
+    final albums = [
+      ('', l10n.libraryFilterAll, Icons.album_outlined),
+      (incompleteAlbumFilter, l10n.libraryFilterIncompleteAlbums, Icons.rule),
+      (
+        unknownAlbumCompletenessFilter,
+        l10n.libraryAlbumCompletenessUnknown,
+        Icons.help_outline,
+      ),
+    ];
+    // (true, value) picks a source, (false, value) the albums to show.
+    final (bool, String?)? selected;
+    final position = isDesktopPlatform
+        ? contextMenuPositionBelow(buttonContext)
+        : null;
+    if (position != null) {
+      final chosen = Completer<(bool, String?)?>();
+      showContextMenu(
+        buttonContext,
+        position: position,
+        groups: [
+          [
+            for (final option in sources)
+              ContextMenuAction(
+                icon: _sourceIcon(option),
+                label: librarySourceOptionText(l10n, option),
+                checked: option.value == source,
+                // A folder that is away has no songs to show.
+                onSelected: option.available
+                    ? () => chosen.complete((true, option.value))
+                    : null,
+              ),
+          ],
+          [
+            for (final option in albums)
+              ContextMenuAction(
+                icon: option.$3,
+                label: option.$2,
+                checked: option.$1 == completeness,
+                onSelected: () => chosen.complete((false, option.$1)),
+              ),
+          ],
+        ],
+      ).whenComplete(() {
+        if (!chosen.isCompleted) chosen.complete(null);
+      });
+      selected = await chosen.future;
+    } else {
+      selected = await showAppScrollableBottomSheet<(bool, String?)>(
+        context: context,
+        title: l10n.libraryFilterTitle,
+        builder: (sheetContext, controller) {
+          Widget heading(String text) => Padding(
+            padding: EdgeInsets.fromLTRB(
+              sheetContext.tokens.gapXl,
+              12,
+              sheetContext.tokens.gapXl,
+              4,
+            ),
+            child: Text(
+              text,
+              style: Theme.of(
+                sheetContext,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+          );
+          return SingleChildScrollView(
+            key: const ValueKey('library-album-filters'),
+            controller: controller,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                heading(l10n.libraryFilterSource),
+                AppSheetOptions(
+                  children: [
+                    for (final option in sources)
+                      if (option.available)
+                        AppSheetOption.choice(
+                          title: Text(option.label),
+                          selected: option.value == source,
+                          onTap: () =>
+                              Navigator.pop(sheetContext, (true, option.value)),
+                        )
+                      else
+                        AppSheetOption(
+                          title: Text(option.label),
+                          subtitle: Text(l10n.librarySourceNotAvailable),
+                          enabled: false,
+                        ),
+                  ],
+                ),
+                heading(l10n.historyFilterAlbums),
+                AppSheetOptions(
+                  children: [
+                    for (final option in albums)
+                      AppSheetOption.choice(
+                        title: Text(option.$2),
+                        selected: option.$1 == completeness,
+                        onTap: () =>
+                            Navigator.pop(sheetContext, (false, option.$1)),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      );
+    }
+    if (!mounted || selected == null) return;
+    final (isSource, value) = selected;
+    if (isSource) {
+      // The listener in build starts the list over.
+      ref.read(librarySourceProvider.notifier).choose(value);
+      return;
+    }
+    if (value == null || value == completeness) return;
+    setState(() {
+      _completeness = value.isEmpty ? null : value;
+      _rows = const [];
+    });
+    _scroll.jumpTo(0);
+  }
+
   Widget _buildCompletenessBadge(AlbumCompleteness completeness) {
     final colors = Theme.of(context).colorScheme;
     final expected = completeness.expected;
@@ -929,6 +1083,11 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
         final columns = (crossAxisExtent / 160).floor().clamp(2, 8);
         final width = (crossAxisExtent - spacing * (columns - 1)) / columns;
         final scaler = MediaQuery.textScalerOf(context);
+        // Every phone/tablet tile has the same square cover. Resolve its
+        // decode size once here instead of laying out each image to find it.
+        final coverExtent = isDesktopPlatform || width <= 0
+            ? null
+            : (width * MediaQuery.devicePixelRatioOf(context)).ceil();
         return SliverGrid.builder(
           gridDelegate: isDesktopPlatform
               ? DesktopAlbumGrid.delegate(context, crossAxisExtent)
@@ -944,7 +1103,7 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
             return DesktopContextMenuRegion(
               touch: true,
               onContextMenu: (position) => _showAlbumMenu(entry, position),
-              child: _buildAlbumTile(entry, colors),
+              child: _buildAlbumTile(entry, colors, coverExtent: coverExtent),
             );
           },
         );
@@ -955,6 +1114,15 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    // A source chosen here or on another Library page starts the list over.
+    ref.listen(librarySourceProvider, (_, _) {
+      if (!mounted || !_followsSource) return;
+      setState(() => _rows = const []);
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+    });
+    final source = _followsSource || _overview
+        ? ref.watch(librarySourceProvider)
+        : null;
     final searchingLibrary = _overview && _query.isNotEmpty && !_editShown;
     // What editing hides goes once the rows have settled.
     final restHidden = _editing && _edit.value >= 1;
@@ -1057,10 +1225,12 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
           builder: (buttonContext) => IconButton(
             tooltip: context.l10n.libraryFilterTitle,
             icon: Badge(
-              isLabelVisible: _completeness != null,
+              isLabelVisible: _completeness != null || _source != null,
               child: const Icon(Icons.filter_list),
             ),
-            onPressed: () => _chooseCompleteness(buttonContext),
+            onPressed: () => _followsSource
+                ? _chooseFilters(buttonContext)
+                : _chooseCompleteness(buttonContext),
           ),
         ),
       ],
@@ -1152,17 +1322,31 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
                       )
                     : searchField,
               ),
+            // Artists has no Filters button to show a chosen source.
+            if (_artists && _followsSource)
+              SliverToBoxAdapter(
+                child: LibrarySourceNote(
+                  padding: EdgeInsets.fromLTRB(
+                    mosixPageMargin() + listInset,
+                    0,
+                    mosixPageMargin() + listInset - 8,
+                    4,
+                  ),
+                ),
+              ),
             if (searchingLibrary)
               LibrarySearchResults(
                 query: _query,
+                source: source,
                 // A played song continues into the Songs list in its saved
-                // sort; the Songs page's filters last only while it is open.
+                // sort and the Library's source; the Songs page's other
+                // filters last only while it is open.
                 songList: (
                   filterMode: 'all',
                   sortMode: ref.watch(
                     settingsProvider.select((s) => s.historySortMode),
                   ),
-                  source: null,
+                  source: source,
                   quality: null,
                   format: null,
                   metadata: null,
@@ -1609,7 +1793,8 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
   /// Library.
   Widget _buildEmptyText(BuildContext context, ColorScheme colors) {
     final l10n = context.l10n;
-    final filtered = _query.isNotEmpty || _completeness != null;
+    final filtered =
+        _query.isNotEmpty || _completeness != null || _source != null;
     final scanning =
         !filtered &&
         widget.artist == null &&
@@ -1763,7 +1948,11 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
     );
   }
 
-  Widget _buildAlbumTile(LibraryBrowseEntry entry, ColorScheme colors) {
+  Widget _buildAlbumTile(
+    LibraryBrowseEntry entry,
+    ColorScheme colors, {
+    int? coverExtent,
+  }) {
     // On desktop a click opens the album with no ring; a press held past
     // the long-press time rings the cover on release instead.
     Future<void> open() async {
@@ -1804,7 +1993,10 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(8),
-                      child: LibraryBrowseArtwork(entry: entry),
+                      child: LibraryBrowseArtwork(
+                        entry: entry,
+                        localCacheExtent: coverExtent,
+                      ),
                     ),
                     if (entry.completeness != null)
                       PositionedDirectional(
@@ -1839,11 +2031,19 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
 /// A Library album's cover: a scanned album's stored or embedded picture,
 /// or a download's stored cover with its embedded one as fallback.
 class LibraryBrowseArtwork extends StatefulWidget {
-  const LibraryBrowseArtwork({super.key, required this.entry, this.cacheWidth});
+  const LibraryBrowseArtwork({
+    super.key,
+    required this.entry,
+    this.cacheWidth,
+    this.localCacheExtent,
+  });
   final LibraryBrowseEntry entry;
 
-  /// The decode width in pixels; null decodes at the image's own size.
+  /// The known decode width in pixels, or null to let the cover size itself.
   final int? cacheWidth;
+
+  /// The side in pixels of a square local cover crop in the phone grid.
+  final int? localCacheExtent;
 
   @override
   State<LibraryBrowseArtwork> createState() => _LibraryBrowseArtworkState();
@@ -1871,6 +2071,7 @@ class _LibraryBrowseArtworkState extends State<LibraryBrowseArtwork> {
   @override
   Widget build(BuildContext context) {
     final entry = widget.entry;
+    final localCacheWidth = widget.localCacheExtent ?? widget.cacheWidth;
     Widget fallback(BuildContext context) => ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: Center(
@@ -1890,7 +2091,8 @@ class _LibraryBrowseArtworkState extends State<LibraryBrowseArtwork> {
             : LocalOrNetworkCoverImage(
                 url: cover,
                 placeholder: fallback,
-                localCacheWidth: widget.cacheWidth,
+                localCacheWidth: localCacheWidth,
+                localCacheHeight: widget.localCacheExtent,
                 networkCacheWidth: widget.cacheWidth,
               ),
       );
@@ -1909,7 +2111,8 @@ class _LibraryBrowseArtworkState extends State<LibraryBrowseArtwork> {
             url: cover,
             placeholder: fallback,
             songFile: stored ? entry.samplePath : null,
-            localCacheWidth: widget.cacheWidth,
+            localCacheWidth: localCacheWidth,
+            localCacheHeight: widget.localCacheExtent,
             networkCacheWidth: widget.cacheWidth,
           );
   }

@@ -19,6 +19,7 @@ import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:intl/intl.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/track.dart';

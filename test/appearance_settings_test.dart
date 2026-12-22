@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/home_layout.dart';
 import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/providers/theme_provider.dart';
@@ -11,16 +12,29 @@ import 'package:mosix/screens/settings/appearance_settings_page.dart';
 import 'package:mosix/theme/dynamic_color_wrapper.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/animation_utils.dart' show slidePageRoute;
 import 'package:mosix/widgets/app_slider.dart';
+import 'package:mosix/widgets/app_switch.dart';
 import 'package:mosix/widgets/desktop/desktop_navigation.dart'
     show DesktopSidebar;
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
 import 'support/app_icon_finder.dart';
+import 'support/page_back.dart';
 import 'support/tooltip_finder.dart';
 
 void main() {
+  test('full liquid glass defaults to off and round-trips', () {
+    const enabled = ThemeSettings(mosixFullLiquidGlass: true);
+    expect(ThemeSettings.fromJson({}).mosixFullLiquidGlass, isFalse);
+    expect(ThemeSettings.fromJson(enabled.toJson()), enabled);
+    expect(
+      enabled.copyWith(mosixFullLiquidGlass: false),
+      const ThemeSettings(),
+    );
+  });
+
   test(
     'old themes retain outlines and new themes serialize the preference',
     () {
@@ -88,6 +102,7 @@ void main() {
     WidgetTester tester,
     SharedPreferences prefs, {
     bool lowEnd = false,
+    Widget home = const MosixSettingsTheme(child: AppearanceSettingsPage()),
   }) async {
     tester.view.physicalSize = const Size(390, 1000);
     tester.view.devicePixelRatio = 1;
@@ -108,7 +123,7 @@ void main() {
             themeMode: mode,
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
-            home: const MosixSettingsTheme(child: AppearanceSettingsPage()),
+            home: home,
           ),
         ),
       ),
@@ -158,6 +173,131 @@ void main() {
     await openSettings(tester, await SharedPreferences.getInstance());
     expect(find.text('AMOLED Dark'), findsNothing);
   });
+
+  testWidgets('full liquid glass can be saved on a low-end phone', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({kThemeStyleKey: 'mosix'});
+    final prefs = await SharedPreferences.getInstance();
+    await openSettings(tester, prefs, lowEnd: true);
+    final toggle = find.byKey(const ValueKey('mosix-full-liquid-glass'));
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SettingsSwitchItem>(toggle).value, isFalse);
+    expect(
+      tester
+          .widget<AppSlider>(find.byKey(const ValueKey('mosix-glass-clarity')))
+          .onChanged,
+      isNotNull,
+    );
+    await tester.tap(find.text('Full Liquid Glass'));
+    await tester.pumpAndSettle();
+    expect(prefs.getBool(kMosixFullLiquidGlassKey), isTrue);
+    await tester.pumpWidget(const SizedBox());
+    await openSettings(tester, prefs, lowEnd: true);
+    expect(tester.widget<SettingsSwitchItem>(toggle).value, isTrue);
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Full Liquid Glass'));
+    await tester.pumpAndSettle();
+    expect(prefs.getBool(kMosixFullLiquidGlassKey), isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  Future<NavigatorState> pushAppearance(
+    WidgetTester tester, {
+    required bool lowEnd,
+    bool mosix = false,
+  }) async {
+    SharedPreferences.setMockInitialValues({
+      if (mosix) kThemeStyleKey: 'mosix',
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await openSettings(
+      tester,
+      prefs,
+      lowEnd: lowEnd,
+      home: const Scaffold(body: Text('Settings')),
+    );
+    final navigator = Navigator.of(tester.element(find.text('Settings')));
+    const page = AppearanceSettingsPage();
+    navigator.push(
+      slidePageRoute<void>(
+        page: mosix ? const MosixSettingsTheme(child: page) : page,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    return navigator;
+  }
+
+  for (final lowEnd in [false, true]) {
+    testWidgets(
+      'the Material preview follows the device profile (low end $lowEnd)',
+      (tester) async {
+        await pushAppearance(tester, lowEnd: lowEnd);
+        final card = findAppIcon(Icons.play_circle_fill);
+        expect(card, findsOneWidget);
+        final preview = find.ancestor(
+          of: card,
+          matching: find.byType(SnapshotWidget),
+        );
+        if (lowEnd) {
+          final picture = tester.widget<SnapshotWidget>(preview).controller;
+          expect(picture.allowSnapshotting, isTrue);
+          await tester.pumpAndSettle();
+          expect(picture.allowSnapshotting, isFalse);
+        } else {
+          expect(preview, findsNothing);
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('Mosix').hitTestable(), findsOneWidget);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+  }
+
+  testWidgets('the glass sample is cached only while Appearance slides', (
+    tester,
+  ) async {
+    final navigator = await pushAppearance(tester, lowEnd: true, mosix: true);
+    final preview = find.ancestor(
+      of: find.byType(MosixMovingGlass),
+      matching: find.byType(SnapshotWidget),
+    );
+    final picture = tester.widget<SnapshotWidget>(preview).controller;
+    expect(picture.allowSnapshotting, isTrue);
+    final slider = find.byKey(const ValueKey('mosix-glass-clarity'));
+    expect(
+      find.ancestor(of: slider, matching: find.byType(SnapshotWidget)),
+      findsNothing,
+    );
+    await tester.pumpAndSettle();
+    expect(picture.allowSnapshotting, isFalse);
+    expect(tester.widget<AppSlider>(slider).onChanged, isNotNull);
+    expect(
+      tester
+          .widget<MosixMovingGlass>(find.byType(MosixMovingGlass))
+          .alwaysAdaptiveBlur,
+      isTrue,
+    );
+    await tester.tap(find.text('Full Liquid Glass'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<MosixMovingGlass>(find.byType(MosixMovingGlass))
+          .alwaysAdaptiveBlur,
+      isFalse,
+    );
+    expect(picture.allowSnapshotting, isFalse);
+    navigator.pop();
+    await tester.pump();
+    expect(picture.allowSnapshotting, isTrue);
+    tester.binding.handleMemoryPressure();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(picture.allowSnapshotting, isFalse);
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('switching theme style updates the app in place', (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -310,9 +450,11 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('glass clarity waits for blur on flat devices ($mode)', (
+    testWidgets('glass clarity waits for blur outside the phone UI ($mode)', (
       tester,
     ) async {
+      debugDesktopPlatformOverride = true;
+      addTearDown(() => debugDesktopPlatformOverride = null);
       SharedPreferences.setMockInitialValues({
         kThemeStyleKey: 'mosix',
         kThemeModeKey: mode.name,
@@ -483,6 +625,52 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'editing one Home section keeps the other switches and Appearance',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({kThemeStyleKey: 'mosix'});
+      final prefs = await SharedPreferences.getInstance();
+      await openSettings(tester, prefs, lowEnd: true);
+      final edit = find.byKey(const ValueKey('home-edit'));
+      await tester.scrollUntilVisible(
+        edit,
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+
+      final toggle = find.descendant(
+        of: find.byKey(const ValueKey(HomeSection.topPicks)),
+        matching: find.byType(AppSwitch),
+      );
+      expect(tester.widget<AppSwitch>(toggle).value, isTrue);
+      final switches = find.byType(AppSwitch).evaluate().toSet();
+      expect(switches.length, greaterThan(1));
+      var switchBuilds = 0;
+      var pageBuilds = 0;
+      final previous = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        previous?.call(element, builtOnce);
+        if (switches.contains(element)) switchBuilds++;
+        if (element.widget is AppearanceSettingsPage) pageBuilds++;
+      };
+      try {
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(tester.widget<AppSwitch>(toggle).value, isFalse);
+        expect(switchBuilds, 1);
+        await pageBack(tester);
+        await tester.pumpAndSettle();
+      } finally {
+        debugOnRebuildDirtyWidget = previous;
+      }
+      expect(find.byType(AppearanceSettingsPage), findsOneWidget);
+      expect(pageBuilds, 0);
+    },
+  );
 
   testWidgets('the Mosix preview shows the tabs the Mosix bar has', (
     tester,

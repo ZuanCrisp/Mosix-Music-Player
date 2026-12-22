@@ -115,6 +115,7 @@ ThemeSettings loadBootstrapThemeSettings(SharedPreferences prefs) {
         prefs.getBool(kMosixGlassOutlinesKey) ??
         prefs.getBool(kLegacyMosixGlassOutlinesKey) ??
         true,
+    mosixFullLiquidGlass: prefs.getBool(kMosixFullLiquidGlassKey) ?? false,
   );
 }
 
@@ -230,6 +231,15 @@ class ThemeNotifier extends Notifier<ThemeSettings> {
           prefs.setBool(kMosixGlassOutlinesKey, snapshot.mosixGlassOutlines),
         );
       }
+      if (previous == null ||
+          previous.mosixFullLiquidGlass != snapshot.mosixFullLiquidGlass) {
+        writes.add(
+          prefs.setBool(
+            kMosixFullLiquidGlassKey,
+            snapshot.mosixFullLiquidGlass,
+          ),
+        );
+      }
       if (previous == null) {
         writes.add(prefs.remove(kLegacyMosixAccentKey));
         writes.add(prefs.remove(kLegacyMosixGlassClarityKey));
@@ -308,6 +318,11 @@ class ThemeNotifier extends Notifier<ThemeSettings> {
 
   Future<void> setMosixGlassOutlines(bool value) async {
     _editState((current) => current.copyWith(mosixGlassOutlines: value));
+    await _saveToStorage();
+  }
+
+  Future<void> setMosixFullLiquidGlass(bool value) async {
+    _editState((current) => current.copyWith(mosixFullLiquidGlass: value));
     await _saveToStorage();
   }
 }

@@ -2,6 +2,9 @@ PRODUCT_NAME = Mosix
 
 PRODUCT_BUNDLE_IDENTIFIER = com.zuancrisp.mosix
 
+SWIFT_OBJC_BRIDGING_HEADER = Runner/MosixFlutterViewController.h
+SYSTEM_HEADER_SEARCH_PATHS = $(inherited) "$(FLUTTER_ROOT)/engine/src/flutter/shell/platform/embedder"
+
 PRODUCT_COPYRIGHT = Copyright © 2026 ZuanCrisp. All rights reserved.
 
 // Code signing: ad hoc, unless scripts/setup_macos_signing.sh wrote a stable

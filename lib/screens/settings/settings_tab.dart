@@ -135,11 +135,14 @@ class _Group {
 }
 
 /// Opens Settings as a page sheet, as Mosix phones and tablets show it.
-Future<void> showSettingsSheet(BuildContext context) =>
-    showMosixPageSheet<void>(
-      context: context,
-      builder: (_) => const Scaffold(body: SettingsTab(asPage: true)),
-    );
+Future<void> showSettingsSheet(
+  BuildContext context, {
+  ValueChanged<Animation<double>>? onSlide,
+}) => showMosixPageSheet<void>(
+  context: context,
+  onSlide: onSlide,
+  builder: (_) => const Scaffold(body: SettingsTab(asPage: true)),
+);
 
 class SettingsTab extends ConsumerStatefulWidget {
   const SettingsTab({super.key, this.asPage = false});
@@ -163,8 +166,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   /// Desktop list-detail: the selected category ([_profileSelection] for the
   /// profile), the setting a search result points at, and the detail pane's
   /// navigator. Each selection gets a fresh navigator, so the pages pushed
-  /// for the previous category close. Opens on the first page: Appearance, or
-  /// Download with an external player.
+  /// for the previous category close. Opens on the first page: Appearance,
+  /// or Download with an external player.
   int _selected = 0;
   String? _selectedTarget;
   var _detailNavigatorKey = GlobalKey<NavigatorState>();
@@ -467,6 +470,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         _Group(destinations: [appearance, playback]),
       ],
       _Group(destinations: [app, ?keyboard, cache, backup]),
+      // Support sits with the pages about the app, after the settings.
       _Group(destinations: [logs, about]),
     ];
     // The list changes with the player choice; the open category stays open.
@@ -812,6 +816,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     final query = SettingsSearchQuery(_query);
     final groups = _groups(context);
     final destinations = [for (final group in groups) ...group.destinations];
+
     Widget categoryRow(
       _Destination destination, {
       bool first = true,
@@ -979,19 +984,28 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 
     final List<Widget> body;
     if (query.isEmpty) {
-      body = [
-        for (final group in groups)
-          SliverToBoxAdapter(
-            child: SettingsGroup(
-              margin: margin,
-              children: [
-                for (var i = 0; i < group.destinations.length; i++)
-                  _itemFor(
-                    group.destinations[i],
-                    showDivider: i != group.destinations.length - 1,
-                  ),
-              ],
+      Widget card(_Group group) => SettingsGroup(
+        margin: margin,
+        children: [
+          for (var i = 0; i < group.destinations.length; i++)
+            _itemFor(
+              group.destinations[i],
+              showDivider: i != group.destinations.length - 1,
             ),
+        ],
+      );
+
+      // Material's taller rows leave whole groups beyond the viewport.
+      // The shorter Mosix rows often fit in the viewport and its cache.
+      // Building those cards up front keeps the sheet's opening frame light.
+      body = [
+        if (context.isMosix)
+          for (final group in groups) SliverToBoxAdapter(child: card(group))
+        else
+          SliverList.builder(
+            itemCount: groups.length,
+            addSemanticIndexes: false,
+            itemBuilder: (_, index) => card(groups[index]),
           ),
       ];
     } else {
@@ -1139,7 +1153,6 @@ class _CategoryRow extends StatelessWidget {
   final Widget leading;
   final String title;
   final String? subtitle;
-
   final bool selected;
   final VoidCallback? onTap;
 

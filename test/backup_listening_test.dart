@@ -4,10 +4,10 @@ import 'dart:io';
 import 'package:archive/archive_io.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mosix/providers/app_backup_provider.dart';
 import 'package:mosix/providers/audiobook_provider.dart';
 import 'package:mosix/providers/podcast_provider.dart';
 import 'package:mosix/providers/radio_provider.dart';
-import 'package:mosix/screens/settings/backup_restore_page.dart';
 import 'package:mosix/services/backup_service.dart';
 
 const _radio = {

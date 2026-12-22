@@ -25,6 +25,8 @@ import 'package:mosix/widgets/desktop/desktop_window.dart'
 import 'package:mosix/widgets/lyrics_options_button.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/mosix_player_queue.dart';
+import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
+import 'package:mosix/widgets/player_kinds/player_transcript.dart';
 import 'package:mosix/widgets/player_lyrics_section.dart';
 import 'package:mosix/widgets/player_queue_sheet.dart';
 import 'package:mosix/widgets/no_scrollbars.dart';
@@ -157,7 +159,10 @@ class DesktopInspector extends ConsumerWidget {
       currentMediaItemProvider.select((s) => s.value != null),
     );
     final title = switch (panel) {
-      DesktopInspectorPanel.lyrics => l10n.nowPlayingTabLyrics,
+      DesktopInspectorPanel.lyrics =>
+        ref.watch(playerMediaKindProvider).isSpoken
+            ? l10n.nowPlayingTranscript
+            : l10n.nowPlayingTabLyrics,
       DesktopInspectorPanel.upNext => l10n.nowPlayingUpNext,
     };
 
@@ -561,7 +566,10 @@ class _InspectorLyricsState extends ConsumerState<_InspectorLyrics> {
       (previous, next) {
         if (previous?.value?.id == next.value?.id) return;
         unawaited(
-          _metadata.load(next.value, inspectUnresolvedContentUri: true),
+          _metadata.load(
+            mediaKindOf(next.value).isSong ? next.value : null,
+            inspectUnresolvedContentUri: true,
+          ),
         );
       },
       fireImmediately: true,
@@ -578,17 +586,24 @@ class _InspectorLyricsState extends ConsumerState<_InspectorLyrics> {
   }
 
   @override
-  Widget build(BuildContext context) => PlayerLyricsSection(
-    metadata: _metadata,
-    seekPreview: _seekPreview,
-    colorScheme: widget.colorScheme,
-    isActive: true,
-    options: LyricsOptionsButton(
-      metadata: _metadata,
-      colorScheme: widget.colorScheme,
-      translationOwner: this,
-    ),
-  );
+  Widget build(BuildContext context) =>
+      ref.watch(playerMediaKindProvider).isSpoken
+      ? PlayerTranscript(
+          seekPreview: _seekPreview,
+          colorScheme: widget.colorScheme,
+          options: TranscriptOptionsButton(colorScheme: widget.colorScheme),
+        )
+      : PlayerLyricsSection(
+          metadata: _metadata,
+          seekPreview: _seekPreview,
+          colorScheme: widget.colorScheme,
+          isActive: true,
+          options: LyricsOptionsButton(
+            metadata: _metadata,
+            colorScheme: widget.colorScheme,
+            translationOwner: this,
+          ),
+        );
 }
 
 class DesktopMaterialQueue extends StatefulWidget {

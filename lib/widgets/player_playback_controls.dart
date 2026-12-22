@@ -14,6 +14,7 @@ import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/audio_quality_badge_policy.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/app_icon.dart';
@@ -102,6 +103,19 @@ class PlayerPlaybackControls extends ConsumerWidget {
     // Mosix's desktop player keeps a compact transport, with shuffle
     // and repeat at the timeline's ends; its phone player has them in the queue.
     final desktopMosix = mosix && edgeAligned;
+    final qualityBadges = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: _QualityBadge(
+            metadata: metadata,
+            colorScheme: colorScheme,
+            plain: desktopMosix,
+          ),
+        ),
+        PlaybackTempoBadge(colorScheme: colorScheme),
+      ],
+    );
     final showModes =
         kind.isSong && showPlaybackModes && (!mosix || edgeAligned);
     final skipSize = desktopMosix ? 30.0 : 40.0;
@@ -275,24 +289,12 @@ class PlayerPlaybackControls extends ConsumerWidget {
                   // speed takes the place, always in reach.
                   child: spoken
                       ? PlayerSpeedChip(colorScheme: colorScheme)
+                      : isDesktopPlatform
+                      ? AutoMixStatusBadge(idle: qualityBadges)
                       : Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: _QualityBadge(
-                                    metadata: metadata,
-                                    colorScheme: colorScheme,
-                                    plain: desktopMosix,
-                                  ),
-                                ),
-                                PlaybackTempoBadge(colorScheme: colorScheme),
-                              ],
-                            ),
-                            // Mosix's pills sit at the top of their touch
-                            // target: the status goes right under them.
+                            qualityBadges,
                             Transform.translate(
                               offset: Offset(
                                 0,
@@ -424,8 +426,11 @@ class PlayerPlaybackControls extends ConsumerWidget {
                         colorScheme: colorScheme,
                       )
                     : spoken
+                    // Quieter fills than the seconds skips, like the footer's.
                     ? ExpressiveIconButton(
+                        key: const ValueKey('spoken-previous'),
                         foregroundColor: colorScheme.onSurfaceVariant,
+                        backgroundColor: colorScheme.surfaceContainerHigh,
                         tooltip: previousTooltip,
                         icon: const Icon(Icons.skip_previous),
                         onPressed: controller.previous,
@@ -438,7 +443,9 @@ class PlayerPlaybackControls extends ConsumerWidget {
                       )
                     : spoken
                     ? ExpressiveIconButton(
+                        key: const ValueKey('spoken-next'),
                         foregroundColor: colorScheme.onSurfaceVariant,
+                        backgroundColor: colorScheme.surfaceContainerHigh,
                         tooltip: nextTooltip,
                         icon: const Icon(Icons.skip_next),
                         onPressed: controller.next,

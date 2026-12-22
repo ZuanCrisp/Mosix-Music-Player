@@ -1,5 +1,9 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/utils/android_tv.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 
 /// True on low-end hardware (arm32-only or low-RAM, resolved at startup in
 /// main.dart via a ProviderScope override). UI uses it to skip expensive
@@ -10,9 +14,8 @@ final lowEndDeviceProvider = Provider<bool>((ref) => false);
 /// in main.dart). Only the `high` tier enables blur by default.
 final deviceSupportsBackdropBlurProvider = Provider<bool>((ref) => false);
 
-/// Whether the GPU supports the higher blur budget and animated artwork /
-/// lyric defocus. Glass controls themselves use the same lightweight renderer
-/// on every tier. Overridden in main.dart.
+/// Startup capability for the app-wide liquid material and continuously
+/// filtered artwork and lyrics. The phone bar can choose its own glass level.
 final deviceSupportsLiquidGlassProvider = Provider<bool>((ref) => true);
 
 /// Whether backdrop blur effects should render: the device default, or the
@@ -52,6 +55,12 @@ final mosixGlassLevelProvider = Provider<MosixGlassLevel>((ref) {
   if (ref.watch(backdropBlurEnabledProvider)) return MosixGlassLevel.liquid;
   return lowEnd ? MosixGlassLevel.flat : MosixGlassLevel.frosted;
 });
+
+bool get usesMosixPhoneGlassSettings =>
+    !isDesktopPlatform &&
+    !isAndroidTv &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
 
 /// Backdrop blur for Mosix surfaces (frosted or liquid).
 final mosixBlurEnabledProvider = Provider<bool>(

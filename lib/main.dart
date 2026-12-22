@@ -61,7 +61,7 @@ import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/raster_snapshots.dart';
 import 'package:mosix/utils/view_display.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart'
-    show restoreDesktopSidebar;
+    show desktopBindings, restoreDesktopSidebar;
 import 'package:mosix/widgets/desktop/desktop_inspector.dart'
     show bindDesktopFullScreenLyrics;
 import 'package:mosix/widgets/desktop/desktop_table_columns.dart'
@@ -209,7 +209,11 @@ void main() {
           '${firstStackFrames(details.stack)}',
         );
         unawaited(
-          AppCrashService.recordRuntimeError(details.exception, details.stack),
+          AppCrashService.recordRuntimeError(
+            details.exception,
+            details.stack,
+            handled: true,
+          ),
         );
       };
       WidgetsBinding.instance.platformDispatcher.onError = (error, stack) {
@@ -238,6 +242,7 @@ void main() {
       }
       if (isDesktopPlatform) {
         restoreDesktopSidebar(prefs);
+        desktopBindings.restore(prefs);
         restoreDesktopSongsColumns(prefs);
       }
       final bootstrapTheme = loadBootstrapThemeSettings(prefs);

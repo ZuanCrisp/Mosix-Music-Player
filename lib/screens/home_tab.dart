@@ -84,6 +84,7 @@ import 'package:mosix/providers/podcast_provider.dart';
 import 'package:mosix/providers/radio_provider.dart';
 import 'package:mosix/routes/mosix_zoom_route.dart';
 import 'package:mosix/screens/podcasts/podcasts_screen.dart';
+import 'package:mosix/widgets/podcasts/podcast_show_tiles.dart';
 import 'package:mosix/screens/radio/radio_screen.dart';
 import 'package:mosix/screens/radio_tab.dart';
 import 'package:mosix/models/unified_library_item.dart';
@@ -806,6 +807,12 @@ class _HomeTabState extends ConsumerState<HomeTab>
   void _navigateToDetailIfNeeded() {
     final trackState = ref.read(trackProvider);
 
+    if (trackState.podcastUrl case final url?) {
+      openPodcastShow(context, url);
+      ref.read(trackProvider.notifier).clear();
+      _urlController.clear();
+      return;
+    }
     if (trackState.albumId != null &&
         trackState.albumName != null &&
         trackState.tracks.isNotEmpty) {
@@ -1516,11 +1523,7 @@ class _HomeTabState extends ConsumerState<HomeTab>
   }
 
   Widget _buildHomeSectionsSliver(AppMotionSpec sectionMotion) {
-    final phoneShelves =
-        _showsHome &&
-        context.isMosix &&
-        !isDesktopPlatform &&
-        !_usesTabletSizes(context);
+    final lazyShelves = _showsHome && context.isMosix && !isDesktopPlatform;
     final sections = !_showsHome
         ? const SizedBox.shrink()
         : _HomeSections(
@@ -1528,9 +1531,9 @@ class _HomeTabState extends ConsumerState<HomeTab>
             inset:
                 (context.isMosix ? mosixPageMargin() - 8 : 16) +
                 homeContentInset(context),
-            sliverMotion: phoneShelves ? sectionMotion : null,
+            sliverMotion: lazyShelves ? sectionMotion : null,
           );
-    if (phoneShelves) return sections;
+    if (lazyShelves) return sections;
     return SliverToBoxAdapter(child: _resizeSection(sectionMotion, sections));
   }
 
@@ -1667,7 +1670,6 @@ class _HomeTabState extends ConsumerState<HomeTab>
                   extensions: extensions,
                 )
               : _buildSearchResults(
-                  resultsRef: ref,
                   tracks: tracks,
                   isLoading: isLoading,
                   error: error,

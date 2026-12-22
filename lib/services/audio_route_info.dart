@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
+import 'package:mosix/services/linux_audio_route.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/logger.dart';
 
 final _log = AppLogger('AudioRoute');
@@ -224,6 +228,15 @@ const _channel = MethodChannel('com.zuancrisp.mosix/audio_route');
 /// local file. Returns null where the platform has no implementation.
 Future<AudioRouteInfo?> readAudioRouteInfo({String? path}) async {
   try {
+    if (isDesktopPlatform && Platform.isLinux) {
+      final name = await linuxPlaybackDeviceName();
+      return AudioRouteInfo(
+        platform: 'linux',
+        device: name == null
+            ? null
+            : AudioRouteDevice.fromMap({'type': 'other', 'name': name}),
+      );
+    }
     final map = await _channel.invokeMapMethod<String, dynamic>('read', {
       'path': ?path,
     });

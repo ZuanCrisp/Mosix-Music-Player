@@ -8,6 +8,7 @@ import 'package:mosix/screens/settings/about_page.dart';
 import 'package:mosix/screens/settings/settings_tab.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/settings_search_catalog.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
@@ -31,6 +32,48 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  for (final mosix in [false, true]) {
+    testWidgets('Settings scrolls to the last group and back ($mosix)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(393, 620);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpSettings(
+        tester,
+        theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+      );
+      final l10n = lookupAppLocalizations(const Locale('en'));
+      final about = find.text(l10n.settingsAbout);
+      expect(find.text(l10n.settingsAppearance), findsOneWidget);
+      if (!mosix) expect(about, findsNothing);
+      final scroll = find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(about, 240, scrollable: scroll);
+      await tester.pumpAndSettle();
+      expect(about.hitTestable(), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text(l10n.settingsAppearance),
+        -240,
+        scrollable: scroll,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.settingsAppearance).hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('comment finds the download tag settings', (tester) async {
+    await pumpSettings(tester);
+    await tester.enterText(find.byType(TextField), 'comment');
+    await tester.pump();
+    expect(find.text('Tags to include in new downloads'), findsOneWidget);
+  });
 
   testWidgets('finds controls nested inside a settings page', (tester) async {
     await pumpSettings(tester);
@@ -114,6 +157,39 @@ void main() {
       await tester.pump();
       expect(find.text('Network storage'), findsOneWidget);
     }
+  });
+
+  testWidgets('preferred lyrics are searchable with the mobile player', (
+    tester,
+  ) async {
+    await pumpSettings(tester);
+    final l10n = AppLocalizations.of(tester.element(find.byType(SettingsTab)));
+    final title = l10n.lyricsLockScreenPreference;
+    final entry = SettingsSearchCatalog(
+      l10n,
+    ).lyrics.singleWhere((entry) => entry.title == title);
+    expect(entry.targetLabel, title);
+    for (final term in [
+      'romanization',
+      'translation',
+      'pronunciation',
+      'transliteration',
+    ]) {
+      expect(entry.matches(SettingsSearchQuery('lock screen $term')), isTrue);
+    }
+    expect(
+      SettingsSearchCatalog(
+        l10n,
+        builtInPlayer: false,
+      ).lyrics.any((entry) => entry.title == title),
+      isFalse,
+    );
+    debugDesktopPlatformOverride = true;
+    addTearDown(() => debugDesktopPlatformOverride = null);
+    expect(
+      SettingsSearchCatalog(l10n).lyrics.any((entry) => entry.title == title),
+      isFalse,
+    );
   });
 
   testWidgets('results point at rows their page builds', (tester) async {

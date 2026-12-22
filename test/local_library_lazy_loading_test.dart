@@ -420,6 +420,7 @@ void main() {
         kind: LibrarySearchKind.songs,
         limit: 40,
         offset: 0,
+        source: null,
       ));
       final browse = libraryBrowseProvider((
         artists: false,
@@ -428,6 +429,7 @@ void main() {
         sort: 'latest',
         limit: 40,
         completeness: null,
+        source: null,
       ));
       container.listen(search, (_, _) {});
       container.listen(browse, (_, _) {});

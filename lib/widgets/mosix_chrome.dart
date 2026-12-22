@@ -11,8 +11,9 @@ import 'package:mosix/widgets/desktop/desktop_push_button.dart'
 import 'package:mosix/widgets/mosix_glass_press.dart';
 import 'package:mosix/widgets/mosix_selection_pill.dart';
 import 'package:mosix/widgets/mosix_liquid_backdrop.dart';
+import 'package:mosix/widgets/mosix_motion_glass.dart';
 import 'package:mosix/widgets/mosix_squircle_border.dart';
-import 'package:mosix/widgets/animation_utils.dart';
+import 'package:mosix/widgets/nav_destination_icons.dart';
 import 'package:mosix/widgets/settings_form.dart';
 
 class MosixSegmentedControl extends ConsumerWidget {
@@ -198,6 +199,32 @@ class MosixGlassPanel extends ConsumerWidget {
   }
 }
 
+/// Keeps glass controls mounted while Android chrome chooses its backdrop.
+class MosixMovingGlass extends InheritedWidget {
+  const MosixMovingGlass({
+    required this.moving,
+    this.alwaysAdaptiveBlur = false,
+    this.glassLevel,
+    required super.child,
+    super.key,
+  });
+
+  final bool moving;
+  final bool alwaysAdaptiveBlur;
+
+  /// An explicit level supplies the blur policy for the phone bar.
+  final MosixGlassLevel? glassLevel;
+
+  static MosixMovingGlass? _of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<MosixMovingGlass>();
+
+  @override
+  bool updateShouldNotify(MosixMovingGlass oldWidget) =>
+      moving != oldWidget.moving ||
+      alwaysAdaptiveBlur != oldWidget.alwaysAdaptiveBlur ||
+      glassLevel != oldWidget.glassLevel;
+}
+
 /// Bounded glass: Impeller lenses refract a blurred backdrop, while frosted
 /// surfaces share ordinary blur passes. Foreground content stays above glass.
 class MosixGlass extends ConsumerWidget {
@@ -255,6 +282,14 @@ class MosixGlass extends ConsumerWidget {
   static bool get shaderFiltersSupported =>
       debugShaderFilterSupport ?? ImageFilter.isShaderFilterSupported;
 
+  /// The phone bar uses blur independently of the effects budget of its page.
+  static MosixGlassLevel? get phoneChromeLevel {
+    if (!usesMosixPhoneGlassSettings) return null;
+    return shaderFiltersSupported
+        ? MosixGlassLevel.liquid
+        : MosixGlassLevel.frosted;
+  }
+
   final Widget child;
   final bool blurEnabled;
   final double radius;
@@ -284,11 +319,12 @@ class MosixGlass extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
     final clarity = MosixTheme.glassClarityOf(context);
-    final level = ref.watch(mosixGlassLevelProvider);
+    final motion = MosixMovingGlass._of(context);
+    final level = motion?.glassLevel ?? ref.watch(mosixGlassLevelProvider);
     final reveal = glassProgress.clamp(0.0, 1.0);
     final translucent =
         reveal > 0 &&
-        blurEnabled &&
+        (motion?.glassLevel != null || blurEnabled) &&
         level != MosixGlassLevel.flat &&
         clarity > 0 &&
         !ref.watch(
@@ -351,19 +387,26 @@ class MosixGlass extends ConsumerWidget {
         samplesBackdrop &&
         !insideGlass &&
         clarity > blurThreshold;
-    final useLens =
+    final moving = motion?.moving ?? false;
+    final lensAvailable =
         refracts &&
         sampleBackdrop &&
         firstInGroup &&
         lastInGroup &&
         level == MosixGlassLevel.liquid &&
         shaderFiltersSupported;
+    final ownMaterial = lensAvailable && !strongTint && !_isColored(tintColor);
+    final useAdaptiveBlur =
+        ownMaterial && (moving || (motion?.alwaysAdaptiveBlur ?? false));
+    final useLens = lensAvailable && !moving && !useAdaptiveBlur;
     // Clear glass softens the backdrop less. Keep the mid-range fallback at
     // its small blur budget, and reuse these filters in the lens renderer too.
     final filterIndex = level == MosixGlassLevel.frosted
         ? 1
         : clarity >= 0.9
         ? 0
+        : moving || useAdaptiveBlur
+        ? 1
         : clarity >= 0.6
         ? 2
         : 3;
@@ -373,21 +416,33 @@ class MosixGlass extends ConsumerWidget {
     const rest = kDefaultMosixGlassClarity;
     final tinted = ((rest - clarity) / (rest - 0.2)).clamp(0.0, 1.0);
     final thinned = ((clarity - rest) / (1 - rest)).clamp(0.0, 1.0);
-    final ownMaterial = useLens && !strongTint && !_isColored(tintColor);
     final cleared = ownMaterial ? thinned : 0.0;
-    final fill = Color.lerp(
+    final veil = lerpDouble(1, _clearVeil, cleared)!;
+    final materialTint = useAdaptiveBlur && cleared > 0
+        ? material.glassColor.withValues(alpha: material.glassColor.a * veil)
+        : material.glassColor;
+    Color fillWith(Color glassColor) => Color.lerp(
       scheme.surfaceContainerHigh,
-      ownMaterial ? Color.lerp(material.glassColor, tint, tinted) : tint,
+      ownMaterial ? Color.lerp(glassColor, tint, tinted) : tint,
       reveal,
     )!;
+    // While the adaptive shader warms up, keep bright backdrops dim
+    // enough for white controls using a single paint.
+    final fill = fillWith(
+      useAdaptiveBlur && dark
+          ? Color.alphaBlend(const Color(0x73000000), materialTint)
+          : materialTint,
+    );
     final squircle = smoothCorners && firstInGroup && lastInGroup;
     // Child controls paint on this surface; never re-blur their parent.
     final content = _GlassBackdropScope(child: child);
+    // Keep controls mounted while their background switches rendering paths.
+    final backdropChild = motion == null ? content : const SizedBox.expand();
     final surface = DecoratedBox(
       decoration: squircle
           ? ShapeDecoration(color: fill, shape: MosixSquircleBorder(radius))
           : BoxDecoration(color: fill, borderRadius: shape),
-      child: content,
+      child: backdropChild,
     );
     final ownShadows = [
       BoxShadow(
@@ -400,7 +455,7 @@ class MosixGlass extends ConsumerWidget {
     // The lens takes its material's shadow, which the dark material lacks.
     final shadows = !firstInGroup || !lastInGroup
         ? null
-        : !useLens
+        : !lensAvailable
         ? ownShadows
         : BoxShadow.lerpList(ownShadows, [
             for (final shadow in material.shadow ?? const <BoxShadow>[])
@@ -421,21 +476,31 @@ class MosixGlass extends ConsumerWidget {
                 ? lerpDouble(material.blur, _tintedLensBlur, tinted)
                 : lerpDouble(material.blur, _clearLensBlur, cleared),
             density: 1 - cleared,
-            veil: lerpDouble(1, _clearVeil, cleared)!,
+            veil: veil,
             refractionDepth: refractionDepth * reveal,
             smoothCorners: squircle,
             highlightIntensity: highlightIntensity * reveal,
-            child: content,
+            child: backdropChild,
           )
         : null;
+    final frosted = sampleBackdrop
+        ? BackdropFilter.grouped(filter: _blurs[filterIndex], child: surface)
+        : surface;
     final backdrop =
         lens ??
-        (sampleBackdrop
-            ? BackdropFilter.grouped(
-                filter: _blurs[filterIndex],
-                child: surface,
+        (useAdaptiveBlur
+            ? MosixMotionGlass(
+                sigma: _blurSigmas[filterIndex],
+                tint: fillWith(materialTint),
+                saturation: material.saturation,
+                bodyShade: material.bodyShade,
+                fallback: frosted,
               )
-            : surface);
+            : frosted);
+    Widget clip(Widget child) => squircle
+        ? ClipPath.shape(shape: MosixSquircleBorder(radius), child: child)
+        : ClipRRect(borderRadius: shape, child: child);
+
     return DecoratedBox(
       decoration: squircle
           ? ShapeDecoration(
@@ -458,14 +523,17 @@ class MosixGlass extends ConsumerWidget {
                 highlightIntensity: highlightIntensity * reveal,
               )
             : null,
-        child: lens != null
-            ? backdrop
-            : squircle
-            ? ClipPath.shape(
-                shape: MosixSquircleBorder(radius),
-                child: backdrop,
-              )
-            : ClipRRect(borderRadius: shape, child: backdrop),
+        child: motion == null
+            ? lens ?? clip(backdrop)
+            : clip(
+                Stack(
+                  fit: StackFit.passthrough,
+                  children: [
+                    Positioned.fill(child: backdrop),
+                    content,
+                  ],
+                ),
+              ),
       ),
     );
   }
@@ -663,20 +731,16 @@ class MosixNavigationIcon extends StatelessWidget {
   const MosixNavigationIcon({
     super.key,
     required this.icon,
-    required this.badgeCount,
+    required this.watchCount,
   });
 
   final IconData icon;
-  final int badgeCount;
+  final int Function(WidgetRef) watchCount;
 
   @override
-  Widget build(BuildContext context) => AnimatedBadge(
-    count: badgeCount,
-    child: Badge(
-      isLabelVisible: badgeCount > 0,
-      label: Text('$badgeCount'),
-      child: MosixSelectionForeground(child: Icon(icon)),
-    ),
+  Widget build(BuildContext context) => NavigationBadge(
+    watchCount: watchCount,
+    child: MosixSelectionForeground(child: Icon(icon)),
   );
 }
 
@@ -723,6 +787,29 @@ class MosixTabBar extends ConsumerWidget {
       !MediaQuery.disableAnimationsOf(context) &&
       !contrastBlocked;
 
+  Widget _capsule(double progress) => LayoutBuilder(
+    builder: (context, constraints) => AnimatedBuilder(
+      animation: fold,
+      builder: (context, _) {
+        final amount = fold.value;
+        return Align(
+          alignment: AlignmentDirectional.bottomStart,
+          child: SizedBox(
+            width: lerpDouble(constraints.maxWidth, foldedSize, amount),
+            height: lerpDouble(constraints.maxHeight, foldedSize, amount),
+            child: MosixGlass.navigation(
+              blurEnabled: blurEnabled,
+              tintOpacity: MosixTheme.navigationOpacity(context),
+              refractionDepth: 0.45 + 0.15 * progress,
+              radius: lerpDouble(32, foldedSize / 2, amount)!,
+              child: const SizedBox.expand(),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
@@ -735,6 +822,13 @@ class MosixTabBar extends ConsumerWidget {
       liquidGlass: liquidGlass,
       contrastBlocked: contrastBlocked,
     );
+    final motion = MosixMovingGlass._of(context);
+    // Flat and adaptive bars scale on press without animating refraction.
+    // The same capsule still follows the fold and changes in constraints.
+    final flat = motion?.glassLevel == MosixGlassLevel.flat;
+    final adaptive = flat || motion?.alwaysAdaptiveBlur == true
+        ? RepaintBoundary(child: _capsule(0))
+        : null;
     return Padding(
       padding: EdgeInsets.symmetric(vertical: floating ? 8 : 0),
       child: MosixSelectionPill(
@@ -745,7 +839,11 @@ class MosixTabBar extends ConsumerWidget {
             ? Colors.black.withValues(alpha: 0.42)
             : null,
         maskItemForeground: false,
-        liquidInteraction: floating && MosixTheme.glassClarityOf(context) > 0.2,
+        refractSelection: !flat,
+        liquidInteraction:
+            floating &&
+            MosixTheme.glassClarityOf(context) > 0.2 &&
+            !(motion?.moving ?? false),
         labels: [for (final destination in destinations) destination.label],
         selectedIndex: selectedIndex,
         onChanged: onSelected,
@@ -762,81 +860,54 @@ class MosixTabBar extends ConsumerWidget {
               child: Transform.scale(
                 scaleX: 1 + 0.025 * progress,
                 scaleY: 1 + 0.06 * progress,
-                child: LayoutBuilder(
-                  builder: (context, constraints) => AnimatedBuilder(
-                    animation: fold,
-                    builder: (context, _) {
-                      final amount = fold.value;
-                      return Align(
-                        alignment: AlignmentDirectional.bottomStart,
-                        child: SizedBox(
-                          width: lerpDouble(
-                            constraints.maxWidth,
-                            foldedSize,
-                            amount,
-                          ),
-                          height: lerpDouble(
-                            constraints.maxHeight,
-                            foldedSize,
-                            amount,
-                          ),
-                          child: MosixGlass.navigation(
-                            blurEnabled: blurEnabled,
-                            tintOpacity: MosixTheme.navigationOpacity(context),
-                            refractionDepth: 0.45 + 0.15 * progress,
-                            radius: lerpDouble(32, foldedSize / 2, amount)!,
-                            child: const SizedBox.expand(),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
+                child: adaptive ?? _capsule(progress),
               ),
             ),
             // The selection lens can swell beyond the capsule's clip.
             FadeTransition(opacity: contentOpacity, child: child),
           ],
         ),
-        itemBuilder: (context, index, selected) => ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 54),
-          child: Padding(
-            padding: EdgeInsets.symmetric(vertical: floating ? 0 : 6),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                IconTheme(
-                  data: IconThemeData(
-                    size: 25,
-                    color: selected ? scheme.primary : scheme.onSurface,
-                  ),
-                  child: Opacity(
-                    opacity: hiddenIconIndices.contains(index) ? 0 : 1,
-                    child: destinations[index].icon is MosixNavigationIcon
-                        ? destinations[index].icon
-                        : MosixSelectionForeground(
-                            child: destinations[index].icon,
-                          ),
-                  ),
-                ),
-                const SizedBox(height: 2),
-                MosixSelectionForeground(
-                  child: Text(
-                    destinations[index].label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontSize: floating ? 11 : null,
-                      fontWeight: FontWeight.w600,
-                      color: selected ? scheme.primary : scheme.onSurface,
-                    ),
-                  ),
-                ),
-              ],
+        itemBuilder: (context, index, selected) {
+          final destination = destinations[index];
+          final color = selected ? scheme.primary : scheme.onSurface;
+          // A plain icon and its label can share one moving mask. An icon
+          // with a badge masks itself so the counter keeps its own colors.
+          final separateIcon = destination.icon is MosixNavigationIcon;
+          final label = Text(
+            destination.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              fontSize: floating ? 11 : null,
+              fontWeight: FontWeight.w600,
+              color: color,
             ),
-          ),
-        ),
+          );
+          final content = Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconTheme(
+                data: IconThemeData(size: 25, color: color),
+                child: Opacity(
+                  opacity: hiddenIconIndices.contains(index) ? 0 : 1,
+                  child: destination.icon,
+                ),
+              ),
+              const SizedBox(height: 2),
+              separateIcon ? MosixSelectionForeground(child: label) : label,
+            ],
+          );
+          return ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 54),
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: floating ? 0 : 6),
+              child: separateIcon
+                  ? content
+                  : MosixSelectionForeground(child: content),
+            ),
+          );
+        },
       ),
     );
   }

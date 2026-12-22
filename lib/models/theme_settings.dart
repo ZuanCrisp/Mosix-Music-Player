@@ -36,6 +36,7 @@ const String kMosixGlassClarityKey = 'mosix_glass_clarity';
 const String kMosixGlassOutlinesKey = 'mosix_glass_outlines';
 const String kLegacyMosixGlassClarityKey = 'mornye_glass_clarity';
 const String kLegacyMosixGlassOutlinesKey = 'mornye_glass_outlines';
+const String kMosixFullLiquidGlassKey = 'mosix_full_liquid_glass';
 const double kDefaultMosixGlassClarity = 0.75;
 
 double normalizeMosixGlassClarity(num? value) => value != null && value.isFinite
@@ -92,6 +93,7 @@ class ThemeSettings {
   final int lyricsOffsetMs;
   final double mosixGlassClarity;
   final bool mosixGlassOutlines;
+  final bool mosixFullLiquidGlass;
 
   const ThemeSettings({
     this.themeMode = ThemeMode.system,
@@ -108,6 +110,7 @@ class ThemeSettings {
     this.lyricsOffsetMs = 0,
     this.mosixGlassClarity = kDefaultMosixGlassClarity,
     this.mosixGlassOutlines = true,
+    this.mosixFullLiquidGlass = false,
   });
 
   Color get seedColor => Color(seedColorValue);
@@ -127,6 +130,7 @@ class ThemeSettings {
     int? lyricsOffsetMs,
     double? mosixGlassClarity,
     bool? mosixGlassOutlines,
+    bool? mosixFullLiquidGlass,
   }) {
     return ThemeSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -149,6 +153,7 @@ class ThemeSettings {
         mosixGlassClarity ?? this.mosixGlassClarity,
       ),
       mosixGlassOutlines: mosixGlassOutlines ?? this.mosixGlassOutlines,
+      mosixFullLiquidGlass: mosixFullLiquidGlass ?? this.mosixFullLiquidGlass,
     );
   }
 
@@ -167,6 +172,7 @@ class ThemeSettings {
     kLyricsOffsetKey: lyricsOffsetMs,
     kMosixGlassClarityKey: mosixGlassClarity,
     kMosixGlassOutlinesKey: mosixGlassOutlines,
+    kMosixFullLiquidGlassKey: mosixFullLiquidGlass,
   };
 
   factory ThemeSettings.fromJson(Map<String, dynamic> json) {
@@ -195,6 +201,7 @@ class ThemeSettings {
           (json[kMosixGlassOutlinesKey] ?? json[kLegacyMosixGlassOutlinesKey])
               as bool? ??
           true,
+      mosixFullLiquidGlass: json[kMosixFullLiquidGlassKey] as bool? ?? false,
     );
   }
 
@@ -215,7 +222,8 @@ class ThemeSettings {
         other.lyricsBlur == lyricsBlur &&
         other.lyricsOffsetMs == lyricsOffsetMs &&
         other.mosixGlassClarity == mosixGlassClarity &&
-        other.mosixGlassOutlines == mosixGlassOutlines;
+        other.mosixGlassOutlines == mosixGlassOutlines &&
+        other.mosixFullLiquidGlass == mosixFullLiquidGlass;
   }
 
   @override
@@ -233,7 +241,8 @@ class ThemeSettings {
       lyricsBlur.hashCode ^
       lyricsOffsetMs.hashCode ^
       mosixGlassClarity.hashCode ^
-      mosixGlassOutlines.hashCode;
+      mosixGlassOutlines.hashCode ^
+      mosixFullLiquidGlass.hashCode;
 }
 
 ThemeMode themeModeFromString(String? value) {

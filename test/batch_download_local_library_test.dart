@@ -10,6 +10,7 @@ import 'package:mosix/models/download_item.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
+import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/library_database.dart';
@@ -74,11 +75,27 @@ class _Library extends LocalLibraryNotifier {
   LocalLibraryState build() => LocalLibraryState(isLoading: true);
 }
 
+class _Extensions extends ExtensionNotifier {
+  @override
+  ExtensionState build() => ExtensionState(
+    extensions: [
+      for (final id in ['example-other', 'example-provider'])
+        Extension.fromJson({
+          'id': id,
+          'enabled': true,
+          'has_download_provider': true,
+        }),
+    ],
+    providerPriority: const ['example-provider', 'example-other'],
+  );
+}
+
 class _Queue extends DownloadQueueNotifier {
   _Queue([this.items = const []]);
 
   final List<DownloadItem> items;
   final added = <Track>[];
+  final services = <String>[];
   final playlists = <String?>[];
 
   @override
@@ -94,6 +111,7 @@ class _Queue extends DownloadQueueNotifier {
     List<int?>? playlistPositions,
   }) {
     added.addAll(tracks);
+    services.add(service);
     playlists.add(playlistName);
   }
 }
@@ -161,6 +179,24 @@ void main() {
       }
     },
   );
+  testWidgets('bulk download replaces a missing default using priority', (
+    tester,
+  ) async {
+    final queue = _Queue();
+    await _pump(
+      tester,
+      database: _Database(),
+      queue: queue,
+      settings: const AppSettings(
+        defaultService: 'example-gone',
+        askQualityBeforeDownload: false,
+      ),
+    );
+    await tester.tap(find.text('Download All'));
+    await tester.pumpAndSettle();
+    expect(queue.services, ['example-provider']);
+  });
+
   for (final showIndicator in [false, true]) {
     testWidgets(
       'bulk download checks persisted local files with indicator=$showIndicator',
@@ -478,6 +514,7 @@ Future<void> _pump(
     ProviderScope(
       overrides: [
         settingsProvider.overrideWith(() => FixedSettingsNotifier(settings)),
+        extensionProvider.overrideWith(_Extensions.new),
         localLibraryProvider.overrideWith(() => _Library(database)),
         downloadQueueProvider.overrideWith(() => queue),
         downloadHistoryBatchExistsProvider.overrideWith((ref, request) async {
@@ -502,7 +539,6 @@ Future<void> _pump(
                 artistNameForPicker: 'Example playlist',
                 matchAlbum: matchAlbum,
                 playlistName: 'Example playlist',
-                resolveDefaultService: false,
               ),
               child: const Text('Download All'),
             ),

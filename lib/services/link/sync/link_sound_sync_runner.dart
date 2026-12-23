@@ -349,6 +349,9 @@ class LinkPreferenceSyncRunner extends Notifier<void> {
       );
       if (carrier != null) (items, _) = await carrier.receive(reply, items);
       final applied = await sync.exchange(items);
+      // An edit made since [mine] was read is recorded by this exchange, so
+      // the run its debounce starts would find nothing new to send.
+      if (applied.captured > 0) _pendingForce = true;
       if (applied.applied > 0) {
         _log.i('Applied ${applied.applied} $label from the computer');
       }

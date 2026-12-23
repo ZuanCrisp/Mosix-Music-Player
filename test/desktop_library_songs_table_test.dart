@@ -1270,12 +1270,11 @@ void main() {
                 withPlaylistTracks: true,
               );
               // The playlist's row, and the song count where the page
-              // shows one: Mosix's table on a computer has none.
+              // shows one. Mosix's table on a computer is songs alone: its
+              // collections lead All Playlists.
               expect(
                 find.text('2 tracks'),
-                desktop && mosix && mode == 'singles'
-                    ? findsNothing
-                    : findsWidgets,
+                desktop && mosix ? findsNothing : findsWidgets,
               );
               expect(find.text('Alpha'), findsOneWidget);
               expect(find.text('Bravo'), findsOneWidget);

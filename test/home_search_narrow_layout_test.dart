@@ -60,17 +60,19 @@ String _paintFingerprint(WidgetTester tester) {
 /// under the status bar and the desktop search bar cleared the title bar.
 /// The Mosix phone and tablet values were re-recorded for the reference
 /// phone's 20pt margin, 44pt search field and higher tab title.
+/// The Material values were re-recorded when Inter became the fallback for
+/// symbols missing from Google Sans Flex; nothing else changed.
 /// A narrow layout must paint exactly these.
 /// A deliberate change to
 /// the phone rows records new values; the failure prints the fingerprint.
 const _baseFingerprints = {
-  'phone Material': '626980f9bd20df8bab6ea9801af4a443382b677c',
+  'phone Material': '671f5007bd4e03d4a4a162e964d075f1e374ff82',
   'phone Mosix': '77a774285bc7c74bf9f9e33f41f813ead652c542',
-  'landscape phone Material': '447d352a8108de7cf949d2f62f94f17a9811ba6a',
+  'landscape phone Material': '3031b0c93633aae0205175dda04e824058dc7837',
   'landscape phone Mosix': '53fa75a06649e4ed64cf685c71e7f9a069acc988',
-  'portrait tablet Material': '8ca861072d7c1d1c2de404e16f2fc753c9f44a52',
+  'portrait tablet Material': 'e815046fe5014a4d9fcd1a6d7b2f6120eafe6bdd',
   'portrait tablet Mosix': 'c97a25b634fb5f5daee252f0b8a99f2e38712247',
-  'narrow desktop window Material': 'f9a1688de56a7c829a9f11857f2590e2d70b31b7',
+  'narrow desktop window Material': '6fa630e3cb61a1d6d732adab2302696b43e88efb',
   'narrow desktop window Mosix': '4b1a2773fa57cf4ac5a420a3b3a922ef0cac45d0',
 };
 

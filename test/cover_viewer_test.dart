@@ -72,7 +72,11 @@ void main() {
       await _open(tester);
       expect(find.byType(CoverViewer), findsOneWidget);
       expect(findByTooltip(l10n.coverViewerSave), findsOneWidget);
-      expect(findByTooltip(l10n.trackMetadataShare), findsOneWidget);
+      // Linux has no share sheet to hand a picture to.
+      expect(
+        findByTooltip(l10n.trackMetadataShare),
+        Platform.isLinux ? findsNothing : findsOneWidget,
+      );
       expect(find.byType(InteractiveViewer), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

@@ -149,6 +149,8 @@ void main() {
     final tickers = ValueNotifier(true);
     addTearDown(tickers.dispose);
     await _pumpHome(tester, mosix: true, mixes: [_mix], tickers: tickers);
+    // Home builds its shelves in the frame after its header.
+    await tester.pump(const Duration(milliseconds: 16));
     final banner = find.byType(MosixMixBanner);
     expect(banner, findsOneWidget);
     final made = tester.widget<MosixMixBanner>(banner);

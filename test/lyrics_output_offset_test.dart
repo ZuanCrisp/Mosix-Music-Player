@@ -386,6 +386,13 @@ void main() {
       ),
       findsOneWidget,
     );
+    // The list sits below the first screen and is built on the way there.
+    await tester.scrollUntilVisible(
+      find.text('Lyrics timing per output'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('Lyrics timing per output'), findsOneWidget);
     final car = find.byKey(ValueKey('lyrics-output-${_car.key}'));
     final speaker = find.byKey(ValueKey('lyrics-output-${_speaker.key}'));

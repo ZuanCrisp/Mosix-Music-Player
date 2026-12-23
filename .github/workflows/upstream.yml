@@ -12,6 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: write # starts CI on the new branch
   contents: write
   pull-requests: write
 
@@ -30,8 +31,6 @@ jobs:
     env:
       PART: ${{ matrix.part }}
       REPO: ${{ github.repository }}
-      # MOSIX_TOKEN (when set) lets the pull request start the CI checks;
-      # pull requests opened with GITHUB_TOKEN do not start other workflows.
       GH_TOKEN: ${{ secrets.MOSIX_TOKEN || secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout main
@@ -75,90 +74,68 @@ jobs:
         env:
           NEW: ${{ steps.find.outputs.new }}
           BRANCH: ${{ steps.find.outputs.branch }}
-          LABEL: ${{ steps.find.outputs.label }}
         run: |
           set -euo pipefail
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$BRANCH"
-          python3 scripts/upstream/merge_upstream.py "$PART" "$NEW" | tee "$RUNNER_TEMP/merge.txt"
+          git worktree add -q "$RUNNER_TEMP/before" HEAD
+          git checkout -q -b "$BRANCH"
+          python3 scripts/upstream/merge_upstream.py "$PART" "$NEW" --summary "$RUNNER_TEMP/summary.json"
+
+      # The new names are shorter than the old ones, so some lines wrap
+      # differently. A file with a conflict cannot be formatted yet; the
+      # others still are.
+      - name: Setup Flutter
+        if: steps.find.outputs.new != '' && matrix.part == 'app'
+        continue-on-error: true
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version-file: .fvmrc
+          cache: true
+
+      - name: Format the merged code
+        if: steps.find.outputs.new != '' && matrix.part == 'app'
+        continue-on-error: true
+        run: |
+          flutter pub get || true
+          dart scripts/gen_l10n.dart || true
+          dart format lib test integration_test scripts/prepare_flutter_sdk.dart scripts/gen_l10n.dart || true
+          (cd rust_backend && cargo fmt --all) || true
+          # Only the formatting is wanted, not a lock file resolved here.
+          git checkout -q -- pubspec.lock || true
+
+      - name: Commit and describe the update
+        if: steps.find.outputs.new != ''
+        env:
+          BRANCH: ${{ steps.find.outputs.branch }}
+          LABEL: ${{ steps.find.outputs.label }}
+        run: |
+          set -euo pipefail
+          git add -u
           git commit -q -m "Update upstream $LABEL"
-
-          # The script lists the files that need a decision (binary files
-          # included, which carry no <<<<<<< markers).
-          conflicts="$(sed -n '/files need a decision/,/^Next:/p' "$RUNNER_TEMP/merge.txt" | grep '^  ' | sed 's/^  //' || true)"
-          # Old names that the renaming did not catch, in added lines only
-          # (ytmusic-spotiflac is an extension id kept on purpose).
-          leaks="$(git diff -U0 origin/main HEAD -- . ':!CHANGELOG.md' \
-            | grep -E '^\+[^+]' | grep -i -E 'mornye|spotiflac' | grep -v -i 'ytmusic-spotiflac' | head -40 || true)"
-
-          {
-            echo "Pembaruan otomatis dari upstream: **$LABEL** (tanpa AI)."
-            echo
-            echo "Belum ada yang masuk ke \`main\`. Review dulu, lalu klik **Merge** atau **Close**."
-            echo
-            if [ -n "$conflicts" ]; then
-              echo "## ⚠️ File bentrok (perlu keputusan)"
-              echo
-              echo "Cari penanda \`<<<<<<<\` di file berikut. Bagian \`ours\` = Mosix, \`theirs\` = upstream. File biner (tanpa penanda) berisi versi Mosix; pilih manual."
-              echo
-              echo "$conflicts" | sed 's/^/- `/; s/$/`/'
-            else
-              echo "## ✅ Tidak ada bentrok"
-            fi
-            echo
-            if [ -n "$leaks" ]; then
-              echo "## 🔎 Nama lama di baris baru (cek apakah boleh)"
-              echo
-              echo "Harus termasuk daftar \"Nama lama yang sengaja tidak diganti\" di \`docs/MOSIX.md\`; kalau bukan, ganti atau tambahkan aturan di \`scripts/upstream/rebrand.py\`."
-              echo
-              echo '```diff'
-              echo "$leaks"
-              echo '```'
-              echo
-            fi
-            echo "## Hasil merge"
-            echo
-            echo '```'
-            tail -n 40 "$RUNNER_TEMP/merge.txt"
-            echo '```'
-            echo
-            echo "## Pengingat sebelum Merge (tidak wajib dicentang)"
-            echo
-            echo "- [ ] Semua bentrok sudah diselesaikan (tidak ada \`<<<<<<<\`)"
-            if [ "$PART" = app ]; then
-              echo "- [ ] Cek CI hijau (analyze, tes Flutter, tes Rust)"
-              echo "- [ ] Branding Mosix utuh (nama, logo, installer, Discord, tanpa donasi)"
-              echo "- [ ] Versi di \`pubspec.yaml\` dan \`CHANGELOG.md\` sudah sesuai"
-              echo
-              echo "Setelah Merge: jalankan **Actions → Release** dengan versi yang sama."
-            else
-              echo "- [ ] Tes store hijau (\`cd extension-store && node --test tests/*.test.cjs\` dan \`python3 scripts/build_packages.py --check\`)"
-              echo
-              echo "Setelah Merge: **tidak perlu Release**. Store Mosix langsung menawarkan update extension dari \`main\`."
-            fi
-            echo "Panduan lengkap: \`scripts/upstream/README.md\`."
-          } > "$RUNNER_TEMP/body.md"
-
+          python3 scripts/upstream/check_brand.py --json "$RUNNER_TEMP/brand.json" || true
+          python3 scripts/upstream/pr_body.py "$RUNNER_TEMP/summary.json" "$RUNNER_TEMP/brand.json" \
+            "$RUNNER_TEMP/before" "$RUNNER_TEMP/title.txt" "$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
           git push -f origin "$BRANCH"
 
       - name: Open the pull request
         if: steps.find.outputs.new != ''
         env:
           BRANCH: ${{ steps.find.outputs.branch }}
-          LABEL: ${{ steps.find.outputs.label }}
-          FALLBACK_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTIONS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           open_pr() {
             gh api "repos/$REPO/pulls" \
-              -f title="Update upstream $LABEL" \
+              -F title=@"$RUNNER_TEMP/title.txt" \
               -f head="$BRANCH" -f base=main \
               -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
           }
           if ! url="$(open_pr)"; then
             echo "MOSIX_TOKEN could not open the pull request; trying GITHUB_TOKEN."
-            if ! url="$(GH_TOKEN="$FALLBACK_TOKEN" open_pr)"; then
+            if ! url="$(GH_TOKEN="$ACTIONS_TOKEN" open_pr)"; then
               echo "::error::Could not open the pull request. Turn on Settings → Actions → General → 'Allow GitHub Actions to create and approve pull requests', then run this workflow again. The branch $BRANCH is already pushed."
               exit 1
             fi
@@ -166,12 +143,22 @@ jobs:
           echo "Opened $url"
           echo "Pull request: $url" >> "$GITHUB_STEP_SUMMARY"
 
+          # Files with conflict markers cannot pass; whoever resolves them
+          # pushes to the branch, and that starts the checks.
+          if [ "$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))['conflicts']))" "$RUNNER_TEMP/summary.json")" = 0 ]; then
+            if [ "$PART" = app ]; then checks="ci.yml desktop.yml"; else checks="ci.yml extension-store.yml"; fi
+            for workflow in $checks; do
+              GH_TOKEN="$ACTIONS_TOKEN" gh api -X POST "repos/$REPO/actions/workflows/$workflow/dispatches" -f ref="$BRANCH" \
+                || echo "::warning::Could not start $workflow. Start it from the Actions tab on branch $BRANCH."
+            done
+          fi
+
           # Close older, still open pull requests for this part: the new one
           # already contains their changes.
           gh api "repos/$REPO/pulls?state=open&per_page=100" \
             --jq ".[] | select(.head.ref | startswith(\"upstream/$PART-\")) | select(.head.ref != \"$BRANCH\") | .number" |
           while read -r number; do
-            gh api "repos/$REPO/issues/$number/comments" -f body="Digantikan oleh $url (versi upstream yang lebih baru)." >/dev/null
-            gh api -X PATCH "repos/$REPO/pulls/$number" -f state=closed >/dev/null
+            GH_TOKEN="$ACTIONS_TOKEN" gh api "repos/$REPO/issues/$number/comments" -f body="Replaced by $url, which brings a newer version." >/dev/null
+            GH_TOKEN="$ACTIONS_TOKEN" gh api -X PATCH "repos/$REPO/pulls/$number" -f state=closed >/dev/null
             echo "Closed #$number (superseded)."
           done

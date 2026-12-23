@@ -1,7 +1,16 @@
 {
   "app": {
     "repository": "https://github.com/mornyeapp/Mornye",
-    "ref": "v5.5.5"
+    "ref": "v5.5.5",
+    "keep_deleted": [
+      "assets/readme/",
+      "icon_macos.png",
+      "icon_monochrome_android.png"
+    ],
+    "ours": [
+      "README.md",
+      "apps.json"
+    ]
   },
   "extension": {
     "repository": "https://github.com/mornyeapp/Mornye-Extension",

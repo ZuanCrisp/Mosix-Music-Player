@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Check that a checkout still is Mosix: names, identifiers and house rules.
+
+    python3 scripts/upstream/check_brand.py             # this checkout
+    python3 scripts/upstream/check_brand.py --json FILE  # also write the results
+
+An upstream merge can bring back something Mosix changed or removed without a
+conflict. CI runs this on every pull request; the rules are explained in
+docs/MOSIX.md. Exits with 1 when a rule is broken.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+CERTIFICATE = "F4:00:9D:B0:18:02:1C:BE:D8:A2:C0:CC:70:85:DE:43"
+DISCORD_ID = "808019919231909898"
+
+# (rule, file, pattern, whether the pattern must be there)
+RULES = [
+    ("App ID is com.zuancrisp.mosix", "android/app/build.gradle.kts", r'applicationId = "com\.zuancrisp\.mosix"', True),
+    ("App ID is com.zuancrisp.mosix", "linux/CMakeLists.txt", r"com\.zuancrisp\.mosix", True),
+    ("App ID is com.zuancrisp.mosix", "macos/Runner/Configs/AppInfo.xcconfig", r"com\.zuancrisp\.mosix", True),
+    ("Published by ZuanCrisp", "windows/installer/mosix.iss", r"AppPublisher=ZuanCrisp", True),
+    ("Published by ZuanCrisp", "windows/runner/Runner.rc", r'"CompanyName", "ZuanCrisp"', True),
+    ("Published by ZuanCrisp", "macos/Runner/Configs/AppInfo.xcconfig", r"PRODUCT_COPYRIGHT = .*ZuanCrisp", True),
+    ("Published by ZuanCrisp", "lib/constants/app_info.dart", r"copyright = '.*ZuanCrisp'", True),
+    ("Windows installer has its own ID", "windows/installer/mosix.iss", r"AppId=\{\{161CFA76-E04E-4C06-ADEC-C755046A6274\}", True),
+    ("Android releases use the Mosix certificate", "scripts/apk_signing.py", re.escape(CERTIFICATE), True),
+    ("Android releases use the Mosix certificate", "README.md", re.escape(CERTIFICATE), True),
+    ("Discord shows the Mosix application", "rust_backend/crates/desktop/src/discord.rs", DISCORD_ID, True),
+    ("Discord shows the Mosix application", "third_party/mosix_discord/android/src/main/cpp/presence.cpp", DISCORD_ID, True),
+    ("Discord says \"Listening to\"", "rust_backend/crates/desktop/src/discord.rs", r"ACTIVITY_TYPE_LISTENING: u8 = 2", True),
+    ("Discord says \"Listening to\"", "third_party/mosix_discord/android/src/main/cpp/presence.cpp", r"ActivityTypes::Listening", True),
+    ("No donation page in Settings", "lib/screens/settings/settings_tab.dart", r"DonatePage|_Page\.donate|settingsDonate", False),
+    ("No Telegram links", "lib/screens/settings/about_page.dart", r"t\.me/|aboutTelegram", False),
+    ("No Telegram links", "lib/utils/settings_search_catalog.dart", r"aboutTelegram", False),
+    ("Updates are never forced", "lib/widgets/update_dialog.dart", r"\bforced\b", False),
+    ("Updates are never forced", "lib/services/update_checker.dart", r"forceUpdateThreshold", False),
+    ("Updates and announcements come from this repository", "lib/constants/app_info.dart", r"raw\.githubusercontent\.com/\$githubRepo/main/config/remote_config\.json", True),
+    ("Updates and announcements come from this repository", "lib/constants/app_info.dart", r"githubRepo = 'ZuanCrisp/Mosix-Music-Player'", True),
+    ("Sign-in keeps the callback the server expects", "lib/services/platform_bridge.dart", r"callbackScheme = 'mornye'", True),
+    ("Sign-in keeps the callback the server expects", "ios/Runner/Info.plist", r"<string>mornye</string>", True),
+    ("Sign-in keeps the callback the server expects", "macos/Runner/Info.plist", r"<string>mornye</string>", True),
+    ("Only .mosix-ext and .sflx extensions install", "lib/screens/settings/extensions_page.dart", r"mornye-ext|spotiflac-ext", False),
+    ("Playlists keep the song filter", "lib/screens/playlist_screen.dart", r"PlaylistFilterField\(", True),
+    ("Playlists keep the song filter", "lib/screens/library_tracks_folder_screen.dart", r"PlaylistFilterField\(", True),
+    ("Create playlist from folder is still there", "lib/screens/settings/library_settings_page.dart", r"libraryAutoPlaylistTitle", True),
+    ("Desktop keeps the docked player bar", "lib/widgets/desktop/desktop_player_bar.dart", r"class _DockedVolume", True),
+    ("The style is called Mosix Theme", "lib/screens/settings/appearance_settings_page.dart", r"'Mosix Theme'", True),
+    ("The upstream author stays credited (license)", "NOTICE", r"zarz", True),
+]
+
+
+def check(root: Path = ROOT) -> dict[str, list[str]]:
+    """The problems found for each rule; an empty list means it holds."""
+    results: dict[str, list[str]] = {}
+    for rule, name, pattern, wanted in RULES:
+        problems = results.setdefault(rule, [])
+        path = root / name
+        if not path.is_file():
+            problems.append(f"{name} is missing")
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        match = re.search(pattern, text)
+        if wanted and not match:
+            problems.append(f"{name} no longer has it")
+        elif not wanted and match:
+            line = text.count("\n", 0, match.start()) + 1
+            problems.append(f"{name}:{line} has `{match[0]}`")
+
+    problems = results.setdefault("Extensions set no minimum app version", [])
+    for manifest in sorted((root / "extension-store/sources").glob("*/manifest.json")):
+        if '"minAppVersion"' in manifest.read_text(encoding="utf-8"):
+            problems.append(f"{manifest.relative_to(root)} sets one")
+
+    problems = results.setdefault("No unresolved conflicts", [])
+    skipped = {".git", "build", "target", ".dart_tool", "node_modules"}
+    marker = re.compile(rb"^(<<<<<<<|>>>>>>>) ", re.M)
+    for folder, folders, files in os.walk(root):
+        folders[:] = [name for name in folders if name not in skipped]
+        for name in files:
+            path = Path(folder, name)
+            if path.is_symlink() or path.stat().st_size > 4_000_000:
+                continue
+            data = path.read_bytes()
+            if b"<<<<<<< " in data and marker.search(data):
+                problems.append(str(path.relative_to(root)))
+    return results
+
+
+def main() -> int:
+    results = check()
+    if len(sys.argv) == 3 and sys.argv[1] == "--json":
+        Path(sys.argv[2]).write_text(json.dumps(results), encoding="utf-8")
+    elif len(sys.argv) != 1:
+        sys.exit(__doc__)
+    broken = 0
+    for rule, problems in results.items():
+        print(f"{'FAIL' if problems else 'ok  '} {rule}")
+        for problem in problems[:20]:
+            print(f"       {problem}")
+        broken += bool(problems)
+    if broken:
+        print(f"\n{broken} Mosix rules are broken. See docs/MOSIX.md.")
+    return 1 if broken else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

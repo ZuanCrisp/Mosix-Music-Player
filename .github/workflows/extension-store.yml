@@ -1,6 +1,7 @@
 name: Extension store checks
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main

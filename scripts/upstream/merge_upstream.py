@@ -4,6 +4,8 @@
     python3 scripts/upstream/merge_upstream.py app v5.5.2
     python3 scripts/upstream/merge_upstream.py extension main
 
+--summary FILE also writes what happened as JSON, for the pull request.
+
 "app" is the player (github.com/mornyeapp/Mornye, a release tag),
 "extension" is the extension store (github.com/mornyeapp/Mornye-Extension, a
 branch or commit, merged into extension-store/).
@@ -37,7 +39,7 @@ import tempfile
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from rebrand import rebrand_tree  # noqa: E402
+from rebrand import rebrand_text, rebrand_tree  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 STATE = os.path.join(HERE, "upstream.json")
@@ -84,9 +86,15 @@ def files_under(directory: str) -> set[str]:
 
 
 def main() -> None:
-    if len(sys.argv) != 3 or sys.argv[1] not in ("app", "extension"):
+    args = sys.argv[1:]
+    summary = None
+    if "--summary" in args[:-1]:
+        at = args.index("--summary")
+        summary = os.path.abspath(args[at + 1])
+        del args[at:at + 2]
+    if len(args) != 2 or args[0] not in ("app", "extension"):
         sys.exit(__doc__)
-    part, new_ref = sys.argv[1], sys.argv[2]
+    part, new_ref = args
     with open(STATE, encoding="utf-8") as handle:
         state = json.load(handle)
     config = state[part]
@@ -216,6 +224,18 @@ def main() -> None:
             run("git", "add", "-f", "--", *forced[start:start + 200], cwd=ROOT)
 
         changed = run("git", "diff", "--cached", "--name-only", cwd=ROOT).splitlines()
+        if summary:
+            subjects = run("git", "log", "--no-merges", "--format=%s", f"{old_commit}..{new_commit}",
+                           cwd=upstream).splitlines()
+            with open(summary, "w", encoding="utf-8") as handle:
+                json.dump({
+                    "part": part,
+                    "old_ref": old_ref,
+                    "new_ref": new_ref,
+                    "changed": len(changed),
+                    "conflicts": [os.path.join(prefix, path) if prefix else path for path in conflicts],
+                    "subjects": [rebrand_text(subject) for subject in subjects],
+                }, handle)
         print()
         print(f"{part}: {old_ref} -> {new_ref}. {len(changed)} files changed and staged.")
         if conflicts:

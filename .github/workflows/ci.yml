@@ -1,6 +1,9 @@
 name: CI
 
 on:
+  # Upstream update starts it on its branch: a pull request opened by GitHub
+  # Actions does not start other workflows by itself.
+  workflow_dispatch:
   pull_request:
   push:
     branches:
@@ -120,6 +123,12 @@ jobs:
 
       - name: Test the release notes script
         run: python3 -m unittest discover -s scripts -p 'test_release_notes.py'
+
+      - name: Check the Mosix names and house rules
+        run: python3 scripts/upstream/check_brand.py
+
+      - name: Test the upstream scripts
+        run: python3 -m unittest discover -s scripts/upstream -p 'test_*.py'
 
       - name: Test APK signer checks and published fingerprint
         run: python3 -m unittest discover -s scripts -p 'test_apk_signing.py'

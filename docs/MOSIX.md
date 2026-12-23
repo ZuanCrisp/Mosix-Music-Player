@@ -181,7 +181,10 @@ Versi upstream terakhir yang dimasukkan tercatat di `scripts/upstream/upstream.j
 
 Ini juga bisa lewat tombol: Actions → **Upstream update** → Run workflow (manual,
 tidak terjadwal) mengecek versi baru dan membuka pull
-request kalau ada versi baru (tanpa AI). Lu tinggal review, Merge, lalu Release.
+request kalau ada versi baru (tanpa AI). PR-nya berbahasa Inggris: daftar perubahan,
+versi extension, hasil cek aturan Mosix, dan file yang bentrok. Lu tinggal review,
+Merge, lalu Release. Aturan branding juga dicek CI di setiap PR lewat
+`scripts/upstream/check_brand.py`.
 Hapus `.github/workflows/upstream.yml` untuk mematikannya.
 
 ## 7. Catatan kerja

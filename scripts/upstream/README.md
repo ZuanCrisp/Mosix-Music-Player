@@ -10,6 +10,9 @@ Bisa dikerjakan oleh manusia atau agent AI yang punya terminal.
 |---|---|
 | `merge_upstream.py` | Satu perintah: unduh versi lama + baru, ganti nama ke Mosix, merge 3 arah, tulis hasilnya ke repo |
 | `rebrand.py` | Aturan ganti nama Mornye → Mosix (ID `com.zarz.mornye` → `com.zuancrisp.mosix`, path file, nama repo) |
+| `check_brand.py` | Mengecek branding dan aturan Mosix masih utuh (dipakai juga oleh CI) |
+| `pr_body.py` | Menulis judul dan isi pull request |
+| `latest.py` | Mencari versi upstream terbaru yang belum masuk |
 | `upstream.json` | Versi upstream yang terakhir dimasukkan. Diperbarui otomatis oleh `merge_upstream.py` |
 
 Butuh: `git`, Python 3.9+, Flutter dan Rust (untuk tes). Checkout harus bersih
@@ -18,15 +21,32 @@ Butuh: `git`, Python 3.9+, Flutter dan Rust (untuk tes). Checkout harus bersih
 ## Lewat tombol di GitHub (tanpa AI)
 
 Workflow `.github/workflows/upstream.yml` dijalankan manual (tidak terjadwal):
-Actions → Upstream update → Run workflow. Kalau ada versi baru, dia
-menjalankan langkah di bawah di branch `upstream/app-vX.Y.Z` atau
-`upstream/extension-<commit>` lalu membuka **pull request** berisi daftar
-bentrok, nama lama yang lolos, dan checklist. Tidak ada yang masuk ke `main`
-sebelum PR di-merge. PR yang ditutup tidak ditawarkan lagi; PR lama otomatis
-ditutup kalau ada versi yang lebih baru. Untuk mematikan otomatisasi, hapus
-file workflow itu.
+Actions → Upstream update → Run workflow. Aplikasi dan store extension dicek
+sendiri-sendiri. Kalau ada versi baru, workflow:
 
-Setelah PR di-merge: jalankan Actions → Release dengan versi yang sama.
+1. menggabungkannya di branch `upstream/app-vX.Y.Z` atau
+   `upstream/extension-<commit>`;
+2. merapikan format kode Dart dan Rust;
+3. mengecek aturan branding Mosix (`check_brand.py`);
+4. membuka **pull request** berbahasa Inggris: ringkasan, daftar perubahan
+   (Added / Improved / Fixed), versi extension lama dan baru, hasil cek
+   branding, file yang bentrok, dan langkah setelah merge;
+5. menjalankan CI di branch itu, kalau tidak ada bentrok.
+
+Cara membaca PR-nya:
+
+- **"No conflicts and all Mosix checks passed"** dan centang CI di bawah hijau:
+  klik Merge. Untuk aplikasi, lanjut Actions → Release.
+- **"Do not merge yet"**: ada bentrok atau aturan Mosix yang rusak. Minta agent
+  membereskan branch PR itu, atau selesaikan sendiri dengan langkah di bawah.
+
+Tidak ada yang masuk ke `main` sebelum PR di-merge. PR yang ditutup tidak
+ditawarkan lagi, dan PR lama otomatis ditutup kalau ada versi yang lebih baru.
+Untuk mematikan otomatisasi, hapus file workflow itu.
+
+Aturan branding ada di `check_brand.py` dan juga dicek CI di setiap PR. Kalau
+ada kustomisasi Mosix baru yang tidak boleh hilang, tambahkan satu baris di
+`RULES`. Cek sendiri: `python3 scripts/upstream/check_brand.py`.
 
 ## Langkah singkat (manual)
 

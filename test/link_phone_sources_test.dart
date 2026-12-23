@@ -830,7 +830,10 @@ void main() {
         final phone = sources();
         final name = '${_fileId(1)}.flac';
         final pending = phone.metadata(sourceId, name);
-        await pumpEventQueue();
+        // The catalog is read from a real file first.
+        for (var i = 0; i < 1000 && sent.isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
         expect(sent, hasLength(1));
         final request = sent.single;
         expect(request.deviceId, _phone);

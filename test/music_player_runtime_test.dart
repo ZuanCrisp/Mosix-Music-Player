@@ -1556,8 +1556,9 @@ void main() {
     });
 
     Future<void> settle() async {
+      // Loading a song checks a real file, which needs real time.
       for (var i = 0; i < 30; i++) {
-        await _settle();
+        await Future<void>.delayed(const Duration(milliseconds: 5));
       }
     }
 

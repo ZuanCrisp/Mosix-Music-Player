@@ -332,6 +332,7 @@ struct Pipe {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)] // One Windows call that fills a caller-owned count.
 impl Read for Pipe {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         use std::os::windows::io::AsRawHandle;

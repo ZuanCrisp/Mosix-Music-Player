@@ -233,14 +233,9 @@ class _ExpressiveMenuAnchorState<T extends Object>
     _entry = OverlayEntry(
       builder: (context) => themes.wrap(
         MaterialExpressiveScope(
-          // The popup draws its own scrollbar; the app's desktop scroll
-          // behavior would stack a second one beside it.
-          child: ScrollConfiguration(
-            behavior: ScrollConfiguration.of(
-              context,
-            ).copyWith(scrollbars: false),
-            child: popup,
-          ),
+          // A long menu gets its scrollbar from the app's scroll behavior on
+          // a computer: the popup draws none of its own.
+          child: popup,
         ),
       ),
     );
@@ -440,14 +435,7 @@ Future<T?> showAppMenuPopup<T extends Object>({
     onRemove: remove,
   );
   entry = OverlayEntry(
-    builder: (context) => themes.wrap(
-      MaterialExpressiveScope(
-        child: ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
-          child: popup,
-        ),
-      ),
-    ),
+    builder: (context) => themes.wrap(MaterialExpressiveScope(child: popup)),
   );
   overlay.insert(entry);
   return result.future;

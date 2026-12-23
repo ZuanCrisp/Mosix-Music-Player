@@ -28,7 +28,7 @@ tokio.workspace = true
 url.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_Power"] }
+windows-sys = { workspace = true, features = ["Win32_System_Pipes", "Win32_System_Power"] }
 
 [dev-dependencies]
 tempfile.workspace = true

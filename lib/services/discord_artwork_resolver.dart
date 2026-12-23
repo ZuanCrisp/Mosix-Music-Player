@@ -14,7 +14,8 @@ String? discordPublicArtwork(String? value) {
       uri.host.isEmpty ||
       uri.userInfo.isNotEmpty ||
       uri.hasFragment ||
-      uri.toString().length > 300) {
+      // Discord rejects the whole activity over a longer image address.
+      uri.toString().length > 256) {
     return null;
   }
   final host = uri.host.toLowerCase();

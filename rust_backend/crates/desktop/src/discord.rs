@@ -111,8 +111,8 @@ fn run(commands: Receiver<Command>, connect: Connector, status: StatusSink) {
     while let Ok(command) = commands.recv() {
         match command {
             Command::Update(payload) => {
-                let activity = activity(&payload);
-                let result = (0..2).find_map(|_| {
+                let mut activity = activity(&payload);
+                let result = (0..3).find_map(|_| {
                     if client.is_none() {
                         client = Client::open(&connect).ok();
                     }
@@ -124,7 +124,13 @@ fn run(commands: Receiver<Command>, connect: Connector, status: StatusSink) {
                             client = None;
                             None
                         }
-                        Err(_) => Some(false),
+                        // Discord rejects a whole activity over a cover it
+                        // does not take; the song is shown without one.
+                        Err(_) => activity
+                            .as_object_mut()
+                            .and_then(|fields| fields.remove("assets"))
+                            .is_none()
+                            .then_some(false),
                     }
                 });
                 status(if result == Some(true) {
@@ -317,6 +323,64 @@ fn connect_local() -> io::Result<Box<dyn Ipc>> {
     ))
 }
 
+/// A named pipe whose reads give up, as the Unix socket's do. A plain read
+/// waits forever for a Discord client that hangs or is still starting, and
+/// presence would stay away until Mosix restarts.
+#[cfg(windows)]
+struct Pipe {
+    pipe: std::fs::File,
+}
+
+#[cfg(windows)]
+impl Read for Pipe {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let mut available = 0u32;
+            // SAFETY: the handle is open for as long as `self.pipe` lives, and
+            // only the byte count is requested.
+            let peeked = unsafe {
+                PeekNamedPipe(
+                    self.pipe.as_raw_handle() as _,
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null_mut(),
+                    &mut available,
+                    std::ptr::null_mut(),
+                )
+            };
+            if peeked == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if available > 0 {
+                return self.pipe.read(buffer);
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Discord did not answer",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Write for Pipe {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.pipe.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        // Flushing a pipe file waits until the other side has read it all.
+        Ok(())
+    }
+}
+
 #[cfg(windows)]
 fn connect_local() -> io::Result<Box<dyn Ipc>> {
     for index in 0..10 {
@@ -326,7 +390,7 @@ fn connect_local() -> io::Result<Box<dyn Ipc>> {
             .write(true)
             .open(path)
         {
-            return Ok(Box::new(pipe));
+            return Ok(Box::new(Pipe { pipe }));
         }
     }
     Err(io::Error::new(
@@ -445,6 +509,52 @@ mod tests {
         assert_eq!(received.recv_timeout(timeout).unwrap(), Value::Null);
         discord.shutdown();
         server.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shows_the_song_without_a_rejected_cover() {
+        use std::os::unix::net::UnixStream;
+
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let client = Mutex::new(Some(client));
+        let replies = std::thread::spawn(move || {
+            read_frame(&mut server).unwrap();
+            let ready = json!({"cmd": "DISPATCH", "evt": "READY"});
+            server.write_all(&encode_frame(OP_FRAME, &ready)).unwrap();
+            let mut activities = Vec::new();
+            for evt in [json!("ERROR"), Value::Null] {
+                let (_, request) = read_frame(&mut server).unwrap();
+                let reply = json!({"nonce": request["nonce"], "evt": evt});
+                server.write_all(&encode_frame(OP_FRAME, &reply)).unwrap();
+                activities.push(request["args"]["activity"].clone());
+            }
+            activities
+        });
+        let (statuses, status_events) = mpsc::channel();
+        let statuses = Mutex::new(statuses);
+        let discord = Discord::new(
+            Arc::new(move || {
+                let stream = client.lock().unwrap().take();
+                stream
+                    .map(|stream| Box::new(stream) as Box<dyn Ipc>)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "none"))
+            }),
+            Arc::new(move |status| {
+                let _ = statuses.lock().unwrap().send(status);
+            }),
+        );
+        assert!(discord.initialize());
+        discord.update(json!({"title": "Song", "artwork": "https://example.com/a.jpg"}));
+        assert_eq!(
+            status_events.recv_timeout(Duration::from_secs(10)).unwrap(),
+            "active"
+        );
+        let activities = replies.join().unwrap();
+        assert!(activities[0].get("assets").is_some());
+        assert!(activities[1].get("assets").is_none());
+        assert_eq!(activities[1]["details"], "Song");
+        discord.shutdown();
     }
 
     #[test]

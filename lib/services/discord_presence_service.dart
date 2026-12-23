@@ -164,6 +164,19 @@ class DiscordPresenceService {
   static const _artworkWait = Duration(seconds: 3);
   bool _awaitingArtwork = false;
   Timer? _artworkTimer;
+
+  /// Discord takes five activity updates in 20 seconds.
+  static const _minimumInterval = Duration(seconds: 5);
+
+  /// How long a song may load before its predecessor's card is removed.
+  /// Every skip loads for a moment; that is not a stop.
+  static const _loadingGrace = Duration(seconds: 10);
+  Timer? _loadingTimer;
+
+  /// Discord forgets the activity when its app restarts or reconnects and
+  /// tells nobody, so the playing song is sent again now and then. Desktop
+  /// only talks to the app on the same computer.
+  static final _resendAfter = Duration(seconds: isDesktopPlatform ? 30 : 60);
   final status = ValueNotifier(DiscordPresenceStatus.disabled);
   final _subscriptions = <StreamSubscription<dynamic>>[];
   AudioHandler? _handler;
@@ -208,7 +221,10 @@ class DiscordPresenceService {
     _artwork = null;
     _awaitingArtwork = false;
     _artworkTimer?.cancel();
+    _loadingTimer?.cancel();
+    _loadingTimer = null;
     _pending?.cancel();
+    _pending = null;
     _retry?.cancel();
     _refresh?.cancel();
     _ready = false;
@@ -242,7 +258,17 @@ class DiscordPresenceService {
       }
       _retry?.cancel();
       _retry = Timer.periodic(const Duration(seconds: 30), (_) {
-        if (status.value != DiscordPresenceStatus.unavailable) return;
+        if (status.value != DiscordPresenceStatus.unavailable) {
+          final sent = _lastUpdate;
+          if (_visible &&
+              _ready &&
+              sent != null &&
+              _now().difference(sent) >= _resendAfter) {
+            _lastPayload = null;
+            _schedule();
+          }
+          return;
+        }
         if (_refreshPending) {
           unawaited(_authenticate(interactive: false));
           return;
@@ -286,6 +312,7 @@ class DiscordPresenceService {
     _refreshPending = false;
     _ready = false;
     _pending?.cancel();
+    _pending = null;
     _refresh?.cancel();
     final generation = _generation;
     status.value = DiscordPresenceStatus.connecting;
@@ -391,17 +418,21 @@ class DiscordPresenceService {
       now,
     );
     if (payload == null) {
-      // The cover found for this song is kept for when it plays again.
-      _pending?.cancel();
-      _pending = null;
-      _lastPayload = null;
-      if (_visible) {
-        _visible = false;
-        status.value = DiscordPresenceStatus.ready;
-        unawaited(_invoke('clear'));
+      final state = handler.playbackState.value;
+      final loading =
+          handler.mediaItem.value != null &&
+          state.playing &&
+          (state.processingState == AudioProcessingState.loading ||
+              state.processingState == AudioProcessingState.buffering);
+      if (loading && _visible) {
+        _loadingTimer ??= Timer(_loadingGrace, _hide);
+        return;
       }
+      _hide();
       return;
     }
+    _loadingTimer?.cancel();
+    _loadingTimer = null;
     if (!_ready) return;
     final item = handler.mediaItem.value!;
     // Not the artwork URI: it changes from the online cover to a cached file
@@ -444,10 +475,10 @@ class DiscordPresenceService {
         previous['title'] == payload['title'] &&
         previous['artist'] == payload['artist'];
     final elapsed = _lastUpdate == null || coverArrived
-        ? const Duration(seconds: 15)
+        ? _minimumInterval
         : now.difference(_lastUpdate!);
-    if (elapsed < const Duration(seconds: 15)) {
-      _pending ??= Timer(const Duration(seconds: 15) - elapsed, () {
+    if (elapsed < _minimumInterval) {
+      _pending ??= Timer(_minimumInterval - elapsed, () {
         _pending = null;
         _schedule();
       });
@@ -459,6 +490,20 @@ class DiscordPresenceService {
     _lastUpdate = now;
     _visible = true;
     unawaited(_invoke('update', payload));
+  }
+
+  /// Takes the card off the profile. The cover found for this song is kept
+  /// for when it plays again.
+  void _hide() {
+    _loadingTimer?.cancel();
+    _loadingTimer = null;
+    _pending?.cancel();
+    _pending = null;
+    _lastPayload = null;
+    if (!_visible) return;
+    _visible = false;
+    status.value = DiscordPresenceStatus.ready;
+    unawaited(_invoke('clear'));
   }
 
   Future<void> _loadArtwork(MediaItem item, int request) async {

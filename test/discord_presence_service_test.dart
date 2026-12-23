@@ -327,6 +327,109 @@ void main() {
     },
   );
 
+  group('a playing song', () {
+    late List<MethodCall> calls;
+    late DiscordPresenceService service;
+    late BaseAudioHandler player;
+
+    Future<void> start(WidgetTester tester) async {
+      calls = [];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'initialize' ? true : null;
+      });
+      service = DiscordPresenceService(
+        channel: channel,
+        requiresLink: false,
+        resolveArtwork: (_) async => null,
+        now: tester.binding.clock.now,
+      );
+      player = BaseAudioHandler();
+      service.bind(player);
+      player.mediaItem.add(track('First'));
+      player.playbackState.add(playing(tester.binding.clock.now()));
+      await service.setEnabled(true);
+      await tester.pump();
+    }
+
+    Future<void> stop(WidgetTester tester) async {
+      await tester.runAsync(service.dispose);
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+
+    int count(String method) => calls.where((c) => c.method == method).length;
+    PlaybackState loading(WidgetTester tester) => PlaybackState(
+      playing: true,
+      processingState: AudioProcessingState.loading,
+      updateTime: tester.binding.clock.now(),
+    );
+
+    testWidgets('keeps its card while a skip loads the next one', (
+      tester,
+    ) async {
+      await start(tester);
+      expect(count('update'), 1);
+      await tester.pump(const Duration(seconds: 1));
+      player.mediaItem.add(track('Second'));
+      player.playbackState.add(loading(tester));
+      await tester.pump(const Duration(seconds: 1));
+      player.playbackState.add(playing(tester.binding.clock.now()));
+      await tester.pump(const Duration(seconds: 4));
+      expect(count('clear'), 0);
+      expect(count('update'), 2);
+      expect((calls.last.arguments as Map)['title'], 'Second');
+      await stop(tester);
+    });
+
+    testWidgets('leaves at once on pause, also while loading', (tester) async {
+      await start(tester);
+      player.playbackState.add(loading(tester));
+      await tester.pump();
+      expect(count('clear'), 0);
+      player.playbackState.add(PlaybackState());
+      await tester.pump();
+      expect(count('clear'), 1);
+      await tester.pump(const Duration(seconds: 60));
+      expect(count('clear'), 1);
+      expect(count('update'), 1);
+      await stop(tester);
+    });
+
+    testWidgets('leaves when the next one never loads', (tester) async {
+      await start(tester);
+      player.playbackState.add(loading(tester));
+      await tester.pump(const Duration(seconds: 9));
+      expect(count('clear'), 0);
+      await tester.pump(const Duration(seconds: 2));
+      expect(count('clear'), 1);
+      await stop(tester);
+    });
+
+    testWidgets('is sent again for a Discord that restarted', (tester) async {
+      await start(tester);
+      await tester.pump(const Duration(seconds: 61));
+      expect(count('update'), greaterThan(1));
+      expect((calls.last.arguments as Map)['title'], 'First');
+      await stop(tester);
+    });
+
+    testWidgets('is still updated after the switch went off and on', (
+      tester,
+    ) async {
+      await start(tester);
+      await tester.pump(const Duration(seconds: 1));
+      player.mediaItem.add(track('Second'));
+      await tester.pump();
+      await service.setEnabled(false);
+      await service.setEnabled(true);
+      await tester.pump(const Duration(seconds: 1));
+      player.mediaItem.add(track('Third'));
+      await tester.pump(const Duration(seconds: 6));
+      expect((calls.last.arguments as Map)['title'], 'Third');
+      await stop(tester);
+    });
+  });
+
   testWidgets('SDK failure stays isolated from playback', (tester) async {
     messenger.setMockMethodCallHandler(
       channel,

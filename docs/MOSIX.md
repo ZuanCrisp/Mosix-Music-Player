@@ -133,6 +133,11 @@ lisensi** dan harus tetap ada.
 - iPhone tidak ditawarkan Discord (build iOS tanpa SDK).
 
 ---
+- Status tetap tampil waktu ganti lagu, dikirim ulang berkala (30 detik di PC, 60 detik di
+  HP) karena Discord melupakannya kalau restart, dan langsung hilang saat pause/stop.
+- Discord hanya menerima alamat gambar di internet, jadi cover lagu lokal dicari lewat
+  extension (`lib/services/discord_artwork_resolver.dart`): lagu yang sama, lalu album yang
+  sama, lalu rilis lain. Kalau tidak ketemu, tampil logo M.
 
 ## 4. Cadangan yang wajib disimpan di luar GitHub
 

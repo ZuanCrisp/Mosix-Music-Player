@@ -8,14 +8,14 @@ import 'package:mosix/services/platform_bridge.dart';
 /// Discord fetches images itself. Local artwork must never be sent as an asset
 /// key, and private/signed URLs must not be published as listening activity.
 String? discordPublicArtwork(String? value) {
-  final uri = Uri.tryParse(value?.trim() ?? '');
+  final uri = _publicCdnImage(Uri.tryParse(value?.trim() ?? ''));
   if (uri == null ||
       uri.scheme != 'https' ||
       uri.host.isEmpty ||
       uri.userInfo.isNotEmpty ||
       uri.hasFragment ||
-      // Discord rejects the whole activity over a longer image address.
-      uri.toString().length > 256) {
+      // Discord takes image addresses of up to 300 characters.
+      uri.toString().length > 300) {
     return null;
   }
   final host = uri.host.toLowerCase();
@@ -53,17 +53,95 @@ String? discordPublicArtwork(String? value) {
   return uri.toString();
 }
 
-String _normalized(String? text) =>
-    (text ?? '').trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+/// Public image servers of the music services: they answer over HTTPS too.
+const _imageCdns = [
+  'dzcdn.net',
+  'ggpht.com',
+  'googleusercontent.com',
+  'media-amazon.com',
+  'mzstatic.com',
+  'qobuz.com',
+  'saavncdn.com',
+  'scdn.co',
+  'sndcdn.com',
+  'tidal.com',
+  'ytimg.com',
+];
 
+/// [uri] over HTTPS when it is on one of the [_imageCdns]. YouTube's
+/// thumbnails also lose their query, which only picks a crop.
+Uri? _publicCdnImage(Uri? uri) {
+  if (uri == null || !uri.hasAuthority) return uri;
+  final host = uri.host.toLowerCase();
+  if (!_imageCdns.any((cdn) => host == cdn || host.endsWith('.$cdn'))) {
+    return uri;
+  }
+  return Uri(
+    scheme: uri.scheme == 'http' ? 'https' : uri.scheme,
+    userInfo: uri.userInfo,
+    host: uri.host,
+    path: uri.path,
+    query: uri.hasQuery && !host.endsWith('ytimg.com') ? uri.query : null,
+    fragment: uri.hasFragment ? uri.fragment : null,
+  );
+}
+
+const _accented = 'àáâãäåāăąçćčèéêëēęěìíîïīıñńňòóôõöøōőùúûüūůűýÿśšşźžżğłř';
+const _unaccented = 'aaaaaaaaaccceeeeeeeiiiiiinnnoooooooouuuuuuuyyssszzzglr';
+
+/// Lowercase words without accents or punctuation. Text of punctuation alone
+/// is kept as it is.
+String _normalized(String? text) {
+  final lower = (text ?? '').trim().toLowerCase();
+  final folded = String.fromCharCodes(
+    lower.codeUnits.map((unit) {
+      final index = _accented.indexOf(String.fromCharCode(unit));
+      return index < 0 ? unit : _unaccented.codeUnitAt(index);
+    }),
+  );
+  final words = folded
+      .replaceAll(RegExp("['’‘`´]"), '')
+      .replaceAll('&', ' and ')
+      .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true), ' ')
+      .trim();
+  return words.isEmpty ? lower : words;
+}
+
+/// A guest credit in a title. "with" counts only in brackets: outside them it
+/// is part of the title, as in "Die With A Smile".
 final _featuring = RegExp(
-  r'\s*[\(\[]?\s*\b(?:feat|ft|featuring|with)\b\.?\s+[^\)\]]*[\)\]]?',
+  r'\s*[\(\[]\s*(?:feat|ft|featuring|with)\b[^\)\]]*[\)\]]'
+  r'|\s+(?:feat|ft|featuring)\b\.?\s[^\(\[\)\]]*',
   caseSensitive: false,
 );
 
-/// The title without a "(feat. ...)" part, which catalogs write differently.
-String _normalizedTitle(String? text) =>
-    _normalized((text ?? '').replaceAll(_featuring, ' '));
+/// Notes on an edition of the same recording, in brackets or after a dash.
+/// Live, remixed and other versions are different recordings and stay.
+final _edition = () {
+  const same =
+      r'(?:remaster(?:ed)?|explicit|clean|deluxe|expanded|bonus track|'
+      r'album version|single version|original version|original mix|'
+      r'official (?:audio|video|music video|lyric video))';
+  const other =
+      r'(?:live|remix|acoustic|demo|instrumental|karaoke|sped|slowed|cover)';
+  return RegExp(
+    '\\s*[\\(\\[](?![^\\)\\]]*\\b$other\\b)[^\\)\\]]*\\b$same\\b[^\\)\\]]*[\\)\\]]'
+    '|\\s+[-–—]\\s+(?!.*\\b$other\\b)[^-–—]*\\b$same\\b[^-–—\\)\\]]*\$',
+    caseSensitive: false,
+  );
+}();
+
+/// The title as a listener would say it, for a search.
+String _plainTitle(String? text) {
+  final plain = (text ?? '')
+      .replaceAll(_featuring, ' ')
+      .replaceAll(_edition, ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  return plain.isEmpty ? (text ?? '').trim() : plain;
+}
+
+String _normalizedTitle(String? text) => _normalized(_plainTitle(text));
 
 /// Artist lists are joined with ";", ",", "&", "x" or "feat." depending on the
 /// tagger or catalog, so compare them as sets of names.
@@ -86,38 +164,42 @@ bool _sameArtists(String? a, String? b) {
   final left = _artists(a);
   final right = _artists(b);
   if (left.isEmpty || right.isEmpty) return false;
-  // Same lead artist, and one credit list contains the other: catalogs often
-  // leave guests out of the artist field.
-  return left.first == right.first &&
-      (left.containsAll(right) || right.containsAll(left));
+  final contained = left.containsAll(right) || right.containsAll(left);
+  // The same names in any order, or the same lead artist with one credit list
+  // containing the other: catalogs often leave guests out.
+  return contained &&
+      (left.length == right.length || left.first == right.first);
 }
 
 /// Strictly retain version qualifiers: a remix must not borrow a different
-/// track's cover merely because it ranked first in search. A matching album
-/// wins; otherwise the same recording from another release (a single or a
-/// compilation) is used, since its cover is the closest available.
+/// track's cover merely because it ranked first in search. The song on its own
+/// album wins, then the album's cover from another of its songs, then the same
+/// recording on another release (a single or a compilation).
 String? discordMatchedArtwork(MediaItem item, Iterable<Track> candidates) {
-  String? fallback;
+  final title = _normalizedTitle(item.title);
+  final album = _normalizedTitle(item.album);
+  String? albumCover;
+  String? otherRelease;
   for (final track in candidates) {
-    if (_normalizedTitle(track.name) != _normalizedTitle(item.title) ||
-        !_sameArtists(track.artistName, item.artist)) {
-      continue;
-    }
-    if (item.duration != null &&
-        track.duration > 0 &&
-        (item.duration!.inSeconds - track.duration).abs() > 5) {
-      continue;
-    }
+    if (!_sameArtists(track.artistName, item.artist)) continue;
+    final sameAlbum =
+        album.isNotEmpty && _normalizedTitle(track.albumName) == album;
+    final sameSong =
+        _normalizedTitle(track.name) == title &&
+        (item.duration == null ||
+            track.duration <= 0 ||
+            (item.duration!.inSeconds - track.duration).abs() <= 10);
+    if (!sameAlbum && !sameSong) continue;
     final cover = discordPublicArtwork(track.coverUrl);
     if (cover == null) continue;
-    final album = item.album?.trim() ?? '';
-    if (album.isEmpty ||
-        _normalizedTitle(track.albumName) == _normalizedTitle(album)) {
-      return cover;
+    if (sameSong && (sameAlbum || album.isEmpty)) return cover;
+    if (sameAlbum) {
+      albumCover ??= cover;
+    } else {
+      otherRelease ??= cover;
     }
-    fallback ??= cover;
   }
-  return fallback;
+  return albumCover ?? otherRelease;
 }
 
 class DiscordArtworkResolver {
@@ -131,6 +213,13 @@ class DiscordArtworkResolver {
   final Future<List<Track>> Function(String) _search;
   final _cache = <String, ({String? url, DateTime expires})>{};
   final _pending = <String, Future<String?>>{};
+
+  /// The card is already up without a cover while this runs, so a slow
+  /// service may take its time.
+  static const _timeout = Duration(seconds: 20);
+
+  /// A lookup that failed, unlike one that found nothing, is tried again soon.
+  static const _failureLifetime = Duration(seconds: 20);
 
   Future<String?> resolve(MediaItem item) async {
     final direct = discordPublicArtwork(item.artUri?.toString());
@@ -148,11 +237,17 @@ class DiscordArtworkResolver {
       return cached.url;
     }
     if (_pending[key] case final pending?) return pending;
-    final deadline = DateTime.now().add(const Duration(seconds: 8));
-    final request = _lookup(
-      item,
-      deadline,
-    ).timeout(const Duration(seconds: 8), onTimeout: () => null);
+    var failed = false;
+    final deadline = DateTime.now().add(_timeout);
+    final request = _lookup(item, deadline)
+        .timeout(_timeout)
+        .then<String?>(
+          (url) => url,
+          onError: (Object _) {
+            failed = true;
+            return null;
+          },
+        );
     _pending[key] = request;
     try {
       final url = await request;
@@ -162,7 +257,9 @@ class DiscordArtworkResolver {
       }
       _cache[key] = (
         url: url,
-        expires: DateTime.now().add(Duration(minutes: url == null ? 5 : 60)),
+        expires: DateTime.now().add(
+          failed ? _failureLifetime : Duration(minutes: url == null ? 5 : 60),
+        ),
       );
       return url;
     } finally {
@@ -182,17 +279,17 @@ class DiscordArtworkResolver {
         (item.artist ?? '').trim().isEmpty) {
       return null;
     }
-    try {
-      return discordMatchedArtwork(
-        item,
-        await _search(
-          '${item.title.replaceAll(_featuring, ' ').trim()} '
-          '${_artistNames(item.artist).firstOrNull ?? item.artist}',
-        ),
-      );
-    } catch (_) {
-      return null;
+    final artist = _artistNames(item.artist).firstOrNull ?? item.artist!;
+    final cover = discordMatchedArtwork(
+      item,
+      await _search('${_plainTitle(item.title)} $artist'),
+    );
+    final album = _plainTitle(item.album);
+    if (cover != null || album.isEmpty || !DateTime.now().isBefore(deadline)) {
+      return cover;
     }
+    // The song may be listed under another name; its album has the cover too.
+    return discordMatchedArtwork(item, await _search('$album $artist'));
   }
 
   static Future<String?> _fromHistory(MediaItem item) async {

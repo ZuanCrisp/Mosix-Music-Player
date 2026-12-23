@@ -53,9 +53,10 @@ void main() {
   test('rejects a different remix, artist or recording length', () {
     expect(
       discordMatchedArtwork(item, [
-        candidate(name: 'Song (Remix)'),
+        candidate(name: 'Song (Remix)', album: 'Remixes'),
+        candidate(name: 'Song (Live)', album: 'On Tour'),
         candidate(artist: 'Other Artist'),
-        candidate(duration: 300),
+        candidate(duration: 300, album: 'Other'),
       ]),
       isNull,
     );
@@ -124,12 +125,102 @@ void main() {
       );
     }
     expect(
-      discordMatchedArtwork(local, [
+      discordMatchedArtwork(local.copyWith(album: 'Elsewhere'), [
         found("We Don't Talk Anymore (Remix)", 'Charlie Puth'),
         found("We Don't Talk Anymore", 'Selena Gomez'),
       ]),
       isNull,
     );
+  });
+
+  test('a title keeps its words and loses only guests and editions', () async {
+    final queries = <String>[];
+    for (final (title, expected) in [
+      ('Die With A Smile', 'Die With A Smile'),
+      ('Stay With Me', 'Stay With Me'),
+      ('With You', 'With You'),
+      ('Slide (with Frank Ocean)', 'Slide'),
+      ('Slide feat. Frank Ocean', 'Slide'),
+      ('Dreams (2004 Remaster)', 'Dreams'),
+      ('Dreams - 2004 Remaster', 'Dreams'),
+      ('Dreams (Live - Remastered)', 'Dreams (Live - Remastered)'),
+      ('Dreams - Live', 'Dreams - Live'),
+    ]) {
+      final resolver = DiscordArtworkResolver(
+        historyCover: (_) async => null,
+        search: (query) async {
+          queries.add(query);
+          return const [];
+        },
+      );
+      await resolver.resolve(
+        MediaItem(id: title, title: title, artist: 'Lady Gaga, Bruno Mars'),
+      );
+      expect(queries.last, '$expected Lady Gaga', reason: title);
+    }
+  });
+
+  test('matches spelling, order and edition differences', () {
+    for (final (title, artist, name, found) in [
+      (
+        'Die With A Smile',
+        'Lady Gaga; Bruno Mars',
+        'Die with a Smile',
+        'Bruno Mars & Lady Gaga',
+      ),
+      ('Dont Stop', 'Beyonce', 'Don’t Stop!', 'Beyoncé'),
+      ('Dreams', 'Fleetwood Mac', 'Dreams - 2004 Remaster', 'Fleetwood Mac'),
+      ('夜に駆ける', 'YOASOBI', '夜に駆ける', 'YOASOBI'),
+      ('???', 'Artist', '???', 'Artist'),
+    ]) {
+      expect(
+        discordMatchedArtwork(
+          MediaItem(id: title, title: title, artist: artist),
+          [candidate(name: name, artist: found)],
+        ),
+        'https://example.com/cover.jpg',
+        reason: title,
+      );
+    }
+    expect(
+      discordMatchedArtwork(
+        const MediaItem(id: '1', title: '夜に駆ける', artist: 'YOASOBI'),
+        [candidate(name: '群青', artist: 'YOASOBI')],
+      ),
+      isNull,
+    );
+  });
+
+  test('takes the cover from another song of the same album', () async {
+    final queries = <String>[];
+    final resolver = DiscordArtworkResolver(
+      historyCover: (_) async => null,
+      search: (query) async {
+        queries.add(query);
+        return query.startsWith('Album')
+            ? [candidate(name: 'Another Song', album: 'Album (Deluxe)')]
+            : const [];
+      },
+    );
+    expect(await resolver.resolve(item), 'https://example.com/cover.jpg');
+    expect(queries, ['Song Artist', 'Album Artist']);
+  });
+
+  test('music service covers work over http and with a crop', () {
+    expect(
+      discordPublicArtwork(
+        'https://i.ytimg.com/vi/abc/hq720.jpg?sqp=-oaymwE&rs=AMzJL3k',
+      ),
+      'https://i.ytimg.com/vi/abc/hq720.jpg',
+    );
+    expect(
+      discordPublicArtwork('http://cdn-images.dzcdn.net/images/cover/a.jpg'),
+      'https://cdn-images.dzcdn.net/images/cover/a.jpg',
+    );
+    expect(discordPublicArtwork('http://dzcdn.net.example.com/a.jpg'), isNull);
+    final long = 'https://example.com/${'a' * 270}.jpg';
+    expect(discordPublicArtwork(long), long);
+    expect(discordPublicArtwork('https://example.com/${'a' * 300}'), isNull);
   });
 
   test('uses original public history cover without catalog requests', () async {

@@ -413,6 +413,38 @@ void main() {
       await stop(tester);
     });
 
+    testWidgets('gets a cover that was not found at first', (tester) async {
+      var lookups = 0;
+      calls = [];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'initialize' ? true : null;
+      });
+      service = DiscordPresenceService(
+        channel: channel,
+        requiresLink: false,
+        resolveArtwork: (_) async =>
+            ++lookups == 1 ? null : 'https://example.com/late.jpg',
+        now: tester.binding.clock.now,
+      );
+      player = BaseAudioHandler();
+      service.bind(player);
+      player.mediaItem.add(track('First'));
+      player.playbackState.add(playing(tester.binding.clock.now()));
+      await service.setEnabled(true);
+      await tester.pump();
+      expect((calls.last.arguments as Map)['artwork'], '');
+      await tester.pump(const Duration(seconds: 61));
+      await tester.pump(const Duration(seconds: 6));
+      expect(
+        (calls.last.arguments as Map)['artwork'],
+        'https://example.com/late.jpg',
+      );
+      await tester.pump(const Duration(seconds: 200));
+      expect(lookups, 2);
+      await stop(tester);
+    });
+
     testWidgets('is still updated after the switch went off and on', (
       tester,
     ) async {

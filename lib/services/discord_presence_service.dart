@@ -159,6 +159,9 @@ class DiscordPresenceService {
   String? _artwork;
   int _artworkRequest = 0;
 
+  /// How often the cover of the playing song was looked up again.
+  int _artworkRetries = 0;
+
   /// A new song waits this long for its cover before it is shown without
   /// one, so the card does not flash the Mosix logo first.
   static const _artworkWait = Duration(seconds: 3);
@@ -264,6 +267,7 @@ class DiscordPresenceService {
               _ready &&
               sent != null &&
               _now().difference(sent) >= _resendAfter) {
+            _retryArtwork();
             _lastPayload = null;
             _schedule();
           }
@@ -449,6 +453,7 @@ class DiscordPresenceService {
       _artwork = null;
       _artworkTimer?.cancel();
       _awaitingArtwork = false;
+      _artworkRetries = 0;
       final request = ++_artworkRequest;
       if (payload['artwork'] == '') {
         _awaitingArtwork = true;
@@ -504,6 +509,21 @@ class DiscordPresenceService {
     _visible = false;
     status.value = DiscordPresenceStatus.ready;
     unawaited(_invoke('clear'));
+  }
+
+  /// Looks for a missing cover again: the services may not have been ready
+  /// when the song started, or the connection was gone.
+  void _retryArtwork() {
+    final item = _handler?.mediaItem.value;
+    if (item == null ||
+        _artwork != null ||
+        _awaitingArtwork ||
+        _lastPayload?['artwork'] != '' ||
+        _artworkRetries >= 3) {
+      return;
+    }
+    _artworkRetries++;
+    unawaited(_loadArtwork(item, _artworkRequest));
   }
 
   Future<void> _loadArtwork(MediaItem item, int request) async {

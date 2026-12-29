@@ -1568,8 +1568,8 @@ void main() {
       await tester.tap(find.text('1 / 3 · Second song'));
       await settle();
       // The progress sheet again, with its Cancel.
-      expect(find.text('1 / 3'), findsOneWidget);
-      expect(find.text('Cancel'), findsOneWidget);
+      expect(find.text(mosix ? '1 / 3' : '1 of 3'), findsOneWidget);
+      expect(find.text(mosix ? 'Cancel' : 'Stop'), findsOneWidget);
 
       upload.finish(
         const NetworkUploadResult(

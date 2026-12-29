@@ -60,7 +60,7 @@ void main() {
     ExtensionStorageService.resetForTesting();
     SharedPreferences.setMockInitialValues({
       'setup_progress_v1': jsonEncode({
-        'step': 2,
+        'page': 'folder',
         'directory': '${directory.path}/Music',
       }),
     });
@@ -126,7 +126,12 @@ void main() {
           ? tester.widget<SettingsSwitchItem>(row).enabled
           : panelRow.evaluate().isNotEmpty && storage.hasValue;
       if (!storage.isLoading && ready) {
-        await tester.pumpAndSettle();
+        // The setup's picture never stops moving.
+        if (find.byType(SetupScreen).evaluate().isNotEmpty) {
+          await tester.pump(const Duration(seconds: 1));
+        } else {
+          await tester.pumpAndSettle();
+        }
         return;
       }
     }

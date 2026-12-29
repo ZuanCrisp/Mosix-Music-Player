@@ -102,7 +102,7 @@ final _l10n = lookupAppLocalizations(const Locale('en'));
 /// Every option of each part, as a Material phone in the dark shows it.
 const _themeRows = [
   'Material',
-  'Mosix',
+  'Mosix Theme',
   'AMOLED Dark',
   'Dynamic Color',
   'App Language',

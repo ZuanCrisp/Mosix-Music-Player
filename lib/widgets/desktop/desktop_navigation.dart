@@ -445,10 +445,7 @@ class DesktopShellLayout extends ConsumerWidget {
 
       // The sidebar stands against the window's edges. A narrow window opens
       // it over the page. A window with room docks the player under both.
-      final docked =
-          showPlayer &&
-          MediaQuery.sizeOf(context).width >= DesktopPlayerBar.dockedMinWidth &&
-          debugDockDesktopPlayer;
+      final docked = showPlayer && breakpoints.docks && debugDockDesktopPlayer;
       return ColoredBox(
         color: Theme.of(context).colorScheme.surface,
         child: _DockedPlayer(
@@ -949,7 +946,12 @@ class _NowPlayingTransitionState extends State<_NowPlayingTransition>
   }
 }
 
-typedef _ShellBreakpoints = ({bool wide, bool besideFits, bool narrow});
+typedef _ShellBreakpoints = ({
+  bool wide,
+  bool besideFits,
+  bool narrow,
+  bool docks,
+});
 
 /// Builds the shell again only when the window crosses a breakpoint, so a
 /// resize frame does not build the sidebar, rail and inspectors again.
@@ -980,6 +982,7 @@ class _WindowBreakpointsState extends State<_WindowBreakpoints> {
       wide: width >= desktopExpandedRailBreakpoint,
       besideFits: width >= desktopInspectorBesideBreakpoint,
       narrow: width < desktopNarrowBreakpoint,
+      docks: width >= DesktopPlayerBar.dockedMinWidth,
     );
     if (breakpoints != _breakpoints) {
       _breakpoints = breakpoints;

@@ -1355,61 +1355,67 @@ class _ResidualTimelineState extends State<_ResidualTimeline> {
         else
           ConstrainedBox(
             constraints: BoxConstraints(minHeight: tokens.minTouchTarget),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    selected == null
-                        ? l10n.audioCompareTimelineHint
-                        // A narrow row breaks after the time, never in "dB".
-                        : '${formatClock(result.windows[selected].startSeconds)}'
-                              '   ${_formatDb(values[selected])}',
-                    key: const ValueKey('audio-compare-readout'),
-                    style:
-                        (selected == null
-                                ? theme.textTheme.bodySmall
-                                : theme.textTheme.titleSmall)
-                            ?.copyWith(
-                              color: selected == null
-                                  ? cs.onSurfaceVariant
-                                  : cs.onSurface,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
+            // A long label wraps rather than runs out of a narrow phone.
+            child: LayoutBuilder(
+              builder: (context, row) => Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      selected == null
+                          ? l10n.audioCompareTimelineHint
+                          // A narrow row breaks after the time, never in "dB".
+                          : '${formatClock(result.windows[selected].startSeconds)}'
+                                '   ${_formatDb(values[selected])}',
+                      key: const ValueKey('audio-compare-readout'),
+                      style:
+                          (selected == null
+                                  ? theme.textTheme.bodySmall
+                                  : theme.textTheme.titleSmall)
+                              ?.copyWith(
+                                color: selected == null
+                                    ? cs.onSurfaceVariant
+                                    : cs.onSurface,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                    ),
                   ),
-                ),
-                if (widget.onSeek != null && !context.isMosix)
-                  // The first pick fades Play from Here in on its spot.
-                  StepSwap(
-                    value: selected != null,
-                    step: 0,
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: selected == null
-                        ? const SizedBox.shrink()
-                        : ExpressiveButton(
-                            key: const ValueKey('audio-compare-seek'),
-                            tonal: true,
-                            icon: const Icon(
-                              Icons.play_arrow_rounded,
-                              size: 20,
-                            ),
-                            onPressed: () => widget.onSeek!(
-                              result.windows[selected].startSeconds,
-                            ),
-                            child: Text(l10n.audioComparePlayFromHere),
-                          ),
-                  )
-                else if (selected != null && widget.onSeek != null)
-                  CupertinoButton(
-                    key: const ValueKey('audio-compare-seek'),
-                    minimumSize: Size.square(tokens.minTouchTarget),
-                    padding: EdgeInsets.symmetric(horizontal: tokens.gapSm),
-                    onPressed: () =>
-                        widget.onSeek!(result.windows[selected].startSeconds),
-                    child: Text(l10n.audioComparePlayFromHere),
-                  ),
-              ],
+                  if (widget.onSeek != null && !context.isMosix)
+                    // The first pick fades Play from Here in on its spot.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: row.maxWidth),
+                      child: StepSwap(
+                        value: selected != null,
+                        step: 0,
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: selected == null
+                            ? const SizedBox.shrink()
+                            : ExpressiveButton(
+                                key: const ValueKey('audio-compare-seek'),
+                                tonal: true,
+                                icon: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 20,
+                                ),
+                                onPressed: () => widget.onSeek!(
+                                  result.windows[selected].startSeconds,
+                                ),
+                                child: Text(l10n.audioComparePlayFromHere),
+                              ),
+                      ),
+                    )
+                  else if (selected != null && widget.onSeek != null)
+                    CupertinoButton(
+                      key: const ValueKey('audio-compare-seek'),
+                      minimumSize: Size.square(tokens.minTouchTarget),
+                      padding: EdgeInsets.symmetric(horizontal: tokens.gapSm),
+                      onPressed: () =>
+                          widget.onSeek!(result.windows[selected].startSeconds),
+                      child: Text(l10n.audioComparePlayFromHere),
+                    ),
+                ],
+              ),
             ),
           ),
         Text(

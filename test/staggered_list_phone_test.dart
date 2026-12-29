@@ -119,6 +119,9 @@ void main() {
       } else {
         await tester.pump(const Duration(milliseconds: 16));
         expect(tester.binding.transientCallbackCount, 0);
+        // The page itself asks for a few frames more; no row moves in them.
+        await advance(tester, 100);
+        expect(tester.binding.transientCallbackCount, 0);
         expect(tester.binding.hasScheduledFrame, isFalse);
       }
       expect(cached, findsOneWidget);

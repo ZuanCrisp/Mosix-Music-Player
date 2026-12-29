@@ -2,6 +2,7 @@ import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mosix/screens/home_first/desk/home_first_desk.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/models/app_crash_report.dart';
 import 'package:mosix/models/download_item.dart';
@@ -362,7 +363,11 @@ void main() {
       testWidgets('$name keeps the empty state', (tester) async {
         await _open(tester, _home(mosix: mosix), desktop: desktop);
         expect(tester.takeException(), isNull);
-        expect(find.byType(EmptyState), findsOneWidget);
+        // The Material computer opens on its first Home instead.
+        expect(
+          find.byType(desktop ? HomeFirstDesk : EmptyState),
+          findsOneWidget,
+        );
         expect(find.byType(HeaderFilledButton), findsNothing);
       });
 

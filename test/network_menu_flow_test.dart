@@ -214,7 +214,7 @@ void main() {
       choose: 'Save offline',
     );
     expect(find.text('Low Tide'), findsOneWidget);
-    expect(find.text('1 / 3'), findsOneWidget);
+    expect(find.text('1 of 3'), findsOneWidget);
     expect(openSurfaces(), 1);
     offline.finish();
     await turnPage(tester);

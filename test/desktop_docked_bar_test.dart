@@ -203,6 +203,16 @@ void main() {
     }
   });
 
+  testWidgets('a resize does not build the sidebar again', (tester) async {
+    await pumpShell(tester);
+    final sidebar = tester.widget(find.byType(DesktopSidebar));
+    final bar = tester.widget(docked);
+    tester.view.physicalSize = const Size(1300, 800);
+    await tester.pumpAndSettle();
+    expect(tester.widget(find.byType(DesktopSidebar)), same(sidebar));
+    expect(tester.widget(docked), same(bar));
+  });
+
   testWidgets('its buttons drive the player', (tester) async {
     await pumpShell(tester, playing: true);
     await tester.tap(control('play'));

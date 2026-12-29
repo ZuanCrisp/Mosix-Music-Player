@@ -190,6 +190,8 @@ void main() {
       expect(readout.data, startsWith('0:30'));
       // A narrow row may break after the time, never between level and unit.
       expect(readout.data, endsWith('\u00a0dB'));
+      // Play from Here fades in after the pick.
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('audio-compare-seek')));
       expect(seeked, closeTo(30, 0.2));
 

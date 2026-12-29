@@ -87,7 +87,7 @@ void main() {
             return {
               'columns': ['user_version'],
               'rows': [
-                [4],
+                [6],
               ],
             };
           }
@@ -120,6 +120,8 @@ void main() {
           for (final raw in arguments['operations'] as List) {
             final operation = raw as Map;
             final statement = operation['sql'] as String;
+            // Opening the database sets its pragmas in one batch.
+            if (statement.startsWith('PRAGMA')) continue;
             final values = operation['arguments'] as List;
             if (statement.startsWith('DELETE FROM download_queue_items')) {
               rows.remove(values.first as String);
@@ -140,7 +142,14 @@ void main() {
               fail('Unexpected queue mutation: $statement');
             }
           }
-          return null;
+          return [
+            for (final raw in arguments['operations'] as List)
+              {
+                'result': (raw as Map)['method'] == 'query'
+                    ? {'columns': <String>[], 'rows': <List<Object?>>[]}
+                    : null,
+              },
+          ];
         }
         return null;
       });

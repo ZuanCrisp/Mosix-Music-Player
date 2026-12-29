@@ -1,6 +1,7 @@
-import 'dart:io' show File, Platform;
+import 'dart:io' show File;
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus, XFile;
 import 'package:mosix/l10n/l10n.dart';
@@ -397,7 +398,7 @@ Future<void> shareRewindImage(
   LyricsCardSaver saveImage = saveShareCardWithSystemDialog,
 }) async {
   // The Linux share target takes text only, never an image file.
-  if (!(canShare ?? !Platform.isLinux)) {
+  if (!(canShare ?? defaultTargetPlatform != TargetPlatform.linux)) {
     await saveImage(image.uri.pathSegments.last, await image.readAsBytes());
     return;
   }

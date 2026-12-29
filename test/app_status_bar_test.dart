@@ -6,12 +6,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/theme_provider.dart';
-import 'package:mosix/screens/settings/appearance_settings_page.dart';
+import 'package:mosix/screens/settings/places/settings_place.dart';
 import 'package:mosix/services/app_status_bar.dart';
 import 'package:mosix/theme/dynamic_color_wrapper.dart';
-import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/settings_part_page.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -92,21 +93,12 @@ void main() {
             themeMode: mode,
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
-            home: const MosixSettingsTheme(child: AppearanceSettingsPage()),
+            // The status bar and the size live in the Layout and Home part.
+            home: const SettingsPartPage(SettingsPart.layout),
           ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    // The status bar and the size live in the Layout and Home part.
-    final part = find.text('Layout and Home');
-    await tester.scrollUntilVisible(
-      part,
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(part);
     await tester.pumpAndSettle();
   }
 

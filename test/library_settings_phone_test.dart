@@ -110,12 +110,11 @@ Future<ProviderContainer> _pump(
 
 /// Scrolls [finder] fully onto the screen, ready for a tap.
 Future<void> _reveal(WidgetTester tester, Finder finder) async {
-  await tester.scrollUntilVisible(
-    finder,
-    200,
-    scrollable: find.byType(Scrollable).first,
-  );
-  await tester.ensureVisible(finder);
+  for (var i = 0; i < 50 && !tester.any(finder); i++) {
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -200));
+    await tester.pump();
+  }
+  await tester.ensureVisible(finder.first);
   await tester.pumpAndSettle();
 }
 
@@ -284,7 +283,7 @@ void main() {
         l10n.librarySectionTools,
         ...toolRows,
       ]) {
-        await _reveal(tester, find.text(title).first);
+        await _reveal(tester, find.text(title));
       }
       expect(tester.takeException(), isNull);
     });

@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_service_platform_interface/audio_service_platform_interface.dart'
+    show AudioServicePlatform;
+import 'package:audio_service_platform_interface/method_channel_audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
@@ -864,6 +867,8 @@ MusicPlayerRuntime _runtime({
   Future<bool> Function()? callActive,
 }) {
   if (isAndroid) {
+    // On Linux the package talks to no platform by default.
+    AudioServicePlatform.instance = MethodChannelAudioService();
     const channel = MethodChannel(
       'com.ryanheise.audio_service.handler.methods',
     );

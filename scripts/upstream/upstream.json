@@ -14,7 +14,7 @@
   },
   "extension": {
     "repository": "https://github.com/mornyeapp/Mornye-Extension",
-    "ref": "4065e4e5449dc3ab5d58020047db2a43780e2a34",
+    "ref": "317db1b80eb2389e292f0b2264a4efe0332e94d5",
     "prefix": "extension-store",
     "keep_deleted": [
       ".github/",

@@ -2,11 +2,12 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
-import 'package:mosix/utils/user_facing_error.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_checkbox.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
@@ -20,31 +21,68 @@ import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart';
 import 'package:mosix/widgets/metadata_text_field.dart'
     show MetadataTextField, metadataEditorLabelWidth;
 import 'package:mosix/widgets/mosix_squircle_border.dart';
-import '../l10n/app_localizations.dart';
+import 'package:mosix/widgets/motion/step_swap.dart';
 import 'package:mosix/services/batch_metadata_re_enrich.dart';
 import 'package:mosix/services/cover_image_picker.dart';
+import 'package:mosix/services/library_database.dart' show LocalLibraryItem;
 import 'package:mosix/services/metadata_cover_resources.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/sheet_pages.dart' show SheetFlow;
 
 /// With [covers], which owns a picked image until the caller's writes end,
 /// Set common values also offers a cover for every song.
+///
+/// With [editing], the selected songs, the sheet is Edit details: only the
+/// common values, filled with what the songs share. Values left as they were
+/// are not part of the result.
 Future<ReEnrichFieldSelection?> showReEnrichFieldDialog(
   BuildContext context, {
   required int selectedCount,
   MetadataCoverResources? covers,
   CoverImagePicker pickCover = pickCoverImage,
+  List<LocalLibraryItem>? editing,
 }) {
+  final l10n = AppLocalizations.of(context);
   return showAppBottomSheet<ReEnrichFieldSelection>(
     context: context,
     useRootNavigator: true,
-    title: AppLocalizations.of(context).trackReEnrich,
-    subtitle: AppLocalizations.of(context).trackReEnrichBatchSubtitle,
+    title: _title(l10n, editing: editing != null),
+    subtitle: _subtitle(l10n, editing: editing != null),
     maxHeightFactor: 0.9,
     builder: (ctx) => _ReEnrichFieldSheet(
       selectedCount: selectedCount,
       covers: covers,
       pickCover: pickCover,
+      common: editing == null ? null : commonManualValues(editing),
+    ),
+  );
+}
+
+String _title(AppLocalizations l10n, {required bool editing}) =>
+    editing ? l10n.selectionEditDetails : l10n.trackReEnrich;
+
+String _subtitle(AppLocalizations l10n, {required bool editing}) => editing
+    ? l10n.trackReEnrichModeManualSubtitle
+    : l10n.trackReEnrichBatchSubtitle;
+
+/// [showReEnrichFieldDialog] as a step of a [SheetFlow].
+WidgetBuilder reEnrichFieldPage({
+  required int selectedCount,
+  MetadataCoverResources? covers,
+  CoverImagePicker pickCover = pickCoverImage,
+  List<LocalLibraryItem>? editing,
+}) {
+  final common = editing == null ? null : commonManualValues(editing);
+  return (context) => AppBottomSheet(
+    title: _title(context.l10n, editing: editing != null),
+    subtitle: _subtitle(context.l10n, editing: editing != null),
+    maxHeightFactor: 0.9,
+    child: _ReEnrichFieldSheet(
+      selectedCount: selectedCount,
+      covers: covers,
+      pickCover: pickCover,
+      common: common,
     ),
   );
 }
@@ -53,10 +91,14 @@ class _ReEnrichFieldSheet extends StatefulWidget {
   final int selectedCount;
   final MetadataCoverResources? covers;
   final CoverImagePicker pickCover;
+
+  /// The songs' common values, when the sheet is Edit details.
+  final ({Map<String, String> shared, Set<String> mixed})? common;
   const _ReEnrichFieldSheet({
     required this.selectedCount,
     required this.covers,
     required this.pickCover,
+    required this.common,
   });
 
   @override
@@ -65,11 +107,13 @@ class _ReEnrichFieldSheet extends StatefulWidget {
 
 class _ReEnrichFieldSheetState extends State<_ReEnrichFieldSheet> {
   final Set<String> _selected = Set<String>.from(ReEnrichFields.all);
-  final Map<String, TextEditingController> _manualControllers = {
+  late final Map<String, TextEditingController> _manualControllers = {
     for (final field in manualBatchMetadataFields)
-      field: TextEditingController(),
+      field: TextEditingController(text: widget.common?.shared[field]),
   };
-  ReEnrichBatchMode _mode = ReEnrichBatchMode.missingOnly;
+  late ReEnrichBatchMode _mode = _editing
+      ? ReEnrichBatchMode.manualValues
+      : ReEnrichBatchMode.missingOnly;
   PickedCoverImage? _cover;
   bool _pickingCover = false;
 
@@ -78,15 +122,23 @@ class _ReEnrichFieldSheetState extends State<_ReEnrichFieldSheet> {
   String? _coverError;
 
   bool get _allSelected => _selected.length == ReEnrichFields.all.length;
-  bool get _hasManualValues => _manualControllers.values.any(
-    (controller) => controller.text.trim().isNotEmpty,
-  );
+  bool get _editing => widget.common != null;
 
+  /// The typed values, without those the songs already share.
   Map<String, String> get _manualValues => {
     for (final entry in _manualControllers.entries)
-      if (entry.value.text.trim().isNotEmpty)
-        entry.key: entry.value.text.trim(),
+      if (entry.value.text.trim() case final value
+          when value.isNotEmpty && value != widget.common?.shared[entry.key])
+        entry.key: value,
   };
+
+  String? _manualHintFor(String field, AppLocalizations l10n) =>
+      widget.common?.mixed.contains(field) == true
+      ? l10n.editDetailsMixed
+      : null;
+
+  String _manualNote(AppLocalizations l10n) =>
+      _editing ? l10n.editDetailsHint : l10n.trackReEnrichManualHint;
 
   @override
   void dispose() {
@@ -114,7 +166,7 @@ class _ReEnrichFieldSheetState extends State<_ReEnrichFieldSheet> {
       setState(
         () => _coverError = AppLocalizations.of(
           context,
-        ).snackbarError(userFacingErrorMessage(error)),
+        ).snackbarError(context.friendlyError(error)),
       );
     } finally {
       if (mounted) setState(() => _pickingCover = false);
@@ -212,10 +264,10 @@ class _ReEnrichFieldSheetState extends State<_ReEnrichFieldSheet> {
   VoidCallback? _review(BuildContext context) =>
       (_mode == ReEnrichBatchMode.selectedFields && _selected.isEmpty) ||
           (_mode == ReEnrichBatchMode.manualValues &&
-              !_hasManualValues &&
+              _manualValues.isEmpty &&
               _cover == null)
       ? null
-      : () => Navigator.pop(
+      : () => SheetFlow.answer(
           context,
           ReEnrichFieldSelection(
             mode: _mode,
@@ -280,27 +332,29 @@ class _ReEnrichFieldSheetState extends State<_ReEnrichFieldSheet> {
                   style: desktopInfoNoteStyle(context),
                 ),
                 const SizedBox(height: 8),
-                const DesktopHairline(),
-                for (final (index, (icon, title, subtitle, mode))
-                    in modes.indexed)
-                  DesktopPlainRow(
-                    icon: mosixIconFor(icon),
-                    title: title,
-                    subtitle: subtitle,
-                    selected: _mode == mode,
-                    trailing: SizedBox(
-                      width: 16,
-                      child: _mode == mode
-                          ? Icon(
-                              CupertinoIcons.checkmark_alt,
-                              size: 16,
-                              color: colors.primary,
-                            )
-                          : null,
+                if (!_editing) ...[
+                  const DesktopHairline(),
+                  for (final (index, (icon, title, subtitle, mode))
+                      in modes.indexed)
+                    DesktopPlainRow(
+                      icon: mosixIconFor(icon),
+                      title: title,
+                      subtitle: subtitle,
+                      selected: _mode == mode,
+                      trailing: SizedBox(
+                        width: 16,
+                        child: _mode == mode
+                            ? Icon(
+                                CupertinoIcons.checkmark_alt,
+                                size: 16,
+                                color: colors.primary,
+                              )
+                            : null,
+                      ),
+                      rule: index < modes.length - 1,
+                      onTap: () => setState(() => _mode = mode),
                     ),
-                    rule: index < modes.length - 1,
-                    onTap: () => setState(() => _mode = mode),
-                  ),
+                ],
                 if (_mode == ReEnrichBatchMode.selectedFields) ...[
                   DesktopSheetHeading(l10n.trackReEnrichFieldsTitle, top: 16),
                   const SizedBox(height: 4),
@@ -319,11 +373,12 @@ class _ReEnrichFieldSheetState extends State<_ReEnrichFieldSheet> {
                   ],
                 ],
                 if (_mode == ReEnrichBatchMode.manualValues) ...[
-                  DesktopSheetHeading(
-                    l10n.trackReEnrichManualFieldsTitle,
-                    top: 16,
-                  ),
-                  Text(l10n.trackReEnrichManualHint, style: note),
+                  if (!_editing)
+                    DesktopSheetHeading(
+                      l10n.trackReEnrichManualFieldsTitle,
+                      top: 16,
+                    ),
+                  Text(_manualNote(l10n), style: note),
                   const SizedBox(height: 12),
                   if (widget.covers != null) _desktopCoverRow(l10n),
                   for (final field in manualBatchMetadataFields)
@@ -331,6 +386,7 @@ class _ReEnrichFieldSheetState extends State<_ReEnrichFieldSheet> {
                       colors,
                       _manualLabelFor(field, l10n),
                       _manualControllers[field]!,
+                      hint: _manualHintFor(field, l10n),
                     ),
                 ],
               ],
@@ -460,194 +516,315 @@ class _ReEnrichFieldSheetState extends State<_ReEnrichFieldSheet> {
     final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
     if (context.isMosix && isDesktopPlatform) return _desktop(context, l10n);
+    final refreshed = materialRefreshedLayout(context);
+    final action = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      child: SizedBox(
+        width: double.infinity,
+        // The refreshed fields have no change callback, so Review
+        // follows them.
+        child: ListenableBuilder(
+          listenable: Listenable.merge(_manualControllers.values),
+          builder: (context, _) => AppActionButton(
+            onPressed: _review(context),
+            icon: const Icon(Icons.preview_outlined, size: 18),
+            label: Text(l10n.trackReEnrichReview),
+          ),
+        ),
+      ),
+    );
 
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+          child: Text(
+            l10n.downloadedAlbumSelectedCount(widget.selectedCount),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        if (!_editing)
+          _options(
+            children: [
+              _modeOption(
+                icon: Icons.fingerprint,
+                title: l10n.trackReEnrichModeIsrc,
+                subtitle: l10n.trackReEnrichModeIsrcSubtitle,
+                mode: ReEnrichBatchMode.isrcOnly,
+              ),
+              const Divider(height: 1, indent: 56),
+              _modeOption(
+                icon: Icons.playlist_add_check,
+                title: l10n.trackReEnrichModeMissing,
+                subtitle: l10n.trackReEnrichModeMissingSubtitle,
+                mode: ReEnrichBatchMode.missingOnly,
+              ),
+              const Divider(height: 1, indent: 56),
+              _modeOption(
+                icon: Icons.tune,
+                title: l10n.trackReEnrichModeReplace,
+                subtitle: l10n.trackReEnrichModeReplaceSubtitle,
+                mode: ReEnrichBatchMode.selectedFields,
+              ),
+              const Divider(height: 1, indent: 56),
+              _modeOption(
+                icon: Icons.edit_note,
+                title: l10n.trackReEnrichModeManual,
+                subtitle: l10n.trackReEnrichModeManualSubtitle,
+                mode: ReEnrichBatchMode.manualValues,
+              ),
+            ],
+          ),
+        if (refreshed) _modeSection(context, l10n),
+        if (!refreshed && _mode == ReEnrichBatchMode.selectedFields) ...[
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Text(
+              l10n.trackReEnrichFieldsTitle,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          _options(
+            children: [
+              _fieldToggle(
+                title: l10n.trackReEnrichSelectAll,
+                value: _allSelected,
+                onChanged: _toggleAll,
+              ),
+              for (final field in ReEnrichFields.all) ...[
+                const Divider(height: 1, indent: 56),
+                _fieldToggle(
+                  icon: _iconFor(field),
+                  title: _labelFor(field, l10n),
+                  value: _selected.contains(field),
+                  onChanged: (value) => _toggle(field, value),
+                ),
+              ],
+            ],
+          ),
+        ],
+        if (!refreshed && _mode == ReEnrichBatchMode.manualValues) ...[
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (!_editing) ...[
+                  Text(
+                    l10n.trackReEnrichManualFieldsTitle,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                ],
+                Text(
+                  _manualNote(l10n),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _options(
+            grouped: false,
+            children: [
+              if (widget.covers != null) ...[
+                _coverRow(l10n),
+                const Divider(height: 1),
+              ],
+              for (
+                var index = 0;
+                index < manualBatchMetadataFields.length;
+                index++
+              ) ...[
+                if (index > 0) const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: context.isMosix
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _manualLabelFor(
+                                manualBatchMetadataFields[index],
+                                l10n,
+                              ),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                            ),
+                            const SizedBox(height: 6),
+                            CupertinoTextField(
+                              controller:
+                                  _manualControllers[manualBatchMetadataFields[index]],
+                              onChanged: (_) => setState(() {}),
+                              placeholder: _manualHintFor(
+                                manualBatchMetadataFields[index],
+                                l10n,
+                              ),
+                              style: Theme.of(context).textTheme.bodyLarge,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: MosixTheme.controlFill(context),
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                          ],
+                        )
+                      : AppTextField(
+                          controller:
+                              _manualControllers[manualBatchMetadataFields[index]],
+                          onChanged: (_) => setState(() {}),
+                          outlined: true,
+                          label: _manualLabelFor(
+                            manualBatchMetadataFields[index],
+                            l10n,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: _manualLabelFor(
+                              manualBatchMetadataFields[index],
+                              l10n,
+                            ),
+                            hintText: _manualHintFor(
+                              manualBatchMetadataFields[index],
+                              l10n,
+                            ),
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                ),
+              ],
+            ],
+          ),
+        ],
+        const SizedBox(height: 8),
+        if (!refreshed) action,
+      ],
+    );
+
+    if (refreshed) {
+      // Review stays under the body as it scrolls, as the review sheet's
+      // Apply does, with the spacing it had at the end of the scroll.
+      return SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(child: SingleChildScrollView(child: body)),
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: action),
+          ],
+        ),
+      );
+    }
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
         padding: const EdgeInsets.only(bottom: 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Text(
-                l10n.downloadedAlbumSelectedCount(widget.selectedCount),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            _options(
-              children: [
-                _modeOption(
-                  icon: Icons.fingerprint,
-                  title: l10n.trackReEnrichModeIsrc,
-                  subtitle: l10n.trackReEnrichModeIsrcSubtitle,
-                  mode: ReEnrichBatchMode.isrcOnly,
-                ),
-                const Divider(height: 1, indent: 56),
-                _modeOption(
-                  icon: Icons.playlist_add_check,
-                  title: l10n.trackReEnrichModeMissing,
-                  subtitle: l10n.trackReEnrichModeMissingSubtitle,
-                  mode: ReEnrichBatchMode.missingOnly,
-                ),
-                const Divider(height: 1, indent: 56),
-                _modeOption(
-                  icon: Icons.tune,
-                  title: l10n.trackReEnrichModeReplace,
-                  subtitle: l10n.trackReEnrichModeReplaceSubtitle,
-                  mode: ReEnrichBatchMode.selectedFields,
-                ),
-                const Divider(height: 1, indent: 56),
-                _modeOption(
-                  icon: Icons.edit_note,
-                  title: l10n.trackReEnrichModeManual,
-                  subtitle: l10n.trackReEnrichModeManualSubtitle,
-                  mode: ReEnrichBatchMode.manualValues,
-                ),
-              ],
-            ),
-            if (_mode == ReEnrichBatchMode.selectedFields) ...[
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Text(
-                  l10n.trackReEnrichFieldsTitle,
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              _options(
-                children: [
-                  _fieldToggle(
-                    title: l10n.trackReEnrichSelectAll,
-                    value: _allSelected,
-                    onChanged: _toggleAll,
-                  ),
-                  for (final field in ReEnrichFields.all) ...[
-                    const Divider(height: 1, indent: 56),
-                    _fieldToggle(
-                      icon: _iconFor(field),
-                      title: _labelFor(field, l10n),
-                      value: _selected.contains(field),
-                      onChanged: (value) => _toggle(field, value),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-            if (_mode == ReEnrichBatchMode.manualValues) ...[
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.trackReEnrichManualFieldsTitle,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      l10n.trackReEnrichManualHint,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              _options(
-                grouped: false,
-                children: [
-                  if (widget.covers != null) ...[
-                    _coverRow(l10n),
-                    const Divider(height: 1),
-                  ],
-                  for (
-                    var index = 0;
-                    index < manualBatchMetadataFields.length;
-                    index++
-                  ) ...[
-                    if (index > 0) const Divider(height: 1),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                      child: context.isMosix
-                          ? Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _manualLabelFor(
-                                    manualBatchMetadataFields[index],
-                                    l10n,
-                                  ),
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(
-                                        color: colorScheme.onSurfaceVariant,
-                                      ),
-                                ),
-                                const SizedBox(height: 6),
-                                CupertinoTextField(
-                                  controller:
-                                      _manualControllers[manualBatchMetadataFields[index]],
-                                  onChanged: (_) => setState(() {}),
-                                  style: Theme.of(context).textTheme.bodyLarge,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 12,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: MosixTheme.controlFill(context),
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                ),
-                              ],
-                            )
-                          : AppTextField(
-                              controller:
-                                  _manualControllers[manualBatchMetadataFields[index]],
-                              onChanged: (_) => setState(() {}),
-                              outlined: true,
-                              label: _manualLabelFor(
-                                manualBatchMetadataFields[index],
-                                l10n,
-                              ),
-                              decoration: InputDecoration(
-                                labelText: _manualLabelFor(
-                                  manualBatchMetadataFields[index],
-                                  l10n,
-                                ),
-                                border: const OutlineInputBorder(),
-                                isDense: true,
-                              ),
-                            ),
-                    ),
-                  ],
-                ],
-              ),
-            ],
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              child: SizedBox(
-                width: double.infinity,
-                child: AppActionButton(
-                  onPressed: _review(context),
-                  icon: const Icon(Icons.preview_outlined, size: 18),
-                  label: Text(l10n.trackReEnrichReview),
-                ),
-              ),
-            ),
-          ],
-        ),
+        child: body,
       ),
+    );
+  }
+
+  /// What the chosen mode asks for, on the refreshed Material look: tags to
+  /// tick or values to type, under the app's section headings. A new mode's
+  /// part fades in as the sheet takes its height, as a provider switch does.
+  Widget _modeSection(BuildContext context, AppLocalizations l10n) {
+    final section = switch (_mode) {
+      ReEnrichBatchMode.selectedFields => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SettingsSectionHeader(title: l10n.trackReEnrichFieldsTitle),
+          _options(
+            children: [
+              _fieldToggle(
+                title: l10n.trackReEnrichSelectAll,
+                value: _allSelected,
+                onChanged: _toggleAll,
+              ),
+              for (final field in ReEnrichFields.all)
+                _fieldToggle(
+                  icon: _iconFor(field),
+                  title: _labelFor(field, l10n),
+                  value: _selected.contains(field),
+                  onChanged: (value) => _toggle(field, value),
+                ),
+            ],
+          ),
+        ],
+      ),
+      ReEnrichBatchMode.manualValues => LayoutBuilder(
+        builder: (context, constraints) {
+          final edge = settingsHorizontalInset(context, constraints.maxWidth);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!_editing)
+                SettingsSectionHeader(
+                  title: l10n.trackReEnrichManualFieldsTitle,
+                ),
+              Padding(
+                // Under the heading's text, as a note to the fields. Without
+                // the heading it lines up with the sheet's title.
+                padding: _editing
+                    ? const EdgeInsets.fromLTRB(24, 0, 24, 8)
+                    : EdgeInsets.fromLTRB(edge + 16, 0, edge + 16, 8),
+                child: Text(
+                  _manualNote(l10n),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              if (widget.covers != null)
+                SettingsGroup(connected: true, children: [_coverRow(l10n)]),
+              // The fields of the song editor, on the sheet itself.
+              Padding(
+                padding: EdgeInsets.fromLTRB(edge, 12, edge, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final field in manualBatchMetadataFields)
+                      MetadataTextField(
+                        Theme.of(context).colorScheme,
+                        _manualLabelFor(field, l10n),
+                        _manualControllers[field]!,
+                        hint: _manualHintFor(field, l10n),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+      _ => const SizedBox(width: double.infinity),
+    };
+    final swap = StepSwap(value: _mode, step: 0, child: section);
+    final size = AppMotion.surface(context);
+    if (size.duration == Duration.zero) return swap;
+    return AnimatedSize(
+      duration: size.duration,
+      curve: size.curve,
+      alignment: Alignment.topCenter,
+      child: swap,
     );
   }
 
@@ -658,6 +835,24 @@ class _ReEnrichFieldSheetState extends State<_ReEnrichFieldSheet> {
     final name = cover?.name ?? l10n.trackCoverPick;
     final onPick = _pickingCover ? null : _pickCover;
     final error = _coverError;
+    if (materialRefreshedLayout(context)) {
+      // A sheet option, whose box gives under a press like the rows above.
+      return AppSheetOption(
+        leading: _coverThumbnail(scheme),
+        title: Text(l10n.editMetadataFieldCover),
+        subtitle: error != null
+            ? Text(error, style: TextStyle(color: scheme.error))
+            : Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        trailing: cover == null
+            ? null
+            : AppIconButton(
+                tooltip: l10n.trackCoverClearSelected,
+                onPressed: _clearCover,
+                icon: const Icon(Icons.close),
+              ),
+        onTap: onPick,
+      );
+    }
     if (!context.isMosix) {
       return ListTile(
         leading: _coverThumbnail(scheme),
@@ -816,6 +1011,16 @@ class _ReEnrichFieldSheetState extends State<_ReEnrichFieldSheet> {
   }) {
     void select() => setState(() => _mode = mode);
     final scheme = Theme.of(context).colorScheme;
+    if (materialRefreshedLayout(context)) {
+      // The app's choice row: its box gives and the check eases across.
+      return SettingsItem.choice(
+        icon: icon,
+        title: title,
+        subtitle: subtitle,
+        selected: _mode == mode,
+        onTap: select,
+      );
+    }
     if (!context.isMosix) {
       return ListTile(
         leading: Icon(icon),

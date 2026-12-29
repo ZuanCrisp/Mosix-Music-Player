@@ -7,6 +7,7 @@ import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_choice_chip.dart';
+import 'package:mosix/widgets/expressive_pressable.dart' show PhonePressable;
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/sliver_layout_info_builder.dart';
@@ -223,23 +224,27 @@ class BrowseTileGrid extends StatelessWidget {
               mainAxisExtent: height,
             ),
             itemCount: labels.length,
-            itemBuilder: (context, index) => Material(
-              color: fill,
-              borderRadius: radius,
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => onOpen(index),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(
-                      labels[index],
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: theme.colorScheme.onSurface,
-                        fontWeight: FontWeight.w600,
+            // A tile gives under a press, as the station cells around it do.
+            itemBuilder: (context, index) => PhonePressable(
+              builder: (context, onPress) => Material(
+                color: fill,
+                borderRadius: radius,
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => onOpen(index),
+                  onHighlightChanged: onPress,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Text(
+                        labels[index],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: theme.colorScheme.onSurface,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),

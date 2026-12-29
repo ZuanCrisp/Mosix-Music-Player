@@ -18,7 +18,13 @@ import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_choice_chip.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+<<<<<<< HEAD
+=======
+import 'package:mosix/widgets/update_dialog.dart';
+import 'package:mosix/widgets/update_sheet.dart';
+>>>>>>> theirs
 
+import 'support/reduced_motion.dart';
 import 'support/tooltip_finder.dart';
 
 Widget _app(ThemeData theme, Widget home) => ProviderScope(
@@ -98,8 +104,19 @@ void main() {
             final choiceIcons = tester
                 .widgetList<Icon>(icons('Choice'))
                 .toList();
-            expect(choiceIcons.length, selected ? 2 : 1);
-            for (var i = 0; i < choiceIcons.length; i++) {
+            // Material keeps the check's place in every choice row, hidden
+            // where it is not chosen, so a pick can ease it across.
+            expect(choiceIcons.length, selected || !mosix ? 2 : 1);
+            if (!mosix && !selected) {
+              final mark = tester.widget<AnimatedOpacity>(
+                find.descendant(
+                  of: row('Choice'),
+                  matching: find.byType(AnimatedOpacity),
+                ),
+              );
+              expect(mark.opacity, 0);
+            }
+            for (var i = 0; i < legacyIcons.length; i++) {
               expect(choiceIcons[i].icon, legacyIcons[i].icon);
               expect(choiceIcons[i].color, legacyIcons[i].color);
               expect(
@@ -137,6 +154,7 @@ void main() {
           final pageTheme = theme.copyWith(
             colorScheme: theme.colorScheme.copyWith(primary: Colors.green),
           );
+          final phone = !mosix;
           await tester.pumpWidget(
             ProviderScope(
               overrides: [settingsProvider.overrideWith(_ChoiceSettings.new)],
@@ -192,11 +210,29 @@ void main() {
               tester.getSemantics(option(next)),
               isSemantics(isSelected: false, hasTapAction: true),
             );
+            // A phone keeps the check's place in every row, shown only in
+            // the chosen one, so a pick can ease it across.
             final checkmark = find.descendant(
-              of: find.byType(AppBottomSheet),
+              of: phone
+                  ? find.ancestor(
+                      of: option(initial),
+                      matching: find.byType(ListTile),
+                    )
+                  : find.byType(AppBottomSheet),
               matching: find.byIcon(check),
             );
             expect(checkmark, findsOneWidget);
+            if (phone) {
+              final shown = tester
+                  .widgetList<AnimatedOpacity>(
+                    find.descendant(
+                      of: find.byType(AppBottomSheet),
+                      matching: find.byType(AnimatedOpacity),
+                    ),
+                  )
+                  .where((mark) => mark.opacity > 0);
+              expect(shown, hasLength(1));
+            }
             expect(tester.widget<Icon>(checkmark).color, Colors.green);
             expect(tester.getSize(checkmark), Size.square(mosix ? 20 : 24));
             await tester.tap(option(next));
@@ -265,8 +301,13 @@ void main() {
             container.read(settingsProvider).autoConvertSmartDither,
             isFalse,
           );
-          // Without Smart Dither the type choice is disabled.
-          await tapSmartType('TPDF HP');
+          // Without Smart Dither the type choice is disabled, or on a phone
+          // folded away.
+          if (phone) {
+            expect(find.text('Smart Dither type'), findsNothing);
+          } else {
+            await tapSmartType('TPDF HP');
+          }
           expect(
             container.read(settingsProvider).autoConvertSmartDitherHighPass,
             isFalse,
@@ -570,11 +611,60 @@ void main() {
         expect(find.text('Open import'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
+<<<<<<< HEAD
+=======
+
+      testWidgets('required update resists back and barrier ($variant)', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(393, 740);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        if (!mosix) reduceMotion(tester);
+        await tester.pumpWidget(
+          _app(
+            theme,
+            Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  child: const Text('Update'),
+                  onPressed: () => showUpdateDialog(
+                    context,
+                    updateInfo: UpdateInfo(
+                      version: '9.0.0',
+                      changelog: 'Playback and library improvements.\n' * 8,
+                      downloadUrl: 'https://example.com/release',
+                      releasesBehind: 3,
+                    ),
+                    onDisableUpdates: () =>
+                        fail('Cannot disable required update'),
+                    forced: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Update'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.tapAt(const Offset(5, 5));
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(
+          find.byType(mosix ? UpdateDialog : UpdateSheet),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      });
+>>>>>>> theirs
     }
 
     testWidgets('announcement keeps explicit dismissal (Mosix: $mosix)', (
       tester,
     ) async {
+      if (!mosix) reduceMotion(tester);
       var dismissals = 0;
       await tester.pumpWidget(
         _app(
@@ -585,14 +675,16 @@ void main() {
                 child: const Text('Open notice'),
                 onPressed: () => showAppAnnouncementDialog(
                   context,
-                  announcement: const RemoteAnnouncement(
-                    id: 'notice',
-                    enabled: true,
-                    title: 'Service notice',
-                    message: 'An announcement without an external action.',
-                    dismissible: false,
-                  ),
-                  onDismiss: () => dismissals++,
+                  announcements: const [
+                    RemoteAnnouncement(
+                      id: 'notice',
+                      enabled: true,
+                      title: 'Service notice',
+                      message: 'An announcement without an external action.',
+                      dismissible: false,
+                    ),
+                  ],
+                  onDismiss: (_) => dismissals++,
                 ),
               ),
             ),
@@ -606,7 +698,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Service notice'), findsOneWidget);
       expect(dismissals, 0);
-      await tester.tap(findByTooltip('Close'));
+      await tester.tap(mosix ? findByTooltip('Close') : find.text('Got it'));
       await tester.pumpAndSettle();
       expect(find.text('Service notice'), findsNothing);
       expect(dismissals, 1);

@@ -11,7 +11,9 @@ import 'package:mosix/screens/queue_tab.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_alert_dialog.dart' show AppAlertDialog;
 import 'package:mosix/widgets/desktop/desktop_download_row.dart';
+import 'package:mosix/widgets/error_card.dart' show StateBadge;
 import 'package:mosix/widgets/track_card.dart';
 
 import 'support/fixed_settings.dart';
@@ -165,6 +167,33 @@ void main() {
         find.byKey(const ValueKey('downloads-desktop-heading')),
         findsNothing,
       );
+    });
+  }
+
+  for (final (label, mosix, desktop) in [
+    ('a Material computer', false, true),
+    ('a Mosix tablet', true, false),
+  ]) {
+    testWidgets('$label opens a failed download '
+        '${mosix ? 'without' : 'with'} the prompt badge', (tester) async {
+      await _pump(tester, busy, mosix: mosix, desktop: desktop);
+      await tester.tap(find.text('Song 2'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(AppAlertDialog),
+          matching: find.text('Track not found'),
+        ),
+        findsOneWidget,
+      );
+      if (mosix) {
+        expect(find.byType(StateBadge), findsNothing);
+      } else {
+        expect(
+          tester.widget<StateBadge>(find.byType(StateBadge)).failure,
+          true,
+        );
+      }
     });
   }
 }

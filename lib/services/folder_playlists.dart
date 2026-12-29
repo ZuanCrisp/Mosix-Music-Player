@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/models/download_history.dart';
+import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/services/history_database.dart';
-import 'package:mosix/services/playable_media.dart';
 import 'package:mosix/services/m3u_playlist_service.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/logger.dart';
@@ -215,7 +215,7 @@ FolderPlaylistMatches resolveFolderPlaylist(
 }
 
 typedef FolderPlaylistContents = ({
-  List<PlayableMedia> tracks,
+  List<UnifiedLibraryItem> tracks,
   int missing,
   int ambiguous,
 });
@@ -249,14 +249,16 @@ Future<FolderPlaylistContents> readFolderPlaylist(
   final rows = await db.getByIds(localIds.values.toSet().toList());
   final local = {
     for (final row in rows)
-      row['id'] as String: playableFromLocal(LocalLibraryItem.fromJson(row)),
+      row['id'] as String: UnifiedLibraryItem.fromLocalLibrary(
+        LocalLibraryItem.fromJson(row),
+      ),
   };
   final byPath = {for (final path in paths) path: ?local[localIds[path]]};
   final downloaded = await HistoryDatabase.instance.findByFilePaths(
     paths.where((path) => !byPath.containsKey(path)),
   );
   for (final entry in downloaded.entries) {
-    byPath[entry.key] = playableFromHistory(
+    byPath[entry.key] = UnifiedLibraryItem.fromDownloadHistory(
       DownloadHistoryItem.fromJson(entry.value),
     );
   }

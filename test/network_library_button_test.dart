@@ -9,7 +9,6 @@ import 'package:mosix/screens/network_storage_screen.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/services/network_storage_service.dart';
 import 'package:mosix/theme/mosix_theme.dart';
-import 'package:mosix/widgets/app_action_button.dart';
 
 class _Storage extends NetworkStorageService {
   @override
@@ -95,9 +94,8 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          await tester.tap(
-            find.widgetWithText(AppActionButton, 'Add folder to Library'),
-          );
+          // A button on Mosix, a row of the actions' group on Material.
+          await tester.tap(find.text('Add folder to Library'));
           await tester.pumpAndSettle();
           expect(events, ['network://nas/Albums/', 'scan:nas-folder']);
           expect(find.text('Folder added to Library'), findsOneWidget);

@@ -1,20 +1,22 @@
 import 'dart:async' show scheduleMicrotask;
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoPageTransition, CupertinoRouteTransitionMixin;
 import 'package:flutter/gestures.dart' show HorizontalDragGestureRecognizer;
-import 'package:flutter/physics.dart'
-    show Simulation, SpringSimulation, Tolerance;
 import 'package:material_ui/material_ui.dart';
+import 'package:mosix/routes/card_page_route.dart';
+import 'package:mosix/routes/material_card_route.dart';
 import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/theme/material_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/settings_group.dart' show materialPhoneLayout;
 
 /// A card whose tap opens a page with [pushCardPage]. In the Mosix style on
-/// phones and tablets that page zooms out of this card.
+/// phones and tablets that page zooms out of this card, and on a Material
+/// Android phone it grows out of it.
 class MosixZoomSource extends StatefulWidget {
   const MosixZoomSource({super.key, this.radius = 0, required this.child});
 
@@ -71,20 +73,29 @@ TappedCard takeTappedCard() {
 }
 
 /// The route a card opens its page on: a zoom out of the [MosixZoomSource]
-/// just tapped (or [card]) in the Mosix style on phones and tablets, and
-/// the usual push elsewhere or when no card was tapped.
+/// just tapped (or [card]) in the Mosix style on phones and tablets, a page
+/// growing out of it on a Material Android phone, and the usual push
+/// elsewhere or when no card on screen was tapped.
 PageRoute<T> cardPageRoute<T>(
   NavigatorState navigator,
   WidgetBuilder builder, {
   TappedCard? card,
 }) {
   final source = (card ?? takeTappedCard())._source;
+  final bounds = isDesktopPlatform ? null : source?.bounds;
   if (source == null ||
-      isDesktopPlatform ||
-      source.bounds == null ||
-      !source.context.isMosix ||
+      bounds == null ||
       !identical(Navigator.maybeOf(source.context), navigator)) {
     return SteadyPageRoute<T>(builder: builder);
+  }
+  if (!source.context.isMosix) {
+    return _materialGrows(source.context, navigator, bounds)
+        ? MaterialCardPageRoute<T>(
+            builder: builder,
+            cardBounds: () => source.bounds,
+            cardRadius: source.widget.radius,
+          )
+        : SteadyPageRoute<T>(builder: builder);
   }
   return MosixZoomPageRoute<T>(
     builder: builder,
@@ -93,7 +104,28 @@ PageRoute<T> cardPageRoute<T>(
   );
 }
 
-/// Pushes [builder]'s page on [cardPageRoute].
+/// Whether a Material page grows out of [card]: on an Android phone, whose
+/// pages follow the system back swipe, and only from a card on screen.
+/// On a low budget use the usual full-size slide. Reduced motion keeps
+/// the card route's immediate open and close.
+bool _materialGrows(BuildContext context, NavigatorState navigator, Rect card) {
+  if (!materialPhoneLayout(context) ||
+      Theme.of(context).platform != TargetPlatform.android ||
+      (MaterialMotionScope.of(context) == MaterialMotionTier.low &&
+          !MediaQuery.disableAnimationsOf(context))) {
+    return false;
+  }
+  final space = navigator.overlay?.context.findRenderObject();
+  if (space is! RenderBox || !space.hasSize) return false;
+  final shown = MatrixUtils.transformRect(
+    space.getTransformTo(null),
+    Offset.zero & space.size,
+  );
+  // Most of it in sight: a card mostly scrolled away opens the usual way.
+  final seen = card.intersect(shown);
+  return !seen.isEmpty && seen.height >= card.height / 2;
+}
+
 Future<T?> pushCardPage<T>(
   BuildContext context,
   WidgetBuilder builder, {
@@ -108,22 +140,13 @@ Future<T?> pushCardPage<T>(
 /// its top on the card's, grows to fill the screen on [MosixMotion]'s
 /// standard spring while the page below dims. Closing shrinks it back onto
 /// the card, and a back swipe shrinks it under the finger.
-class MosixZoomPageRoute<T> extends PageRoute<T> with SteadyStartRoute<T> {
+class MosixZoomPageRoute<T> extends CardPageRoute<T> {
   MosixZoomPageRoute({
-    required this.builder,
-    required ValueGetter<Rect?> cardBounds,
-    this.cardRadius = 0,
+    required super.builder,
+    required super.cardBounds,
+    super.cardRadius,
     super.settings,
-  }) : _cardBounds = cardBounds;
-
-  final WidgetBuilder builder;
-
-  /// The card's corner radius.
-  final double cardRadius;
-
-  /// The card's bounds on screen, null once it is gone.
-  final ValueGetter<Rect?> _cardBounds;
-  Rect? _lastCard;
+  });
 
   /// How dark the page below gets.
   static const double _scrim = 0.2;
@@ -141,71 +164,15 @@ class MosixZoomPageRoute<T> extends PageRoute<T> with SteadyStartRoute<T> {
   /// How much a full back swipe shrinks the page.
   static const double _swipeShrink = 0.4;
 
-  static const Tolerance _settled = Tolerance(distance: 0.002, velocity: 0.02);
-
-  bool _dragging = false;
-
-  /// Where a back swipe let the page go, until it rests.
-  double? _releasedAt;
-  double _releaseVelocity = 0;
-
   /// The value of the route's animation for a system back swipe at
   /// [progress].
   static double backSwipeValue(double progress) => 1 - progress.clamp(0.0, 1.0);
 
   @override
-  Color? get barrierColor => null;
-
-  @override
-  String? get barrierLabel => null;
-
-  @override
-  bool get maintainState => true;
+  SpringDescription get spring => MosixMotion.standardSpring;
 
   @override
   Duration get transitionDuration => MosixMotion.standard.duration;
-
-  @override
-  void install() {
-    super.install();
-    controller!.addStatusListener(_settle);
-  }
-
-  // A swipe's release ends where the page rests; a later close zooms again.
-  void _settle(AnimationStatus status) {
-    if (!status.isAnimating && !_dragging) _releasedAt = null;
-  }
-
-  @override
-  Simulation? createSimulation({required bool forward}) {
-    final velocity = _releaseVelocity;
-    _releaseVelocity = 0;
-    final end = forward ? 1.0 : 0.0;
-    final context = navigator?.context;
-    if (context != null &&
-        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
-      return _Settled(end);
-    }
-    return SpringSimulation(
-      MosixMotion.standardSpring,
-      controller!.value,
-      end,
-      velocity,
-      snapToEnd: true,
-      tolerance: _settled,
-    );
-  }
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) => Semantics(
-    scopesRoute: true,
-    explicitChildNodes: true,
-    child: builder(context),
-  );
 
   @override
   Widget buildTransitions(
@@ -220,7 +187,7 @@ class MosixZoomPageRoute<T> extends PageRoute<T> with SteadyStartRoute<T> {
       primaryRouteAnimation: kAlwaysCompleteAnimation,
       secondaryRouteAnimation: secondaryAnimation,
       linearTransition: navigator?.userGestureInProgress ?? false,
-      child: child,
+      child: entrance(child),
     ),
   );
 
@@ -235,13 +202,15 @@ class MosixZoomPageRoute<T> extends PageRoute<T> with SteadyStartRoute<T> {
 
   @override
   bool didPop(T? result) {
-    if (_dragging) {
+    if (dragging) {
       // Closed some other way mid-swipe: it leaves from where the finger was.
-      _dragging = false;
-      _releasedAt = controller!.value;
+      dragging = false;
+      releasedAt = controller!.value;
       navigator?.didStopUserGesture();
     }
-    return super.didPop(result);
+    final popped = super.didPop(result);
+    if (popped) poppedAt = controller!.value;
+    return popped;
   }
 
   @override
@@ -252,7 +221,7 @@ class MosixZoomPageRoute<T> extends PageRoute<T> with SteadyStartRoute<T> {
 
   @override
   void handleUpdateBackGestureProgress({required double progress}) {
-    if (_dragging && isCurrent) controller!.value = progress;
+    if (dragging && isCurrent) controller!.value = progress;
   }
 
   @override
@@ -262,20 +231,20 @@ class MosixZoomPageRoute<T> extends PageRoute<T> with SteadyStartRoute<T> {
   void handleCancelBackGesture() => _endDrag(pop: false);
 
   void _startDrag() {
-    if (_dragging) return;
-    _dragging = true;
-    _releasedAt = null;
+    if (dragging) return;
+    dragging = true;
+    releasedAt = null;
     navigator!.didStartUserGesture();
   }
 
   void _dragBy(double delta) {
-    if (_dragging && isCurrent) controller!.value -= delta;
+    if (dragging && isCurrent) controller!.value -= delta;
   }
 
   /// Ends an edge swipe let go at [velocity] screen widths a second toward
   /// closing, deciding as the system's page swipe does.
   void _release(double velocity) {
-    if (!_dragging) return;
+    if (!dragging) return;
     _endDrag(
       pop: velocity.abs() >= 1 ? velocity > 0 : controller!.value < 0.5,
       velocity: -velocity,
@@ -283,15 +252,15 @@ class MosixZoomPageRoute<T> extends PageRoute<T> with SteadyStartRoute<T> {
   }
 
   void _endDrag({required bool pop, double velocity = 0}) {
-    if (!_dragging) return;
-    _dragging = false;
+    if (!dragging) return;
+    dragging = false;
     final navigator = this.navigator!;
-    _releasedAt = controller!.value;
+    releasedAt = controller!.value;
     if (pop && isCurrent) {
-      _releaseVelocity = math.min(velocity, 0);
+      releaseVelocity = math.min(velocity, 0);
       navigator.pop();
     } else if (isActive) {
-      _releaseVelocity = math.max(velocity, 0);
+      releaseVelocity = math.max(velocity, 0);
       controller!.animateWith(createSimulation(forward: true)!);
     }
     navigator.didStopUserGesture();
@@ -299,66 +268,55 @@ class MosixZoomPageRoute<T> extends PageRoute<T> with SteadyStartRoute<T> {
 
   /// A swipe whose detector went away mid-drag gives its gesture back.
   void _abandonDrag() {
-    if (!_dragging) return;
-    _dragging = false;
+    if (!dragging) return;
+    dragging = false;
     final navigator = this.navigator;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (navigator?.mounted ?? false) navigator!.didStopUserGesture();
     });
   }
 
-  /// The card in [space]'s coordinates, kept from when it was last seen.
-  Rect? _cardIn(RenderBox? space) {
-    final card = _cardBounds() ?? _lastCard;
-    _lastCard = card;
-    if (card == null || space == null || !space.attached) return null;
-    return Rect.fromPoints(
-      space.globalToLocal(card.topLeft),
-      space.globalToLocal(card.bottomRight),
-    );
-  }
-
   /// The whole page at the card's width, its top on the card's.
-  _Pose _cardPose(Rect card, Size size) => _Pose(
-    Rect.fromLTWH(
+  @override
+  Rect cardIn(Size size) {
+    // A card off the screen: the page shrinks toward the middle instead.
+    final card =
+        super.cardIn(size) ??
+        Rect.fromCenter(
+          center: size.center(Offset.zero),
+          width: size.width / 2,
+          height: size.height / 2,
+        );
+    return Rect.fromLTWH(
       card.left,
       card.top,
       card.width,
       size.height * card.width / size.width,
-    ),
-    cardRadius,
-    0,
-  );
+    );
+  }
 
-  _Pose _zoomPose(double t, Rect card, Size size, {bool closing = false}) {
-    final rect = Rect.lerp(_cardPose(card, size).rect, Offset.zero & size, t)!;
-    // Rounder as it grows, and square where it meets the screen's edges.
-    var inset = math.min(
-      math.min(rect.left, rect.top),
-      size.width - rect.right,
-    );
-    final below = size.height - rect.bottom;
-    if (below >= 0) inset = math.min(inset, below);
-    final radius = math.min(
-      lerpDouble(cardRadius, _roundest, t)!,
-      math.max(inset, cardRadius * (1 - t)),
-    );
-    final from = closing ? _goneAt : 0.0;
-    return _Pose(
-      rect,
-      math.max(radius, 0),
-      ((t - from) / (_solidAt - from)).clamp(0.0, 1.0),
+  @override
+  double pageOpacity(double t, {bool closing = false}) {
+    // A partially open page leaves from the opacity it reached. Keep the
+    // exit slope and shorten just the invisible tail of an early close.
+    final from = closing
+        ? _goneAt * ((poppedAt ?? 1) / _solidAt).clamp(0.0, 1.0)
+        : 0.0;
+    return ((t - from) / (closing ? _solidAt - _goneAt : _solidAt)).clamp(
+      0.0,
+      1.0,
     );
   }
 
   /// The page under a back swipe: smaller as the finger goes, its trailing
   /// edge on the screen's.
-  _Pose _swipePose(double t, Size size, TextDirection direction) {
+  @override
+  CardPose swipePose(double t, Size size, TextDirection direction) {
     final pulled = (1 - t).clamp(0.0, 1.0);
     final scale = 1 - _swipeShrink * pulled;
     final width = size.width * scale;
     final height = size.height * scale;
-    return _Pose(
+    return CardPose(
       Rect.fromLTWH(
         direction == TextDirection.ltr ? size.width - width : 0,
         (size.height - height) / 2,
@@ -369,78 +327,6 @@ class MosixZoomPageRoute<T> extends PageRoute<T> with SteadyStartRoute<T> {
       1,
     );
   }
-
-  _Pose _pose(Size size, RenderBox? space, TextDirection direction) {
-    final controller = this.controller!;
-    final full = _Pose(Offset.zero & size, 0, 1);
-    if (!_dragging && controller.isCompleted) return full;
-    if (_dragging) return _swipePose(controller.value, size, direction);
-    final t = controller.value.clamp(0.0, 1.0);
-    final released = _releasedAt;
-    if (released != null && controller.status == AnimationStatus.forward) {
-      return _Pose.lerp(
-        _swipePose(released, size, direction),
-        full,
-        released >= 1 ? 1 : ((t - released) / (1 - released)).clamp(0.0, 1.0),
-      );
-    }
-    var card = _cardIn(space);
-    // A card off the screen: the page shrinks toward the middle instead.
-    if (card == null || !card.overlaps(Offset.zero & size)) {
-      card = Rect.fromCenter(
-        center: size.center(Offset.zero),
-        width: size.width / 2,
-        height: size.height / 2,
-      );
-    }
-    if (released == null) {
-      return _zoomPose(
-        t,
-        card,
-        size,
-        closing: controller.status == AnimationStatus.reverse,
-      );
-    }
-    final swiped = _swipePose(released, size, direction);
-    final way = released <= 0 ? 0.0 : (t / released).clamp(0.0, 1.0);
-    final onCard = _cardPose(card, size);
-    return _Pose(
-      Rect.lerp(onCard.rect, swiped.rect, way)!,
-      lerpDouble(onCard.radius, swiped.radius, way)!,
-      (way / _solidAt).clamp(0.0, 1.0),
-    );
-  }
-}
-
-@immutable
-class _Pose {
-  const _Pose(this.rect, this.radius, this.opacity);
-
-  final Rect rect;
-  final double radius;
-  final double opacity;
-
-  static _Pose lerp(_Pose a, _Pose b, double t) => _Pose(
-    Rect.lerp(a.rect, b.rect, t)!,
-    lerpDouble(a.radius, b.radius, t)!,
-    lerpDouble(a.opacity, b.opacity, t)!,
-  );
-}
-
-/// A simulation already at its [end], for reduced motion.
-class _Settled extends Simulation {
-  _Settled(this.end);
-
-  final double end;
-
-  @override
-  double x(double time) => end;
-
-  @override
-  double dx(double time) => 0;
-
-  @override
-  bool isDone(double time) => true;
 }
 
 /// The zooming page over a scrim, with the back swipe's edge above it.
@@ -500,46 +386,12 @@ class _ZoomTransitionState extends State<_ZoomTransition> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final size = constraints.biggest;
-            final pose = route._pose(
-              size,
-              route.navigator?.overlay?.context.findRenderObject()
-                  as RenderBox?,
-              direction,
-            );
-            final scale = pose.rect.width / size.width;
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                ColoredBox(
-                  color: Colors.black.withValues(
-                    alpha:
-                        MosixZoomPageRoute._scrim *
-                        route.animation!.value.clamp(0.0, 1.0),
-                  ),
-                ),
-                Transform(
-                  transform: Matrix4.diagonal3Values(scale, scale, 1)
-                    ..setTranslationRaw(pose.rect.left, pose.rect.top, 0),
-                  // Scaled as a picture: text redrawn at a new size every
-                  // frame costs the raster thread its frames.
-                  filterQuality: scale == 1 ? null : FilterQuality.low,
-                  child: ClipRRect(
-                    clipBehavior: pose.radius > 0 ? Clip.antiAlias : Clip.none,
-                    borderRadius: BorderRadius.circular(pose.radius / scale),
-                    child: Opacity(
-                      opacity: pose.opacity,
-                      // The page remains live, but moving its clip and scale
-                      // need not repaint the album's contents.
-                      child: RepaintBoundary(child: widget.child),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
+        route.buildCardTransition(
+          direction: direction,
+          roundest: MosixZoomPageRoute._roundest,
+          scrim: MosixZoomPageRoute._scrim,
+          cropToCard: false,
+          child: widget.child,
         ),
         PositionedDirectional(
           start: 0,

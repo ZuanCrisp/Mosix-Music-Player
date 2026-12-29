@@ -69,6 +69,7 @@ void main() {
     name: name,
     platform: 'android',
     address: '192.168.1.20',
+    code: '048392',
     expiresMs:
         expiresMs ??
         DateTime.now().add(const Duration(minutes: 2)).millisecondsSinceEpoch,
@@ -79,21 +80,27 @@ void main() {
 
   testWidgets('Allow pairs the phone that asked', (tester) async {
     await pumpApp(tester);
-    expect(backend.startFeatures, contains('pair.request'));
+    expect(backend.startFeatures, contains('pair.compare'));
+    expect(backend.startFeatures, isNot(contains('pair.request')));
 
     backend.pairRequest(asked());
     await settle(tester);
     expect(find.text('Allow Pixel?'), findsOneWidget);
-    // The address tells requests apart; the code is this computer's.
+    // The address tells requests apart; the code belongs to this request.
     expect(
       find.text(
-        'Pixel at 192.168.1.20 wants to pair with this computer. Allow it '
-        'only if it is your phone and it shows the code ab12 cd34.',
+        'It is at 192.168.1.20 and wants to pair with this computer. Allow it '
+        'only if it shows the same shapes.',
       ),
       findsOneWidget,
     );
+    expect(find.bySemanticsLabel('0 4 8 3 9 2'), findsOneWidget);
 
     await tester.tap(allow());
+    // The shapes come together before the question closes.
+    await settle(tester);
+    await settle(tester);
+    await settle(tester);
     await settle(tester);
     expect(backend.pairAnswers, [(requestId: 'r1', allow: true)]);
     expect(find.text('Allow Pixel?'), findsNothing);
@@ -192,6 +199,7 @@ void main() {
     await settle(tester);
 
     await tester.tap(allow());
+    await settle(tester);
     await settle(tester);
     expect(find.text('The request is no longer waiting.'), findsOneWidget);
     expect(find.text('Paired with Pixel'), findsNothing);

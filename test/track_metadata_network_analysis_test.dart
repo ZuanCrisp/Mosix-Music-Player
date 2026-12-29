@@ -7,10 +7,14 @@ import 'package:mosix/screens/track_metadata_screen.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/services/network_storage_service.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/audio_analysis_widget.dart';
+import 'package:mosix/widgets/collection_hero/hero_buttons.dart';
 import 'package:mosix/widgets/hires_check_card.dart';
+import 'package:mosix/widgets/song_details/song_sound.dart';
 
-import 'support/tooltip_finder.dart';
+import 'support/pump_frames.dart';
+import 'support/song_menu.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -39,6 +43,63 @@ void main() {
     await storage.dispose();
   });
   for (final mosix in [false, true]) {
+    testWidgets('Edit of a server song comes in with the page and stays '
+        '(Mosix=$mosix)', (tester) async {
+      LocalLibraryItem song(String name) => LocalLibraryItem(
+        id: name,
+        filePath: 'network://delete-webdav/$name.flac',
+        trackName: name,
+        artistName: 'Artist',
+        albumName: 'Album',
+        scannedAt: DateTime(2026),
+      );
+      final songs = [song('First'), song('Second')];
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            navigatorKey: navigator,
+            theme: mosix
+                ? MosixTheme.build(Brightness.dark)
+                : ThemeData.dark(useMaterial3: true),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const Scaffold(),
+          ),
+        ),
+      );
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => TrackMetadataScreen(
+            localItem: songs.first,
+            localNavigationItems: songs,
+            navigationIndex: 0,
+          ),
+        ),
+      );
+      final edit = find.byWidgetPredicate(
+        (widget) =>
+            widget is HeroRowButton && widget.icon == Icons.edit_outlined ||
+            widget is HeaderCircleButton && widget.icon == Icons.edit_outlined,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(edit, findsOneWidget);
+      await pumpFrames(tester, 40);
+
+      await tester.flingFrom(
+        const Offset(600, 150),
+        const Offset(-300, 0),
+        1500,
+      );
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(edit, findsWidgets);
+      }
+      expect(find.text('Second'), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    });
     for (final protocol in NetworkProtocol.values) {
       testWidgets('network delete capability: $protocol (Mosix=$mosix)', (
         tester,
@@ -65,9 +126,7 @@ void main() {
         );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
-        await tester.tap(findByTooltip('Show menu'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
+        await openSongTools(tester, settle: pumpFrames);
         if (protocol == NetworkProtocol.http ||
             protocol == NetworkProtocol.subsonic) {
           expect(find.text('Delete'), findsNothing);
@@ -77,16 +136,20 @@ void main() {
           expect(find.text('Re-download'), findsNothing);
         } else {
           expect(find.text('Re-download'), findsWidgets);
-          expect(find.text('Delete'), findsWidgets);
           expect(find.text('Edit Metadata'), findsWidgets);
           // The sidecar saves write beside the song on the NAS.
           expect(find.text('Save Cover Art'), findsWidgets);
           expect(find.text('Save Lyrics (.lrc)'), findsWidgets);
+          if (!mosix) {
+            // Back from the tools to the menu itself.
+            await tester.binding.handlePopRoute();
+            await pumpFrames(tester);
+          }
           await tester.ensureVisible(find.text('Delete').last);
-          await tester.tap(find.text('Delete').last);
           await tester.pump();
-          await tester.pump(const Duration(milliseconds: 500));
-          await tester.pump(const Duration(milliseconds: 500));
+          await tester.tap(find.text('Delete').last);
+          // The menu leaves, then the question comes.
+          await pumpFrames(tester, 40);
           expect(
             find.textContaining(
               'permanently delete the file from your network storage',
@@ -94,8 +157,7 @@ void main() {
             findsOneWidget,
           );
           await tester.tap(find.text('Cancel'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 500));
+          await pumpFrames(tester);
           expect(find.byType(TrackMetadataScreen), findsOneWidget);
           expect(
             find.textContaining(
@@ -134,6 +196,13 @@ void main() {
           );
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
+          if (!mosix) {
+            // One button reads the file for both checks.
+            expect(find.byType(SongSoundSection), findsOneWidget);
+            expect(find.text('Check'), findsOneWidget);
+            await tester.pumpWidget(const SizedBox());
+            return;
+          }
           await tester.scrollUntilVisible(
             find.byType(AudioAnalysisCard),
             300,

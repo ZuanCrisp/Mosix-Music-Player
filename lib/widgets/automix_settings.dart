@@ -3,12 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/automix_options.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/providers/usb_output_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/settings_choice_item.dart';
 import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/settings_reveal_group.dart';
+import 'package:mosix/widgets/slider_hold.dart' show SliderHoldScope;
 import 'package:mosix/widgets/slider_value_header.dart';
 
 class AutoMixSettings extends ConsumerStatefulWidget {
@@ -105,7 +108,7 @@ class _AutoMixSettingsState extends ConsumerState<AutoMixSettings> {
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
-    final enabled = settings.autoMix && !settings.usbBitPerfect;
+    final enabled = settings.autoMix && !ref.watch(songsUnchangedProvider);
     final l10n = context.l10n;
     final names = {
       AutoMixEffect.auto: l10n.autoMixEffectAuto,
@@ -135,33 +138,35 @@ class _AutoMixSettingsState extends ConsumerState<AutoMixSettings> {
           context,
           const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (context.isMosix)
-              Text('$label: $valueLabel')
-            else
-              SliderValueHeader(
-                title: label,
-                value: valueLabel,
-                enabled: enabled,
+        child: SliderHoldScope(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (context.isMosix)
+                Text('$label: $valueLabel')
+              else
+                SliderValueHeader(
+                  title: label,
+                  value: valueLabel,
+                  enabled: enabled,
+                ),
+              AppSlider(
+                value: value.clamp(min, max),
+                min: min,
+                max: max,
+                divisions: divisions,
+                label: valueLabel,
+                semanticLabel: '$label: $valueLabel',
+                onChanged: enabled ? draft : null,
+                onChangeEnd: enabled ? save : null,
               ),
-            AppSlider(
-              value: value.clamp(min, max),
-              min: min,
-              max: max,
-              divisions: divisions,
-              label: valueLabel,
-              semanticLabel: '$label: $valueLabel',
-              onChanged: enabled ? draft : null,
-              onChangeEnd: enabled ? save : null,
-            ),
-          ],
+            ],
+          ),
         ),
       );
     }
 
-    return SettingsGroup(
+    return SettingsMovingGroup(
       connected: true,
       children: [
         SettingsSwitchItem(
@@ -183,7 +188,9 @@ class _AutoMixSettingsState extends ConsumerState<AutoMixSettings> {
         if (settings.autoMixDuration != 0)
           slider(
             l10n.autoMixDuration,
-            '${(_duration ?? settings.autoMixDuration.toDouble()).round()} s',
+            l10n.spokenSeconds(
+              (_duration ?? settings.autoMixDuration.toDouble()).round(),
+            ),
             _duration ?? settings.autoMixDuration.toDouble(),
             3,
             60,
@@ -203,8 +210,9 @@ class _AutoMixSettingsState extends ConsumerState<AutoMixSettings> {
           enabled: enabled && settings.autoMixEffect != AutoMixEffect.crossfade,
           onSelected: notifier.setAutoMixMatching,
         ),
-        // The form picks the effect from a pop-up; phones keep their sheet.
-        if (MosixSettingsForm.of(context))
+        // The form picks the effect from a pop-up and Material from the
+        // shared choice sheet; Mosix phones and television keep theirs.
+        if (MosixSettingsForm.of(context) || materialRefreshedLayout(context))
           SettingsChoiceItem<AutoMixEffect>(
             icon: Icons.tune,
             title: l10n.autoMixEffect,

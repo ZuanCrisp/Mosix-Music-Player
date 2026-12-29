@@ -1,8 +1,16 @@
+<<<<<<< HEAD
+=======
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart'
+    show SynchronousFuture, debugDefaultTargetPlatformOverride;
+>>>>>>> theirs
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/l10n/app_localizations_en.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/settings/about_page.dart';
 import 'package:mosix/screens/settings/settings_tab.dart';
@@ -10,21 +18,62 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/settings_search_catalog.dart';
+<<<<<<< HEAD
+=======
+import 'package:mosix/widgets/app_progress_indicator.dart';
+import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/profile_avatar.dart';
+>>>>>>> theirs
 import 'package:mosix/widgets/settings_group.dart';
 
 import 'support/page_back.dart';
+
+class _SearchStrings extends AppLocalizationsEn {
+  int reads = 0;
+
+  @override
+  String get gaplessPlaybackDescription {
+    reads++;
+    return super.gaplessPlaybackDescription;
+  }
+}
+
+class _SearchDelegate extends LocalizationsDelegate<AppLocalizations> {
+  final strings = _SearchStrings();
+
+  @override
+  bool isSupported(Locale locale) => locale.languageCode == 'en';
+
+  @override
+  Future<AppLocalizations> load(Locale locale) =>
+      SynchronousFuture<AppLocalizations>(strings);
+
+  @override
+  bool shouldReload(_SearchDelegate old) => false;
+}
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
 
+<<<<<<< HEAD
   Future<void> pumpSettings(WidgetTester tester, {ThemeData? theme}) async {
+=======
+  Future<void> pumpSettings(
+    WidgetTester tester, {
+    AppRemoteConfigService? service,
+    _SearchDelegate? delegate,
+  }) async {
+>>>>>>> theirs
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
-          theme: theme ?? AppTheme.light(),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          theme: MosixTheme.build(Brightness.dark),
+          localizationsDelegates: [
+            ?delegate,
+            ...AppLocalizations.localizationsDelegates,
+          ],
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(body: SettingsTab()),
         ),
@@ -33,6 +82,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+<<<<<<< HEAD
   for (final mosix in [false, true]) {
     testWidgets('Settings scrolls to the last group and back ($mosix)', (
       tester,
@@ -67,6 +117,112 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+=======
+  const goalConfig = {
+    'donate': {
+      'monthly_goal': {
+        'enabled': true,
+        'active': true,
+        'progress_ratio': 0.09,
+        'progress_percent': 9,
+        'display': {'percentage': true},
+      },
+    },
+  };
+
+  testWidgets('Settings scrolls to the last group and back', (tester) async {
+    tester.view.physicalSize = const Size(393, 620);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpSettings(tester);
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    final about = find.text(l10n.settingsAbout);
+    expect(find.text(l10n.settingsAppearance), findsOneWidget);
+    final scroll = find
+        .descendant(
+          of: find.byType(CustomScrollView),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(about, 240, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(about.hitTestable(), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text(l10n.settingsAppearance),
+      -240,
+      scrollable: scroll,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.settingsAppearance).hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('support row sits beside About without goal progress', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'app_remote_config_cached_json': jsonEncode(goalConfig),
+    });
+    var requests = 0;
+    final service = AppRemoteConfigService(
+      client: MockClient((_) async {
+        requests++;
+        return http.Response(jsonEncode(goalConfig), 200);
+      }),
+    );
+    // Tall enough to build every row.
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpSettings(tester, service: service);
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    double top(String title) => tester
+        .getTopLeft(
+          find.byWidgetPredicate(
+            (widget) => widget is SettingsItem && widget.title == title,
+          ),
+        )
+        .dy;
+
+    final support = top(l10n.settingsDonate);
+    expect(support, greaterThan(top(l10n.logTitle)));
+    expect(support, lessThan(top(l10n.settingsAbout)));
+    // The goal and its percentage belong to the page the row opens.
+    expect(find.byType(AppProgressIndicator), findsNothing);
+    expect(find.text('9%'), findsNothing);
+    expect(requests, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Settings reads the search catalog only on first use', (
+    tester,
+  ) async {
+    final delegate = _SearchDelegate();
+    await pumpSettings(tester, delegate: delegate);
+    expect(delegate.strings.reads, 0);
+    for (final text in ['gap', 'gapless', '', 'gapless']) {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.pump();
+      expect(delegate.strings.reads, 1);
+    }
+    expect(find.text(delegate.strings.gaplessPlayback), findsOneWidget);
+  });
+
+  testWidgets('typing in Settings keeps the header and profile in place', (
+    tester,
+  ) async {
+    await pumpSettings(tester);
+    final header = tester.widget(find.byType(AppSliverHeader));
+    final avatar = tester.widget(find.byType(ProfileAvatar));
+    for (final text in ['gap', 'gapless', 'no such setting', '']) {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.pump();
+      expect(tester.widget(find.byType(AppSliverHeader)), same(header));
+      expect(tester.widget(find.byType(ProfileAvatar)), same(avatar));
+    }
+    expect(find.byType(SettingsItem), findsWidgets);
+  });
+>>>>>>> theirs
 
   testWidgets('comment finds the download tag settings', (tester) async {
     await pumpSettings(tester);
@@ -89,33 +245,28 @@ void main() {
     );
   });
 
-  for (final mosix in [false, true]) {
-    testWidgets('broad search builds only visible grouped results ($mosix)', (
-      tester,
-    ) async {
-      await pumpSettings(
-        tester,
-        theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
-      );
-      await tester.enterText(find.byType(TextField), 'a');
-      await tester.pump();
-      final group = tester.widget<SliverSettingsGroup>(
-        find.byType(SliverSettingsGroup),
-      );
-      expect(group.itemCount, greaterThan(30));
-      final rows = find.descendant(
-        of: find.byType(SliverSettingsGroup),
-        matching: find.byType(SettingsItem),
-      );
-      expect(rows.evaluate().length, lessThan(group.itemCount ~/ 2));
-      await tester.drag(
-        find.byType(CustomScrollView).first,
-        const Offset(0, -600),
-      );
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-    });
-  }
+  testWidgets('broad search builds only visible grouped results', (
+    tester,
+  ) async {
+    await pumpSettings(tester);
+    await tester.enterText(find.byType(TextField), 'a');
+    await tester.pump();
+    final group = tester.widget<SliverSettingsGroup>(
+      find.byType(SliverSettingsGroup),
+    );
+    expect(group.itemCount, greaterThan(30));
+    final rows = find.descendant(
+      of: find.byType(SliverSettingsGroup),
+      matching: find.byType(SettingsItem),
+    );
+    expect(rows.evaluate().length, lessThan(group.itemCount ~/ 2));
+    await tester.drag(
+      find.byType(CustomScrollView).first,
+      const Offset(0, -600),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('podcast and audiobook rows are found by search', (tester) async {
     await pumpSettings(tester);
@@ -133,13 +284,15 @@ void main() {
 
   testWidgets('startup tab search follows Radio visibility', (tester) async {
     await pumpSettings(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(SettingsTab)),
+    );
+    // Radio shows by default.
+    container.read(settingsProvider.notifier).setShowRadioTab(false);
     await tester.enterText(find.byType(TextField), 'radio default tab');
     await tester.pumpAndSettle();
     final startup = find.text('Startup tab');
     expect(startup, findsNothing);
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(SettingsTab)),
-    );
     container.read(settingsProvider.notifier).setShowRadioTab(true);
     await tester.pumpAndSettle();
     expect(startup, findsOneWidget);
@@ -217,6 +370,39 @@ void main() {
       (entry) => entry.title == l10n.cacheClearAll,
     );
     expect(clearAll.targetLabel, l10n.cacheClearAll);
+  });
+
+  testWidgets('search leaves out rows the page does not show', (tester) async {
+    await pumpSettings(tester);
+    final l10n = AppLocalizations.of(tester.element(find.byType(SettingsTab)));
+    Set<String> titles(List<SettingsSearchEntry> entries) => {
+      for (final entry in entries) entry.title,
+    };
+    addTearDown(() => debugDesktopPlatformOverride = null);
+
+    final material = titles(
+      SettingsSearchCatalog(l10n, mosix: false).appearance,
+    );
+    expect(material, isNot(contains(l10n.appearanceGlassOutlines)));
+    expect(material, contains(l10n.appearanceDynamicColor));
+    final mosix = titles(SettingsSearchCatalog(l10n, mosix: true).appearance);
+    expect(mosix, contains(l10n.appearanceGlassOutlines));
+    expect(mosix, isNot(contains(l10n.appearanceDynamicColor)));
+    expect(mosix, isNot(contains(l10n.appearanceAmoledDark)));
+
+    final phone = titles(SettingsSearchCatalog(l10n).playback);
+    expect(phone, containsAll([l10n.musicHaptics, l10n.playbackPauseOnMute]));
+    debugDesktopPlatformOverride = true;
+    final desktop = SettingsSearchCatalog(l10n, mosix: true);
+    expect(titles(desktop.playback), isNot(contains(l10n.musicHaptics)));
+    expect(titles(desktop.playback), isNot(contains(l10n.playbackPauseOnMute)));
+    expect(titles(desktop.appearance), contains(l10n.appearanceAmoledDark));
+
+    expect(titles(desktop.files), contains(l10n.allFilesAccess));
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final ios = titles(SettingsSearchCatalog(l10n).files);
+    debugDefaultTargetPlatformOverride = null;
+    expect(ios, isNot(contains(l10n.allFilesAccess)));
   });
 
   testWidgets(

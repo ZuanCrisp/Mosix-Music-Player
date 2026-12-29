@@ -43,12 +43,20 @@ this path. The app opens these leases with `safOpenPlaybackLease` (see
 A `setEqualizer` method (argument `configuration`) on the per-player method
 channel, handled in AudioplayersPlugin.kt, WrappedPlayer.kt and
 MediaPlayerWrapper.kt, with the new player/PlaybackEqualizer.kt. On
-Android 9 (API 28) and later it attaches a `DynamicsProcessing` effect to the
-player's own nonzero audio session; it never attaches to session zero. It
-accepts 5, 10, 15 or 31 bands with gains from -24 to 24 dB. Below API 28,
-enabling it fails and disabling it is a no-op. The effect is closed on
-`reset` and `release`. `README.md` describes the user-facing behavior; the
-Dart caller is `lib/services/music_playback_deck.dart` in the app.
+Android 9 (API 28) and later it waits for the playing MediaPlayer to have
+an audio route before attaching `DynamicsProcessing` to its nonzero session.
+This keeps a restored preset from configuring a stereo effect before Android
+sets up a multichannel mixer. Pause and stop retire the effect, and reset
+and release also discard the preset. A deferred rejection uses the existing
+log event with the configuration revision so it cannot fail a later song.
+
+The Media3 deck shares the validated `EqualizerSettings` and session effect.
+Both accept 5, 10, 15 or 31 bands with gains from -24 to 24 dB. Flat at unity
+without balance or compression leaves the mixer alone. With the limiter on,
+MediaPlayer caps the louder channel at -0.5 dB and keeps the stereo balance.
+Media3 has access to decoded samples and limits peaks directly. Below API 28,
+enabling the MediaPlayer effect fails and disabling it is a no-op. The Dart
+caller is `lib/services/music_playback_deck.dart` in the app.
 
 ### Rate and start
 
@@ -137,7 +145,7 @@ cancelled network source cannot change the replacement source's shared
 
 `android/build.gradle`: Kotlin 1.7.10 to 2.5.0, coroutines 1.6.4 to 1.11.0,
 AGP 7.3.1 to 9.5.3, android-junit5 1.7.1.1 to 2.0.2, compileSdk 36 to 37,
-`androidx.core:core-ktx` 1.9.0 to 1.19.1, `kotlin-stdlib-jdk7` replaced by
+`androidx.core:core-ktx` 1.9.0 to 1.20.0, `kotlin-stdlib-jdk7` replaced by
 `kotlin-stdlib`, and newer JUnit Jupiter and AssertJ test dependencies.
 `CHANGELOG.md` differs only by removed trailing whitespace.
 

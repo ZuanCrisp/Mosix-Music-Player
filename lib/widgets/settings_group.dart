@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:material_ui/material_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_3_expressive/material_3_expressive.dart';
@@ -9,20 +10,198 @@ import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_switch.dart';
+import 'package:mosix/widgets/control_surface.dart';
 import 'package:mosix/widgets/desktop/desktop_push_button.dart'
     show DesktopScopeCapsule;
+import 'package:mosix/widgets/expressive_pressable.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/motion/fold_away.dart';
 import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_form_choice.dart';
+import 'package:mosix/widgets/settings_part_scope.dart';
+import 'package:mosix/widgets/settings_reveal_group.dart';
+import 'package:mosix/widgets/settings_title_line.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
+import 'package:mosix/utils/android_tv.dart';
+import 'package:mosix/utils/desktop_platform.dart';
+
+/// Whether the calm Material phone look applies: the Material style on a
+/// touch device whose shorter side is a phone's.
+bool materialPhoneLayout(BuildContext context) =>
+    !context.isMosix &&
+    !isDesktopPlatform &&
+    !isAndroidTv &&
+    MediaQuery.sizeOf(context).shortestSide < 600;
+
+/// Whether the refreshed Material look applies at any size: the Material
+/// style on a phone, a tablet or a computer, never a television.
+bool materialRefreshedLayout(BuildContext context) =>
+    !context.isMosix && !isAndroidTv;
+
+/// The refreshed Material look on a tablet or a computer, where a page has
+/// room a phone lacks and may be driven by a pointer and a keyboard.
+bool materialWideLayout(BuildContext context) =>
+    materialRefreshedLayout(context) && !materialPhoneLayout(context);
+
+/// The widest a drawing or a segmented choice grows on a tablet or a
+/// computer; past it, a drawing's rows thin out and segments turn to a ribbon.
+const double settingsDrawingMaxWidth = 720;
+
+/// A row's title line: the title alone, or with [trailing] beside it while
+/// every word fits there and under it when one would break.
+Widget _titleLine(BuildContext context, Text title, Widget? trailing) =>
+    trailing == null
+    ? Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [Flexible(child: title)],
+      )
+    : SettingsTitleLine(
+        title: title,
+        trailing: trailing,
+        runGap: context.tokens.gapXs,
+      );
+
+Widget _rowLabels(
+  BuildContext context, {
+  required String title,
+  required String? subtitle,
+  Color? titleColor,
+  Widget? titleTrailing,
+  Widget? footer,
+  bool disabled = false,
+  bool segmented = false,
+}) {
+  final theme = Theme.of(context);
+  final colors = theme.colorScheme;
+  final text = theme.textTheme;
+  final heading = Text(
+    title,
+    style: text.bodyLarge?.copyWith(
+      color: disabled ? colors.outline : titleColor,
+    ),
+  );
+  late final noteStyle = context.isMosix || materialPhoneLayout(context)
+      ? text.bodySmall
+      : text.bodyMedium;
+  // A segmented control has its own row width. Other rows keep the control
+  // at the end but hold the title and note to a readable measure.
+  final wide = !segmented && materialWideLayout(context);
+  Widget measure(Widget child) => wide
+      ? ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: child,
+        )
+      : child;
+  return Expanded(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        segmented
+            ? heading
+            : measure(_titleLine(context, heading, titleTrailing)),
+        if (subtitle != null) ...[
+          const SizedBox(height: 2),
+          measure(
+            Text(
+              subtitle,
+              style: noteStyle?.copyWith(
+                color: disabled ? colors.outline : colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+        if (materialRefreshedLayout(context))
+          _RowFooter(footer)
+        else if (footer != null) ...[
+          const SizedBox(height: 8),
+          footer,
+        ],
+      ],
+    ),
+  );
+}
+
+/// What stands under a row's labels, which opens and closes its room when it
+/// comes and goes. A row that never had one carries no animation.
+class _RowFooter extends StatefulWidget {
+  const _RowFooter(this.footer);
+
+  final Widget? footer;
+
+  @override
+  State<_RowFooter> createState() => _RowFooterState();
+}
+
+class _RowFooterState extends State<_RowFooter> {
+  bool _used = false;
+  bool _open = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _used = _open = widget.footer != null;
+  }
+
+  @override
+  void didUpdateWidget(_RowFooter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_used || widget.footer == null) return;
+    // The fold is there closed for a frame, so it has a room to open.
+    _used = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _open = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_used) return const SizedBox.shrink();
+    final footer = widget.footer;
+    return FoldAway(
+      shown: _open && footer != null,
+      child: footer == null
+          ? const SizedBox.shrink()
+          : Padding(padding: const EdgeInsets.only(top: 8), child: footer),
+    );
+  }
+}
+
+/// Marks content drawn on a sheet's raised surface, where a group needs a
+/// stronger step than on the page to stand out.
+class SettingsGroupOnSheet extends InheritedWidget {
+  const SettingsGroupOnSheet({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<SettingsGroupOnSheet>() != null;
+
+  @override
+  bool updateShouldNotify(SettingsGroupOnSheet oldWidget) => false;
+}
 
 /// The neutral grouped fill used in Settings, including AMOLED themes.
 Color settingsGroupColor(BuildContext context) {
   final colorScheme = Theme.of(context).colorScheme;
   if (context.isMosix) return colorScheme.surfaceContainer;
-  return Color.alphaBlend(settingsGroupOverlay(context), colorScheme.surface);
+  // A phone sheet is surfaceContainerLow; its groups take the text fields'
+  // step above it, in the same direction under any scheme, a cover's too.
+  if (materialPhoneLayout(context) && SettingsGroupOnSheet.of(context)) {
+    return colorScheme.surfaceContainerHigh;
+  }
+  // On a phone page a dark group sits one quiet step above the neutral page
+  // (about surfaceContainer); sheets and pure black keep the stronger step.
+  final quiet =
+      Theme.of(context).brightness == Brightness.dark &&
+      colorScheme.surface != Colors.black &&
+      materialPhoneLayout(context) &&
+      !SettingsGroupOnSheet.of(context);
+  return Color.alphaBlend(
+    quiet
+        ? Colors.white.withValues(alpha: 0.05)
+        : settingsGroupOverlay(context),
+    colorScheme.surface,
+  );
 }
 
 /// The tint the Material [settingsGroupColor] lays over the page surface.
@@ -153,7 +332,8 @@ class _SettingsSearchTargetState extends State<SettingsSearchTarget> {
     final scroll = AppMotion.surface(context);
     await Scrollable.ensureVisible(
       context,
-      alignment: 0.32,
+      // Under the picture of a place, which covers the top.
+      alignment: SettingsPartScope.maybeOf(context) == null ? 0.32 : 0.5,
       duration: scroll.duration,
       curve: scroll.curve,
     );
@@ -200,7 +380,7 @@ class _SettingsSearchTargetState extends State<SettingsSearchTarget> {
 /// between row surfaces replace dividers. Custom rows check this to hide
 /// their own dividers.
 bool settingsRowsConnected(BuildContext context) =>
-    context.dependOnInheritedWidgetOfExactType<_ConnectedRowsScope>() != null;
+    context.dependOnInheritedWidgetOfExactType<_ConnectedRowsMark>() != null;
 
 /// Whether a row leaves out its own divider: in a connected group, or in a
 /// computer's group box that draws the hairlines or ends with the row.
@@ -210,6 +390,51 @@ bool settingsRowHidesDivider(BuildContext context) =>
             .dependOnInheritedWidgetOfExactType<_GroupRowScope>()
             ?.hidesDivider ??
         false);
+
+Widget _rowWithDivider(
+  BuildContext context, {
+  required bool showIcon,
+  required bool showDivider,
+  required Widget child,
+}) {
+  late final outline = Theme.of(context).colorScheme.outlineVariant;
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      child,
+      if (showDivider && !settingsRowHidesDivider(context))
+        Divider(
+          height: 1,
+          indent: showIcon
+              ? context.tokens.rowIconDividerIndent +
+                    max(0, (SettingsLeadSlot._of(context) ?? 24) - 24)
+              : context.tokens.rowPaddingH,
+          endIndent: context.tokens.rowPaddingH,
+          color: context.isMosix ? outline : outline.withValues(alpha: 0.3),
+        ),
+    ],
+  );
+}
+
+Widget _pressableSettingsRow(
+  BuildContext context, {
+  required String title,
+  required bool showIcon,
+  required bool showDivider,
+  required bool enabled,
+  required Widget Function(ValueChanged<bool>?) builder,
+}) {
+  final row = _rowWithDivider(
+    context,
+    showIcon: showIcon,
+    showDivider: showDivider,
+    child: _GivingRow(enabled: enabled, builder: builder),
+  );
+  // Only pages opened from search need a stateful highlight target.
+  return _SettingsSearchHighlightInherited.maybeOf(context) == null
+      ? row
+      : SettingsSearchTarget(label: title, child: row);
+}
 
 /// Horizontal margin of settings content on a surface [maxWidth] wide: the
 /// 16dp edge plus the wide-layout centering inset. Groups, section headers,
@@ -226,9 +451,36 @@ double settingsHorizontalInset(BuildContext context, double maxWidth) {
     return MosixSettingsTheme.desktopColumnEdge;
   }
   return 16 +
-      (maxWidth.isFinite
+      (maxWidth.isFinite && !_WideListInsetApplied.of(context)
           ? min(wideInsetForWidth(maxWidth), wideListInset(context))
           : 0);
+}
+
+/// A page's slivers padded by its [wideListInset], [padding] unless given.
+/// The groups and section headers inside keep only their 16dp edge, as the
+/// page's own rows do, instead of adding the inset a second time.
+class WideListSliverPadding extends StatelessWidget {
+  const WideListSliverPadding({super.key, this.padding, required this.sliver});
+
+  final EdgeInsetsGeometry? padding;
+  final Widget sliver;
+
+  @override
+  Widget build(BuildContext context) => SliverPadding(
+    padding:
+        padding ?? EdgeInsets.symmetric(horizontal: wideListInset(context)),
+    sliver: _WideListInsetApplied(child: sliver),
+  );
+}
+
+class _WideListInsetApplied extends InheritedWidget {
+  const _WideListInsetApplied({required super.child});
+
+  static bool of(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_WideListInsetApplied>() != null;
+
+  @override
+  bool updateShouldNotify(_WideListInsetApplied oldWidget) => false;
 }
 
 /// Corners of one row in an expressive connected list: the card radius at the
@@ -260,11 +512,146 @@ bool settingsGroupHasRows(List<Widget> children) {
   };
 }
 
-class _ConnectedRowsScope extends InheritedWidget {
-  const _ConnectedRowsScope({required super.child});
+class _ConnectedRowsScope extends StatelessWidget {
+  const _ConnectedRowsScope({required this.color, required this.child});
+
+  /// The fill of the rows' boxes.
+  final Color color;
+  final Widget child;
 
   @override
-  bool updateShouldNotify(_ConnectedRowsScope oldWidget) => false;
+  Widget build(BuildContext context) =>
+      _ConnectedRowsMark(child: _boxSurface(context, color, child));
+}
+
+class _ConnectedRowsMark extends InheritedWidget {
+  const _ConnectedRowsMark({required super.child});
+
+  @override
+  bool updateShouldNotify(_ConnectedRowsMark oldWidget) => false;
+}
+
+/// Tells the controls in a box of [color] what they sit on.
+Widget _boxSurface(BuildContext context, Color color, Widget child) =>
+    ControlSurface(
+      color: color,
+      onSheet: ControlSurface.maybeOf(context)?.onSheet ?? false,
+      child: child,
+    );
+
+/// The press of the connected row box around [context], for a custom row's
+/// `InkWell.onHighlightChanged`: on a Material phone the box gives under the
+/// finger. Null outside such a box.
+ValueChanged<bool>? settingsRowPress(BuildContext context) =>
+    context.getInheritedWidgetOfExactType<_RowPressScope>()?.onPress;
+
+/// A custom row in a connected box, such as a song or a category row: the
+/// box gives under a finger on it at once, unless the finger is on a
+/// control of the row's own. Outside such a box [child] is as it is.
+class ConnectedRowPress extends StatelessWidget {
+  const ConnectedRowPress({
+    super.key,
+    required this.enabled,
+    required this.child,
+  });
+
+  /// Whether a tap on the row does anything, so a finger presses it.
+  final bool enabled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final press = settingsRowPress(context);
+    if (press == null) return child;
+    return PressTracker(
+      enabled: enabled,
+      yieldToInnerControls: true,
+      onHighlightChanged: press,
+      child: child,
+    );
+  }
+}
+
+/// The box of one connected row built by hand, holding a custom row with an
+/// ink of its own: it gives under the finger as a [ConnectedGroupRow] does.
+class ConnectedRowBox extends StatelessWidget {
+  const ConnectedRowBox({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => _PressableRowBox(
+    row: child,
+    child: ConnectedRowPress(enabled: true, child: child),
+  );
+}
+
+class _RowPressScope extends InheritedWidget {
+  const _RowPressScope({required this.onPress, required super.child});
+
+  final ValueChanged<bool> onPress;
+
+  @override
+  bool updateShouldNotify(_RowPressScope oldWidget) => false;
+}
+
+/// A row's ink surface: in a connected box the box gives under the press,
+/// elsewhere on a Material phone the row itself gives.
+class _GivingRow extends StatelessWidget {
+  const _GivingRow({required this.enabled, required this.builder});
+
+  /// Whether a tap on the row does anything, so a finger presses it.
+  final bool enabled;
+  final Widget Function(ValueChanged<bool>? onPress) builder;
+
+  /// The row's ink, pressed by the finger at once, even in a scroll view,
+  /// unless the finger is on a control of the row's own.
+  Widget _tracked(ValueChanged<bool>? onPress) => onPress == null
+      ? builder(null)
+      : PressTracker(
+          enabled: enabled,
+          yieldToInnerControls: true,
+          onHighlightChanged: onPress,
+          child: builder(onPress),
+        );
+
+  @override
+  Widget build(BuildContext context) {
+    final boxPress = settingsRowPress(context);
+    if (boxPress != null) return _tracked(boxPress);
+    return PhonePressable(
+      pressedGive: ExpressivePressable.defaultPressedGive,
+      builder: (context, onPress) => _tracked(onPress),
+    );
+  }
+}
+
+/// A connected row's box, which gives under a press on a Material phone.
+/// Elsewhere [child] is returned as it is.
+class _PressableRowBox extends StatelessWidget {
+  const _PressableRowBox({required this.row, required this.child});
+
+  /// The row inside [child]. A plain [ListTile] reports no press of its own,
+  /// so the box follows the finger on it.
+  final Widget row;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PhonePressable(
+    pressedGive: ExpressivePressable.defaultPressedGive,
+    builder: (context, onPress) {
+      if (onPress == null) return child;
+      final scoped = _RowPressScope(onPress: onPress, child: child);
+      final row = this.row;
+      if (row is! ListTile) return scoped;
+      return PressTracker(
+        enabled: row.enabled && (row.onTap != null || row.onLongPress != null),
+        yieldToInnerControls: true,
+        onHighlightChanged: onPress,
+        child: scoped,
+      );
+    },
+  );
 }
 
 /// The group's divider and ink shape for a row at its edge.
@@ -308,6 +695,18 @@ class SettingsGroup extends StatelessWidget {
     // A caller's own margin places the group in a hand-built layout.
     if (margin == null && MosixSettingsForm.of(context)) {
       return SettingsFormGroup(children: children);
+    }
+    // A place of Settings has its own picture, and a search lifts rows out.
+    final part = context.isMosix ? null : SettingsPartScope.maybeOf(context);
+    final kept = part == null ? children : settingsPartRows(part, children);
+    if (kept.isEmpty) return const SizedBox.shrink();
+    if (kept.length != children.length) {
+      return SettingsGroup(
+        margin: margin,
+        glass: glass,
+        connected: connected ?? settingsGroupHasRows(children),
+        children: kept,
+      );
     }
     final cardColor = settingsGroupColor(context);
     final colorScheme = Theme.of(context).colorScheme;
@@ -407,22 +806,29 @@ class SettingsGroup extends StatelessWidget {
       final last = children.length - 1;
       return inset(
         _ConnectedRowsScope(
+          color: cardColor,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               for (final (index, row) in children.indexed) ...[
                 if (index > 0) const SizedBox(height: 2),
-                Material(
-                  color: cardColor,
-                  clipBehavior: Clip.antiAlias,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: connectedRowRadius(
-                      context,
-                      first: index == 0,
-                      last: index == last,
+                SettingsRowEntrance.of(
+                  context,
+                  _PressableRowBox(
+                    row: row,
+                    child: Material(
+                      color: cardColor,
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: connectedRowRadius(
+                          context,
+                          first: index == 0,
+                          last: index == last,
+                        ),
+                      ),
+                      child: row,
                     ),
                   ),
-                  child: row,
                 ),
               ],
             ],
@@ -439,7 +845,7 @@ class SettingsGroup extends StatelessWidget {
             color: cardColor,
             padding: EdgeInsets.zero,
             borderRadius: context.tokens.borderRadiusCard,
-            child: content(children),
+            child: _boxSurface(context, cardColor, content(children)),
           ),
         ),
       );
@@ -453,20 +859,31 @@ class SettingsGroup extends StatelessWidget {
         !MosixSettingsForm.of(context) &&
         _SettingsSearchHighlightInherited.maybeOf(context) == null &&
         children.every(
-          (row) =>
-              row is SettingsItem &&
-              row.titleTrailing == null &&
-              row.trailing == null &&
-              row.footer == null,
+          (row) => switch (row) {
+            SettingsItem() => _isPlain(row),
+            KeyedSubtree(:final SettingsItem child) => _isPlain(child),
+            _ => false,
+          },
         );
     return inset(
-      Container(
-        decoration: decoration,
-        clipBehavior: inkOnly ? Clip.none : Clip.antiAlias,
-        child: content(inkOnly ? _roundedInk() : children),
+      // A scrolled page moves the painted rows; other groups' rows have
+      // layers of their own.
+      RepaintBoundary(
+        child: Container(
+          decoration: decoration,
+          clipBehavior: inkOnly ? Clip.none : Clip.antiAlias,
+          child: _boxSurface(
+            context,
+            cardColor,
+            content(inkOnly ? _roundedInk() : children),
+          ),
+        ),
       ),
     );
   }
+
+  static bool _isPlain(SettingsItem row) =>
+      row.titleTrailing == null && row.trailing == null && row.footer == null;
 
   List<Widget> _roundedInk() {
     final last = children.length - 1;
@@ -494,29 +911,44 @@ class ConnectedGroupRow extends StatelessWidget {
     required this.index,
     required this.count,
     required this.child,
+    this.pressable = false,
+    this.side = 16,
   });
 
   final int index;
   final int count;
   final Widget child;
 
+  /// For a custom row with an ink of its own that reports no press: the
+  /// box gives under a finger on it ([ConnectedRowPress]).
+  final bool pressable;
+
+  /// The margin on either side of the box.
+  final double side;
+
   @override
   Widget build(BuildContext context) {
     if (context.isMosix) return child;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, index == 0 ? 4 : 2, 16, 0),
+      padding: EdgeInsets.fromLTRB(side, index == 0 ? 4 : 2, side, 0),
       child: _ConnectedRowsScope(
-        child: Material(
-          color: settingsGroupColor(context),
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: connectedRowRadius(
-              context,
-              first: index == 0,
-              last: index == count - 1,
+        color: settingsGroupColor(context),
+        child: _PressableRowBox(
+          row: child,
+          child: Material(
+            color: settingsGroupColor(context),
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: connectedRowRadius(
+                context,
+                first: index == 0,
+                last: index == count - 1,
+              ),
             ),
+            child: pressable
+                ? ConnectedRowPress(enabled: true, child: child)
+                : child,
           ),
-          child: child,
         ),
       ),
     );
@@ -532,7 +964,9 @@ List<Widget> settingsSectionSlivers({
 }) => [
   SliverToBoxAdapter(child: SettingsSectionHeader(title: title)),
   SliverToBoxAdapter(
-    child: SettingsGroup(
+    child: SettingsMovingGroup(
+      // A section that takes another's place starts with its own rows.
+      key: ValueKey(title),
       connected: connected,
       glass: glass,
       children: children,
@@ -579,19 +1013,23 @@ class SliverSettingsGroup extends StatelessWidget {
               bottom: last ? end : Radius.zero,
             )
           : connectedRowRadius(context, first: first, last: last);
+      final item = itemBuilder(context, index);
       final row = Material(
         color: desktop
             ? MosixSettingsTheme.desktopGroupColor(context)
             : settingsGroupColor(context),
         clipBehavior: Clip.antiAlias,
         borderRadius: radius,
-        child: itemBuilder(context, index),
+        child: item,
       );
       return mosix
           ? row
           : Padding(
               padding: EdgeInsets.only(top: first ? 0 : 2),
-              child: _ConnectedRowsScope(child: row),
+              child: _ConnectedRowsScope(
+                color: settingsGroupColor(context),
+                child: _PressableRowBox(row: item, child: row),
+              ),
             );
     },
   );
@@ -609,10 +1047,33 @@ class SettingsChoiceMark extends StatelessWidget {
   final bool selected;
   final IconData icon;
 
+  static const _still = AppMotionSpec(Duration.zero, Curves.linear);
+
   @override
-  Widget build(BuildContext context) => selected
-      ? AppIcon(icon, color: Theme.of(context).colorScheme.primary)
-      : const SizedBox.square(dimension: 24);
+  Widget build(BuildContext context) {
+    final mark = AppIcon(icon, color: Theme.of(context).colorScheme.primary);
+    if (!materialRefreshedLayout(context)) {
+      return selected ? mark : const SizedBox.square(dimension: 24);
+    }
+    // In Material the check grows in where it is chosen and fades where it
+    // leaves, together, so a pick reads as the check moving.
+    final grow = AppMotion.spatialFast(context, _still);
+    final fade = AppMotion.effectsFast(context, _still);
+    return SizedBox.square(
+      dimension: 24,
+      child: AnimatedOpacity(
+        opacity: selected ? 1 : 0,
+        duration: fade.duration,
+        curve: fade.curve,
+        child: AnimatedScale(
+          scale: selected ? 1 : 0.6,
+          duration: grow.duration,
+          curve: grow.curve,
+          child: mark,
+        ),
+      ),
+    );
+  }
 }
 
 /// Greys out a settings row whose action cannot run now. In the desktop
@@ -651,9 +1112,42 @@ class _SettingsDimmedScope extends InheritedWidget {
       oldWidget.dimmed != dimmed;
 }
 
+/// Rows below hold their icon in a slot this wide, so that their words stand
+/// under those of a row that starts with a picture.
+class SettingsLeadSlot extends InheritedWidget {
+  const SettingsLeadSlot({
+    super.key,
+    required this.width,
+    required super.child,
+  });
+
+  final double width;
+
+  static double? _of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<SettingsLeadSlot>()?.width;
+
+  @override
+  bool updateShouldNotify(SettingsLeadSlot oldWidget) =>
+      width != oldWidget.width;
+}
+
+/// What a row starts with, in the slot its group keeps for it.
+Widget _rowLead(BuildContext context, Widget lead) {
+  final slot = SettingsLeadSlot._of(context);
+  return slot == null
+      ? lead
+      : SizedBox(
+          width: slot,
+          child: Center(heightFactor: 1, child: lead),
+        );
+}
+
 class SettingsItem extends StatelessWidget {
   final IconData? icon;
   final Color? iconColor;
+
+  /// A picture in place of [icon], such as a service's mark.
+  final Widget? leading;
 
   /// Show category icons in Mosix's top-level settings and search results.
   final bool showIconInMosix;
@@ -672,10 +1166,22 @@ class SettingsItem extends StatelessWidget {
   /// that are not choices.
   final bool? selected;
 
+  /// Whether a tappable row without [trailing] shows the page arrow. Rows
+  /// that act at once (copy, add, toggle) pass false.
+  final bool showChevron;
+
+  /// Shows that the row's work has started: a small spinner takes the place
+  /// of the arrow or [trailing] without changing the row's size, and taps
+  /// wait until it is done.
+  final bool busy;
+
+  final bool _choice;
+
   const SettingsItem({
     super.key,
     this.icon,
     this.iconColor,
+    this.leading,
     this.showIconInMosix = false,
     required this.title,
     this.titleColor,
@@ -686,7 +1192,35 @@ class SettingsItem extends StatelessWidget {
     this.onTap,
     this.showDivider = true,
     this.selected,
-  });
+    this.showChevron = true,
+    this.busy = false,
+  }) : _choice = false;
+
+  /// One option of a short list of rows: a check at the end marks the
+  /// [selected] one, heard as chosen, and a tap picks it. On a Material
+  /// phone the check grows into the row picked and fades from the last.
+  const SettingsItem.choice({
+    super.key,
+    this.icon,
+    this.iconColor,
+    this.showIconInMosix = false,
+    required this.title,
+    this.titleTrailing,
+    this.subtitle,
+    this.footer,
+    required bool this.selected,
+    this.onTap,
+    this.showDivider = true,
+    this.busy = false,
+  }) : titleColor = null,
+       leading = null,
+       trailing = null,
+       showChevron = false,
+       _choice = true;
+
+  /// [trailing], or the check of a [SettingsItem.choice].
+  Widget? get _trailing =>
+      _choice ? SettingsChoiceMark(selected: selected ?? false) : trailing;
 
   /// The desktop Mosix Settings form's row for this item: a radio button
   /// for a choice, a push button for a page or action, else text.
@@ -705,8 +1239,10 @@ class SettingsItem extends StatelessWidget {
     };
     // A running action, which sits in a SettingsDimmed, keeps its button
     // disabled with a small spinner beside its title.
-    if (trailing is AppLoadingIndicator &&
-        context.getInheritedWidgetOfExactType<_SettingsDimmedScope>() != null) {
+    if (busy ||
+        trailing is AppLoadingIndicator &&
+            context.getInheritedWidgetOfExactType<_SettingsDimmedScope>() !=
+                null) {
       return SettingsFormButtonRow(
         title: title,
         titleColor: titleColor,
@@ -755,32 +1291,96 @@ class SettingsItem extends StatelessWidget {
       return SettingsSearchTarget(label: title, child: _formRow(context));
     }
     final colorScheme = Theme.of(context).colorScheme;
-    final showIcon = icon != null && (!context.isMosix || showIconInMosix);
+    final showIcon =
+        (icon != null || leading != null) &&
+        (!context.isMosix || showIconInMosix);
+    late final chevronSize = materialPhoneLayout(context)
+        ? 20.0
+        : context.tokens.rowChevronSize;
+    Widget? end = _trailing;
+    if (end == null && onTap != null && showChevron) {
+      end = AppIcon(
+        context.isMosix ? CupertinoIcons.forward : Icons.chevron_right,
+        size: chevronSize,
+        color: colorScheme.onSurfaceVariant,
+      );
+    }
+    // While busy a spinner holds the place of the arrow or the trailing
+    // control, which keeps its size unseen.
+    if (busy) {
+      final spinner = AppLoadingIndicator(
+        size: chevronSize,
+        color: colorScheme.onSurfaceVariant,
+      );
+      end = end == null
+          ? spinner
+          : Stack(
+              alignment: Alignment.center,
+              children: [
+                Visibility.maintain(visible: false, child: end),
+                spinner,
+              ],
+            );
+    }
+    if (end != null && materialRefreshedLayout(context)) {
+      // In the refreshed look the end of the row eases between its states.
+      final fade = AppMotion.effectsFast(
+        context,
+        const AppMotionSpec(Duration.zero, Curves.linear),
+      );
+      end = AnimatedSwitcher(
+        duration: fade.duration,
+        switchInCurve: fade.curve,
+        switchOutCurve: fade.leaving,
+        child: KeyedSubtree(key: ValueKey(busy), child: end),
+      );
+    }
 
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Semantics(
-          selected: selected,
-          inMutuallyExclusiveGroup: selected != null,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: context
-                .dependOnInheritedWidgetOfExactType<_GroupRowScope>()
-                ?.inkRadius,
-            splashColor: colorScheme.primary.withValues(alpha: 0.12),
-            highlightColor: context.isMosix
-                ? MosixTheme.controlFill(context)
-                : Colors.transparent,
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: context.tokens.rowPaddingH,
-                vertical: context.tokens.rowPaddingV,
-              ),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: context.tokens.rowMinHeight,
+    Widget inkRow(ValueChanged<bool>? onPress) => Semantics(
+      selected: selected,
+      inMutuallyExclusiveGroup: selected != null,
+      child: InkWell(
+        onTap: busy ? null : onTap,
+        onHighlightChanged: onPress,
+        borderRadius: context
+            .dependOnInheritedWidgetOfExactType<_GroupRowScope>()
+            ?.inkRadius,
+        splashColor: colorScheme.primary.withValues(alpha: 0.12),
+        highlightColor: context.isMosix
+            ? MosixTheme.controlFill(context)
+            : Colors.transparent,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: context.tokens.rowPaddingH,
+            vertical: context.tokens.rowPaddingV,
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: context.tokens.rowMinHeight),
+            child: Row(
+              children: [
+                if (showIcon) ...[
+                  _rowLead(
+                    context,
+                    leading ??
+                        AppIcon.adaptive(
+                          icon!,
+                          color: iconColor ?? colorScheme.onSurfaceVariant,
+                          size: MosixSettingsTheme.desktopList(context)
+                              ? 16
+                              : 24,
+                        ),
+                  ),
+                  SizedBox(width: context.tokens.rowIconGap),
+                ],
+                _rowLabels(
+                  context,
+                  title: title,
+                  titleColor: titleColor,
+                  titleTrailing: titleTrailing,
+                  subtitle: subtitle,
+                  footer: footer,
                 ),
+<<<<<<< HEAD
                 child: Row(
                   children: [
                     if (showIcon) ...[
@@ -851,32 +1451,32 @@ class SettingsItem extends StatelessWidget {
                   ],
                 ),
               ),
+=======
+                if (end != null) ...[const SizedBox(width: 8), end],
+              ],
+>>>>>>> theirs
             ),
           ),
         ),
-        if (showDivider && !settingsRowHidesDivider(context))
-          Divider(
-            height: 1,
-            indent: showIcon
-                ? context.tokens.rowIconDividerIndent
-                : context.tokens.rowPaddingH,
-            endIndent: context.tokens.rowPaddingH,
-            color: context.isMosix
-                ? colorScheme.outlineVariant
-                : colorScheme.outlineVariant.withValues(alpha: 0.3),
-          ),
-      ],
+      ),
     );
-    // Only pages opened from search need a stateful highlight target.
-    if (_SettingsSearchHighlightInherited.maybeOf(context) == null) {
-      return content;
-    }
-    return SettingsSearchTarget(label: title, child: content);
+
+    return _pressableSettingsRow(
+      context,
+      title: title,
+      showIcon: showIcon,
+      showDivider: showDivider,
+      enabled: !busy && onTap != null,
+      builder: inkRow,
+    );
   }
 }
 
 class SettingsSwitchItem extends StatelessWidget {
   final IconData? icon;
+
+  /// A picture in place of [icon], such as a service's mark.
+  final Widget? leading;
   final String title;
   final Widget? titleTrailing;
   final String? subtitle;
@@ -888,6 +1488,7 @@ class SettingsSwitchItem extends StatelessWidget {
   const SettingsSwitchItem({
     super.key,
     this.icon,
+    this.leading,
     required this.title,
     this.titleTrailing,
     this.subtitle,
@@ -913,109 +1514,102 @@ class SettingsSwitchItem extends StatelessWidget {
         ),
       );
     }
-    final showIcon = icon != null && !context.isMosix;
+    final showIcon = (icon != null || leading != null) && !context.isMosix;
 
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // One focus stop that reads the title, subtitle and on/off state.
-        MergeSemantics(
-          child: Opacity(
-            opacity: isDisabled ? 0.5 : 1.0,
-            child: InkWell(
-              onTap: isDisabled ? null : () => onChanged!(!value),
-              splashColor: colorScheme.primary.withValues(alpha: 0.12),
-              highlightColor: context.isMosix
-                  ? MosixTheme.controlFill(context)
-                  : Colors.transparent,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: context.tokens.rowPaddingH,
-                  vertical: context.tokens.rowPaddingVCompact,
+    // A search shows the switch itself, and the words lead to its place.
+    final lead = SettingsPartScope.maybeOf(context)?.onRow;
+    Widget merged(Widget row) =>
+        lead == null ? MergeSemantics(child: row) : row;
+    final toggle = AppSwitch(
+      value: value,
+      onChanged: isDisabled ? null : onChanged,
+    );
+
+    // One focus stop that reads the title, subtitle and on/off state.
+    Widget inkRow(ValueChanged<bool>? onPress) => merged(
+      Opacity(
+        opacity: isDisabled ? 0.5 : 1.0,
+        child: InkWell(
+          onTap: lead != null
+              ? () => lead(title)
+              : isDisabled
+              ? null
+              : () => onChanged!(!value),
+          onHighlightChanged: onPress,
+          splashColor: colorScheme.primary.withValues(alpha: 0.12),
+          highlightColor: context.isMosix
+              ? MosixTheme.controlFill(context)
+              : Colors.transparent,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: context.tokens.rowPaddingH,
+              // A picture is as tall as the switch: it needs the room of
+              // the other rows with one.
+              vertical: showIcon && leading != null
+                  ? context.tokens.rowPaddingV
+                  : context.tokens.rowPaddingVCompact,
+            ),
+            child: Row(
+              children: [
+                if (showIcon) ...[
+                  _rowLead(
+                    context,
+                    leading ??
+                        AppIcon(
+                          icon,
+                          color: isDisabled
+                              ? colorScheme.outline
+                              : colorScheme.onSurfaceVariant,
+                          size: 24,
+                        ),
+                  ),
+                  SizedBox(width: context.tokens.rowIconGap),
+                ],
+                _rowLabels(
+                  context,
+                  title: title,
+                  titleTrailing: titleTrailing,
+                  subtitle: subtitle,
+                  disabled: isDisabled,
                 ),
-                child: Row(
-                  children: [
-                    if (showIcon) ...[
-                      AppIcon(
-                        icon,
-                        color: isDisabled
-                            ? colorScheme.outline
-                            : colorScheme.onSurfaceVariant,
-                        size: 24,
-                      ),
-                      SizedBox(width: context.tokens.rowIconGap),
-                    ],
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  title,
-                                  style: Theme.of(context).textTheme.bodyLarge
-                                      ?.copyWith(
-                                        color: isDisabled
-                                            ? colorScheme.outline
-                                            : null,
-                                      ),
-                                ),
-                              ),
-                              if (titleTrailing != null) ...[
-                                const SizedBox(width: 8),
-                                titleTrailing!,
-                              ],
-                            ],
-                          ),
-                          if (subtitle != null) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              subtitle!,
-                              style: Theme.of(context).textTheme.bodyMedium
-                                  ?.copyWith(
-                                    color: isDisabled
-                                        ? colorScheme.outline
-                                        : colorScheme.onSurfaceVariant,
-                                  ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    AppSwitch(
-                      value: value,
-                      onChanged: isDisabled ? null : onChanged,
-                    ),
-                  ],
-                ),
-              ),
+                const SizedBox(width: 8),
+                if (lead == null)
+                  toggle
+                else
+                  // Apart from the words, it says its name itself.
+                  MergeSemantics(
+                    child: Semantics(label: title, child: toggle),
+                  ),
+              ],
             ),
           ),
         ),
-        if (showDivider && !settingsRowHidesDivider(context))
-          Divider(
-            height: 1,
-            indent: showIcon
-                ? context.tokens.rowIconDividerIndent
-                : context.tokens.rowPaddingH,
-            endIndent: context.tokens.rowPaddingH,
-            color: context.isMosix
-                ? colorScheme.outlineVariant
-                : colorScheme.outlineVariant.withValues(alpha: 0.3),
-          ),
-      ],
+      ),
     );
-    return SettingsSearchTarget(label: title, child: content);
+
+    return _pressableSettingsRow(
+      context,
+      title: title,
+      showIcon: showIcon,
+      showDivider: showDivider,
+      enabled: !isDisabled,
+      builder: inkRow,
+    );
   }
 }
 
 class SettingsSectionHeader extends StatelessWidget {
   final String title;
 
-  const SettingsSectionHeader({super.key, required this.title});
+  /// False drops the side inset, for a sheet that lines the label up with
+  /// its own content.
+  final bool horizontalInset;
+
+  const SettingsSectionHeader({
+    super.key,
+    required this.title,
+    this.horizontalInset = true,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1025,7 +1619,16 @@ class SettingsSectionHeader extends StatelessWidget {
         child: SettingsFormHeader(title: title),
       );
     }
+    final part = context.isMosix ? null : SettingsPartScope.maybeOf(context);
+    // A search names the place of what it found instead.
+    if (part != null && (part.only != null || part.named == title)) {
+      return const SizedBox.shrink();
+    }
+    final entrance = part?.entrance;
     final desktop = MosixSettingsTheme.desktopList(context);
+    // Material labels are small and bold and take the accent, as Material
+    // list subheaders, at every size (TV as before).
+    final accent = !context.isMosix;
     final label = Text(
       title,
       style: desktop
@@ -1035,25 +1638,33 @@ class SettingsSectionHeader extends StatelessWidget {
                     ? Theme.of(context).textTheme.bodyLarge
                     : Theme.of(context).textTheme.titleSmall)
                 ?.copyWith(
-                  color: context.isMosix
-                      ? Theme.of(context).colorScheme.onSurfaceVariant
-                      : Theme.of(context).colorScheme.primary,
-                  fontWeight: FontWeight.w600,
+                  color: accent
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontWeight: context.isMosix
+                      ? FontWeight.w600
+                      : FontWeight.w700,
                 ),
     );
     // Aligned with the row content of the groups below at any width.
     final content = LayoutBuilder(
       builder: (context, constraints) {
-        final inset =
-            settingsHorizontalInset(context, constraints.maxWidth) +
-            (desktop ? context.tokens.rowPaddingH : 16);
+        final inset = !horizontalInset
+            ? 0.0
+            : settingsHorizontalInset(context, constraints.maxWidth) +
+                  (desktop ? context.tokens.rowPaddingH : 16);
         return Padding(
           padding: EdgeInsets.fromLTRB(inset, desktop ? 22 : 24, inset, 8),
           child: Semantics(header: true, child: label),
         );
       },
     );
-    return SettingsSearchTarget(label: title, child: content);
+    return SettingsSearchTarget(
+      label: title,
+      child: entrance == null
+          ? content
+          : SettingsRowEntrance(entrance: entrance, child: content),
+    );
   }
 }
 
@@ -1126,87 +1737,137 @@ class SettingsChoiceChip extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     final borderRadius = BorderRadius.circular(tokens.radiusCover);
 
-    // One solid tier above a settings group in light, dark and AMOLED.
     final unselectedColor = context.isMosix
         ? Colors.transparent
-        : colorScheme.surfaceContainerHigh;
-    final foreground = !enabled
+        : restingControlFill(context);
+    // The refreshed look eases its fill and label to a new choice and gives
+    // under a press.
+    final refreshed = materialRefreshedLayout(context);
+    Color foregroundFor(bool isSelected) => !enabled
         ? colorScheme.onSurface.withValues(alpha: 0.38)
         : context.isMosix && isSelected
         ? colorScheme.primary
         : isSelected
         ? colorScheme.onPrimaryContainer
         : colorScheme.onSurfaceVariant;
+    Color fillFor(bool isSelected) => !isSelected
+        ? unselectedColor
+        : !enabled
+        ? colorScheme.onSurface.withValues(alpha: 0.12)
+        : context.isMosix
+        ? colorScheme.surfaceContainerHighest
+        : colorScheme.primaryContainer;
 
-    final labelText = Text(
-      label,
-      textAlign: TextAlign.center,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.bodyMedium?.copyWith(
-        fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-        // Like an iOS segment, the filled chip marks the choice; accent text
-        // on Mosix's grey fill falls below readable contrast.
-        color: enabled && context.isMosix && isSelected
-            ? colorScheme.onSurface
-            : foreground,
-      ),
-    );
-
-    final Widget content;
-    if (icon == null) {
-      content = Center(child: labelText);
-    } else if (layout == SettingsChipLayout.column) {
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AppIcon.adaptive(icon!, color: foreground),
-          SizedBox(height: tokens.gapXs + 2),
-          labelText,
-        ],
+    Widget chipWith(
+      Color fill,
+      Color foreground,
+      ValueChanged<bool>? onHighlightChanged,
+    ) {
+      final labelText = Text(
+        label,
+        textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        // A wrapped label keeps its icon beside it.
+        textWidthBasis: TextWidthBasis.longestLine,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+          // Like an iOS segment, the filled chip marks the choice; accent text
+          // on Mosix's grey fill falls below readable contrast.
+          color: enabled && context.isMosix && isSelected
+              ? colorScheme.onSurface
+              : foreground,
+        ),
       );
-    } else {
-      content = Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          AppIcon.adaptive(icon!, size: 18, color: foreground),
-          SizedBox(width: tokens.gapSm),
-          Flexible(child: labelText),
-        ],
-      );
-    }
 
-    final chip = Material(
-      color: !isSelected
-          ? unselectedColor
-          : !enabled
-          ? colorScheme.onSurface.withValues(alpha: 0.12)
-          : context.isMosix
-          ? colorScheme.surfaceContainerHighest
-          : colorScheme.primaryContainer,
-      borderRadius: borderRadius,
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        selected: isSelected,
-        inMutuallyExclusiveGroup: true,
-        child: InkWell(
-          onTap: enabled ? onTap : null,
-          borderRadius: borderRadius,
-          child: ConstrainedBox(
-            // Keeps every chip a comfortable tap target regardless of layout.
-            constraints: BoxConstraints(minHeight: tokens.minTouchTarget),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                vertical: tokens.gapMd,
-                horizontal: tokens.gapMd,
+      final Widget content;
+      if (icon == null) {
+        content = Center(child: labelText);
+      } else if (layout == SettingsChipLayout.column) {
+        content = Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AppIcon.adaptive(icon!, color: foreground),
+            SizedBox(height: tokens.gapXs + 2),
+            labelText,
+          ],
+        );
+      } else {
+        content = Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AppIcon.adaptive(icon!, size: 18, color: foreground),
+            SizedBox(width: tokens.gapSm),
+            Flexible(child: labelText),
+          ],
+        );
+      }
+
+      return Material(
+        color: fill,
+        borderRadius: borderRadius,
+        child: Semantics(
+          button: true,
+          enabled: enabled,
+          selected: isSelected,
+          inMutuallyExclusiveGroup: true,
+          child: InkWell(
+            onTap: enabled ? onTap : null,
+            onHighlightChanged: onHighlightChanged,
+            borderRadius: borderRadius,
+            child: ConstrainedBox(
+              // Keeps every chip a comfortable tap target regardless of layout.
+              constraints: BoxConstraints(minHeight: tokens.minTouchTarget),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  vertical: tokens.gapMd,
+                  horizontal: tokens.gapMd,
+                ),
+                child: content,
               ),
-              child: content,
             ),
           ),
         ),
-      ),
-    );
+      );
+    }
+
+    final Widget chip;
+    if (refreshed) {
+      // The chip gives under a press, and its fill and label ease to a new
+      // choice on the effects spring.
+      final ease = AppMotion.effects(
+        context,
+        const AppMotionSpec(Duration.zero, Curves.linear),
+      );
+      chip = PhonePressable(
+        pressedGive: ExpressivePressable.defaultPressedGive,
+        // The finger presses it at once, even in a scroll view.
+        builder: (context, onHighlightChanged) => PressTracker(
+          enabled: enabled,
+          onHighlightChanged: onHighlightChanged,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: isSelected ? 1 : 0),
+            duration: ease.duration,
+            curve: ease.curve,
+            builder: (context, shown, _) {
+              Color mix(Color Function(bool) role) => shown <= 0
+                  ? role(false)
+                  : shown >= 1
+                  ? role(true)
+                  : Color.lerp(role(false), role(true), shown)!;
+              return chipWith(
+                mix(fillFor),
+                mix(foregroundFor),
+                onHighlightChanged,
+              );
+            },
+          ),
+        ),
+      );
+    } else {
+      chip = chipWith(fillFor(isSelected), foregroundFor(isSelected), null);
+    }
 
     return expand ? Expanded(child: chip) : chip;
   }
@@ -1252,33 +1913,14 @@ class SettingsSegmentedChoice<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (materialExpressiveEnabled(context)) {
-      final index = options.indexWhere((option) => option.value == selected);
-      return MaterialExpressiveScope(
-        skipAutofocus: true,
-        child: M3EButtonGroup(
-          type: M3EButtonGroupType.connected,
-          style: M3EButtonStyle.filled,
-          // Connected segments get no inflated target; keep 48 dp.
-          size: M3EButtonSize.sm.copyWith(height: 48),
-          selectedIndex: index < 0 ? null : index,
-          selectionRequired: true,
-          onSelectedIndexChanged: (index) {
-            if (index != null) onChanged(options[index].value);
-          },
-          semanticLabel: semanticLabel,
-          actions: [
-            for (final option in options)
-              M3EButtonGroupAction(
-                enabled: enabled,
-                icon: option.icon == null
-                    ? null
-                    : AppIcon.adaptive(option.icon!, size: 18, fill: 0),
-                selectedIcon: option.icon == null
-                    ? null
-                    : AppIcon.adaptive(option.icon!, size: 18, fill: 1),
-                label: Text(option.label),
-              ),
-          ],
+      return _measured(
+        context,
+        MaterialExpressiveScope(
+          skipAutofocus: true,
+          child: LayoutBuilder(
+            builder: (context, constraints) =>
+                _expressive(context, constraints.maxWidth),
+          ),
         ),
       );
     }
@@ -1292,20 +1934,12 @@ class SettingsSegmentedChoice<T> extends StatelessWidget {
       );
     }
     if (!context.isMosix) {
-      return SegmentedButton<T>(
-        showSelectedIcon: false,
-        expandedInsets: EdgeInsets.zero,
-        segments: [
-          for (final option in options)
-            ButtonSegment(
-              value: option.value,
-              enabled: enabled,
-              label: Text(option.label),
-              icon: option.icon == null ? null : AppIcon(option.icon!),
-            ),
-        ],
-        selected: {selected},
-        onSelectionChanged: (value) => onChanged(value.first),
+      return _measured(
+        context,
+        LayoutBuilder(
+          builder: (context, constraints) =>
+              _segmented(context, constraints.maxWidth),
+        ),
       );
     }
     return Row(
@@ -1324,6 +1958,303 @@ class SettingsSegmentedChoice<T> extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  /// On a tablet or a computer the choice spans its row up to a drawing's
+  /// width, centred past it as the drawings are.
+  Widget _measured(BuildContext context, Widget choice) =>
+      materialWideLayout(context)
+      ? Align(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: settingsDrawingMaxWidth,
+            ),
+            child: choice,
+          ),
+        )
+      : choice;
+
+  /// The labels' widths in [style], unscaled by the choice's own fitting.
+  List<double> _labelWidths(BuildContext context, TextStyle? style) {
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    final widths = [
+      for (final option in options)
+        (painter
+              ..text = TextSpan(text: option.label, style: style)
+              ..layout())
+            .width,
+    ];
+    painter.dispose();
+    return widths;
+  }
+
+  /// A label at [scale] of its size; at 1 the plain label, as before.
+  Widget _label(
+    SettingsSegmentOption<T> option,
+    TextStyle? style,
+    double scale,
+  ) {
+    if (scale == 1) return Text(option.label);
+    final size = style?.fontSize ?? 14;
+    return Text(option.label, style: TextStyle(fontSize: size * scale));
+  }
+
+  /// Rows of segments, stacked with a small gap when there is more than one.
+  Widget _stack(List<Widget> rows) {
+    if (rows.length == 1) return rows.single;
+    return Semantics(
+      container: true,
+      label: semanticLabel,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: rows,
+      ),
+    );
+  }
+
+  Widget _expressive(BuildContext context, double width) {
+    final resting = restingControlFill(context);
+    final index = options.indexWhere((option) => option.value == selected);
+    final style = M3ETheme.of(context).typeScale.labelMedium;
+    // A small segment pads its label by 16 on each side; an icon and its
+    // gap take 26 more.
+    final fit = width.isFinite
+        ? _SegmentFit.of(
+            _labelWidths(context, style),
+            icons: [for (final option in options) option.icon == null ? 0 : 26],
+            paddings: (16, 8),
+            gap: 2,
+            width: width,
+          )
+        : _SegmentFit.single(options.length, 16);
+    Widget row(List<int> members, List<double>? widths) {
+      final chosen = members.indexOf(index);
+      final group = M3EButtonGroup(
+        type: M3EButtonGroupType.connected,
+        style: M3EButtonStyle.filled,
+        // Connected segments get no inflated target; keep 48 dp.
+        size: fit.padding == 16
+            ? M3EButtonSize.sm.copyWith(height: 48)
+            : M3EButtonSize.sm.copyWith(height: 48, hPadding: fit.padding),
+        // The default fill can be the colour of the box behind it. An
+        // option not picked takes the choice chips' fill.
+        decoration: M3EButtonDecoration(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) =>
+                states.contains(WidgetState.selected) ||
+                    states.contains(WidgetState.disabled)
+                ? null
+                : resting,
+          ),
+        ),
+        selectedIndex: chosen < 0 ? null : chosen,
+        selectionRequired: true,
+        onSelectedIndexChanged: (index) {
+          if (index != null) onChanged(options[members[index]].value);
+        },
+        semanticLabel: fit.rows.length == 1 ? semanticLabel : null,
+        actions: [
+          for (final (slot, member) in members.indexed)
+            M3EButtonGroupAction(
+              enabled: enabled,
+              // The group's own touch minimum keeps a fixed width from
+              // applying, so a segment's width is its floor instead.
+              minWidth: widths?[slot],
+              icon: options[member].icon == null
+                  ? null
+                  : AppIcon.adaptive(options[member].icon!, size: 18, fill: 0),
+              selectedIcon: options[member].icon == null
+                  ? null
+                  : AppIcon.adaptive(options[member].icon!, size: 18, fill: 1),
+              label: _label(options[member], style, fit.scale),
+            ),
+        ],
+      );
+      if (widths == null) return group;
+      // Segments sized to their labels lay out at their own widths.
+      return OverflowBox(
+        fit: OverflowBoxFit.deferToChild,
+        minWidth: 0,
+        maxWidth: double.infinity,
+        alignment: AlignmentDirectional.centerStart,
+        child: group,
+      );
+    }
+
+    return _stack([
+      for (final (members, widths) in fit.rows) row(members, widths),
+    ]);
+  }
+
+  Widget _segmented(BuildContext context, double width) {
+    final style = Theme.of(context).textTheme.labelLarge;
+    // A segment pads its label by 12 on each side and its border takes 1;
+    // an icon and its gap take 26 more.
+    final fit = width.isFinite
+        ? _SegmentFit.of(
+            _labelWidths(context, style),
+            icons: [for (final option in options) option.icon == null ? 2 : 28],
+            paddings: (12, 6),
+            gap: 0,
+            width: width,
+            equalOnly: true,
+          )
+        : _SegmentFit.single(options.length, 12);
+    return _stack([
+      for (final (members, _) in fit.rows)
+        SegmentedButton<T>(
+          showSelectedIcon: false,
+          expandedInsets: EdgeInsets.zero,
+          style: fit.padding == 12
+              ? null
+              : SegmentedButton.styleFrom(
+                  padding: EdgeInsets.symmetric(horizontal: fit.padding),
+                ),
+          emptySelectionAllowed: fit.rows.length > 1,
+          segments: [
+            for (final member in members)
+              ButtonSegment(
+                value: options[member].value,
+                enabled: enabled,
+                label: _label(options[member], style, fit.scale),
+                icon: options[member].icon == null
+                    ? null
+                    : AppIcon(options[member].icon!),
+              ),
+          ],
+          selected: fit.rows.length == 1
+              ? {selected}
+              : {
+                  for (final member in members)
+                    if (options[member].value == selected) selected,
+                },
+          onSelectionChanged: (value) {
+            if (value.isNotEmpty) onChanged(value.first);
+          },
+        ),
+    ]);
+  }
+}
+
+/// How a segmented choice fits its labels into a width without cutting
+/// any: equal segments while every label fits, then segments sized to
+/// their labels, then a tighter side padding, then labels down to 85 %,
+/// then more rows.
+class _SegmentFit {
+  const _SegmentFit(this.rows, this.scale, this.padding);
+
+  _SegmentFit.single(int count, this.padding)
+    : rows = [(List.generate(count, (index) => index), null)],
+      scale = 1;
+
+  /// [icons] is the room each option's icon takes beside its label, and
+  /// [paddings] the side padding a segment has at rest and at its
+  /// tightest.
+  factory _SegmentFit.of(
+    List<double> labels, {
+    required List<double> icons,
+    required (double, double) paddings,
+    required double gap,
+    required double width,
+    bool equalOnly = false,
+  }) {
+    final count = labels.length;
+    final (rest, tight) = paddings;
+    for (var lines = 1; lines <= count; lines++) {
+      final rows = [
+        for (var line = 0; line < lines; line++)
+          List.generate(
+            (count * (line + 1) / lines).ceil() - (count * line / lines).ceil(),
+            (slot) => (count * line / lines).ceil() + slot,
+          ),
+      ];
+      bool fits(double padding, double scale) => rows.every((row) {
+        final room = width - gap * (row.length - 1);
+        final needs = _needs(row, labels, icons, padding, scale);
+        return equalOnly
+            ? needs.reduce(max) * row.length <= room
+            : needs.reduce((a, b) => a + b) <= room;
+      });
+      // The largest label size, down to half, at which every row fits.
+      double scaleAt(double padding) {
+        if (fits(padding, 1)) return 1;
+        var (low, high) = (0.5, 1.0);
+        for (var step = 0; step < 12; step++) {
+          final middle = (low + high) / 2;
+          (low, high) = fits(padding, middle) ? (middle, high) : (low, middle);
+        }
+        return low;
+      }
+
+      final padding = fits(rest, 1) ? rest : tight;
+      final scale = scaleAt(padding);
+      if (scale < 0.85 && lines < count) continue;
+      return _SegmentFit(
+        [
+          for (final row in rows)
+            (
+              row,
+              equalOnly
+                  ? null
+                  : _widths(row, labels, icons, padding, gap, width, scale),
+            ),
+        ],
+        scale,
+        padding,
+      );
+    }
+    return _SegmentFit.single(count, rest);
+  }
+
+  /// A little room past the measured text, so no glyph meets the edge.
+  static const _slack = 4.0;
+
+  /// The narrowest a segment gets: its touch target.
+  static const _target = 48.0;
+
+  static List<double> _needs(
+    List<int> row,
+    List<double> labels,
+    List<double> icons,
+    double padding,
+    double scale,
+  ) => [
+    for (final i in row)
+      max(_target, labels[i] * scale + icons[i] + 2 * padding + _slack),
+  ];
+
+  /// Each row's options and, when they cannot share it equally, their
+  /// widths.
+  final List<(List<int>, List<double>?)> rows;
+
+  /// The size the labels take, 1 when they fit as they are.
+  final double scale;
+
+  /// The side padding of each segment.
+  final double padding;
+
+  static List<double>? _widths(
+    List<int> row,
+    List<double> labels,
+    List<double> icons,
+    double padding,
+    double gap,
+    double width,
+    double scale,
+  ) {
+    final room = width - gap * (row.length - 1);
+    final needs = _needs(row, labels, icons, padding, scale);
+    if (needs.every((need) => need <= room / row.length)) return null;
+    // What is left past the labels' needs is shared out evenly.
+    final spare = (room - needs.reduce((a, b) => a + b)) / row.length;
+    return [for (final need in needs) need + max(0.0, spare)];
   }
 }
 
@@ -1373,7 +2304,6 @@ class SettingsSegmentedRow extends StatelessWidget {
       );
     }
     final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
     // Mosix rows carry no icon; the title starts at the row edge.
     final showIcon = !context.isMosix;
     final choice = context.isMosix
@@ -1420,29 +2350,12 @@ class SettingsSegmentedRow extends StatelessWidget {
                   ),
                   SizedBox(width: context.tokens.rowIconGap),
                 ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: textTheme.bodyLarge?.copyWith(
-                          color: enabled ? null : colorScheme.outline,
-                        ),
-                      ),
-                      if (description case final text?) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          text,
-                          style: textTheme.bodyMedium?.copyWith(
-                            color: enabled
-                                ? colorScheme.onSurfaceVariant
-                                : colorScheme.outline,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                _rowLabels(
+                  context,
+                  title: title,
+                  subtitle: description,
+                  disabled: !enabled,
+                  segmented: true,
                 ),
                 if (beside) ...[
                   const SizedBox(width: 12),
@@ -1461,22 +2374,11 @@ class SettingsSegmentedRow extends StatelessWidget {
     );
     return SettingsSearchTarget(
       label: title,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          content,
-          if (showDivider && !settingsRowHidesDivider(context))
-            Divider(
-              height: 1,
-              indent: showIcon
-                  ? context.tokens.rowIconDividerIndent
-                  : context.tokens.rowPaddingH,
-              endIndent: context.tokens.rowPaddingH,
-              color: context.isMosix
-                  ? colorScheme.outlineVariant
-                  : colorScheme.outlineVariant.withValues(alpha: 0.3),
-            ),
-        ],
+      child: _rowWithDivider(
+        context,
+        showIcon: showIcon,
+        showDivider: showDivider,
+        child: content,
       ),
     );
   }
@@ -1514,15 +2416,24 @@ class SettingsChoiceGrid extends StatelessWidget {
         final chipWidth =
             (constraints.maxWidth - spacing * (columns - 1)) / columns;
         // Full width even with one chip, so the row around it does not
-        // shrink to its text.
+        // shrink to its text. A label on two lines makes its whole row tall.
         return SizedBox(
           width: constraints.maxWidth,
-          child: Wrap(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             spacing: spacing,
-            runSpacing: spacing,
             children: [
-              for (final child in children)
-                SizedBox(width: chipWidth, child: child),
+              for (var start = 0; start < children.length; start += columns)
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: spacing,
+                    children: [
+                      for (final child in children.skip(start).take(columns))
+                        SizedBox(width: chipWidth, child: child),
+                    ],
+                  ),
+                ),
             ],
           ),
         );
@@ -1671,6 +2582,9 @@ class SettingsInfoCard extends StatelessWidget {
       SettingsInfoTone.neutral => (
         mosix
             ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.5)
+            // A phone's note takes the fill of the groups around it.
+            : materialPhoneLayout(context)
+            ? settingsGroupColor(context)
             : colorScheme.surfaceContainerHigh,
         colorScheme.onSurfaceVariant,
       ),

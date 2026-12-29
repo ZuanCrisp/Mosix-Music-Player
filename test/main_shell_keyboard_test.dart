@@ -13,11 +13,13 @@ import 'package:mosix/providers/explore_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/recent_access_provider.dart';
+import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/routes/now_playing_route.dart';
 import 'package:mosix/screens/home_tab.dart';
 import 'package:mosix/screens/main_shell.dart';
 import 'package:mosix/services/playable_media.dart';
+import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/utils/android_tv.dart';
@@ -28,6 +30,8 @@ import 'package:mosix/widgets/expressive_navigation_bar.dart';
 import 'package:mosix/widgets/mosix_bottom_bar.dart';
 import 'package:mosix/widgets/mini_player.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/tooltip_finder.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +58,7 @@ void main() {
     bool mosix = true,
     bool externalPlayer = false,
     bool search = false,
+    bool covers = false,
     Stream<MediaItem?>? media,
   }) async {
     debugAndroidTvOverride = tv;
@@ -71,7 +76,7 @@ void main() {
       ProviderScope(
         overrides: [
           settingsProvider.overrideWith(
-            () => _Settings(externalPlayer: externalPlayer),
+            () => _Settings(externalPlayer: externalPlayer, covers: covers),
           ),
           if (media != null)
             currentMediaItemProvider.overrideWithBuild(
@@ -97,6 +102,7 @@ void main() {
           ],
           extensionProvider.overrideWith(() => _Extensions(search: search)),
           exploreProvider.overrideWith(_Explore.new),
+          repoProvider.overrideWith(_Repo.new),
           downloadHistoryProvider.overrideWith(_History.new),
           recentAccessProvider.overrideWith(_Recent.new),
         ],
@@ -161,11 +167,14 @@ void main() {
         matching: find.byType(CustomScrollView),
       );
       final scroll = page(HomeTabMode.browse);
-      final bar = find.byType(ExpressiveNavigationBar);
+      final bar = find.byType(FloatingNavigationBar);
+      // Only the selected destination shows its label; each keeps a tooltip.
       Finder destination(String label) =>
-          find.descendant(of: bar, matching: find.text(label));
-      expect(find.text('Continue listening'), findsOneWidget);
-      expect(find.text('Shortcuts'), findsOneWidget);
+          find.descendant(of: bar, matching: findByTooltip(label));
+      // A loaded song folds Continue listening away (the player has it); the
+      // shortcut pills stay.
+      expect(find.text('Continue listening'), findsNothing);
+      expect(find.text('Equalizer'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       expect(tester.getRect(scroll).bottom, 932);
       // The field lives on Search.
@@ -191,10 +200,10 @@ void main() {
       expect(tester.getRect(searchScroll).bottom, 932);
       await tester.tap(destination('Home'));
       await settleFrames();
-      expect(find.text('Shortcuts'), findsOneWidget);
+      expect(find.text('Equalizer'), findsOneWidget);
       expect(tester.getRect(scroll).bottom, 932);
       // Home fits this screen; a shorter one gives the drag room to scroll.
-      tester.view.physicalSize = const Size(430, 560);
+      tester.view.physicalSize = const Size(430, 300);
       await tester.pump();
       final player = tester.getRect(find.byType(MiniPlayer));
       final viewport = tester.state<ScrollableState>(
@@ -208,12 +217,14 @@ void main() {
       expect(viewport.position.pixels, greaterThan(0));
       tester.view.physicalSize = const Size(430, 932);
       await tester.pump();
-      await tester.tap(destination('Settings'));
+      // Settings opens from Home's profile button, not the bar.
+      expect(destination('Settings'), findsNothing);
+      await tester.tap(destination('Library'));
       await settleFrames();
-      expect(tester.widget<ExpressiveNavigationBar>(bar).selectedIndex, 4);
+      expect(tester.widget<FloatingNavigationBar>(bar).selectedIndex, 1);
       await tester.tap(destination('Home'));
       await settleFrames();
-      expect(tester.widget<ExpressiveNavigationBar>(bar).selectedIndex, 0);
+      expect(tester.widget<FloatingNavigationBar>(bar).selectedIndex, 0);
       expect(tester.getRect(scroll).bottom, 932);
       expect(tester.takeException(), isNull);
     },
@@ -318,6 +329,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final covers in [false, true]) {
+    testWidgets('Back leaves a search with its words, as covers: $covers', (
+      tester,
+    ) async {
+      Future<void> settle() async {
+        for (var i = 0; i < 24; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      await pumpShell(tester, mosix: false, search: true, covers: covers);
+      ShellNavigationService.requestTab(ShellTab.search);
+      await settle();
+      final field = find.byType(EditableText).hitTestable();
+      await tester.tap(field);
+      await settle();
+      await tester.enterText(field, 'example song');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await settle();
+      // The keyboard is gone, as after the first Back, but not the focus.
+      tester.widget<EditableText>(field).focusNode.requestFocus();
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await settle();
+      expect(tester.widget<EditableText>(field).controller.text, isEmpty);
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isFalse);
+    });
+  }
+
   for (final mosix in [false, true]) {
     testWidgets(
       'TV remote opens Settings and Back returns Home, Mosix: $mosix',
@@ -346,18 +386,81 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       },
     );
+
+    testWidgets('a remote gets back to the TV menu from every tab, '
+        'Mosix: $mosix', (tester) async {
+      await pumpShell(tester, tv: true, mosix: mosix, search: true);
+      await tester.pump(const Duration(milliseconds: 200));
+      Future<void> press(LogicalKeyboardKey key) async {
+        await tester.sendKeyEvent(key);
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      FocusNode? focused() => FocusManager.instance.primaryFocus;
+      bool onMenu() =>
+          focused()?.debugLabel?.startsWith('TV destination') ?? false;
+      final count = tester
+          .widget<TvShell>(find.byType(TvShell))
+          .destinations
+          .length;
+      var fields = 0;
+      for (var tab = 0; tab < count; tab++) {
+        String target() => 'TV destination $tab';
+        final above = int.parse(focused()!.debugLabel!.split(' ').last) > tab;
+        while (focused()?.debugLabel != target()) {
+          expect(onMenu(), isTrue);
+          await press(
+            above ? LogicalKeyboardKey.arrowUp : LogicalKeyboardKey.arrowDown,
+          );
+        }
+        await press(LogicalKeyboardKey.select);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(focused()?.debugLabel, target());
+        await press(LogicalKeyboardKey.arrowRight);
+        expect(onMenu(), isFalse, reason: 'tab $tab has nothing to select');
+        for (var down = 0; down < 6 && !onMenu(); down++) {
+          await press(LogicalKeyboardKey.arrowDown);
+        }
+        final input = find.byType(EditableText).hitTestable();
+        if (input.evaluate().isNotEmpty) {
+          fields++;
+          final field = tester.widget<EditableText>(input.first).focusNode;
+          field.requestFocus();
+          await tester.pump();
+          expect(field.hasPrimaryFocus, isTrue);
+          await press(LogicalKeyboardKey.arrowDown);
+          expect(field.hasPrimaryFocus, isFalse, reason: 'field in tab $tab');
+        }
+        for (var left = 0; left < 12 && !onMenu(); left++) {
+          await press(LogicalKeyboardKey.arrowLeft);
+        }
+        expect(onMenu(), isTrue, reason: 'tab $tab at ${focused()?.rect}');
+      }
+      expect(fields, greaterThan(0));
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 1));
+    });
   }
 }
 
+/// The saved repositories were read, and there are none.
+class _Repo extends RepoNotifier {
+  @override
+  RepoState build() => const RepoState(isInitialized: true);
+}
+
 class _Settings extends SettingsNotifier {
-  _Settings({this.externalPlayer = false});
+  _Settings({this.externalPlayer = false, this.covers = false});
 
   final bool externalPlayer;
+  final bool covers;
 
   @override
   AppSettings build() => AppSettings(
     searchProvider: 'example',
     hasSearchedBefore: true,
+    coverSearch: covers,
     playerMode: externalPlayer ? 'external' : 'internal',
   );
 }

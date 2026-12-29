@@ -12,6 +12,9 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/selection_bottom_bar.dart';
+import 'package:mosix/widgets/sheet_pages.dart';
+
+import 'support/selection_actions.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -94,35 +97,51 @@ void main() {
             final l10n = AppLocalizations.of(
               tester.element(find.byType(SelectionBottomBar)),
             );
+            // A Material menu asks on a page of its own.
+            final asksInMenu = !mosix;
+            final question = find.byType(
+              asksInMenu ? SheetQuestionPage : AppAlertDialog,
+            );
             Future<void> openConfirmation() async {
-              final action = find.text(
-                remove
-                    ? l10n.selectionRemoveReplayGainCount(1)
-                    : l10n.selectionReplayGainCount(1),
-              );
-              await tester.ensureVisible(action);
-              await tester.tap(action);
+              // The refreshed bar lists it under More, named as a song's
+              // own action; Mosix's panel shows the count.
+              final label = mosix
+                  ? remove
+                        ? l10n.selectionRemoveReplayGainCount(1)
+                        : l10n.selectionReplayGainCount(1)
+                  : remove
+                  ? l10n.trackRemoveReplayGain
+                  : l10n.trackReplayGain;
+              await tapSelectionAction(tester, label);
               await tester.pumpAndSettle();
               expect(find.byType(SelectionBottomBar), findsNothing);
-              expect(find.byType(AppAlertDialog), findsOneWidget);
+              expect(question, findsOneWidget);
             }
 
             await openConfirmation();
             await tester.tap(find.text(l10n.dialogCancel));
             await tester.pumpAndSettle();
+            if (asksInMenu) {
+              // Cancel goes back to the menu.
+              await tester.tapAt(const Offset(4, 4));
+              await tester.pumpAndSettle();
+            }
             expect(attempts, 0);
             expect(find.byType(SelectionBottomBar), findsOneWidget);
 
             await openConfirmation();
             await tester.tap(
-              find.descendant(
-                of: find.byType(AppDialogAction),
-                matching: find.text(
-                  remove
-                      ? l10n.trackRemoveReplayGain
-                      : l10n.replayGainBatchConfirmTitle,
-                ),
-              ),
+              find
+                  .descendant(
+                    of: asksInMenu ? question : find.byType(AppDialogAction),
+                    matching: find.text(
+                      remove
+                          ? l10n.trackRemoveReplayGain
+                          : l10n.replayGainBatchConfirmTitle,
+                    ),
+                  )
+                  // Its title says the same.
+                  .last,
             );
             await tester.pumpAndSettle();
             expect(attempts, 1);

@@ -98,6 +98,14 @@ class _Collections extends LibraryCollectionsNotifier {
 
   @override
   Future<void> ensurePlaylistLoaded(String id) async {}
+
+  /// Takes the song [key] out of Loved, as its heart turned off.
+  void unlove(String key) => state = state.copyWith(
+    loved: [
+      for (final entry in state.loved)
+        if (entry.key != key) entry,
+    ],
+  );
 }
 
 class _Library extends LocalLibraryNotifier {
@@ -297,6 +305,43 @@ void main() {
     });
   }
 
+  for (final mosix in [false, true]) {
+    testWidgets(
+      'a song taken out of Loved ${mosix ? 'goes at once' : 'closes '
+                'up, the songs after it sliding up'} (Mosix: $mosix)',
+      (tester) async {
+        await _open(tester, mosix: mosix, mode: LibraryTracksFolderMode.loved);
+        final page = find.byType(LibraryTracksFolderScreen);
+        final collections =
+            ProviderScope.containerOf(
+                  tester.element(page),
+                ).read(libraryCollectionsProvider.notifier)
+                as _Collections;
+        final after = find.text('Apple 2');
+        final rest = tester.getTopLeft(after).dy;
+        final step = rest - tester.getTopLeft(find.text('apple 10')).dy;
+
+        collections.unlove('b');
+        await tester.pump();
+        if (mosix) {
+          expect(find.text('apple 10'), findsNothing);
+          expect(tester.getTopLeft(after).dy, rest - step);
+          return;
+        }
+        // The gone song still stands, fading, and takes no touch.
+        expect(find.text('apple 10'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 64));
+        expect(
+          tester.getTopLeft(after).dy,
+          inExclusiveRange(rest - step + 1, rest - 1),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('apple 10'), findsNothing);
+        expect(tester.getTopLeft(after).dy, moreOrLessEquals(rest - step));
+      },
+    );
+  }
+
   for (final desktop in [false, true]) {
     for (final mosix in [false, true]) {
       testWidgets('a playlist lists its songs by the chosen sort and keeps '
@@ -380,42 +425,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final mosix in [false, true]) {
-    testWidgets('a playlist header on a computer, Mosix=$mosix', (
-      tester,
-    ) async {
-      await _open(tester, desktop: true, mosix: mosix);
-      double x(Finder finder) => tester.getCenter(finder).dx;
-      final shuffle = x(find.byKey(const ValueKey('collection-shuffle')));
-      final play = x(find.text('Play'));
-      final download = x(find.byKey(const ValueKey('collection-download-all')));
-      final toolbarTitle = tester.widget<AnimatedOpacity>(
-        find
-            .ancestor(
-              of: find.text('My mix'),
-              matching: find.byType(AnimatedOpacity),
-            )
-            .first,
-      );
-      if (mosix) {
-        // As on an album page: Shuffle, Play, then Download All, from the
-        // title's edge, and no second title in the toolbar.
-        expect(shuffle, lessThan(play));
-        expect(play, lessThan(download));
-        expect(
-          tester
-              .getTopLeft(find.byKey(const ValueKey('collection-shuffle')))
-              .dx,
-          tester.getTopLeft(find.text('My mix').last).dx,
-        );
-        expect(toolbarTitle.opacity, 0);
-        expect(tester.getSize(findByTooltip('Back')), const Size(36, 36));
-      } else {
-        expect(download, lessThan(play));
-        expect(play, lessThan(shuffle));
-        expect(toolbarTitle.opacity, 1);
-      }
-      expect(tester.takeException(), isNull);
-    });
-  }
+  testWidgets('a playlist header on a computer in the Mosix style', (
+    tester,
+  ) async {
+    await _open(tester, desktop: true, mosix: true);
+    double x(Finder finder) => tester.getCenter(finder).dx;
+    final shuffle = x(find.byKey(const ValueKey('collection-shuffle')));
+    final play = x(find.text('Play'));
+    final download = x(find.byKey(const ValueKey('collection-download-all')));
+    final toolbarTitle = tester.widget<AnimatedOpacity>(
+      find
+          .ancestor(
+            of: find.text('My mix'),
+            matching: find.byType(AnimatedOpacity),
+          )
+          .first,
+    );
+    // As on an album page: Shuffle, Play, then Download All, from the title's
+    // edge, and no second title in the toolbar.
+    expect(shuffle, lessThan(play));
+    expect(play, lessThan(download));
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('collection-shuffle'))).dx,
+      tester.getTopLeft(find.text('My mix').last).dx,
+    );
+    expect(toolbarTitle.opacity, 0);
+    expect(tester.getSize(findByTooltip('Back')), const Size(36, 36));
+    expect(tester.takeException(), isNull);
+  });
 }

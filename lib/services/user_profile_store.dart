@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -12,17 +13,24 @@ class UserProfile {
   const UserProfile({
     this.name = '',
     this.photoPath,
+    this.shape,
     this.nameEditedMs,
     this.photoEditedMs,
+    this.shapeEditedMs,
   });
 
   final String name;
   final String? photoPath;
 
-  /// When the name and the photo were last set or removed, in Unix
-  /// milliseconds, where known. Mosix Link dates an edit by them.
+  /// The name of the shape cut out of the photo, or null while none was
+  /// chosen.
+  final String? shape;
+
+  /// When the name, the photo and its shape were last set or removed, in
+  /// Unix milliseconds, where known. Mosix Link dates an edit by them.
   final int? nameEditedMs;
   final int? photoEditedMs;
+  final int? shapeEditedMs;
 }
 
 /// Local identity only. Persist a relative filename so iOS container relocation
@@ -50,47 +58,66 @@ class UserProfileStore {
   static int? _stamp(Object? value) =>
       value is num && value.isFinite && value > 0 ? value.toInt() : null;
 
-  Future<UserProfile> read() async {
-    final raw = (await _preferences()).getString(_key);
-    if (raw == null) return const UserProfile();
+  Future<UserProfile> read() async => readStored(await _preferences()).profile;
+
+  /// The name and the photo's shape are already in memory at launch. Only a
+  /// saved avatar needs I/O.
+  /// Backups and sync always use the complete, verified profile.
+  ({String name, String? shape, FutureOr<UserProfile> profile}) readStored(
+    SharedPreferences preferences,
+  ) {
+    const empty = (name: '', shape: null, profile: UserProfile());
     try {
+      final raw = preferences.getString(_key);
+      if (raw == null) return empty;
       final data = jsonDecode(raw) as Map<String, dynamic>;
       final name = data['name'] as String? ?? '';
       final photo = data['photo'] as String? ?? '';
       final nameEdited = _stamp(data['nameEdited']);
       final photoEdited = _stamp(data['photoEdited']);
       final stamp = RegExp(r'^avatar-(\d+)\.png$').firstMatch(photo);
-      if (stamp == null) {
-        return UserProfile(
-          name: name,
-          nameEditedMs: nameEdited,
-          photoEditedMs: photoEdited,
-        );
-      }
-      final file = File(p.join((await _directory()).path, photo));
-      return UserProfile(
+      UserProfile resolved(String? path) => UserProfile(
         name: name,
-        photoPath: await file.exists() ? file.path : null,
+        photoPath: path,
+        shape: data['shape'] as String?,
         nameEditedMs: nameEdited,
         // A photo saved before edit times were kept is dated by its file.
         photoEditedMs:
-            photoEdited ?? (int.tryParse(stamp.group(1)!) ?? 0) ~/ 1000,
+            photoEdited ??
+            (stamp == null
+                ? null
+                : (int.tryParse(stamp.group(1)!) ?? 0) ~/ 1000),
+        shapeEditedMs: _stamp(data['shapeEdited']),
+      );
+
+      Future<UserProfile> withPhoto() async {
+        final file = File(p.join((await _directory()).path, photo));
+        return resolved(await file.exists() ? file.path : null);
+      }
+
+      return (
+        name: name,
+        shape: data['shape'] as String?,
+        profile: stamp == null ? resolved(null) : withPhoto(),
       );
     } on FormatException {
-      return const UserProfile();
+      return empty;
     } on TypeError {
-      return const UserProfile();
+      return empty;
     }
   }
 
-  /// [nameEditedMs] and [photoEditedMs] date a value that was set elsewhere
-  /// (Mosix Link); without them a changed value is dated now.
+  /// [nameEditedMs], [photoEditedMs] and [shapeEditedMs] date a value that
+  /// was set elsewhere (Mosix Link); without them a changed value is dated
+  /// now. Without a [shape] the photo keeps the one it has.
   Future<UserProfile> save({
     required String name,
     Uint8List? photo,
     bool removePhoto = false,
+    String? shape,
     int? nameEditedMs,
     int? photoEditedMs,
+    int? shapeEditedMs,
   }) async {
     final previous = await read();
     File? created;
@@ -109,6 +136,7 @@ class UserProfileStore {
       final updated = UserProfile(
         name: name.trim(),
         photoPath: path,
+        shape: shape ?? previous.shape,
         nameEditedMs:
             nameEditedMs ??
             (name.trim() == previous.name
@@ -119,14 +147,21 @@ class UserProfileStore {
             (path == previous.photoPath
                 ? previous.photoEditedMs
                 : now.millisecondsSinceEpoch),
+        shapeEditedMs:
+            shapeEditedMs ??
+            (shape == null || shape == previous.shape
+                ? previous.shapeEditedMs
+                : now.millisecondsSinceEpoch),
       );
       final saved = await (await _preferences()).setString(
         _key,
         jsonEncode({
           'name': updated.name,
           'photo': path == null ? '' : p.basename(path),
+          'shape': ?updated.shape,
           'nameEdited': ?updated.nameEditedMs,
           'photoEdited': ?updated.photoEditedMs,
+          'shapeEdited': ?updated.shapeEditedMs,
         }),
       );
       if (!saved) throw const FileSystemException('Could not save profile');

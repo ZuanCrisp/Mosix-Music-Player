@@ -7,7 +7,9 @@ import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/download_from/download_from_sheet.dart';
 import 'package:mosix/widgets/download_service_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_settings.dart';
 import 'support/tooltip_finder.dart';
@@ -81,6 +83,8 @@ class _Extensions extends ExtensionNotifier {
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   for (final (qualityCount, mosix) in [
     (3, false),
     (16, false),
@@ -93,6 +97,7 @@ void main() {
         tester.view.physicalSize = const Size(320, 780);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
+        final sheet = mosix ? DownloadServicePicker : DownloadFromSheet;
         (String, String)? selection;
         await tester.pumpWidget(
           ProviderScope(
@@ -133,12 +138,12 @@ void main() {
         }
         if (qualityCount == 16) {
           final scroll = find.descendant(
-            of: find.byType(DownloadServicePicker),
+            of: find.byType(sheet),
             matching: find.byType(SingleChildScrollView),
           );
           await tester.drag(scroll, const Offset(0, -300));
           await tester.pumpAndSettle();
-          expect(find.byType(DownloadServicePicker), findsOneWidget);
+          expect(find.byType(sheet), findsOneWidget);
           await tester.drag(scroll, const Offset(0, 1500));
           await tester.pumpAndSettle();
         }
@@ -149,7 +154,7 @@ void main() {
           const Offset(0, 600),
         );
         await tester.pumpAndSettle();
-        expect(find.byType(DownloadServicePicker), findsNothing);
+        expect(find.byType(sheet), findsNothing);
         expect(selection, isNull);
         await tester.tap(find.text('Open'));
         await tester.pumpAndSettle();
@@ -159,7 +164,7 @@ void main() {
         await tester.tap(lastQuality);
         await tester.pumpAndSettle();
         expect(selection, ('${qualityCount - 1}', 'example'));
-        expect(find.byType(DownloadServicePicker), findsNothing);
+        expect(find.byType(sheet), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

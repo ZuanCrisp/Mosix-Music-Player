@@ -6,6 +6,7 @@ const String kThemeModeKey = 'theme_mode';
 const String kUseDynamicColorKey = 'use_dynamic_color';
 const String kSeedColorKey = 'seed_color';
 const String kUseAmoledKey = 'use_amoled';
+const String kSoftLightBackgroundKey = 'soft_light_background';
 const String kThemeStyleKey = 'theme_style';
 const String kMosixAccentKey = 'mosix_accent';
 const String kLegacyMosixAccentKey = 'mornye_accent';
@@ -83,6 +84,7 @@ class ThemeSettings {
   final bool useDynamicColor;
   final int seedColorValue;
   final bool useAmoled;
+  final bool softLightBackground;
   final AppThemeStyle style;
   final MosixAccent mosixAccent;
   final bool useSystemFont;
@@ -100,6 +102,7 @@ class ThemeSettings {
     this.useDynamicColor = true,
     this.seedColorValue = kDefaultSeedColor,
     this.useAmoled = false,
+    this.softLightBackground = false,
     this.style = AppThemeStyle.material,
     this.mosixAccent = MosixAccent.blue,
     this.useSystemFont = false,
@@ -120,6 +123,7 @@ class ThemeSettings {
     bool? useDynamicColor,
     int? seedColorValue,
     bool? useAmoled,
+    bool? softLightBackground,
     AppThemeStyle? style,
     MosixAccent? mosixAccent,
     bool? useSystemFont,
@@ -137,6 +141,7 @@ class ThemeSettings {
       useDynamicColor: useDynamicColor ?? this.useDynamicColor,
       seedColorValue: seedColorValue ?? this.seedColorValue,
       useAmoled: useAmoled ?? this.useAmoled,
+      softLightBackground: softLightBackground ?? this.softLightBackground,
       style: style ?? this.style,
       mosixAccent: mosixAccent ?? this.mosixAccent,
       useSystemFont: useSystemFont ?? this.useSystemFont,
@@ -162,6 +167,7 @@ class ThemeSettings {
     kUseDynamicColorKey: useDynamicColor,
     kSeedColorKey: seedColorValue,
     kUseAmoledKey: useAmoled,
+    kSoftLightBackgroundKey: softLightBackground,
     kThemeStyleKey: style.name,
     kMosixAccentKey: mosixAccent.name,
     kUseSystemFontKey: useSystemFont,
@@ -181,6 +187,7 @@ class ThemeSettings {
       useDynamicColor: json[kUseDynamicColorKey] as bool? ?? true,
       seedColorValue: json[kSeedColorKey] as int? ?? kDefaultSeedColor,
       useAmoled: json[kUseAmoledKey] as bool? ?? false,
+      softLightBackground: json[kSoftLightBackgroundKey] as bool? ?? false,
       style: themeStyleFromString(json[kThemeStyleKey] as String?),
       mosixAccent: mosixAccentFromString(
         (json[kMosixAccentKey] ?? json[kLegacyMosixAccentKey]) as String?,
@@ -213,6 +220,7 @@ class ThemeSettings {
         other.useDynamicColor == useDynamicColor &&
         other.seedColorValue == seedColorValue &&
         other.useAmoled == useAmoled &&
+        other.softLightBackground == softLightBackground &&
         other.style == style &&
         other.mosixAccent == mosixAccent &&
         other.useSystemFont == useSystemFont &&
@@ -232,6 +240,7 @@ class ThemeSettings {
       useDynamicColor.hashCode ^
       seedColorValue.hashCode ^
       useAmoled.hashCode ^
+      softLightBackground.hashCode ^
       style.hashCode ^
       mosixAccent.hashCode ^
       useSystemFont.hashCode ^

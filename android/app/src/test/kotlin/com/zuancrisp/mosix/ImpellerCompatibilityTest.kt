@@ -6,6 +6,27 @@ import org.junit.Test
 
 class ImpellerCompatibilityTest {
     @Test
+    fun tecnoPlayerFreezeFallbackOnlyAppliesToPova6OnAndroid15() {
+        assertTrue(hasReportedPlayerFreeze(35, "TECNO", "TECNO LI7"))
+        assertTrue(hasReportedPlayerFreeze(35, "tecno", "tecno li7"))
+        assertTrue(hasReportedPlayerFreeze(35, "Tecno", "LI7"))
+        assertFalse(hasReportedPlayerFreeze(34, "TECNO", "TECNO LI7"))
+        assertFalse(hasReportedPlayerFreeze(36, "TECNO", "TECNO LI7"))
+        assertFalse(hasReportedPlayerFreeze(35, "TECNO", "TECNO LI7A"))
+        assertFalse(hasReportedPlayerFreeze(35, "Other", "LI7"))
+    }
+
+    @Test
+    fun xiaomiPlayerFreezeFallbackOnlyAppliesToReportedPocoOnAndroid17() {
+        assertTrue(hasReportedPlayerFreeze(37, "Xiaomi", "2511FPC34G"))
+        assertTrue(hasReportedPlayerFreeze(37, "XIAOMI", "2511fpc34g"))
+        assertFalse(hasReportedPlayerFreeze(36, "Xiaomi", "2511FPC34G"))
+        assertFalse(hasReportedPlayerFreeze(38, "Xiaomi", "2511FPC34G"))
+        assertFalse(hasReportedPlayerFreeze(37, "Xiaomi", "2511FPC34I"))
+        assertFalse(hasReportedPlayerFreeze(37, "Other", "2511FPC34G"))
+    }
+
+    @Test
     fun knownRasterCrashUsesFallbackOnTheReportedDeviceAndAndroidVersion() {
         assertTrue(hasKnownImpellerRasterCrash(35, "Xiaomi", "25053PC47I"))
         assertTrue(hasKnownImpellerRasterCrash(35, "XIAOMI", "25053pc47i"))
@@ -56,14 +77,26 @@ class ImpellerCompatibilityTest {
     }
 
     @Test
-    fun pixelSurfaceAnrUsesFallbackOnlyOnPixel10ProWithAndroid17() {
-        assertTrue(hasReportedImpellerSurfaceAnr(37, "Google", "Pixel 10 Pro"))
-        assertTrue(hasReportedImpellerSurfaceAnr(37, "GOOGLE", "pixel 10 pro"))
-        assertFalse(hasReportedImpellerSurfaceAnr(36, "Google", "Pixel 10 Pro"))
-        assertFalse(hasReportedImpellerSurfaceAnr(38, "Google", "Pixel 10 Pro"))
+    fun pixelSurfaceAnrUsesFallbackOnlyOnReportedAndroid17Models() {
+        for (model in listOf("Pixel 10 Pro", "Pixel 10 Pro XL")) {
+            assertTrue(hasReportedImpellerSurfaceAnr(37, "Google", model))
+            assertTrue(hasReportedImpellerSurfaceAnr(37, "GOOGLE", model.lowercase()))
+            assertFalse(hasReportedImpellerSurfaceAnr(36, "Google", model))
+            assertFalse(hasReportedImpellerSurfaceAnr(38, "Google", model))
+            assertFalse(hasReportedImpellerSurfaceAnr(37, "Other", model))
+        }
         assertFalse(hasReportedImpellerSurfaceAnr(37, "Google", "Pixel 10"))
-        assertFalse(hasReportedImpellerSurfaceAnr(37, "Google", "Pixel 10 Pro XL"))
-        assertFalse(hasReportedImpellerSurfaceAnr(37, "Other", "Pixel 10 Pro"))
+        assertFalse(hasReportedImpellerSurfaceAnr(37, "Google", "Pixel 10 Pro Fold"))
+    }
+
+    @Test
+    fun vivoSurfaceAnrUsesFallbackOnlyOn1920WithAndroid12() {
+        assertTrue(hasReportedImpellerSurfaceAnr(31, "vivo", "vivo 1920"))
+        assertTrue(hasReportedImpellerSurfaceAnr(31, "VIVO", "Vivo 1920"))
+        assertFalse(hasReportedImpellerSurfaceAnr(30, "vivo", "vivo 1920"))
+        assertFalse(hasReportedImpellerSurfaceAnr(32, "vivo", "vivo 1920"))
+        assertFalse(hasReportedImpellerSurfaceAnr(31, "vivo", "vivo 1921"))
+        assertFalse(hasReportedImpellerSurfaceAnr(31, "Other", "vivo 1920"))
     }
 
     @Test
@@ -91,6 +124,17 @@ class ImpellerCompatibilityTest {
         assertFalse(hasKnownImpellerRasterCrash(36, "samsung", "SM-S711U"))
         assertFalse(hasKnownImpellerRasterCrash(36, "samsung", "SM-S911B"))
         assertFalse(hasKnownImpellerRasterCrash(36, "Other", "SM-S711B"))
+    }
+
+    @Test
+    fun glesBlitFallbackOnlyAppliesToTheReportedNeonOnAndroid14() {
+        val model = "Neon Smarta 2 T"
+        assertTrue(hasKnownImpellerRasterCrash(34, "Safaricom", model))
+        assertTrue(hasKnownImpellerRasterCrash(34, "SAFARICOM", "neon smarta 2 t"))
+        assertFalse(hasKnownImpellerRasterCrash(33, "Safaricom", model))
+        assertFalse(hasKnownImpellerRasterCrash(35, "Safaricom", model))
+        assertFalse(hasKnownImpellerRasterCrash(34, "Safaricom", "Neon Smarta 2"))
+        assertFalse(hasKnownImpellerRasterCrash(34, "Other", model))
     }
 
     @Test

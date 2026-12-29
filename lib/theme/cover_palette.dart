@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_color_utilities/hct/hct.dart';
 import 'package:material_color_utilities/quantize/quantizer_celebi.dart';
-import 'package:material_color_utilities/score/score.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/raster_snapshots.dart';
@@ -24,41 +23,97 @@ Future<List<List<int>>> _quantizePaletteInIsolate(Uint8List bytes) async {
   ];
 }
 
-/// Score remains pinned to Flutter's Material implementation. Quantization
-/// runs on the native worker; the byte-order conversion matches ColorScheme.
+/// A cover's palette seed from the native worker's ABGR colour counts.
+///
+/// Material's Score with one change: a colour too gray to be chosen does
+/// not vote for a hue either. Gray's nominal hue is near 209, so a black
+/// and white photograph gave its whole weight to any small bluish detail.
 int paletteSeedFromColorCounts(List<List<int>> colors) {
-  final populations = <int, int>{};
+  const cutoffChroma = 5.0;
+  const targetChroma = 48.0;
+  final candidates = <Hct>[];
+  final huePopulation = List<int>.filled(360, 0);
+  var total = 0;
   for (final pair in colors) {
     final abgr = pair[0];
-    final argb =
-        (abgr & 0xff00ff00) | ((abgr & 255) << 16) | ((abgr >> 16) & 255);
-    populations[argb] = pair[1];
+    final hct = Hct.fromInt(
+      (abgr & 0xff00ff00) | ((abgr & 255) << 16) | ((abgr >> 16) & 255),
+    );
+    total += pair[1];
+    if (hct.chroma < cutoffChroma) continue;
+    candidates.add(hct);
+    huePopulation[hct.hue.floor() % 360] += pair[1];
   }
-  return Score.score(populations, desired: 1).first;
+  // A hue's share counts its neighbours within 15 degrees, as Score does.
+  final share = List<double>.filled(360, 0);
+  for (var hue = 0; hue < 360; hue++) {
+    if (huePopulation[hue] == 0) continue;
+    final proportion = huePopulation[hue] / total;
+    for (var i = hue - 14; i < hue + 16; i++) {
+      share[i % 360] += proportion;
+    }
+  }
+  Hct? seed;
+  var best = double.negativeInfinity;
+  for (final hct in candidates) {
+    final proportion = share[hct.hue.round() % 360];
+    if (proportion <= 0.01) continue;
+    final chroma = hct.chroma - targetChroma;
+    final score = proportion * 70 + chroma * (chroma < 0 ? 0.1 : 0.3);
+    if (score > best) {
+      best = score;
+      seed = hct;
+    }
+  }
+  // Without a candidate, Material's fallback blue, as Score returns.
+  return seed?.toInt() ?? 0xff4285F4;
 }
 
-/// The palette seed and [coverSourceColor] of one cover sample, in a single
-/// background job. Without native [colors] the same quantizer runs here.
-Future<(int, Color?)> _seedAndSourceColor(
-  (List<List<int>>?, Uint8List?, Uint8List?) sample,
+/// The palette seed, [coverSourceColor] and schemes of one cover sample, in a
+/// single background job: a scheme takes milliseconds, and it often arrives
+/// while a page is moving. Without native [colors] the quantizer runs here.
+Future<(int, Color?, _CoverSchemes)> _readPalette(
+  (List<List<int>>?, Uint8List?, Uint8List?, Brightness) sample,
 ) async {
-  final (colors, premultiplied, straight) = sample;
-  return (
-    paletteSeedFromColorCounts(
-      colors ?? await _quantizePaletteInIsolate(premultiplied!),
-    ),
-    _sourceColorOf(straight),
+  final (colors, premultiplied, straight, brightness) = sample;
+  final seed = paletteSeedFromColorCounts(
+    colors ?? await _quantizePaletteInIsolate(premultiplied!),
   );
+  final source = _sourceColorOf(straight);
+  return (seed, source, _schemesOf(seed, source, brightness));
 }
+
+/// A cover's tonal scheme, and the neutral one of a near-grayscale cover.
+typedef _CoverSchemes = (ColorScheme tonal, ColorScheme? neutral);
+
+_CoverSchemes _schemesOf(int seed, Color? source, Brightness brightness) => (
+  ColorScheme.fromSeed(seedColor: Color(seed), brightness: brightness),
+  source != null && isNearGrayscaleCover(source)
+      ? ColorScheme.fromSeed(
+          seedColor: source,
+          brightness: brightness,
+          dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
+        )
+      : null,
+);
 
 Color? _sourceColorOf(Uint8List? straight) =>
     straight == null ? null : coverSourceColor(ByteData.sublistView(straight));
 
 /// Whether a cover whose [coverSourceColor] is [source] reads as black and
-/// white: its HCT chroma is at most 12. Score would still pick a seed hue for
-/// it (or Material's blue fallback), which tints the whole scheme.
+/// white: its HCT chroma is at most 12. The seed would still give it a hue,
+/// a small detail's or Material's blue fallback, which tints the whole scheme.
 bool isNearGrayscaleCover(Color source) =>
     Hct.fromInt(source.toARGB32()).chroma <= 12;
+
+extension CoverSchemeTones on ColorScheme {
+  /// Whether the primary container is light in the dark or dark in the light,
+  /// as in a gray cover's scheme. It and its text colour then go with each
+  /// other, but not with the page around them.
+  bool get turnsContainer =>
+      (primaryContainer.computeLuminance() > .4) ==
+      (brightness == Brightness.dark);
+}
 
 /// Colour scheme derived from cover art, used to theme detail-screen headers
 /// and the Material player surfaces (`PlayerArtworkTheme`).
@@ -81,6 +136,9 @@ class CoverPalette {
   /// A colour is a few bytes, so far more of them are kept than schemes: a
   /// page opened again on a cover seen this session has its colour at once.
   static const int _maxColours = 512;
+
+  /// The palette seed by versioned source, which brings a dropped scheme back.
+  static final Map<String, int> _seeds = {};
 
   /// [sourceColor] by versioned source, from either resolver. A null value
   /// marks a decoded cover without opaque pixels or a failed pixel readback.
@@ -127,8 +185,26 @@ class CoverPalette {
     Brightness brightness, {
     bool neutralGrayscale = false,
   }) {
-    final scheme = _cache[_sourceKeys['${_source(source)}|${brightness.name}']];
+    final scheme = _kept(_source(source), brightness);
     return neutralGrayscale ? _neutralFor(scheme) : scheme;
+  }
+
+  /// The scheme of the last known version of [source], made again from its
+  /// seed when newer covers took its place.
+  static ColorScheme? _kept(String source, Brightness brightness) {
+    final key = _sourceKeys['$source|${brightness.name}'];
+    if (key == null) return null;
+    final version = key.substring(0, key.lastIndexOf('|'));
+    final seed = _seeds[version];
+    // A gray cover needs its colour as well for its neutral scheme.
+    return _cache[key] ??
+        (seed == null || !_coverColors.containsKey(version)
+            ? null
+            : _keepSchemes(
+                version,
+                brightness,
+                _schemesOf(seed, _coverColors[version], brightness),
+              ));
   }
 
   static ColorScheme? _neutralFor(ColorScheme? scheme) =>
@@ -170,15 +246,16 @@ class CoverPalette {
             final key = '$version|${brightness.name}';
             final previous = _sourceKeys.remove(sourceKey);
             final replaced = previous != null && previous != key;
-            if (!_cache.containsKey(key) || replaced) {
+            if (!_seeds.containsKey(version) || replaced) {
               await _evictSample(source, replaced: replaced);
             }
             _sourceKeys[sourceKey] = key;
-            while (_sourceKeys.length > _maxEntries) {
+            while (_sourceKeys.length > _maxColours) {
               _sourceKeys.remove(_sourceKeys.keys.first);
             }
             _trackVersion(source, version);
-            return _cache[key] ?? await _resolve(source, brightness, version);
+            return _kept(source, brightness) ??
+                await _resolve(source, brightness, version);
           })().whenComplete(() {
             _pending.remove(sourceKey);
           }),
@@ -287,35 +364,18 @@ class CoverPalette {
         // Desktop tests and unsupported hosts retain exact Material output,
         // with the same expensive quantizer moved off the UI isolate.
       }
-      final (seed, sourceColor) = await compute(_seedAndSourceColor, (
+      final (seed, sourceColor, schemes) = await compute(_readPalette, (
         colors,
         colors == null ? premultiplied : null,
         straight,
+        brightness,
       ));
-      final scheme = ColorScheme.fromSeed(
-        seedColor: Color(seed),
-        brightness: brightness,
-      );
-      final key = '$version|${brightness.name}';
       _storeSourceColor(version, sourceColor);
-      if (sourceColor != null) {
-        _sourceColors[key] = sourceColor;
-        if (isNearGrayscaleCover(sourceColor)) {
-          _neutralSchemes[scheme] = ColorScheme.fromSeed(
-            seedColor: sourceColor,
-            brightness: brightness,
-            dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
-          );
-        }
+      _seeds[version] = seed;
+      if (_seeds.length > _maxColours) {
+        _seeds.remove(_seeds.keys.first);
       }
-      _cache[key] = scheme;
-      _cacheOrder.add(key);
-      while (_cacheOrder.length > _maxEntries) {
-        final oldest = _cacheOrder.removeAt(0);
-        _cache.remove(oldest);
-        _sourceColors.remove(oldest);
-      }
-      return scheme;
+      return _keepSchemes(version, brightness, schemes);
     } catch (_) {
       // Unreachable URL, unsupported format, decode failure: callers fall back
       // to the app scheme.
@@ -323,17 +383,41 @@ class CoverPalette {
     }
   }
 
+  static ColorScheme _keepSchemes(
+    String version,
+    Brightness brightness,
+    _CoverSchemes schemes,
+  ) {
+    final (scheme, neutral) = schemes;
+    final key = '$version|${brightness.name}';
+    final sourceColor = _coverColors[version];
+    if (sourceColor != null) {
+      _sourceColors[key] = sourceColor;
+    }
+    if (neutral != null) _neutralSchemes[scheme] = neutral;
+    _cache[key] = scheme;
+    _cacheOrder.add(key);
+    while (_cacheOrder.length > _maxEntries) {
+      final oldest = _cacheOrder.removeAt(0);
+      _cache.remove(oldest);
+      _sourceColors.remove(oldest);
+    }
+    return scheme;
+  }
+
+  static const _sampleSide = 112;
+
   /// Both resolvers share this bounded decode through Flutter's image cache.
   static ImageProvider _sample(ImageProvider provider) => ResizeImage(
     provider,
-    width: 112,
-    height: 112,
+    width: _sampleSide,
+    height: _sampleSide,
     policy: ResizeImagePolicy.fit,
   );
 
   static Future<ImageProvider?> _coverSample(String source) async {
     if (isHttpCoverUrl(source)) {
-      return _sample(cachedCoverImageProvider(source));
+      return _sample(cachedCoverImageProvider(source, width: _sampleSide));
     }
     final file = File(source);
     return await file.exists() ? _sample(FileImage(file)) : null;
@@ -711,6 +795,7 @@ class CoverSourceColorBuilder extends StatefulWidget {
     super.key,
     required this.imageSource,
     required this.builder,
+    this.keepsLast = false,
   });
 
   /// A cover string in any form [coverImageSource] reads. Null disables
@@ -719,6 +804,10 @@ class CoverSourceColorBuilder extends StatefulWidget {
 
   /// Receives null until the colour is known, or when there is none.
   final Widget Function(BuildContext context, Color? sourceColor) builder;
+
+  /// Shows the last cover's colour until the next one's is known, so a
+  /// player goes from one to the other without a stop at null.
+  final bool keepsLast;
 
   @override
   State<CoverSourceColorBuilder> createState() =>
@@ -732,6 +821,9 @@ class _CoverSourceColorBuilderState extends State<CoverSourceColorBuilder> {
   DateTime? _lastLocalCheck;
   Timer? _recheck;
   int _resolveGeneration = 0;
+
+  /// The [CoverSourceColorBuilder.imageSource] whose colour was looked up.
+  String? _known;
 
   @override
   void initState() {
@@ -779,6 +871,7 @@ class _CoverSourceColorBuilderState extends State<CoverSourceColorBuilder> {
     }
     CoverPalette.resolveSourceColor(source).then((color) {
       if (!mounted || _resolveGeneration != requestGeneration) return;
+      _known = source;
       if (_built != color) setState(() {});
     });
   }
@@ -786,9 +879,14 @@ class _CoverSourceColorBuilderState extends State<CoverSourceColorBuilder> {
   @override
   Widget build(BuildContext context) {
     final source = widget.imageSource;
-    _built = source == null || source.isEmpty
-        ? null
-        : CoverPalette.peekSourceColor(source);
+    if (source == null || source.isEmpty) {
+      _built = null;
+    } else {
+      final color = CoverPalette.peekSourceColor(source);
+      if (color != null || !widget.keepsLast || _known == source) {
+        _built = color;
+      }
+    }
     return widget.builder(context, _built);
   }
 }

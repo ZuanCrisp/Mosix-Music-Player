@@ -5,32 +5,49 @@ import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/action_menu_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/desktop/compact_menu.dart' show CompactMenuPress;
+import 'package:mosix/widgets/desktop/context_menu.dart'
+    show WideMenuTransition, wideMaterialMenuTheme;
 import 'package:mosix/widgets/mosix_context_menu.dart';
+import 'package:mosix/widgets/settings_group.dart'
+    show materialPhoneLayout, materialWideLayout;
+import 'package:mosix/widgets/song_menu/menu_kind.dart';
+import 'package:mosix/widgets/song_menu/song_menu_sheet.dart';
 
 /// One row of an [AppMenuButton].
 class AppMenuItem<T extends Object> {
   const AppMenuItem({
     required this.value,
     required this.label,
+    this.subtitle,
     this.leading,
     this.selected,
     this.destructive = false,
+    this.kind,
   });
 
   final T value;
   final String label;
+
+  /// A state under the label, in the menus of [showAppMenuPopup].
+  final String? subtitle;
   final Widget? leading;
 
   /// Non-null for single-select menus: the row shows a check when true.
   final bool? selected;
   final bool destructive;
+
+  /// Its place on a phone's menu that has a subject. A hosted one stays in
+  /// the sheet of any phone's menu with what it asks.
+  final MenuKind? kind;
 }
 
-/// Overflow and picker menus. Expressive builds open the M3E menu from an
-/// icon button; Mosix and reduced motion keep the popup menu.
+/// Overflow and picker menus. A Material phone opens the rows as a bottom
+/// sheet; a tablet or a computer opens the M3E menu from an icon button, and
+/// Mosix and reduced motion there keep the popup menu.
 class AppMenuButton<T extends Object> extends StatelessWidget {
   const AppMenuButton({
     super.key,
@@ -40,12 +57,20 @@ class AppMenuButton<T extends Object> extends StatelessWidget {
     this.tooltip,
     this.offset = Offset.zero,
     this.alignStart = false,
+    this.fieldPicker = false,
   });
 
   final Widget icon;
   final List<AppMenuItem<T>> items;
+
+  /// Runs once the menu has closed; for an item of a hosted [MenuKind], with
+  /// it open. That one returns its work, whose end closes the menu.
   final ValueChanged<T> onSelected;
   final String? tooltip;
+
+  /// A value picked inside a text field keeps its menu at the field on a
+  /// phone too, where a sheet would take the keyboard away.
+  final bool fieldPicker;
 
   /// Popup offset; the M3E menu places itself below the anchor.
   final Offset offset;
@@ -86,6 +111,24 @@ class AppMenuButton<T extends Object> extends StatelessWidget {
                         ],
                       ],
                     ),
+                  );
+                  if (picked != null) onSelected(picked);
+                },
+        ),
+      );
+    }
+    if (!fieldPicker && materialPhoneLayout(context)) {
+      return Builder(
+        builder: (button) => AppIconButton(
+          icon: icon,
+          tooltip: tooltip,
+          onPressed: items.isEmpty
+              ? null
+              : () async {
+                  final picked = await showAppMenuSheet<T>(
+                    button,
+                    items: items,
+                    onHosted: onSelected,
                   );
                   if (picked != null) onSelected(picked);
                 },
@@ -200,13 +243,26 @@ class _ExpressiveMenuAnchorState<T extends Object>
       if (item.selected == true) selectedValue = item.value;
     }
     final themes = InheritedTheme.capture(from: context, to: overlay.context);
+    final position = menu.alignStart
+        ? M3EMenuAnchorPosition.bottomStart
+        : M3EMenuAnchorPosition.bottomEnd;
+    // A tablet's or computer's menu grows out of the anchor and fades out
+    // before it goes, as the right-click menu does.
+    final wide = materialWideLayout(context);
+    final origin = _menuOrigin(anchor, position, Directionality.of(context));
+    var closing = false;
+    final fit = menuFittingLabels(context, [
+      for (final item in menu.items)
+        (label: item.label, leading: item.leading != null),
+    ], anchor);
+    final popupTheme = appMenuPopupTheme(context, fit.theme);
     final popup = M3EMenuPopup<T>(
       anchor: anchor,
       historyRoute: ModalRoute.of(context),
-      position: menu.alignStart
-          ? M3EMenuAnchorPosition.bottomStart
-          : M3EMenuAnchorPosition.bottomEnd,
+      position: position,
       selectedValue: selectedValue,
+      preferredWidth: fit.width,
+      themeOverride: popupTheme,
       children: [
         for (final item in menu.items)
           if (item.selected != null)
@@ -228,15 +284,37 @@ class _ExpressiveMenuAnchorState<T extends Object>
         if (mounted && value is T) menu.onSelected(value);
       },
       onDismiss: () {},
-      onRemove: _removeMenu,
+      onRemove: wide
+          ? () {
+              if (closing) return;
+              closing = true;
+              _entry?.markNeedsBuild();
+            }
+          : _removeMenu,
     );
     _entry = OverlayEntry(
+<<<<<<< HEAD
       builder: (context) => themes.wrap(
         MaterialExpressiveScope(
           // A long menu gets its scrollbar from the app's scroll behavior on
           // a computer: the popup draws none of its own.
           child: popup,
         ),
+=======
+      builder: (context) => _menuOverlay(
+        context,
+        themes: themes,
+        popup: wide
+            ? WideMenuTransition(
+                origin: origin,
+                closing: closing,
+                onClosed: _removeMenu,
+                child: popup,
+              )
+            : popup,
+        theme: popupTheme,
+        closing: closing,
+>>>>>>> theirs
       ),
     );
     overlay.insert(_entry!);
@@ -247,6 +325,88 @@ class _ExpressiveMenuAnchorState<T extends Object>
     icon: widget.menu.icon,
     tooltip: widget.menu.tooltip,
     onPressed: _openMenu,
+  );
+}
+
+/// The overlay point a menu opening at [position] hangs from on [anchor].
+Offset _menuOrigin(
+  Rect anchor,
+  M3EMenuAnchorPosition position,
+  TextDirection direction,
+) {
+  final (above, start) = switch (position) {
+    M3EMenuAnchorPosition.topStart => (true, true),
+    M3EMenuAnchorPosition.topEnd => (true, false),
+    M3EMenuAnchorPosition.bottomStart => (false, true),
+    _ => (false, false),
+  };
+  final left = start == (direction == TextDirection.ltr);
+  return Offset(
+    left ? anchor.left : anchor.right,
+    above ? anchor.top : anchor.bottom,
+  );
+}
+
+/// A menu popup in its overlay, in the themes of the page that opened it.
+/// A closing menu lets clicks through to the page.
+Widget _menuOverlay(
+  BuildContext context, {
+  required CapturedThemes themes,
+  required Widget popup,
+  required M3EMenuTheme? theme,
+  required bool closing,
+}) => IgnorePointer(
+  ignoring: closing,
+  child: themes.wrap(
+    MaterialExpressiveScope(child: menuScrollbar(context, popup, theme: theme)),
+  ),
+);
+
+/// The expressive popup's theme on the raised neutral tier the reduced-motion
+/// menus use; the package fills it with `surfaceContainerLow`, which barely
+/// lifts off a neutral dark page. A tablet or computer takes the wide menu,
+/// one family with the right-click menu. [fitted] is a theme from
+/// [menuFittingLabels]; Mosix and TV keep it.
+M3EMenuTheme? appMenuPopupTheme(BuildContext context, [M3EMenuTheme? fitted]) {
+  if (materialWideLayout(context)) {
+    return wideMaterialMenuTheme(context, fitted);
+  }
+  if (!materialPhoneLayout(context)) return fitted;
+  return (fitted ??
+          M3ETheme.of(context).menuTheme.metricsFor(M3EMenuVariant.vertical))
+      .copyWith(
+        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+      );
+}
+
+/// The popup draws no scrollbar of its own, so a computer's stays shown
+/// while a menu is longer than its box: a thin one inside the menu's card.
+Widget menuScrollbar(
+  BuildContext context,
+  Widget popup, {
+  M3EMenuTheme? theme,
+}) {
+  final metrics =
+      theme ??
+      M3ETheme.of(context).menuTheme.metricsFor(M3EMenuVariant.vertical);
+  // The popup pads its list by twice the elevation for the shadow.
+  final shadow = metrics.elevation * 2;
+  return ScrollbarTheme(
+    data: ScrollbarTheme.of(context).copyWith(
+      thumbVisibility: const WidgetStatePropertyAll(true),
+      // Thinner than a page's, clear of a row's label and highlight.
+      thickness: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.hovered) ||
+                states.contains(WidgetState.dragged)
+            ? 8
+            : 6,
+      ),
+      crossAxisMargin: shadow + 3,
+      // Along the card's straight edge, between its corners.
+      mainAxisMargin: shadow + metrics.containerRadius,
+    ),
+    child: popup,
   );
 }
 
@@ -300,15 +460,28 @@ class _ExpressiveMenuAnchorState<T extends Object>
 }
 
 /// Opens a Material 3 Expressive menu popup anchored to [context]'s render
-/// box, falling back to [showMenu] when expressive motion is off.
+/// box, falling back to [showMenu] when expressive motion is off. A Material
+/// phone opens [items] as a bottom sheet instead, and with a [subject] they
+/// are the menu of it at every size.
 Future<T?> showAppMenuPopup<T extends Object>({
   required BuildContext context,
   required List<AppMenuItem<T>> items,
   bool preferAbove = false,
   bool alignStart = false,
   Rect? fallbackAnchor,
+  MenuSubject? subject,
 }) {
   if (items.isEmpty) return Future<T?>.value();
+  if (materialPhoneLayout(context) ||
+      subject != null && materialWideLayout(context)) {
+    return showAppMenuSheet<T>(
+      context,
+      items: items,
+      subject: subject,
+      preferAbove: preferAbove,
+      anchor: fallbackAnchor,
+    );
+  }
   if (!materialExpressiveEnabled(context)) {
     final colorScheme = Theme.of(context).colorScheme;
     final box = context.findRenderObject();
@@ -345,16 +518,36 @@ Future<T?> showAppMenuPopup<T extends Object>({
                   const SizedBox(width: 12),
                 ],
                 Flexible(
-                  child: Text(
-                    item.label,
-                    style: TextStyle(
-                      color: item.destructive ? colorScheme.error : null,
-                      fontWeight: item.selected == true
-                          ? FontWeight.w600
-                          : null,
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.label,
+                        style: TextStyle(
+                          color: item.destructive ? colorScheme.error : null,
+                          fontWeight: item.selected == true
+                              ? FontWeight.w600
+                              : null,
+                        ),
+                      ),
+                      if (item.subtitle case final subtitle?)
+                        Text(
+                          subtitle,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: colorScheme.onSurfaceVariant),
+                        ),
+                    ],
                   ),
                 ),
+                if (item.selected == true) ...[
+                  const SizedBox(width: 12),
+                  AppIcon.adaptive(
+                    Icons.check,
+                    size: 18,
+                    color: colorScheme.primary,
+                  ),
+                ],
               ],
             ),
           ),
@@ -396,6 +589,15 @@ Future<T?> showAppMenuPopup<T extends Object>({
     finish(null);
   }
 
+  // A tablet's or computer's menu fades out before it goes.
+  final wide = materialWideLayout(context);
+  var closing = false;
+  void close() {
+    if (closing || removed) return;
+    closing = true;
+    entry.markNeedsBuild();
+  }
+
   final popupPosition = switch ((preferAbove, alignStart)) {
     (true, true) => M3EMenuAnchorPosition.topStart,
     (true, false) => M3EMenuAnchorPosition.topEnd,
@@ -403,16 +605,20 @@ Future<T?> showAppMenuPopup<T extends Object>({
     (false, false) => M3EMenuAnchorPosition.bottomEnd,
   };
   final fit = menuFittingLabels(context, [
-    for (final item in items)
+    for (final item in items) ...[
       (label: item.label, leading: item.leading != null),
+      if (item.subtitle case final subtitle?)
+        (label: subtitle, leading: item.leading != null),
+    ],
   ], anchor);
+  final popupTheme = appMenuPopupTheme(context, fit.theme);
   final popup = M3EMenuPopup<T>(
     anchor: anchor,
     historyRoute: ModalRoute.of(context),
     position: popupPosition,
     selectedValue: selectedValue,
     preferredWidth: fit.width,
-    themeOverride: fit.theme,
+    themeOverride: popupTheme,
     children: [
       for (final item in items)
         if (item.selected != null)
@@ -426,16 +632,41 @@ Future<T?> showAppMenuPopup<T extends Object>({
           M3EMenuEntry(
             label: item.label,
             value: item.value,
-            leading: item.leading,
+            // A row is as low as its text, which needs room around two lines.
+            leading: item.subtitle == null
+                ? item.leading
+                : SizedBox(
+                    height: 48,
+                    child: Center(widthFactor: 1, child: item.leading),
+                  ),
+            supportingText: item.subtitle,
             isDestructive: item.destructive,
           ),
     ],
     onSelected: (value) => finish(value is T ? value : null),
     onDismiss: () => finish(null),
-    onRemove: remove,
+    onRemove: wide ? close : remove,
   );
+  final origin = _menuOrigin(anchor, popupPosition, Directionality.of(context));
   entry = OverlayEntry(
+<<<<<<< HEAD
     builder: (context) => themes.wrap(MaterialExpressiveScope(child: popup)),
+=======
+    builder: (context) => _menuOverlay(
+      context,
+      themes: themes,
+      popup: wide
+          ? WideMenuTransition(
+              origin: origin,
+              closing: closing,
+              onClosed: remove,
+              child: popup,
+            )
+          : popup,
+      theme: popupTheme,
+      closing: closing,
+    ),
+>>>>>>> theirs
   );
   overlay.insert(entry);
   return result.future;

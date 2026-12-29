@@ -14,6 +14,7 @@ import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/providers/theme_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
@@ -230,6 +231,27 @@ void main() {
         MosixGlassLevel.liquid,
       );
     }
+  });
+
+  test('a phone prepares the lens only for glass that is not flat', () {
+    bool prepares(MosixGlassLevel level, {bool full = false}) {
+      final container = ProviderContainer(
+        overrides: [
+          mosixGlassLevelProvider.overrideWithValue(level),
+          initialThemeSettingsProvider.overrideWithValue(
+            ThemeSettings(mosixFullLiquidGlass: full),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      return container.read(mosixDrawsLensProvider);
+    }
+
+    expect(prepares(MosixGlassLevel.liquid), isTrue);
+    // Its bar is a lens.
+    expect(prepares(MosixGlassLevel.frosted), usesMosixPhoneGlassSettings);
+    expect(prepares(MosixGlassLevel.flat), isFalse);
+    expect(prepares(MosixGlassLevel.flat, full: true), isTrue);
   });
 
   testWidgets('frosted level keeps blur but drops every shader surface', (

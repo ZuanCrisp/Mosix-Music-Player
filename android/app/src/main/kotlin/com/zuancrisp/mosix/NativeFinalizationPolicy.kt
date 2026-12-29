@@ -279,6 +279,36 @@ internal object NativeFinalizationPolicy {
         return forceConversion && inconclusive
     }
 
+    // Keep this in sync with DownloadContainerPolicy in the Flutter queue.
+    // A different provider can deliver native lossless audio in the same
+    // container that the original provider used for FLAC.
+    class ContainerPolicy(
+        requestedService: String?,
+        requestedExtension: String,
+        actualService: String?,
+        requestRequiresConversion: Boolean,
+        resultRequiresConversion: Boolean,
+    ) {
+        private val flacOnly: Boolean
+        val shouldProbe: Boolean
+        val forceConversion: Boolean
+
+        init {
+            val requested = normalizeOptional(requestedService)
+            val actual = normalizeOptional(actualService)
+            val providerChanged = requested != null && actual != null &&
+                !actual.equals(requested, ignoreCase = true)
+            shouldProbe = providerChanged || resultRequiresConversion || requestedExtension == ".flac"
+            forceConversion = resultRequiresConversion || (!providerChanged && requestRequiresConversion)
+            flacOnly = providerChanged && !resultRequiresConversion
+        }
+
+        fun shouldConvert(codec: String?): Boolean {
+            if (flacOnly) return normalizeAudioCodec(codec) == "flac"
+            return shouldAttemptLosslessContainerConversion(forceConversion, codec)
+        }
+    }
+
     fun displayAudioQuality(
         filePath: String,
         fileName: String,
@@ -421,12 +451,17 @@ internal object NativeFinalizationPolicy {
             ?: currentFileName
     }
 
+    /** What an extension may ask for; anything else falls back to the input. */
+    private val decryptionExtensions = setOf(
+        ".flac", ".m4a", ".mp4", ".mp3", ".opus", ".ogg", ".aac", ".ac3", ".eac3", ".wav",
+    )
+
     fun resolvePreferredDecryptionExtension(
         inputPath: String,
         requested: String,
     ): String {
         val normalizedRequest = normalizeExtension(requested)
-        if (normalizedRequest.isNotBlank()) return normalizedRequest
+        if (normalizedRequest in decryptionExtensions) return normalizedRequest
         val lower = inputPath.lowercase(Locale.ROOT)
         return when {
             lower.endsWith(".m4a") -> ".flac"

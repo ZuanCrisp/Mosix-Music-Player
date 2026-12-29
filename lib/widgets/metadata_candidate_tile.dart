@@ -3,15 +3,19 @@ import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoButton, CupertinoIcons;
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/services/metadata_autofill_service.dart';
 import 'package:mosix/services/metadata_cover_resources.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/isrc_utils.dart';
 import 'package:mosix/utils/string_utils.dart';
+import 'package:mosix/widgets/app_bottom_sheet.dart' show AppSheetOption;
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/mosix_squircle_border.dart';
+import 'package:mosix/widgets/track_card.dart';
 
 class MetadataCandidateTile extends StatelessWidget {
   final Map<String, dynamic> candidate;
@@ -60,16 +64,41 @@ class MetadataCandidateTile extends StatelessWidget {
         ],
       );
     }
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      leading: _MetadataCandidateArtwork(
+    const padding = EdgeInsets.symmetric(horizontal: 16, vertical: 6);
+    // A row grants its picture less than the cover and its size line need.
+    final leading = OverflowBox(
+      fit: OverflowBoxFit.deferToChild,
+      alignment: Alignment.topCenter,
+      maxHeight: double.infinity,
+      child: _MetadataCandidateArtwork(
         coverUrl: MetadataAutofillService().coverUrl(candidate),
       ),
-      title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: subtitle.isEmpty
-          ? null
-          : Text(subtitle, maxLines: 5, overflow: TextOverflow.ellipsis),
-      trailing: const Icon(Icons.chevron_right),
+    );
+    final titleText = Text(title, maxLines: 1, overflow: TextOverflow.ellipsis);
+    final subtitleText = subtitle.isEmpty
+        ? null
+        : Text(subtitle, maxLines: 5, overflow: TextOverflow.ellipsis);
+    if (materialRefreshedLayout(context)) {
+      // A sheet option, so the result's box gives under a press; it starts
+      // where the sheet's other rows do.
+      return AppSheetOption(
+        contentPadding: EdgeInsets.symmetric(
+          horizontal: context.tokens.rowPaddingH,
+          vertical: 6,
+        ),
+        leading: leading,
+        title: titleText,
+        subtitle: subtitleText,
+        trailing: const RowChevron(size: 24),
+        onTap: onTap,
+      );
+    }
+    return ListTile(
+      contentPadding: padding,
+      leading: leading,
+      title: titleText,
+      subtitle: subtitleText,
+      trailing: const RowChevron(size: 24),
       onTap: onTap,
     );
   }
@@ -231,29 +260,24 @@ class _MetadataCandidateArtworkState extends State<_MetadataCandidateArtwork> {
                 .round(),
             filterQuality: FilterQuality.low,
           )
-        : coverUrl != null
-        ? CachedCoverImage(
-            imageUrl: coverUrl,
+        : LocalOrNetworkCoverImage(
+            url: coverUrl ?? '',
             width: size,
             height: size,
-            fit: BoxFit.cover,
-          )
-        : desktop
-        ? Container(
-            width: size,
-            height: size,
-            color: colorScheme.onSurface.withValues(alpha: 0.08),
-            child: Icon(
-              CupertinoIcons.music_note,
-              size: 20,
-              color: colorScheme.onSurfaceVariant,
+            placeholder: (_) => Container(
+              width: size,
+              height: size,
+              color: desktop
+                  ? colorScheme.onSurface.withValues(alpha: 0.08)
+                  : colorScheme.surfaceContainerHighest,
+              child: desktop
+                  ? Icon(
+                      CupertinoIcons.music_note,
+                      size: 20,
+                      color: colorScheme.onSurfaceVariant,
+                    )
+                  : const Icon(Icons.music_note),
             ),
-          )
-        : Container(
-            width: 56,
-            height: 56,
-            color: colorScheme.surfaceContainerHighest,
-            child: const Icon(Icons.music_note),
           );
 
     if (desktop) {

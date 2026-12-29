@@ -373,7 +373,9 @@ void main() {
           locale: const Locale('en'),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: const LyricsSettingsPage(),
+          home: const LyricsSettingsPage(
+            section: LyricsSettingsSection.reading,
+          ),
         ),
       ),
     );

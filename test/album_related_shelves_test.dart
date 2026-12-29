@@ -96,6 +96,8 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
+    // The shelves open in their own place.
+    await tester.pump(const Duration(seconds: 1));
     return pushes;
   }
 
@@ -144,7 +146,12 @@ void main() {
       expect(find.text('Shown'), findsNothing);
       expect(find.text('${l10n.releaseTypeSingle} · 2025'), findsOne);
       expect(find.text('2019'), findsOne);
-      expect(find.text(l10n.searchShowAll), mosix ? findsNothing : findsOne);
+      // A phone links the shelf with a chevron after its heading.
+      expect(find.text(l10n.searchShowAll), findsNothing);
+      expect(
+        find.bySemanticsLabel(l10n.albumMoreByArtist('Example Artist')),
+        findsOne,
+      );
       expect(tester.takeException(), isNull);
     });
   }

@@ -6,29 +6,64 @@ import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/player_artwork_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/app_content_card.dart';
+import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
+import 'package:mosix/widgets/expressive_pressable.dart';
+import 'package:mosix/widgets/motion/glyph_swap.dart';
+import 'package:mosix/widgets/motion/selection_shift.dart';
 import 'package:mosix/widgets/now_playing_indicator.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
+import 'package:mosix/widgets/row_player.dart';
 import 'package:mosix/widgets/settings_group.dart';
+
+export 'package:mosix/widgets/settings_group.dart'
+    show materialPhoneLayout, materialRefreshedLayout, materialWideLayout;
 
 /// How a [TrackCard] paints its container.
 enum TrackCardStyle {
-  /// Filled card surface: the Library, the download queue, history, and in
-  /// Material every song list (see [collectionTrackCardStyle]).
+  /// Filled card surface: the Library, the download queue, history, and the
+  /// song lists of the Material style.
   filled,
 
-  /// Transparent container: Mosix song lists, and rows inside a surface
+  /// Transparent container: Mosix song lists and rows inside a surface
   /// that is already filled.
   flat,
 }
 
 /// The style of a song row under a collection's header (album, playlist,
-/// mix): filled in Material, where a [TrackCardSegment] joins the rows as in
-/// the Library, and flat in Mosix.
+/// mix): filled in the Material style at any size, where a
+/// [TrackCardSegment] joins the rows as in the Library, and flat elsewhere.
 TrackCardStyle collectionTrackCardStyle(BuildContext context) =>
-    context.isMosix ? TrackCardStyle.flat : TrackCardStyle.filled;
+    materialRefreshedLayout(context)
+    ? TrackCardStyle.filled
+    : TrackCardStyle.flat;
+
+/// The page arrow at the end of a Material row that opens a page (artist,
+/// genre, playlist, folder), quiet as in Settings.
+class RowChevron extends StatelessWidget {
+  const RowChevron({super.key, this.size = 20});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => AppIcon.adaptive(
+    Icons.chevron_right,
+    size: size,
+    color: Theme.of(context).colorScheme.onSurfaceVariant,
+  );
+}
+
+/// Side of a song row's cover on a Material phone.
+const double materialRowCoverSize = 52;
+
+/// Corner radius of that cover.
+const double materialRowCoverRadius = 10;
+
+/// Corner radius of a grid tile's cover on a Material phone.
+const double materialTileCoverRadius = 16;
 
 /// Whether an album's song row leaves [artist] out: Mosix names the
 /// album's own artist once, in the header, and keeps such rows to one line.
@@ -41,8 +76,8 @@ bool albumRowOmitsArtist(
     albumArtist != null &&
     artist.trim().toLowerCase() == albumArtist.trim().toLowerCase();
 
-/// Space between a collection header and the Material run of rows under it,
-/// which would otherwise start at the header's edge. Flat rows need none.
+/// Space between a Material collection header and the rows under it. Mosix's
+/// plain header needs none.
 double collectionRunTopGap(BuildContext context) =>
     context.isMosix ? 0 : context.tokens.gapMd;
 
@@ -127,6 +162,7 @@ class TrackCard extends StatelessWidget {
     this.titleBadges = const [],
     this.durationLabel,
     this.subtitle,
+    this.columns,
     this.trailing,
     this.background,
     this.style = TrackCardStyle.filled,
@@ -141,6 +177,8 @@ class TrackCard extends StatelessWidget {
     this.leadingArtwork = false,
     this.leadingWidth,
     this.queueSwipe,
+    this.dense = false,
+    this.leadingRadius,
   });
 
   /// Track number, cover art, or anything else that identifies the row.
@@ -163,6 +201,10 @@ class TrackCard extends StatelessWidget {
   /// content colour of a filled current or selected row, so leave text
   /// uncoloured rather than reading a colour from outside the row.
   final Widget? subtitle;
+
+  /// Fixed-width information after the text, ahead of the now-playing mark,
+  /// so the columns of a list line up on every row. One `bodyMedium` line.
+  final Widget? columns;
 
   /// Hidden while [isSelectionMode] is active, so the row cannot be acted on
   /// while the user is picking items. On a filled Material row it reads a
@@ -210,9 +252,55 @@ class TrackCard extends StatelessWidget {
   /// where the menu has none. Selection mode turns it off.
   final QueueSwipeActions? queueSwipe;
 
+  /// Content 8dp from the top and bottom of the row instead of 12: the
+  /// Library rows of a Material phone.
+  final bool dense;
+
+  /// Corners of a square [leading] artwork, which the current row rounds
+  /// toward a circle. Defaults to the thumbnail radius.
+  final BorderRadius? leadingRadius;
+
   static EdgeInsets _filledMargin(BuildContext context, AppTokens tokens) =>
       TrackCardSegment.marginOf(context) ??
       EdgeInsets.symmetric(horizontal: tokens.gapLg, vertical: tokens.gapXs);
+
+  /// Mosix and computers keep the flat row they always had.
+  static bool _classicFlat(BuildContext context) =>
+      context.isMosix || isDesktopPlatform;
+
+  /// Flat Material rows keep their content on the 16dp page margin, so the
+  /// current or selected fill reaches 12dp past it on either side.
+  static EdgeInsets _flatMargin(BuildContext context, AppTokens tokens) =>
+      EdgeInsets.symmetric(
+        horizontal: _classicFlat(context) ? tokens.gapSm : tokens.gapXs,
+        vertical: 2,
+      );
+
+  static EdgeInsetsDirectional _contentPadding(
+    BuildContext context,
+    AppTokens tokens,
+    TrackCardStyle style, {
+    required bool singleLine,
+    required bool dense,
+  }) {
+    if (style == TrackCardStyle.filled) {
+      return EdgeInsetsDirectional.symmetric(
+        horizontal: tokens.gapMd,
+        vertical: dense ? tokens.gapSm : tokens.gapMd,
+      );
+    }
+    final vertical = singleLine
+        ? 0.0
+        : dense
+        ? tokens.gapSm
+        : tokens.gapMd;
+    return EdgeInsetsDirectional.fromSTEB(
+      tokens.gapMd,
+      vertical,
+      _classicFlat(context) ? 6 : tokens.gapMd,
+      vertical,
+    );
+  }
 
   static const _subtitleGap = SizedBox(height: 2);
 
@@ -231,28 +319,42 @@ class TrackCard extends StatelessWidget {
     ),
   );
 
-  /// Measures a filled Library row that will be discarded during layout.
-  /// Keep the actual text and its available width, without mounting a card,
-  /// artwork, controls or a player subscription for every skipped song.
+  /// Measures a Library row that will be discarded during layout. Keep the
+  /// actual text and its available width, without mounting a card, artwork,
+  /// controls or a player subscription for every skipped song. Pass the
+  /// row's own [style], [dense] and [leadingSize] (default the list cover).
   static Widget measureLibraryRow({
     required String title,
     required Widget subtitle,
+    TrackCardStyle style = TrackCardStyle.filled,
+    bool dense = false,
+    double? leadingSize,
   }) => Builder(
     builder: (context) {
       final tokens = context.tokens;
-      final margin = _filledMargin(context, tokens);
-      final cover = tokens.coverList;
+      final margin = style == TrackCardStyle.filled
+          ? _filledMargin(context, tokens)
+          : _flatMargin(context, tokens);
+      final padding = _contentPadding(
+        context,
+        tokens,
+        style,
+        singleLine: false,
+        dense: dense,
+      );
+      final cover = leadingSize ?? tokens.coverList;
       final button = tokens.minTouchTarget;
-      final padding = tokens.gapMd;
       final divider = context.isMosix
           ? DividerTheme.of(context).space ?? 16
           : 0.0;
       return Padding(
+        // Only the sum across matters for the text width, so the
+        // directional insets need not be resolved.
         padding: EdgeInsets.fromLTRB(
-          margin.left + padding + cover + tokens.gapMd,
-          margin.top + padding,
-          margin.right + padding + button + tokens.gapSm,
-          margin.bottom + padding + divider,
+          margin.left + padding.start + cover + tokens.gapMd,
+          margin.top + padding.top,
+          margin.right + padding.end + button + tokens.gapSm,
+          margin.bottom + padding.bottom + divider,
         ),
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -277,7 +379,7 @@ class TrackCard extends StatelessWidget {
     if (context.isMosix) return _buildCard(context);
     // A selected current row keeps the app's selection fill, so a
     // selection reads as one colour.
-    return _CurrentTrackArtworkTheme(
+    return CurrentTrackArtworkTheme(
       current: isCurrent && !isSelected,
       child: Builder(builder: _buildCard),
     );
@@ -289,24 +391,33 @@ class TrackCard extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     final material = !context.isMosix;
     final current = material && isCurrent;
+    // A page tinted by its cover sets Mosix's accent to white, the colour
+    // of every title, so the bars mark the current track there.
+    final bars =
+        current ||
+        isCurrent && HSVColor.fromColor(colorScheme.primary).saturation < 0.1;
     final filled = style == TrackCardStyle.filled;
     final borderRadius =
         (filled ? TrackCardSegment.radiusOf(context) : null) ??
         tokens.borderRadiusCover;
     // The two styles carry their own outer margin so no call site has to
-    // repeat it: flat rows sit tight inside a collection list, filled cards
-    // get the Material list margin.
+    // repeat it: flat rows sit tight inside a Mosix list and keep their
+    // content on the page margin in Material, filled cards get the Material
+    // list margin.
     final cardMargin =
         margin ??
         (filled
             ? _filledMargin(context, tokens)
-            : EdgeInsets.symmetric(horizontal: tokens.gapSm, vertical: 2));
+            : _flatMargin(context, tokens));
     // A Mosix row of one line is as tall as its trailing control.
     final singleLine = !material && subtitle == null;
-    final flatInset = singleLine ? 0.0 : tokens.gapMd;
-    final contentPadding = style == TrackCardStyle.flat
-        ? EdgeInsetsDirectional.fromSTEB(tokens.gapMd, flatInset, 6, flatInset)
-        : EdgeInsetsDirectional.all(tokens.gapMd);
+    final contentPadding = _contentPadding(
+      context,
+      tokens,
+      style,
+      singleLine: singleLine,
+      dense: dense,
+    );
 
     // Material selection and the current track use solid roles. A selected
     // current row keeps the selection fill and shows its state through the
@@ -385,7 +496,7 @@ class TrackCard extends StatelessWidget {
         ? morph(
             leading,
             from: RoundedRectangleBorder(
-              borderRadius: tokens.borderRadiusThumb,
+              borderRadius: leadingRadius ?? tokens.borderRadiusThumb,
             ),
             to: const CircleBorder(),
           )
@@ -395,9 +506,24 @@ class TrackCard extends StatelessWidget {
       title,
       theme.textTheme,
       current: current,
-      // The accent is Mosix's only sign of the current track.
+      // Mosix marks the current track with its accent.
       color: isCurrent && !material ? colorScheme.primary : contentColor,
     );
+
+    final check = isSelectionMode
+        ? AnimatedSelectionCheckbox(
+            selected: isSelected,
+            colorScheme: colorScheme,
+            size: 24,
+          )
+        : null;
+    // Mosix rows never fill with a content colour and keep their ambient
+    // theme.
+    final rowEnd = trailing == null || isSelectionMode
+        ? null
+        : material
+        ? Theme(data: trailingTheme, child: trailing!)
+        : trailing!;
 
     final card = AppContentCard(
       elevation: 0,
@@ -420,80 +546,92 @@ class TrackCard extends StatelessWidget {
             constraints: singleLine
                 ? BoxConstraints(minHeight: tokens.minTouchTarget)
                 : null,
-            child: Row(
-              children: [
-                if (isSelectionMode) ...[
-                  Semantics(
-                    checked: isSelected,
-                    label: isSelected
-                        ? context.l10n.a11yDeselectTrack
-                        : context.l10n.a11ySelectTrack,
-                    child: AnimatedSelectionCheckbox(
-                      selected: isSelected,
-                      colorScheme: colorScheme,
-                      size: 24,
+            child: SelectionShift(
+              selecting: isSelectionMode,
+              width: 24 + tokens.gapMd,
+              check: check,
+              trailing: rowEnd,
+              child: Row(
+                children: [
+                  if (check != null) ...[
+                    Semantics(
+                      checked: isSelected,
+                      label: isSelected
+                          ? context.l10n.a11yDeselectTrack
+                          : context.l10n.a11ySelectTrack,
+                      child: check,
                     ),
+                    SizedBox(width: tokens.gapMd),
+                  ],
+                  DefaultTextStyle.merge(
+                    style: supportingStyle,
+                    child: rowLeading,
                   ),
                   SizedBox(width: tokens.gapMd),
-                ],
-                DefaultTextStyle.merge(
-                  style: supportingStyle,
-                  child: rowLeading,
-                ),
-                SizedBox(width: tokens.gapMd),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (titleBadges.isEmpty && durationLabel == null)
-                        titleText
-                      else
-                        Row(
-                          children: [
-                            Flexible(child: titleText),
-                            for (final badge in titleBadges) ...[
-                              const SizedBox(width: 6),
-                              badge,
-                            ],
-                            if (durationLabel case final label?) ...[
-                              SizedBox(width: tokens.gapSm),
-                              Text(
-                                label,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: supportingStyle.color,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (titleBadges.isEmpty && durationLabel == null)
+                          titleText
+                        else
+                          Row(
+                            children: [
+                              Flexible(child: titleText),
+                              for (final badge in titleBadges) ...[
+                                const SizedBox(width: 6),
+                                badge,
+                              ],
+                              if (durationLabel case final label?) ...[
+                                SizedBox(width: tokens.gapSm),
+                                Text(
+                                  label,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: supportingStyle.color,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                                 ),
-                              ),
+                              ],
                             ],
-                          ],
-                        ),
-                      if (subtitle != null) ...[
-                        _subtitleGap,
-                        DefaultTextStyle.merge(
-                          style: supportingStyle,
-                          child: subtitle!,
-                        ),
+                          ),
+                        if (subtitle != null) ...[
+                          _subtitleGap,
+                          DefaultTextStyle.merge(
+                            style: supportingStyle,
+                            child: subtitle!,
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-                if (current) ...[
-                  SizedBox(width: tokens.gapSm),
-                  NowPlayingIndicator(playing: isPlaying, color: contentColor),
+                  if (columns case final columns?) ...[
+                    SizedBox(width: tokens.gapLg),
+                    DefaultTextStyle.merge(
+                      style: theme.textTheme.bodyMedium?.merge(supportingStyle),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      child: columns,
+                    ),
+                  ],
+                  if (bars) ...[
+                    SizedBox(width: tokens.gapSm),
+                    NowPlayingIndicator(
+                      playing: isPlaying,
+                      color: material ? contentColor : colorScheme.primary,
+                    ),
+                    // In line with the end of the row's separator.
+                    if (!material && (trailing == null || isSelectionMode))
+                      SizedBox(width: tokens.gapMd - contentPadding.end),
+                  ],
+                  if (rowEnd != null) ...[
+                    SizedBox(width: tokens.gapSm),
+                    rowEnd,
+                  ],
                 ],
-                if (trailing != null && !isSelectionMode) ...[
-                  SizedBox(width: tokens.gapSm),
-                  // Mosix rows never fill with a content colour and keep
-                  // their ambient theme.
-                  if (material)
-                    Theme(data: trailingTheme, child: trailing!)
-                  else
-                    trailing!,
-                ],
-              ],
+              ),
             ),
           ),
         ],
@@ -511,23 +649,35 @@ class TrackCard extends StatelessWidget {
             child: row,
           );
     if (material) {
+      final inset = cardMargin.resolve(textDirection);
       // The card keeps its connected-group corners; a clip inside the
       // margin rounds the current row's ends into a pill, ripple included.
-      return swipe(
+      final row = swipe(
         DesktopContextMenuRegion(
           onContextMenu: onContextMenu,
           child: morph(
             card,
             from: RoundedRectangleBorder(borderRadius: borderRadius),
             to: const StadiumBorder(),
-            inset: cardMargin.resolve(textDirection),
+            inset: inset,
           ),
         ),
+      );
+      final holdsPlayer = RowPlayerScope.maybeOf(context);
+      if (holdsPlayer == null) return row;
+      return RowPlayerSlot(
+        active: isCurrent && holdsPlayer,
+        margin: inset,
+        restColor: settingsGroupColor(context),
+        restRadius: borderRadius,
+        onLongPress: onLongPress,
+        child: row,
       );
     }
     // A numbered list's last line closes it from the number's edge.
     final closesList =
         leadingWidth != null &&
+        leadingWidth! < tokens.coverCompact &&
         (context.dependOnInheritedWidgetOfExactType<TrackCardSegment>()?.last ??
             false);
     return swipe(
@@ -539,11 +689,12 @@ class TrackCard extends StatelessWidget {
             card,
             Padding(
               padding: EdgeInsetsDirectional.only(
-                start: leadingWidth == null
-                    ? tokens.coverList + 40
-                    : closesList
+                start: closesList
                     ? tokens.gapSm + tokens.gapMd
-                    : tokens.gapSm + 2 * tokens.gapMd + leadingWidth!,
+                    : cardMargin.resolve(TextDirection.ltr).left +
+                          contentPadding.start +
+                          (leadingWidth ?? tokens.coverList) +
+                          tokens.gapMd,
                 end: 20,
               ),
               // A light line on a dark page and a dark one on a light page.
@@ -563,18 +714,22 @@ class TrackCard extends StatelessWidget {
 /// in the tree either way, so the row's shape morph and ripple survive the
 /// switch, and it reads the player only while the row is current, so rows
 /// outside a [ProviderScope] still build.
-class _CurrentTrackArtworkTheme extends StatefulWidget {
-  const _CurrentTrackArtworkTheme({required this.current, required this.child});
+class CurrentTrackArtworkTheme extends StatefulWidget {
+  const CurrentTrackArtworkTheme({
+    super.key,
+    required this.current,
+    required this.child,
+  });
 
   final bool current;
   final Widget child;
 
   @override
-  State<_CurrentTrackArtworkTheme> createState() =>
+  State<CurrentTrackArtworkTheme> createState() =>
       _CurrentTrackArtworkThemeState();
 }
 
-class _CurrentTrackArtworkThemeState extends State<_CurrentTrackArtworkTheme> {
+class _CurrentTrackArtworkThemeState extends State<CurrentTrackArtworkTheme> {
   ProviderSubscription<String?>? _subscription;
   String? _artUri;
 
@@ -585,7 +740,7 @@ class _CurrentTrackArtworkThemeState extends State<_CurrentTrackArtworkTheme> {
   }
 
   @override
-  void didUpdateWidget(_CurrentTrackArtworkTheme oldWidget) {
+  void didUpdateWidget(CurrentTrackArtworkTheme oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.current != widget.current) _listen();
   }
@@ -671,7 +826,15 @@ class TrackGridCard extends StatelessWidget {
     this.onContextMenu,
     this.isSelected = false,
     this.semanticLabel,
+    this.coverRadius,
+    this.named = true,
   });
+
+  /// The cover's corners, in place of the thumbnails' own.
+  final double? coverRadius;
+
+  /// Whether [title] and [subtitle] show under the cover.
+  final bool named;
 
   /// Artwork, already sized to fill the square. Clipping is handled here.
   final Widget cover;
@@ -698,7 +861,10 @@ class TrackGridCard extends StatelessWidget {
     final tokens = context.tokens;
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final borderRadius = tokens.borderRadiusThumb;
+    final radius = coverRadius;
+    final borderRadius = radius == null
+        ? tokens.borderRadiusThumb
+        : BorderRadius.circular(radius);
 
     return DesktopContextMenuRegion(
       onContextMenu: onContextMenu,
@@ -717,54 +883,60 @@ class TrackGridCard extends StatelessWidget {
       label: semanticLabel,
       button: onTap != null,
       selected: isSelected,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        borderRadius: borderRadius,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AspectRatio(
-              aspectRatio: 1,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ClipRRect(borderRadius: borderRadius, child: cover),
-                  if (isSelected)
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: borderRadius,
-                        border: Border.all(
-                          color: colorScheme.primary,
-                          width: 2,
+      // A cell gives under the finger as Home's tiles do.
+      child: PhonePressable(
+        builder: (context, onPress) => InkWell(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          onHighlightChanged: onPress,
+          borderRadius: borderRadius,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AspectRatio(
+                aspectRatio: 1,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipRRect(borderRadius: borderRadius, child: cover),
+                    if (isSelected)
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: borderRadius,
+                          border: Border.all(
+                            color: colorScheme.primary,
+                            width: 2,
+                          ),
                         ),
                       ),
-                    ),
-                  ...overlays,
-                ],
-              ),
-            ),
-            SizedBox(height: tokens.gapXs + 2),
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              // Mosix's small body text is the secondary colour.
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontWeight: FontWeight.w500,
-                color: colorScheme.onSurface,
-              ),
-            ),
-            if (subtitle != null)
-              DefaultTextStyle.merge(
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall!.copyWith(
-                  color: colorScheme.onSurfaceVariant,
+                    ...overlays,
+                  ],
                 ),
-                child: subtitle!,
               ),
-          ],
+              if (named) ...[
+                SizedBox(height: tokens.gapXs + 2),
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  // Mosix's small body text is the secondary colour.
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w500,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
+              ],
+              if (named && subtitle != null)
+                DefaultTextStyle.merge(
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall!.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                  child: subtitle!,
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -799,28 +971,56 @@ class TrackGridPlayButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final colorScheme = Theme.of(context).colorScheme;
+    final mosix = context.isMosix;
 
-    return IconButton(
-      tooltip: tooltip,
-      onPressed: onPressed,
-      padding: EdgeInsets.zero,
-      alignment: AlignmentDirectional.bottomEnd,
-      style: IconButton.styleFrom(
-        minimumSize: Size.square(tokens.minTouchTarget),
+    // The button's own overlay fills the whole hit box, beside the circle, so
+    // the circle shows the state itself. Mosix has no hover fill.
+    Color circleColor(Set<WidgetState> states) {
+      final double layer =
+          states.contains(WidgetState.pressed) ||
+              states.contains(WidgetState.focused)
+          ? 0.10
+          : states.contains(WidgetState.hovered) && !mosix
+          ? 0.08
+          : 0;
+      return Color.alphaBlend(
+        colorScheme.onPrimary.withValues(alpha: layer),
+        colorScheme.primary,
+      );
+    }
+
+    return PhonePressGive(
+      enabled: onPressed != null,
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
         padding: EdgeInsets.zero,
-      ),
-      icon: Container(
-        width: compact ? compactDiameter : visualDiameter,
-        height: compact ? compactDiameter : visualDiameter,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: colorScheme.primary,
-          shape: BoxShape.circle,
-        ),
-        child: Icon(
-          icon,
-          size: compact ? 16 : 18,
-          color: colorScheme.onPrimary,
+        alignment: AlignmentDirectional.bottomEnd,
+        style:
+            IconButton.styleFrom(
+              minimumSize: Size.square(tokens.minTouchTarget),
+              padding: EdgeInsets.zero,
+              overlayColor: Colors.transparent,
+            ).copyWith(
+              foregroundBuilder: (context, states, child) => Container(
+                width: compact ? compactDiameter : visualDiameter,
+                height: compact ? compactDiameter : visualDiameter,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: circleColor(states),
+                  shape: BoxShape.circle,
+                ),
+                child: child,
+              ),
+            ),
+        // Play and pause swap as the mini player's do.
+        icon: GlyphSwap(
+          value: icon,
+          child: Icon(
+            icon,
+            size: compact ? 16 : 18,
+            color: colorScheme.onPrimary,
+          ),
         ),
       ),
     );

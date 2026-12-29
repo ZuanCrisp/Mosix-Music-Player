@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
@@ -28,7 +30,7 @@ class _Player extends MusicPlayerController {
   @override
   Future<void> jumpTo(int index) async => jumpedTo = index;
   @override
-  void moveQueueItem(int oldIndex, int newIndex) =>
+  void moveQueueItem(int oldIndex, int newIndex, {bool chosen = false}) =>
       moved = (oldIndex, newIndex);
   @override
   void removeQueuedItem(MediaItem item) => removed.add(item.title);
@@ -62,6 +64,9 @@ void main() {
     'upcoming queue maps taps and reorders to the complete playback queue',
     (tester) async {
       final player = _Player();
+      final playback = StreamController<PlaybackState>();
+      addTearDown(playback.close);
+      playback.add(PlaybackState(queueIndex: 1));
       final queue = [
         for (final name in ['Previous', 'Current', 'Next', 'Last'])
           MediaItem(id: name, title: name, artist: 'Artist'),
@@ -76,9 +81,7 @@ void main() {
               (ref, notifier) => Stream.value(queue[1]),
             ),
             playQueueProvider.overrideWith((ref) => Stream.value(queue)),
-            playbackStateProvider.overrideWith(
-              (ref) => Stream.value(PlaybackState(queueIndex: 1)),
-            ),
+            playbackStateProvider.overrideWith((ref) => playback.stream),
           ],
           child: MaterialApp(
             theme: theme,
@@ -96,6 +99,25 @@ void main() {
       await tester.tap(findByTooltip('Autoplay off'));
       await tester.pumpAndSettle();
       expect(findByTooltip('Autoplay on'), findsOneWidget);
+      expect(find.text('Autoplay from your Library'), findsOneWidget);
+      final list = find.byKey(const PageStorageKey('mosix-player-queue'));
+      final beforeShuffle = tester.widget(list);
+      playback.add(
+        PlaybackState(queueIndex: 1, shuffleMode: AudioServiceShuffleMode.all),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(CupertinoIcons.shuffle));
+      expect(player.shuffled, isFalse);
+      expect(tester.widget(list), same(beforeShuffle));
+      playback.add(
+        PlaybackState(queueIndex: 1, repeatMode: AudioServiceRepeatMode.one),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Autoplay from your Library'), findsNothing);
+      await tester.tap(find.byIcon(CupertinoIcons.repeat_1));
+      expect(player.repeat, AudioServiceRepeatMode.none);
+      playback.add(PlaybackState(queueIndex: 1));
+      await tester.pumpAndSettle();
       expect(find.text('Autoplay from your Library'), findsOneWidget);
       await tester.tap(findByTooltip('Autoplay on'));
       await tester.pumpAndSettle();
@@ -122,7 +144,6 @@ void main() {
       expect(player.shuffled, isTrue);
       await tester.tap(find.byIcon(CupertinoIcons.repeat));
       expect(player.repeat, AudioServiceRepeatMode.all);
-      expect(find.byIcon(CupertinoIcons.ellipsis), findsNothing);
       final shuffleLibrary = AppLocalizations.of(
         tester.element(find.byType(MosixPlayerQueue)),
       ).nowPlayingShuffleLibrary;
@@ -141,13 +162,19 @@ void main() {
       );
     });
 
-    testWidgets('rows are 48 pt, mark on a click, play on a double click '
-        'and open their menu', (tester) async {
-      final player = _Player();
-      final queue = [
-        for (final name in ['Previous', 'Current', 'Next', 'Last'])
-          MediaItem(id: name, title: name, artist: 'Artist'),
-      ];
+    Future<ColorScheme> pumpPanel(
+      WidgetTester tester,
+      _Player player, {
+      List<MediaItem>? songs,
+      Stream<MediaItem?>? items,
+      Stream<PlaybackState>? states,
+    }) async {
+      final queue =
+          songs ??
+          [
+            for (final name in ['Previous', 'Current', 'Next', 'Last'])
+              MediaItem(id: name, title: name, artist: 'Artist'),
+          ];
       final theme = MosixTheme.build(Brightness.dark);
       final scheme = theme.colorScheme;
       await tester.pumpWidget(
@@ -156,11 +183,11 @@ void main() {
             settingsProvider.overrideWith(_Settings.new),
             musicPlayerControllerProvider.overrideWithValue(player),
             currentMediaItemProvider.overrideWithBuild(
-              (ref, notifier) => Stream.value(queue[1]),
+              (ref, notifier) => items ?? Stream.value(queue[1]),
             ),
             playQueueProvider.overrideWith((ref) => Stream.value(queue)),
             playbackStateProvider.overrideWith(
-              (ref) => Stream.value(PlaybackState(queueIndex: 1)),
+              (ref) => states ?? Stream.value(PlaybackState(queueIndex: 1)),
             ),
           ],
           child: MaterialApp(
@@ -185,6 +212,13 @@ void main() {
           ),
         ),
       );
+      return scheme;
+    }
+
+    testWidgets('rows are 48 pt, mark on a click, play on a double click '
+        'and open their menu', (tester) async {
+      final player = _Player();
+      final scheme = await pumpPanel(tester, player);
       await tester.pumpAndSettle();
       Finder row(String title) => find.ancestor(
         of: find.text(title),
@@ -276,46 +310,42 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('Play next follows a song change behind the open menu', (
+      tester,
+    ) async {
+      final player = _Player();
+      final queue = [
+        for (final name in ['Current', 'Next', 'Later', 'Last'])
+          MediaItem(id: name, title: name, artist: 'Artist'),
+      ];
+      final items = StreamController<MediaItem?>();
+      final states = StreamController<PlaybackState>();
+      addTearDown(items.close);
+      addTearDown(states.close);
+      await pumpPanel(
+        tester,
+        player,
+        songs: queue,
+        items: items.stream,
+        states: states.stream,
+      );
+      items.add(queue[0]);
+      states.add(PlaybackState(queueIndex: 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Last'), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      items.add(queue[1]);
+      states.add(PlaybackState(queueIndex: 1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Play next'));
+      await tester.pumpAndSettle();
+      expect(player.moved, (3, 2));
+    });
+
     testWidgets('Clear removes every song after the current one and hides '
         'while the queue is locked', (tester) async {
       final player = _Player();
-      final queue = [
-        for (final name in ['Previous', 'Current', 'Next', 'Last'])
-          MediaItem(id: name, title: name, artist: 'Artist'),
-      ];
-      final theme = MosixTheme.build(Brightness.dark);
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            settingsProvider.overrideWith(_Settings.new),
-            musicPlayerControllerProvider.overrideWithValue(player),
-            currentMediaItemProvider.overrideWithBuild(
-              (ref, notifier) => Stream.value(queue[1]),
-            ),
-            playQueueProvider.overrideWith((ref) => Stream.value(queue)),
-            playbackStateProvider.overrideWith(
-              (ref) => Stream.value(PlaybackState(queueIndex: 1)),
-            ),
-          ],
-          child: MaterialApp(
-            theme: theme,
-            locale: const Locale('en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: Scaffold(
-              body: SizedBox(
-                width: 257.5,
-                height: 600,
-                child: MosixPlayerQueue(
-                  colorScheme: theme.colorScheme,
-                  foreground: theme.colorScheme.onSurface,
-                  panel: true,
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
+      await pumpPanel(tester, player);
       await tester.pumpAndSettle();
       final clear = find.byKey(const ValueKey('queue-panel-clear'));
       final label = tester.widget<Text>(

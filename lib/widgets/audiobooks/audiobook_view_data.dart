@@ -3,11 +3,13 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:mosix/providers/audiobook_provider.dart';
 import 'package:mosix/services/audiobooks/audiobook_chapters.dart';
 import 'package:mosix/services/media_chapters.dart';
 import 'package:mosix/services/media_kind.dart';
-import 'package:mosix/services/media_progress.dart';
+import 'package:mosix/utils/page_choices.dart';
+import 'package:mosix/widgets/spoken/spoken_now.dart';
 
 /// The chapters inside file [partIndex] of [book]; empty when it has none.
 typedef AudiobookPartChapters =
@@ -56,6 +58,31 @@ class AudiobookOutlineRow {
   final Duration? length;
 
   bool get isChapter => chapterIndex != null;
+}
+
+/// The row of [rows] at [position] in file [partIndex]: the last chapter
+/// started by then, or the file's first row.
+int? audiobookRowAt(
+  List<AudiobookOutlineRow> rows,
+  int partIndex,
+  Duration position,
+) {
+  // The outline follows file order, then chapter start time within a file.
+  // Find the first row after the playhead on each position update.
+  var low = 0;
+  var high = rows.length;
+  while (low < high) {
+    final middle = low + (high - low) ~/ 2;
+    final row = rows[middle];
+    if (row.partIndex < partIndex ||
+        (row.partIndex == partIndex && row.start <= position)) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  if (low > 0 && rows[low - 1].partIndex == partIndex) return low - 1;
+  return low < rows.length && rows[low].partIndex == partIndex ? low : null;
 }
 
 /// The rows of [book]: each file, or the chapters of a file that has them.
@@ -115,17 +142,6 @@ final audiobookOutlineProvider = FutureProvider.autoDispose
       return audiobookOutline(book, chapters);
     });
 
-/// The stored progress of each file of book [bookId], by queue item id,
-/// recomputed after every write to the store.
-final audiobookStoredProgressProvider = FutureProvider.autoDispose
-    .family<Map<String, MediaProgress>, String>((ref, bookId) {
-      final store = ref.watch(audiobookProgressStoreProvider);
-      void changed() => ref.invalidateSelf();
-      store.revision.addListener(changed);
-      ref.onDispose(() => store.revision.removeListener(changed));
-      return store.forCollection(bookId);
-    });
-
 /// Whether the file at [source] is still there.
 typedef AudiobookSourceCheck = Future<bool> Function(String source);
 
@@ -159,12 +175,26 @@ final audiobookMissingPartsProvider = FutureProvider.autoDispose
       };
     });
 
-/// The order of the book grid, kept while the app runs.
+/// What the page of book [bookId] reads, for a tile to start under a press.
+List<ProviderListenable<Object?>> audiobookPageReads(String bookId) => [
+  audiobookStoredProgressProvider(bookId),
+  audiobookOutlineProvider(bookId),
+  audiobookBookmarksProvider(bookId),
+  audiobookMissingPartsProvider(bookId),
+  spokenSpeedProvider(bookId),
+];
+
+/// The order of the book grid, kept on this device.
 class AudiobookSortNotifier extends Notifier<AudiobookSort> {
   @override
-  AudiobookSort build() => AudiobookSort.recent;
+  AudiobookSort build() =>
+      AudiobookSort.values.asNameMap()[PageChoices.audiobookSort] ??
+      AudiobookSort.recent;
 
-  void select(AudiobookSort sort) => state = sort;
+  void select(AudiobookSort sort) {
+    state = sort;
+    PageChoices.audiobookSort = sort.name;
+  }
 }
 
 final audiobookSortProvider =

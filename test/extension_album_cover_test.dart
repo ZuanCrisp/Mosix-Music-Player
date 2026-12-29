@@ -20,6 +20,7 @@ import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/animation_utils.dart' show SkeletonCrossfade;
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -144,11 +145,8 @@ void main() {
           thumbnail,
         );
         final pending = Completer<ui.Image>();
-        // Material also decodes a smaller copy for its blurred backdrop.
         for (final provider in [
           coverImageProvider(target, cacheWidth: dense ? 780 : 390)!,
-          if (!mosix)
-            coverImageProvider(target, cacheWidth: dense ? 273 : 192)!,
           if (target == _missing) _sample(target),
         ]) {
           cache.putIfAbsent(
@@ -225,6 +223,16 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(find.byType(AlbumScreen), findsOneWidget);
+        // The album dissolves over the loading page, whose cover sits in the
+        // same place.
+        expect(find.byType(SkeletonCrossfade), findsOneWidget);
+        expect(preview, findsWidgets);
+        expect(tester.getRect(preview.last), area);
+        await _checkCover(tester, area.center);
+        for (var frame = 0; frame < 40; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          await _checkCover(tester, area.center);
+        }
         expect(titleBone, findsNothing);
         expect(find.text('Example Album'), findsWidgets);
         expect(preview, findsWidgets);

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/providers/download_history_provider.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/services/history_database.dart';
 
 /// Rows newest first, as `getAll` orders them.
@@ -85,6 +86,11 @@ class _History extends DownloadHistoryNotifier {
   DownloadHistoryState build() => DownloadHistoryState();
 }
 
+class _EmptyCollections extends LibraryCollectionsNotifier {
+  @override
+  LibraryCollectionsState build() => LibraryCollectionsState(isLoaded: true);
+}
+
 DownloadHistoryItem _item(int index, {String quality = 'FLAC'}) =>
     DownloadHistoryItem(
       id: 'item-$index',
@@ -107,7 +113,10 @@ Future<
 >
 _loadedHistory(_StoredHistory db) async {
   final container = ProviderContainer(
-    overrides: [downloadHistoryProvider.overrideWith(() => _History(db))],
+    overrides: [
+      downloadHistoryProvider.overrideWith(() => _History(db)),
+      libraryCollectionsProvider.overrideWith(_EmptyCollections.new),
+    ],
   );
   addTearDown(container.dispose);
   final notifier = container.read(downloadHistoryProvider.notifier);
@@ -124,6 +133,36 @@ _loadedHistory(_StoredHistory db) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
+
+  for (final converted in [false, true]) {
+    final scenario = converted
+        ? 'equivalent paths still update one stored file record'
+        : 'same track metadata does not merge files from different albums';
+    test(scenario, () async {
+      final original = _item(
+        1,
+      ).copyWith(filePath: '/music/Album/Song.flac', isrc: 'SAMEISRC');
+      final incoming = _item(2).copyWith(
+        trackName: original.trackName,
+        spotifyId: original.spotifyId,
+        isrc: original.isrc,
+        albumName: converted ? original.albumName : 'Other album',
+        filePath: converted
+            ? '/music/Album/Song.opus'
+            : '/music/Other/Song.flac',
+      );
+      final db = _StoredHistory()..rows.add(original);
+      final history = await _loadedHistory(db);
+      await history.notifier.addToHistory(incoming);
+      final state = history.container.read(downloadHistoryProvider);
+      final ids = [if (!converted) incoming.id, original.id];
+      expect(db.rows.map((item) => item.id), ids);
+      expect(state.items.map((item) => item.id), ids);
+      expect(state.getByFilePath(incoming.filePath)?.id, ids.first);
+      expect(db.rows.first.filePath, incoming.filePath);
+      expect(state.totalCount, ids.length);
+    });
+  }
 
   test(
     'reusing an existing file preserves its edition on both completion paths',

@@ -11,7 +11,6 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/network_storage_screen.dart';
 import 'package:mosix/services/network_storage_service.dart';
 import 'package:mosix/theme/mosix_theme.dart';
-import 'package:mosix/widgets/app_action_button.dart';
 
 class _Storage extends NetworkStorageService {
   _Storage(this._events, this._fail);
@@ -116,10 +115,8 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final button = find.widgetWithText(
-            AppActionButton,
-            'Download to this folder',
-          );
+          // A button on Mosix, a row of the actions' group on Material.
+          final button = find.text('Download to this folder');
           await tester.ensureVisible(button);
           await tester.tap(button);
           await tester.pumpAndSettle();

@@ -4,7 +4,7 @@
   "extensionsStorageKeyringRequired": "Existing extension data needs its original key. Unlock the system keyring once, then enable unsecured storage again. Your data has been preserved.",
   "extensionsStorageKeyConflict": "The local and system keyring keys differ. Storage was not changed and both keys were preserved.",
   "extensionsStorageKeyringUnavailable": "The system keyring is unavailable or locked. Start or unlock it before switching to secure storage. Your local key has been preserved.",
-  "linkFileActionOn": "{action} on {name}",
+  "linkFileActionOn": "{action}（{name}）",
   "@linkFileActionOn": {
     "description": "File operation on a named linked computer",
     "placeholders": {
@@ -16,7 +16,7 @@
       }
     }
   },
-  "linkFileActionsDescription": "Changes apply to music files on {name}. Accepted work continues if this phone disconnects.",
+  "linkFileActionsDescription": "変更は{name}の音楽ファイルに適用されます。受け付けられた処理は、このスマートフォンの接続が切れても続きます。",
   "@linkFileActionsDescription": {
     "placeholders": {
       "name": {
@@ -24,7 +24,7 @@
       }
     }
   },
-  "linkFileDeleteConfirm": "Delete {count} {count, plural, =1{music file} other{music files}} from {name}? This removes the files from that computer's storage.",
+  "linkFileDeleteConfirm": "{name}から{count}個の音楽ファイルを削除しますか？ファイルはそのパソコンのストレージから削除されます。",
   "@linkFileDeleteConfirm": {
     "placeholders": {
       "count": {
@@ -35,11 +35,11 @@
       }
     }
   },
-  "linkFileJobs": "File changes",
+  "linkFileJobs": "ファイルの変更",
   "@linkFileJobs": {
     "description": "Title of the list of edits, conversions and deletions the phone started on the linked computer's music files"
   },
-  "linkFileJobsSubtitle": "Edits, conversions and deletions on {name}",
+  "linkFileJobsSubtitle": "{name}での編集、変換、削除",
   "@linkFileJobsSubtitle": {
     "placeholders": {
       "name": {
@@ -47,11 +47,11 @@
       }
     }
   },
-  "linkFileJobsEmpty": "No file changes yet",
-  "linkFileJobsEmptyMessage": "Edits, conversions and deletions you start on the computer's songs from this phone appear here.",
-  "linkDesktopFileJobsSubtitle": "Changes requested from your phones",
-  "linkDesktopFileJobsEmptyMessage": "Edits, conversions and deletions requested from your phones appear here.",
-  "linkFileJobRequestedBy": "From {name}",
+  "linkFileJobsEmpty": "ファイルの変更はまだありません",
+  "linkFileJobsEmptyMessage": "このスマートフォンからパソコンの曲を編集、変換、削除すると、ここに表示されます。",
+  "linkDesktopFileJobsSubtitle": "スマートフォンからリクエストされた変更",
+  "linkDesktopFileJobsEmptyMessage": "スマートフォンからリクエストされた編集、変換、削除がここに表示されます。",
+  "linkFileJobRequestedBy": "{name}から",
   "@linkFileJobRequestedBy": {
     "placeholders": {
       "name": {
@@ -59,13 +59,13 @@
       }
     }
   },
-  "linkFileJobsView": "View",
+  "linkFileJobsView": "表示",
   "@linkFileJobsView": {
     "description": "Snackbar action that opens the file changes list to see which songs failed"
   },
-  "linkFileJobsUnsupported": "Update Mosix on your computer to manage its music files from this phone.",
-  "linkFileSelectionOneDevice": "Select songs from one linked computer at a time (up to 100 songs).",
-  "linkFileJobProgress": "{finished} of {total} {total, plural, =1{song} other{songs}}",
+  "linkFileJobsUnsupported": "このスマートフォンからパソコンの音楽ファイルを管理するには、パソコンのMosixを更新してください。",
+  "linkFileSelectionOneDevice": "一度に選択できるのは、ペアリング済みのパソコン1台の曲だけです（最大100曲）。",
+  "linkFileJobProgress": "{finished}/{total}曲",
   "@linkFileJobProgress": {
     "placeholders": {
       "finished": {
@@ -76,7 +76,7 @@
       }
     }
   },
-  "linkFileJobFailedCount": "{count} failed",
+  "linkFileJobFailedCount": "{count}曲失敗",
   "@linkFileJobFailedCount": {
     "placeholders": {
       "count": {
@@ -84,7 +84,7 @@
       }
     }
   },
-  "linkFileJobFinished": "{action} finished on {name}",
+  "linkFileJobFinished": "{name}で「{action}」が完了しました",
   "@linkFileJobFinished": {
     "placeholders": {
       "action": {
@@ -95,15 +95,15 @@
       }
     }
   },
-  "linkFileDeleting": "Deleting...",
-  "linkFileReading": "Reading tags...",
-  "linkFileSavingCover": "Saving cover art...",
-  "linkFileCancelHint": "Stop after the current song",
-  "linkFileJobCancelled": "Stopped",
-  "linkFileJobQueued": "Queued",
-  "linkFileJobCompleted": "Finished",
-  "linkFileChanged": "The file changed since the preview. Preview it again before saving.",
-  "linkFileOperationFailed": "The operation could not be completed. Check the computer's logs for details.",
+  "linkFileDeleting": "削除中...",
+  "linkFileReading": "タグを読み込み中...",
+  "linkFileSavingCover": "カバー画像を保存中...",
+  "linkFileCancelHint": "処理中の曲が終わったら停止",
+  "linkFileJobCancelled": "停止しました",
+  "linkFileJobQueued": "待機中",
+  "linkFileJobCompleted": "完了",
+  "linkFileChanged": "プレビューの後にファイルが変更されました。保存する前に、もう一度プレビューしてください。",
+  "linkFileOperationFailed": "処理を完了できませんでした。詳しくは、パソコンのログを確認してください。",
   "trackBpm": "BPM",
   "trackMood": "Mood",
   "subsonicAddToLibrary": "Add server to Library",
@@ -178,7 +178,7 @@
   "@networkErrorPermission": {
     "description": "Network access error when the server denies account permissions for a shared folder; distinct from the device's local network permission"
   },
-  "networkErrorLocalPermission": "Local network access is not allowed. Allow Nearby devices for Mosix in Android app settings, then try again.",
+  "networkErrorLocalPermission": "ローカルネットワークへのアクセスが許可されていません。Androidのアプリ設定でMosixの「付近のデバイス」を許可してから、もう一度お試しください。",
   "@networkErrorLocalPermission": {
     "description": "Network access error when Android denies local network permission; Nearby devices is the Android app permission setting"
   },
@@ -280,7 +280,7 @@
   "extensionAccountRequiredValue": "Enter a value.",
   "extensionAccountInvalidNumber": "Enter a valid number.",
   "settingsPlaybackSubtitle": "Player, volume, AutoMix, and audio output",
-  "sectionPlayer": "Player",
+  "sectionPlayer": "プレイヤー",
   "sectionVolumeAndTransitions": "Volume and transitions",
   "sectionAudioOutput": "Audio output",
   "usbBitPerfect": "Hi-res and bit-perfect audio",
@@ -299,47 +299,47 @@
   "exclusiveOutputWindows": "WASAPI exclusive mode",
   "exclusiveOutputMacos": "Exclusive access (hog mode)",
   "exclusiveOutputLinux": "Direct ALSA output",
-  "exclusiveOutputDescriptionWindows": "Bypass the Windows mixer so the output follows each track's sample rate and bit depth. Other apps cannot play sound while Mosix holds the device. AutoMix and previews are off in this mode. For bit-perfect output, keep the volume at 100% with the equalizer and normalization off.",
+  "exclusiveOutputDescriptionWindows": "Bypass the Windows mixer so the output follows each track's sample rate and bit depth. Other apps cannot play sound while Mosix holds the device. The Windows volume still works: where the mixer would set it, Mosix does. AutoMix and previews are off in this mode. For bit-perfect output, keep Mosix's and Windows' volume at 100% with the equalizer and normalization off.",
   "exclusiveOutputDescriptionMacos": "Hold the output device for Mosix alone and switch it to each track's sample rate and bit depth, so Core Audio does not resample. Other apps cannot play sound while Mosix holds the device. AutoMix and previews are off in this mode. For bit-perfect output, keep the volume at 100% with the equalizer and normalization off.",
   "exclusiveOutputDescriptionLinux": "Play straight to an ALSA hardware device, bypassing PipeWire or PulseAudio, so the output follows each track's sample rate and bit depth. The device must be free: the sound server releases an idle card after a few seconds, or set its profile to Off. AutoMix and previews are off in this mode.",
   "exclusiveOutputPending": "Takes the device when a track plays.",
   "exclusiveOutputActive": "Playing in exclusive mode.",
-  "exclusiveOutputUnavailableWindows": "The device refused exclusive access, so this track plays through the Windows mixer. Close other apps using the device, or allow exclusive control in the device's Windows sound properties.",
+  "exclusiveOutputUnavailableWindows": "This device refused exclusive access or played nothing in it, so songs play through the Windows mixer on it. Mosix tries again when another output device takes over. Bluetooth headphones may refuse it; for other devices, close apps using the device, allow exclusive control in its Windows sound properties, or turn off its spatial audio.",
   "exclusiveOutputUnavailableMacos": "Another app holds the output device, so this track plays through the system mixer.",
   "exclusiveOutputUnavailableLinux": "The ALSA device is busy, usually held by the sound server, so this track plays through it. Set the card's profile to Off in the sound settings, or choose another device.",
   "exclusiveOutputDevice": "Output device",
   "exclusiveOutputDeviceFirst": "First sound card",
   "exclusiveOutputNoDevices": "No ALSA playback devices found",
-  "usbDirect": "Direct USB driver",
-  "usbDirectDescription": "Use exclusive USB audio for FLAC/WAV, DSF/DFF and WavPack DSD, with Android USB permission. Native DSD requires a recognized compatible DAC. Other PCM formats use normal playback. Applies from the next track.",
-  "usbDsdOverPcm": "DSD over PCM (DoP)",
+  "usbDirect": "USBダイレクトドライバー",
+  "usbDirectDescription": "Use exclusive USB audio with Android USB permission. FLAC, WAV, ALAC, DSF/DFF and WavPack DSD stay bit-perfect; AAC, MP3, Opus and Vorbis are decoded by the phone and sent directly. Native DSD requires a recognized compatible DAC. Applies from the next track.",
+  "usbDsdOverPcm": "DSD over PCM（DoP）",
   "usbDsdOverPcmDescription": "Enable only if your DAC explicitly supports DoP. Sends DSF/DFF and WavPack DSD inside a PCM carrier when native DSD is unavailable. An incompatible device may play noise; leave off for ordinary USB headsets.",
-  "usbDsdUnsupported": "This DSD format or connected DAC is not supported. Playback stopped.",
-  "usbPermissionDenied": "USB permission was not granted. Using normal playback.",
-  "usbBitPerfectPending": "Waiting for the next track and a compatible USB output.",
-  "usbBitPerfectNoDevice": "No USB DAC connected. Using normal audio output.",
-  "usbBitPerfectFallback": "This device or audio format does not support bit-perfect output. Using normal playback.",
-  "usbBitPerfectRouteChanged": "The USB audio route changed. Playback paused; select a track to reconnect.",
+  "usbDsdUnsupported": "このDSD形式または接続中のDACには対応していません。再生を停止しました。",
+  "usbPermissionDenied": "USBのアクセス権が許可されていません。通常の再生を使用します。",
+  "usbBitPerfectPending": "次の曲と互換性のあるUSB出力を待機しています。",
+  "usbBitPerfectNoDevice": "USB DACが接続されていません。通常の音声出力を使用します。",
+  "usbBitPerfectFallback": "このデバイスまたは音声形式はビットパーフェクト出力に対応していません。通常の再生を使用します。",
+  "usbBitPerfectRouteChanged": "USBオーディオの出力経路が変更されました。再生を一時停止しました。再接続するには曲を選んでください。",
   "upgradeIntroContinue": "続行",
-  "cacheMotionArtwork": "Offline motion covers",
+  "cacheMotionArtwork": "オフラインのモーションカバー",
   "cacheMotionArtworkDesc": "Album videos saved with downloads. Removing them keeps your music files and static covers.",
-  "nowPlayingVolume": "Volume",
+  "nowPlayingVolume": "音量",
   "@nowPlayingVolume": {
     "description": "System volume control label in the Mosix player"
   },
   "appearanceStyle": "アプリのスタイル",
-  "appearanceAccentRed": "Red (default)",
-  "appearanceAccentOrange": "Orange",
-  "appearanceAccentGreen": "Green",
-  "appearanceAccentTeal": "Teal",
-  "appearanceAccentBlue": "Blue",
-  "appearanceAccentPurple": "Purple",
-  "appearanceAccentPink": "Pink",
+  "appearanceAccentRed": "赤（デフォルト）",
+  "appearanceAccentOrange": "オレンジ",
+  "appearanceAccentGreen": "緑",
+  "appearanceAccentTeal": "青緑",
+  "appearanceAccentBlue": "青",
+  "appearanceAccentPurple": "紫",
+  "appearanceAccentPink": "ピンク",
   "appearanceGlassClarity": "ガラスの透明度",
   "appearanceGlassOutlines": "ガラスの輪郭",
   "appearanceGlassOutlinesSubtitle": "Mosixガラスの周りに装飾的な縁を表示します。オフにすると、ぼやけて屈折します。",
   "appearanceGlassClaritySubtitle": "Mosixメニューとナビゲーションの透明度を調整します。テキストコントラストは保持されます。",
-  "appearanceGlassTinted": "Tinted",
+  "appearanceGlassTinted": "色付き",
   "appearanceGlassClear": "消去",
   "appearanceGlassClearPerformance": "Very clear glass may use more power and feel less smooth on older devices. Lower clarity if needed.",
   "appearanceGlassClarityBlurOff": "Glass is opaque on this device. Turn on “{setting}” to adjust clarity.",
@@ -403,7 +403,7 @@
   "@homeRecent": {
     "description": "Section header for recent searches"
   },
-  "searchRecentlySearched": "Recently Searched",
+  "searchRecentlySearched": "最近の検索",
   "@searchRecentlySearched": {
     "description": "Section header for recent searches on the desktop Search page"
   },
@@ -429,9 +429,9 @@
   },
   "libraryRecentlyAdded": "最近追加された曲",
   "libraryDownloads": "ダウンロード",
-  "libraryNoActiveDownloads": "No active downloads",
-  "librarySearchHint": "Search your library",
-  "libraryEmptyCollection": "Your music will appear here",
+  "libraryNoActiveDownloads": "進行中のダウンロードはありません",
+  "librarySearchHint": "ライブラリ内を検索",
+  "libraryEmptyCollection": "ここに音楽が表示されます",
   "libraryFolders": "フォルダー",
   "@libraryFolders": {
     "description": "Library view that browses downloaded and scanned songs by the folders their files are in"
@@ -513,7 +513,7 @@
   "@downloadFolderTemplateDescription": {
     "description": "Help for custom download folder templates"
   },
-  "folderOrganizationCustom": "Custom template",
+  "folderOrganizationCustom": "カスタムテンプレート",
   "@folderOrganizationCustom": {
     "description": "Folder organization mode using a user-defined template"
   },
@@ -521,7 +521,7 @@
   "@folderTemplateInvalid": {
     "description": "Validation error for an invalid folder template"
   },
-  "folderTemplatePreview": "Example folder path",
+  "folderTemplatePreview": "フォルダーのパスの例",
   "@folderTemplatePreview": {
     "description": "Label for a sample expanded folder template"
   },
@@ -553,7 +553,7 @@
   "@appearanceDynamicColorSubtitle": {
     "description": "Subtitle for dynamic color"
   },
-  "appearanceHistoryView": "履歴の表示",
+  "appearanceHistoryView": "ライブラリの表示",
   "@appearanceHistoryView": {
     "description": "Layout style for history"
   },
@@ -638,7 +638,7 @@
   "trackRemoveReplayGainSuccess": "ReplayGain tags removed",
   "trackRemoveReplayGainFailed": "Failed to remove ReplayGain tags",
   "replayGainRemoving": "Removing ReplayGain...",
-  "replayGainRemoveConfirmMessage": "Remove track and album ReplayGain tags from {count} track(s)? Audio, artwork, and other metadata will be preserved.",
+  "replayGainRemoveConfirmMessage": "Remove track and album ReplayGain tags from {count} {count, plural, =1{track} other{tracks}}? Audio, artwork, and other metadata will be preserved.",
   "@replayGainRemoveConfirmMessage": {
     "placeholders": {
       "count": {
@@ -679,7 +679,7 @@
   "@replayGainBatchConfirmTitle": {
     "description": "Title of the batch ReplayGain confirmation dialog"
   },
-  "replayGainBatchConfirmMessage": "Analyze loudness and write ReplayGain tags to {count} track(s)?",
+  "replayGainBatchConfirmMessage": "Analyze loudness and write ReplayGain tags to {count} {count, plural, =1{track} other{tracks}}?",
   "@replayGainBatchConfirmMessage": {
     "description": "Message of the batch ReplayGain confirmation dialog",
     "placeholders": {
@@ -738,7 +738,7 @@
   "@optionsArtistTagModeSplitVorbisSubtitle": {
     "description": "Subtitle for split Vorbis artist tag mode"
   },
-  "optionsArtistTagModePrimary": "Primary artist only",
+  "optionsArtistTagModePrimary": "メインアーティストのみ",
   "@optionsArtistTagModePrimary": {
     "description": "Artist tag mode option that writes only the first credited artist"
   },
@@ -1109,6 +1109,9 @@
   "@setupFolderDescription": {
     "description": "Explanation for folder selection"
   },
+  "setupRestoreBackup": "バックアップを復元",
+  "setupBackupRestored": "復元しました。次に、このデバイスを設定します。",
+  "setupNoFolderPicked": "フォルダが選択されていません",
   "setupSelectFolder": "フォルダを選択",
   "@setupSelectFolder": {
     "description": "Button to select folder"
@@ -1129,7 +1132,7 @@
   "@setupNearbyEnable": {
     "description": "Setup step title and button for the Android Nearby devices permission; Nearby devices is the Android permission name"
   },
-  "setupNearbyDescription": "Mosix Link uses it to find your computer on the same network, and network storage needs it to reach a server at home.",
+  "setupNearbyDescription": "Mosix Link uses it to find your other devices on the same network, and network storage needs it to reach a server at home.",
   "@setupNearbyDescription": {
     "description": "Setup step explaining why Android's Nearby devices permission is needed"
   },
@@ -1137,7 +1140,7 @@
   "@setupNearbyGranted": {
     "description": "Setup message after the Nearby devices permission is granted"
   },
-  "permissionNearbyDevices": "Nearby devices",
+  "permissionNearbyDevices": "付近のデバイス",
   "@permissionNearbyDevices": {
     "description": "Nearby devices permission type label; use Android's name for this permission"
   },
@@ -1189,7 +1192,7 @@
   "@setupNext": {
     "description": "Next button text"
   },
-  "setupGetStarted": "Get Started",
+  "setupGetStarted": "はじめる",
   "@setupGetStarted": {
     "description": "Final setup button"
   },
@@ -1323,7 +1326,7 @@
   "@dialogImportPlaylistTitle": {
     "description": "Dialog title - import CSV playlist"
   },
-  "dialogImportPlaylistMessage": "Found {count} tracks in the playlist file. Add them to download queue?",
+  "dialogImportPlaylistMessage": "{count, plural, =1{Found 1 track in the playlist file. Add it to the download queue?} other{Found {count} tracks in the playlist file. Add them to download queue?}}",
   "csvImportTracks": "{count} tracks from CSV",
   "@csvImportTracks": {
     "description": "Label shown in quality picker for CSV import",
@@ -1389,7 +1392,7 @@
   "@duplicatesKeepBestAll": {
     "description": "Button that keeps the highest-quality copy in every duplicate group and deletes the rest"
   },
-  "duplicatesKeepBestAllMessage": "Keep the best copy of {groupCount} {groupCount, plural, =1{track} other{tracks}} and delete {count} lower-quality {count, plural, =1{copy} other{copies}}?\n\nThe deleted files will be removed from storage.",
+  "duplicatesKeepBestAllMessage": "Keep one copy of {groupCount} {groupCount, plural, =1{track} other{tracks}} and delete up to {count} other {count, plural, =1{copy} other{copies}}?",
   "@duplicatesKeepBestAllMessage": {
     "description": "Confirmation message for keeping the best copy across every duplicate group",
     "placeholders": {
@@ -1401,7 +1404,7 @@
       }
     }
   },
-  "duplicatesKeepBestMessage": "Delete {count} lower-quality copies of \"{trackName}\"?",
+  "duplicatesKeepBestMessage": "Delete up to {count} other {count, plural, =1{copy} other{copies}} of \"{trackName}\"?",
   "@duplicatesKeepBestMessage": {
     "description": "Confirmation message for the keep-best action",
     "placeholders": {
@@ -1812,7 +1815,7 @@
   "@updateDontRemind": {
     "description": "Update button - skip this version"
   },
-  "updateViewRelease": "View Release",
+  "updateViewRelease": "リリースを表示",
   "@updateViewRelease": {
     "description": "Update button - open the release page when this install cannot update itself (deb, Flatpak, no matching package)"
   },
@@ -1824,7 +1827,7 @@
   "@updateMacInstallHint": {
     "description": "Update instructions on macOS after the downloaded disk image opens"
   },
-  "updateQuitApp": "Quit Mosix",
+  "updateQuitApp": "Mosixを終了",
   "@updateQuitApp": {
     "description": "Update button on macOS - quit the app so the new version can replace it"
   },
@@ -1832,7 +1835,7 @@
   "@updateReadyToRestart": {
     "description": "Update status on Linux after the AppImage was replaced"
   },
-  "updateRestartNow": "Restart Now",
+  "updateRestartNow": "今すぐ再起動",
   "@updateRestartNow": {
     "description": "Update button on Linux - restart the app after the AppImage was replaced"
   },
@@ -2130,6 +2133,13 @@
   "@trackArtist": {
     "description": "Metadata label - artist name"
   },
+  "libraryArtistGrouping": "アーティストの分類",
+  "libraryTrackArtist": "曲のアーティスト",
+  "libraryAllArtistCredits": "すべてのアーティスト",
+  "albumQualityUpTo": "最大 {quality}",
+  "albumMixedFormats": "複数の形式",
+  "albumMixedQuality": "複数の音質",
+  "albumUnknownQuality": "音質不明",
   "trackAlbumArtist": "アルバムアーティスト",
   "@trackAlbumArtist": {
     "description": "Metadata label - album artist"
@@ -2698,6 +2708,8 @@
   "@appearanceHeroAnimationsSubtitle": {
     "description": "Subtitle for the Hero animations toggle"
   },
+  "appearancePerformanceMode": "パフォーマンスモード",
+  "appearancePerformanceModeSubtitle": "画面が動いている間、端末により高い処理速度を求めます。バッテリーセーバー中は停止します。",
   "appearanceForceBlur": "常にぼかし効果を使用",
   "@appearanceForceBlur": {
     "description": "Toggle that forces backdrop blur on even when the device profile disabled it"
@@ -2918,7 +2930,7 @@
   "@discographyAlbumsOnly": {
     "description": "Option - download only albums"
   },
-  "discographyAlbumsOnlySubtitle": "{count} tracks from {albumCount} albums",
+  "discographyAlbumsOnlySubtitle": "{count, plural, =1{1 track} other{{count} tracks}} from {albumCount, plural, =1{1 album} other{{albumCount} albums}}",
   "@discographyAlbumsOnlySubtitle": {
     "description": "Subtitle showing album tracks count",
     "placeholders": {
@@ -2934,7 +2946,7 @@
   "@discographySinglesOnly": {
     "description": "Option - download only singles"
   },
-  "discographySinglesOnlySubtitle": "{count} tracks from {albumCount} singles",
+  "discographySinglesOnlySubtitle": "{count, plural, =1{1 track} other{{count} tracks}} from {albumCount, plural, =1{1 single} other{{albumCount} singles}}",
   "@discographySinglesOnlySubtitle": {
     "description": "Subtitle showing singles tracks count",
     "placeholders": {
@@ -2983,7 +2995,7 @@
       }
     }
   },
-  "discographySkippedDownloaded": "{added} added, {skipped} already downloaded",
+  "discographySkippedDownloaded": "{added} added, {skipped} already downloaded or queued",
   "@discographySkippedDownloaded": {
     "description": "Snackbar - with skipped tracks count",
     "placeholders": {
@@ -3160,7 +3172,7 @@
   "@libraryAutoScan": {
     "description": "Setting for automatic library scanning"
   },
-  "libraryAutoScanSubtitle": "Automatically scan your library for new files",
+  "libraryAutoScanSubtitle": "新しい曲を追加し、ファイルがなくなった曲を取り除きます",
   "@libraryAutoScanSubtitle": {
     "description": "Subtitle for auto scan setting"
   },
@@ -3224,7 +3236,7 @@
   "@libraryAbout": {
     "description": "Section header for about info"
   },
-  "libraryAboutDescription": "Scans your existing music collection to detect duplicates when downloading. Supports FLAC, M4A, MP3, Opus, and OGG formats. Metadata is read from file tags when available.",
+  "libraryAboutDescription": "Scans your existing music collection to detect duplicates when downloading. Supports FLAC, ALAC, M4A, MP3, Opus, OGG, WAV, AIFF, and APE formats. Metadata is read from file tags when available.",
   "@libraryAboutDescription": {
     "description": "Description of local library feature"
   },
@@ -3287,7 +3299,7 @@
   "@libraryInLibrary": {
     "description": "Badge shown on tracks that exist in local library"
   },
-  "libraryRemovedMissingFiles": "Removed {count} missing files from library",
+  "libraryRemovedMissingFiles": "{count, plural, =1{Removed 1 missing file from library} other{Removed {count} missing files from library}}",
   "@libraryRemovedMissingFiles": {
     "description": "Snackbar after cleanup",
     "placeholders": {
@@ -3466,7 +3478,7 @@
   "@tutorialWelcomeTitle": {
     "description": "Tutorial welcome page title"
   },
-  "tutorialWelcomeDesc": "Learn how to find music with extensions, choose the quality you want, and manage downloads in Mosix.",
+  "tutorialWelcomeDesc": "Learn how to find music with extensions, choose the quality you want, and keep it in your Library.",
   "@tutorialWelcomeDesc": {
     "description": "Tutorial welcome page description"
   },
@@ -3474,7 +3486,7 @@
   "@tutorialWelcomeTip1": {
     "description": "Tutorial welcome tip 1"
   },
-  "tutorialWelcomeTip2": "Choose from the audio qualities offered by your download provider",
+  "tutorialWelcomeTip2": "Choose from the audio qualities offered by your music provider",
   "@tutorialWelcomeTip2": {
     "description": "Tutorial welcome tip 2"
   },
@@ -3494,7 +3506,7 @@
   "@tutorialDownloadTitle": {
     "description": "Tutorial download page title"
   },
-  "tutorialDownloadDesc": "Pick an available quality, start the download, and follow its progress in the queue.",
+  "tutorialDownloadDesc": "Pick a quality and save the song to listen offline. The queue shows its progress.",
   "@tutorialDownloadDesc": {
     "description": "Tutorial download page description"
   },
@@ -3502,11 +3514,11 @@
   "@tutorialLibraryTitle": {
     "description": "Tutorial library page title"
   },
-  "tutorialLibraryDesc": "Downloaded and locally scanned music is organized in your Library.",
+  "tutorialLibraryDesc": "Saved songs and music on your device are organized in your Library.",
   "@tutorialLibraryDesc": {
     "description": "Tutorial library page description"
   },
-  "tutorialLibraryTip1": "Manage active, pending, and completed downloads from the Library queue",
+  "tutorialLibraryTip1": "See which songs are saving, waiting, or already saved in the Library queue",
   "@tutorialLibraryTip1": {
     "description": "Tutorial library tip 1"
   },
@@ -3522,7 +3534,7 @@
   "@tutorialExtensionsTitle": {
     "description": "Tutorial extensions page title"
   },
-  "tutorialExtensionsDesc": "Extensions add search, download, metadata, lyrics, and other integrations.",
+  "tutorialExtensionsDesc": "Extensions add search, music sources, metadata, lyrics, and other integrations.",
   "@tutorialExtensionsDesc": {
     "description": "Tutorial extensions page description"
   },
@@ -3530,7 +3542,7 @@
   "@tutorialExtensionsTip1": {
     "description": "Tutorial extensions tip 1"
   },
-  "tutorialExtensionsTip2": "Choose providers for search, downloads, metadata, and fallbacks",
+  "tutorialExtensionsTip2": "Choose providers for search, audio, metadata, and fallbacks",
   "@tutorialExtensionsTip2": {
     "description": "Tutorial extensions tip 2"
   },
@@ -3542,11 +3554,11 @@
   "@tutorialSettingsTitle": {
     "description": "Tutorial settings page title"
   },
-  "tutorialSettingsDesc": "Fine-tune downloads, playback, Library behavior, appearance, and storage.",
+  "tutorialSettingsDesc": "Fine-tune audio quality, playback, Library behavior, appearance, and storage.",
   "@tutorialSettingsDesc": {
     "description": "Tutorial settings page description"
   },
-  "tutorialSettingsTip1": "Change download location and folder organization",
+  "tutorialSettingsTip1": "Change the storage location and folder organization",
   "@tutorialSettingsTip1": {
     "description": "Tutorial settings tip 1"
   },
@@ -3649,7 +3661,7 @@
   "@cleanupOrphanedDownloadsSubtitle": {
     "description": "Subtitle for orphaned cleanup button"
   },
-  "cleanupOrphanedDownloadsResult": "Removed {count} orphaned entries from history",
+  "cleanupOrphanedDownloadsResult": "{count, plural, =1{Removed 1 orphaned entry from history} other{Removed {count} orphaned entries from history}}",
   "@cleanupOrphanedDownloadsResult": {
     "description": "Snackbar after orphan cleanup",
     "placeholders": {
@@ -3797,7 +3809,7 @@
   "@cacheNoData": {
     "description": "Label when cache category has no data"
   },
-  "cacheSizeWithFiles": "{size} in {count} files",
+  "cacheSizeWithFiles": "{size} in {count, plural, =1{1 file} other{{count} files}}",
   "@cacheSizeWithFiles": {
     "description": "Cache size and file count",
     "placeholders": {
@@ -3869,7 +3881,7 @@
   "@cacheCleanupUnusedSubtitle": {
     "description": "Subtitle for cleanup unused data action"
   },
-  "cacheCleanupResult": "Cleanup completed: {downloadCount} orphaned downloads, {libraryCount} missing library entries",
+  "cacheCleanupResult": "Cleanup completed: {downloadCount, plural, =1{1 orphaned download} other{{downloadCount} orphaned downloads}}, {libraryCount, plural, =1{1 missing library entry} other{{libraryCount} missing library entries}}",
   "@cacheCleanupResult": {
     "description": "Snackbar after unused data cleanup",
     "placeholders": {
@@ -3985,7 +3997,7 @@
   "@trackReEnrichReviewTitle": {
     "description": "Title of the batch metadata review sheet"
   },
-  "trackReEnrichReviewSubtitle": "{changeCount} proposed changes across {trackCount} tracks",
+  "trackReEnrichReviewSubtitle": "{changeCount, plural, =1{1 proposed change} other{{changeCount} proposed changes}} across {trackCount, plural, =1{1 track} other{{trackCount} tracks}}",
   "@trackReEnrichReviewSubtitle": {
     "description": "Summary shown above proposed batch metadata changes",
     "placeholders": {
@@ -4076,7 +4088,7 @@
   "@queueFlacNoReliableMatches": {
     "description": "Snackbar when no safe FLAC redownload matches were found"
   },
-  "queueFlacQueuedWithSkipped": "Added {addedCount} tracks to queue, skipped {skippedCount}",
+  "queueFlacQueuedWithSkipped": "{addedCount, plural, =1{Added 1 track to queue} other{Added {addedCount} tracks to queue}}, skipped {skippedCount}",
   "@queueFlacQueuedWithSkipped": {
     "description": "Snackbar when some selected local tracks were queued for FLAC redownload and some were skipped",
     "placeholders": {
@@ -4140,7 +4152,7 @@
       }
     }
   },
-  "trackConvertConfirmMessageLossless": "Convert from {sourceFormat} to {targetFormat}? (Lossless — no quality loss)\n\nThe original file will be deleted after conversion.",
+  "trackConvertConfirmMessageLossless": "Convert from {sourceFormat} to {targetFormat}? (Lossless, no quality loss)\n\nThe original file will be deleted after conversion.",
   "@trackConvertConfirmMessageLossless": {
     "description": "Confirmation dialog message for lossless-to-lossless conversion",
     "placeholders": {
@@ -4164,7 +4176,7 @@
       }
     }
   },
-  "trackConvertLosslessHint": "Lossless conversion — no quality loss",
+  "trackConvertLosslessHint": "Lossless conversion, no quality loss",
   "@trackConvertLosslessHint": {
     "description": "Hint shown when converting between lossless formats"
   },
@@ -4244,7 +4256,7 @@
       }
     }
   },
-  "cueSplitSuccess": "Split into {count} tracks successfully",
+  "cueSplitSuccess": "{count, plural, =1{Split into 1 track successfully} other{Split into {count} tracks successfully}}",
   "@cueSplitSuccess": {
     "description": "Snackbar after successful CUE split",
     "placeholders": {
@@ -4273,15 +4285,21 @@
   "@collectionFoldersTitle": {
     "description": "Library section title for custom folders"
   },
-  "collectionWishlist": "Wishlist",
+  "collectionWishlist": "ウィッシュリスト",
   "@collectionWishlist": {
     "description": "Custom folder for saved tracks to download later"
   },
-  "collectionLoved": "Loved",
+  "songMenuLove": "お気に入り",
+  "songMenuLoved": "登録済み",
+  "songMenuTools": "編集と変換",
+  "songMenuSend": "送信と共有",
+  "convertSizeNow": "現在",
+  "convertSizeAbout": "約 {size}",
+  "collectionLoved": "お気に入りの曲",
   "@collectionLoved": {
     "description": "Custom folder for favorite tracks"
   },
-  "collectionFavoriteArtists": "Favorite Artists",
+  "collectionFavoriteArtists": "お気に入りのアーティスト",
   "@collectionFavoriteArtists": {
     "description": "Custom folder for favorite artists"
   },
@@ -4297,13 +4315,31 @@
   "@collectionCreatePlaylist": {
     "description": "Action to create a new playlist"
   },
-  "collectionNoPlaylistsYet": "No playlists yet",
+  "playlistPocketNew": "新しいプレイリスト",
+  "playlistPocketFind": "プレイリストを検索",
+  "playlistPocketFindOrName": "検索または新しい名前を入力",
+  "playlistPocketHeld": "{total}曲中{held}曲が追加済み",
+  "playlistSourceEmpty": "空",
+  "playlistSourceRules": "ルールから",
+  "playlistSourceFolder": "フォルダー",
+  "playlistSourceFile": "ファイル",
+  "playlistSourceMoreFolders": "その他のフォルダー",
+  "collectionNoPlaylistsYet": "プレイリストはまだありません",
   "@collectionNoPlaylistsYet": {
     "description": "Empty state title when user has no playlists"
   },
   "collectionPlaylistTracks": "{count, plural, =1{1 個のトラック} other{{count} 個のトラック}}",
   "@collectionPlaylistTracks": {
     "description": "Track count label for custom playlists",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryGenreCount": "{count, plural, =1{1 ジャンル} other{{count} ジャンル}}",
+  "@libraryGenreCount": {
+    "description": "How many genres the Library has",
     "placeholders": {
       "count": {
         "type": "int"
@@ -4357,7 +4393,7 @@
   "@collectionPlaylistRenamed": {
     "description": "Snackbar after renaming playlist"
   },
-  "collectionWishlistEmptyTitle": "Wishlist is empty",
+  "collectionWishlistEmptyTitle": "ウィッシュリストは空です",
   "@collectionWishlistEmptyTitle": {
     "description": "Wishlist empty state title"
   },
@@ -4365,7 +4401,7 @@
   "@collectionWishlistEmptySubtitle": {
     "description": "Wishlist empty state subtitle"
   },
-  "collectionLovedEmptyTitle": "Loved folder is empty",
+  "collectionLovedEmptyTitle": "お気に入りの曲はまだありません",
   "@collectionLovedEmptyTitle": {
     "description": "Loved empty state title"
   },
@@ -4373,7 +4409,7 @@
   "@collectionLovedEmptySubtitle": {
     "description": "Loved empty state subtitle"
   },
-  "collectionFavoriteArtistsEmptyTitle": "No favorite artists yet",
+  "collectionFavoriteArtistsEmptyTitle": "お気に入りのアーティストはまだいません",
   "@collectionFavoriteArtistsEmptyTitle": {
     "description": "Favorite artists empty state title"
   },
@@ -4397,7 +4433,7 @@
   "@collectionRemoveFromFolder": {
     "description": "Tooltip for removing track from wishlist/loved folder"
   },
-  "collectionAddedToLoved": "\"{trackName}\" added to Loved",
+  "collectionAddedToLoved": "「{trackName}」をお気に入りの曲に追加しました",
   "@collectionAddedToLoved": {
     "description": "Snackbar after adding track to loved folder",
     "placeholders": {
@@ -4406,7 +4442,7 @@
       }
     }
   },
-  "collectionRemovedFromLoved": "\"{trackName}\" removed from Loved",
+  "collectionRemovedFromLoved": "「{trackName}」をお気に入りの曲から削除しました",
   "@collectionRemovedFromLoved": {
     "description": "Snackbar after removing track from loved folder",
     "placeholders": {
@@ -4415,7 +4451,7 @@
       }
     }
   },
-  "collectionAddedToWishlist": "\"{trackName}\" added to Wishlist",
+  "collectionAddedToWishlist": "「{trackName}」をウィッシュリストに追加しました",
   "@collectionAddedToWishlist": {
     "description": "Snackbar after adding track to wishlist",
     "placeholders": {
@@ -4424,7 +4460,7 @@
       }
     }
   },
-  "collectionRemovedFromWishlist": "\"{trackName}\" removed from Wishlist",
+  "collectionRemovedFromWishlist": "「{trackName}」をウィッシュリストから削除しました",
   "@collectionRemovedFromWishlist": {
     "description": "Snackbar after removing track from wishlist",
     "placeholders": {
@@ -4433,7 +4469,7 @@
       }
     }
   },
-  "collectionAddedToFavoriteArtists": "\"{artistName}\" added to Favorite Artists",
+  "collectionAddedToFavoriteArtists": "「{artistName}」をお気に入りのアーティストに追加しました",
   "@collectionAddedToFavoriteArtists": {
     "description": "Snackbar after adding artist to favorite artists",
     "placeholders": {
@@ -4442,7 +4478,7 @@
       }
     }
   },
-  "collectionRemovedFromFavoriteArtists": "\"{artistName}\" removed from Favorite Artists",
+  "collectionRemovedFromFavoriteArtists": "「{artistName}」をお気に入りのアーティストから削除しました",
   "@collectionRemovedFromFavoriteArtists": {
     "description": "Snackbar after removing artist from favorite artists",
     "placeholders": {
@@ -4451,11 +4487,11 @@
       }
     }
   },
-  "trackOptionAddToLoved": "Add to Loved",
+  "trackOptionAddToLoved": "お気に入りの曲に追加",
   "@trackOptionAddToLoved": {
     "description": "Bottom sheet action label - add track to loved folder"
   },
-  "trackOptionRemoveFromLoved": "Remove from Loved",
+  "trackOptionRemoveFromLoved": "お気に入りの曲から削除",
   "@trackOptionRemoveFromLoved": {
     "description": "Bottom sheet action label - remove track from loved folder"
   },
@@ -4463,15 +4499,15 @@
   "@trackOptionAddToWishlist": {
     "description": "Bottom sheet action label - add track to wishlist"
   },
-  "trackOptionRemoveFromWishlist": "ウィッシュから削除",
+  "trackOptionRemoveFromWishlist": "ウィッシュリストから削除",
   "@trackOptionRemoveFromWishlist": {
     "description": "Bottom sheet action label - remove track from wishlist"
   },
-  "artistOptionAddToFavorites": "Add to Favorite Artists",
+  "artistOptionAddToFavorites": "お気に入りのアーティストに追加",
   "@artistOptionAddToFavorites": {
     "description": "Action label - add artist to favorite artists"
   },
-  "artistOptionRemoveFromFavorites": "Remove from Favorite Artists",
+  "artistOptionRemoveFromFavorites": "お気に入りのアーティストから削除",
   "@artistOptionRemoveFromFavorites": {
     "description": "Action label - remove artist from favorite artists"
   },
@@ -4515,7 +4551,7 @@
       }
     }
   },
-  "selectionBatchConvertConfirmMessageLossless": "Convert {count} {count, plural, =1{track} other{tracks}} to {format}? (Lossless — no quality loss)\n\nOriginal files will be deleted after conversion.",
+  "selectionBatchConvertConfirmMessageLossless": "Convert {count} {count, plural, =1{track} other{tracks}} to {format}? (Lossless, no quality loss)\n\nOriginal files will be deleted after conversion.",
   "@selectionBatchConvertConfirmMessageLossless": {
     "description": "Confirmation dialog message for lossless batch conversion",
     "placeholders": {
@@ -4539,7 +4575,7 @@
       }
     }
   },
-  "selectionBatchConvertSuccess": "Converted {success} of {total} tracks to {format}",
+  "selectionBatchConvertSuccess": "Converted {success} of {total} {total, plural, =1{track} other{tracks}} to {format}",
   "@selectionBatchConvertSuccess": {
     "description": "Snackbar after batch conversion completes",
     "placeholders": {
@@ -4617,23 +4653,15 @@
   "@lyricsProviderLrclibDesc": {
     "description": "Description for LRCLIB provider"
   },
-  "lyricsProviderNeteaseDesc": "NetEase Cloud Music (good for Asian songs)",
-  "@lyricsProviderNeteaseDesc": {
-    "description": "Description for Netease provider"
-  },
-  "lyricsProviderMusixmatchDesc": "Largest lyrics database (multi-language)",
-  "@lyricsProviderMusixmatchDesc": {
-    "description": "Description for Musixmatch provider"
-  },
-  "lyricsProviderAppleMusicDesc": "Word-by-word synced lyrics (via proxy)",
-  "@lyricsProviderAppleMusicDesc": {
-    "description": "Description for Apple Music provider"
+  "lyricsProviderPaxsenixDesc": "Paxsenix による Apple Music の単語ごとの歌詞",
+  "@lyricsProviderPaxsenixDesc": {
+    "description": "Description for the Paxsenix provider, which sends Apple Music lyrics"
   },
   "lyricsProviderQqMusicDesc": "QQ Music (good for Chinese songs, direct API)",
   "@lyricsProviderQqMusicDesc": {
     "description": "Description for QQ Music provider"
   },
-  "lyricsProviderLyricsPlusDesc": "Word-by-word karaoke lyrics (Apple/Musixmatch/Spotify/QQ, via proxy)",
+  "lyricsProviderLyricsPlusDesc": "Word-by-word karaoke lyrics (Apple/Musixmatch/Spotify/QQ)",
   "@lyricsProviderLyricsPlusDesc": {
     "description": "Description for LyricsPlus provider"
   },
@@ -4705,7 +4733,7 @@
   "@backupImportSectionTitle": {
     "description": "Section title for the import/restore card"
   },
-  "backupImportSectionDescription": "Pick a backup file to restore your data. This replaces the current settings, history and library on this device.",
+  "backupImportSectionDescription": "Pick a backup file to restore your data. This replaces the current settings and library on this device. Download history can be merged or replaced.",
   "@backupImportSectionDescription": {
     "description": "Description for the restore action"
   },
@@ -4840,7 +4868,7 @@
   "@tooltipAddToPlaylist": {
     "description": "Tooltip for the Add to Playlist button"
   },
-  "snackbarRemovedTracksFromLoved": "Removed {count} tracks from Loved",
+  "snackbarRemovedTracksFromLoved": "{count}曲をお気に入りの曲から削除しました",
   "@snackbarRemovedTracksFromLoved": {
     "description": "Snackbar after removing multiple tracks from Loved folder",
     "placeholders": {
@@ -4849,7 +4877,7 @@
       }
     }
   },
-  "snackbarAddedTracksToLoved": "Added {count} tracks to Loved",
+  "snackbarAddedTracksToLoved": "{count}曲をお気に入りの曲に追加しました",
   "@snackbarAddedTracksToLoved": {
     "description": "Snackbar after adding multiple tracks to Loved folder",
     "placeholders": {
@@ -4862,7 +4890,7 @@
   "@dialogDownloadAllTitle": {
     "description": "Dialog title for bulk download confirmation"
   },
-  "dialogDownloadAllMessage": "Download {count} tracks?",
+  "dialogDownloadAllMessage": "{count, plural, =1{Download 1 track?} other{Download {count} tracks?}}",
   "@dialogDownloadAllMessage": {
     "description": "Body of the Download All confirmation dialog",
     "placeholders": {
@@ -5016,30 +5044,6 @@
   "@downloadEmbedLyricsDisabled": {
     "description": "Subtitle when lyrics embedding is blocked by metadata toggle"
   },
-  "downloadNeteaseIncludeTranslation": "Netease: Include Translation",
-  "@downloadNeteaseIncludeTranslation": {
-    "description": "Setting to include translated lyrics from Netease"
-  },
-  "downloadNeteaseIncludeTranslationEnabled": "Chinese translation lines included",
-  "@downloadNeteaseIncludeTranslationEnabled": {
-    "description": "Subtitle when Netease translation is on"
-  },
-  "downloadNeteaseIncludeTranslationDisabled": "Original lyrics only",
-  "@downloadNeteaseIncludeTranslationDisabled": {
-    "description": "Subtitle when Netease translation is off"
-  },
-  "downloadNeteaseIncludeRomanization": "Netease: Include Romanization",
-  "@downloadNeteaseIncludeRomanization": {
-    "description": "Setting to include romanized lyrics from Netease"
-  },
-  "downloadNeteaseIncludeRomanizationEnabled": "Romanization lines included",
-  "@downloadNeteaseIncludeRomanizationEnabled": {
-    "description": "Subtitle when Netease romanization is on"
-  },
-  "downloadNeteaseIncludeRomanizationDisabled": "No romanization",
-  "@downloadNeteaseIncludeRomanizationDisabled": {
-    "description": "Subtitle when Netease romanization is off"
-  },
   "downloadAppleQqMultiPerson": "Apple / QQ: Multi-Person Lyrics",
   "@downloadAppleQqMultiPerson": {
     "description": "Setting for word-by-word multi-person lyrics from Apple Music and QQ Music"
@@ -5064,14 +5068,6 @@
   "@downloadAppleElrcWordSyncDisabled": {
     "description": "Subtitle when Apple Music eLRC word sync is disabled"
   },
-  "downloadMusixmatchLanguage": "Musixmatch Language",
-  "@downloadMusixmatchLanguage": {
-    "description": "Setting for Musixmatch lyrics translation language"
-  },
-  "downloadMusixmatchLanguageAuto": "Auto (original language)",
-  "@downloadMusixmatchLanguageAuto": {
-    "description": "Subtitle when no language is set"
-  },
   "downloadFilterContributing": "Filter Contributing Artists",
   "@downloadFilterContributing": {
     "description": "Setting to strip contributing artists from Album Artist folder name"
@@ -5087,22 +5083,6 @@
   "downloadProvidersNoneEnabled": "No providers enabled",
   "@downloadProvidersNoneEnabled": {
     "description": "Shown when no lyrics providers are active"
-  },
-  "downloadMusixmatchLanguageCode": "Language code",
-  "@downloadMusixmatchLanguageCode": {
-    "description": "Label for Musixmatch language input field"
-  },
-  "downloadMusixmatchLanguageHint": "e.g. en, de, ja",
-  "@downloadMusixmatchLanguageHint": {
-    "description": "Placeholder for Musixmatch language input"
-  },
-  "downloadMusixmatchLanguageDesc": "Enter a BCP-47 language code (e.g. en, de, ja) to request translated lyrics from Musixmatch.",
-  "@downloadMusixmatchLanguageDesc": {
-    "description": "Description in Musixmatch language picker"
-  },
-  "downloadMusixmatchAuto": "Auto",
-  "@downloadMusixmatchAuto": {
-    "description": "Button to clear Musixmatch language (use auto)"
   },
   "downloadNetworkAnySubtitle": "Use WiFi or mobile data",
   "@downloadNetworkAnySubtitle": {
@@ -5649,19 +5629,19 @@
   "@audioAnalysisRescanning": {
     "description": "Loading text while audio is being re-analyzed after an explicit refresh"
   },
-  "extensionsHomeFeedProvider": "Home Feed Provider",
+  "extensionsHomeFeedProvider": "Search Feed Provider",
   "@extensionsHomeFeedProvider": {
     "description": "Extensions page - label for home feed provider selector"
   },
-  "extensionsHomeFeedCountry": "Home feed country",
+  "extensionsHomeFeedCountry": "Search feed country",
   "@extensionsHomeFeedCountry": {
     "description": "Country picker for the active Home feed extension"
   },
-  "extensionsHomeFeedCountryDescription": "Choose a country's Home recommendations without a VPN.",
+  "extensionsHomeFeedCountryDescription": "Choose a country's recommendations without a VPN.",
   "@extensionsHomeFeedCountryDescription": {
     "description": "Help for choosing regional Home recommendations"
   },
-  "extensionsHomeFeedDescription": "Choose which extension provides the home feed on the main screen",
+  "extensionsHomeFeedDescription": "Choose which extension fills the Search page before you type",
   "@extensionsHomeFeedDescription": {
     "description": "Extensions page - description for home feed provider picker"
   },
@@ -5677,11 +5657,11 @@
   "@extensionsHomeFeedOff": {
     "description": "Extensions page - home feed provider option: off"
   },
-  "extensionsHomeFeedOffSubtitle": "Do not show the home feed on the main screen",
+  "extensionsHomeFeedOffSubtitle": "Do not show a feed on the Search page",
   "@extensionsHomeFeedOffSubtitle": {
     "description": "Extensions page - subtitle for off home feed option"
   },
-  "extensionsHomeFeedUse": "Use {extensionName} home feed",
+  "extensionsHomeFeedUse": "Use the {extensionName} feed",
   "@extensionsHomeFeedUse": {
     "description": "Extensions page - subtitle for a specific extension home feed option",
     "placeholders": {
@@ -5880,7 +5860,7 @@
   "@notifLibraryScanComplete": {
     "description": "Notification title when library scan finishes"
   },
-  "notifLibraryScanCompleteBody": "{count} tracks indexed",
+  "notifLibraryScanCompleteBody": "{count, plural, =1{1 track indexed} other{{count} tracks indexed}}",
   "@notifLibraryScanCompleteBody": {
     "description": "Notification body for library scan complete - number of indexed tracks",
     "placeholders": {
@@ -5898,7 +5878,7 @@
       }
     }
   },
-  "notifLibraryScanErrors": "{count} errors",
+  "notifLibraryScanErrors": "{count, plural, =1{1 error} other{{count} errors}}",
   "@notifLibraryScanErrors": {
     "description": "Library scan complete suffix - error count",
     "placeholders": {
@@ -5985,7 +5965,7 @@
   "@searchTracks": {
     "description": "Search filter label - tracks"
   },
-  "homeSearchHintDefault": "Paste supported URL or search...",
+  "homeSearchHintDefault": "Search or paste a supported URL...",
   "@homeSearchHintDefault": {
     "description": "Default placeholder for the main search field on Home"
   },
@@ -6014,15 +5994,15 @@
   "@tutorialSearchHint": {
     "description": "Placeholder shown in the tutorial search demo"
   },
-  "tutorialDownloadCompletedSemantics": "Download completed",
+  "tutorialDownloadCompletedSemantics": "Song saved",
   "@tutorialDownloadCompletedSemantics": {
     "description": "Accessibility label for completed download state in tutorial demo"
   },
-  "tutorialDownloadInProgressSemantics": "Download in progress",
+  "tutorialDownloadInProgressSemantics": "Saving song",
   "@tutorialDownloadInProgressSemantics": {
     "description": "Accessibility label for active download state in tutorial demo"
   },
-  "tutorialStartDownloadSemantics": "Start download",
+  "tutorialStartDownloadSemantics": "Save song",
   "@tutorialStartDownloadSemantics": {
     "description": "Accessibility label for idle download button in tutorial demo"
   },
@@ -6034,7 +6014,7 @@
   "@optionsEmbedMetadataSubtitleOn": {
     "description": "Subtitle when metadata embedding is enabled"
   },
-  "optionsEmbedMetadataSubtitleOff": "Disabled (advanced): skip all metadata embedding",
+  "optionsEmbedMetadataSubtitleOff": "Disabled: skip all metadata embedding",
   "@optionsEmbedMetadataSubtitleOff": {
     "description": "Subtitle when metadata embedding is disabled"
   },
@@ -6126,7 +6106,7 @@
   "@nowPlayingRepeatOne": {
     "description": "Repeat toggle tooltip when the current track repeats"
   },
-  "queueNetworkFailedOffline": "{count} downloads failed while offline",
+  "queueNetworkFailedOffline": "{count, plural, =1{1 download failed while offline} other{{count} downloads failed while offline}}",
   "@queueNetworkFailedOffline": {
     "description": "Snackbar shown when connectivity returns and network-failed downloads can be retried",
     "placeholders": {
@@ -6155,7 +6135,7 @@
   "@queueRateLimitMessage": {
     "description": "Explanation shown on a failed queue item when the download service rate limits requests"
   },
-  "appearanceSelectAccentColor": "Select accent color {hex}",
+  "appearanceSelectAccentColor": "アクセントカラー {hex} を選択",
   "@appearanceSelectAccentColor": {
     "description": "Accessibility label for picking an accent color",
     "placeholders": {
@@ -6342,7 +6322,7 @@
       }
     }
   },
-  "settingsFiles": "Files & Folders",
+  "settingsFiles": "ファイルとフォルダ",
   "@settingsFiles": {
     "description": "Settings menu item - file and folder settings"
   },
@@ -6930,19 +6910,19 @@
   "@libraryPlayback": {
     "description": "Section header for playback settings in library settings"
   },
-  "libraryExternalPlayer": "External player",
+  "libraryExternalPlayer": "外部プレイヤーの使用",
   "@libraryExternalPlayer": {
     "description": "Setting option to use an external music player"
   },
-  "libraryExternalPlayerSubtitle": "Recommended for listening, best quality, gapless playback, EQ, and wider format support",
+  "libraryExternalPlayerSubtitle": "別の音楽アプリで再生します。",
   "@libraryExternalPlayerSubtitle": {
     "description": "Subtitle for external player option"
   },
-  "libraryBuiltInPreviewPlayer": "Built-in player",
+  "libraryBuiltInPreviewPlayer": "内蔵プレイヤーを使用",
   "@libraryBuiltInPreviewPlayer": {
     "description": "Setting option to use the built-in preview player"
   },
-  "libraryBuiltInPreviewPlayerSubtitle": "Play your music right inside Mosix",
+  "libraryBuiltInPreviewPlayerSubtitle": "Mosix内で音楽を再生します。",
   "@libraryBuiltInPreviewPlayerSubtitle": {
     "description": "Subtitle for built-in preview player option"
   },
@@ -6958,7 +6938,7 @@
   "@nowPlayingMinimize": {
     "description": "Tooltip for minimizing the now playing screen"
   },
-  "nowPlayingUpNext": "Up next",
+  "nowPlayingUpNext": "次に再生",
   "nowPlayingAudioOutput": "Audio Output",
   "nowPlayingWrittenBy": "Written by: {writers}",
   "@nowPlayingWrittenBy": {
@@ -7003,7 +6983,7 @@
   "@nowPlayingSleepTimer": {
     "description": "Menu item and sheet title for the playback sleep timer"
   },
-  "nowPlayingSleepTimerActive": "Ends at {time}",
+  "nowPlayingSleepTimerActive": "{time}に終了",
   "@nowPlayingSleepTimerActive": {
     "description": "Active sleep timer deadline shown in the player menu",
     "placeholders": {
@@ -7012,7 +6992,7 @@
       }
     }
   },
-  "nowPlayingSleepTimerMinutes": "{minutes, plural, =1{1 minute} other{{minutes} minutes}}",
+  "nowPlayingSleepTimerMinutes": "{minutes, plural, other{{minutes}分}}",
   "@nowPlayingSleepTimerMinutes": {
     "description": "Duration choice for the playback sleep timer",
     "placeholders": {
@@ -7021,11 +7001,11 @@
       }
     }
   },
-  "nowPlayingSleepTimerOff": "Turn off sleep timer",
+  "nowPlayingSleepTimerOff": "スリープタイマーをオフにする",
   "@nowPlayingSleepTimerOff": {
     "description": "Action to cancel the active playback sleep timer"
   },
-  "nowPlayingSleepTimerSet": "Sleep timer set for {duration}",
+  "nowPlayingSleepTimerSet": "スリープタイマーを{duration}に設定しました",
   "@nowPlayingSleepTimerSet": {
     "description": "Confirmation after setting the playback sleep timer",
     "placeholders": {
@@ -7034,10 +7014,35 @@
       }
     }
   },
-  "nowPlayingSleepTimerCancelled": "Sleep timer turned off",
+  "nowPlayingSleepTimerCancelled": "スリープタイマーをオフにしました",
   "@nowPlayingSleepTimerCancelled": {
     "description": "Confirmation after cancelling the playback sleep timer"
   },
+  "nowPlayingSleepTimerEndOfSong": "曲の終わり",
+  "nowPlayingSleepTimerEndOfSongActive": "この曲のあとで終了",
+  "nowPlayingSleepTimerEndOfSongSet": "この曲が終わると一時停止します",
+  "playerSleepEndOfEpisode": "エピソードの終わり",
+  "playerSleepEndOfPart": "このパートの終わり",
+  "playerSleepEndOfChapter": "チャプターの終わり",
+  "playerSleepEndOfEpisodeActive": "このエピソードのあとで終了",
+  "playerSleepEndOfPartActive": "このパートのあとで終了",
+  "playerSleepEndOfChapterActive": "このチャプターのあとで終了",
+  "playerSleepEndOfEpisodeSet": "このエピソードが終わると一時停止します",
+  "playerSleepEndOfPartSet": "このパートが終わると一時停止します",
+  "playerSleepEndOfChapterSet": "このチャプターが終わると一時停止します",
+  "nowPlayingSleepTimerTurnHint": "花を回すか、時間を選んでください",
+  "nowPlayingSleepTimerWheelHint": "花の上でスクロールするか、分数を入力",
+  "nowPlayingSleepTimerPreview": "{minutes}分、{time}まで",
+  "nowPlayingSleepTimerMusicStopsAt": "音楽は{time}に止まります",
+  "nowPlayingSleepTimerStopsAt": "再生は{time}に止まります",
+  "nowPlayingSleepTimerShortMinutes": "{minutes}分",
+  "nowPlayingSleepTimerAddMinutes": "+{minutes}分",
+  "nowPlayingSleepTimerTurnOff": "オフにする",
+  "nowPlayingSleepTimerUnitMinutes": "{minutes, plural, other{分}}",
+  "nowPlayingSleepTimerUnitOff": "オフ",
+  "nowPlayingSleepTimerUnitLeft": "残り",
+  "nowPlayingSleepTimerGoodNight": "おやすみなさい",
+  "nowPlayingSleepTimerPaused": "スリープタイマーで一時停止",
   "nowPlayingOpenInExternalPlayer": "Open in external player",
   "@nowPlayingOpenInExternalPlayer": {
     "description": "Menu item to open the current track in an external player"
@@ -7069,6 +7074,10 @@
   },
   "nowPlayingHidePronunciation": "Hide Pronunciation",
   "nowPlayingShowPronunciation": "Show Pronunciation",
+  "lyricsRomanizedMainLine": "ローマ字をメイン行に表示",
+  "lyricsOriginalMainLine": "原文をメイン行に表示",
+  "nowPlayingHideOriginal": "原文を隠す",
+  "nowPlayingShowOriginal": "原文を表示",
   "nowPlayingHideTranslation": "Hide Translation",
   "nowPlayingShowTranslation": "Show Translation",
   "@nowPlayingNoLyrics": {
@@ -7278,7 +7287,7 @@
   "@lyricsAiRomanize": {
     "description": "AI translation switch that also asks for romanized lyrics"
   },
-  "lyricsAiRomanizeSubtitle": "Shows how lyrics in other alphabets are sung, such as romaji for Japanese or pinyin for Chinese",
+  "lyricsAiRomanizeSubtitle": "Also romanizes the lines this device can't, such as Japanese kanji, Thai or Arabic",
   "@lyricsAiRomanizeSubtitle": {
     "description": "Subtitle of the AI romanization switch"
   },
@@ -7388,27 +7397,27 @@
   "@nowPlayingNoMetadata": {
     "description": "Empty state when track metadata cannot be loaded"
   },
-  "linkDevicesTitle": "Devices",
+  "linkDevicesTitle": "デバイス",
   "@linkDevicesTitle": {
     "description": "Mosix Link: title and button tooltip of the phone sheet that controls the paired desktop app"
   },
-  "linkConnectionConnected": "Connected",
+  "linkConnectionConnected": "接続済み",
   "@linkConnectionConnected": {
     "description": "Mosix Link: the phone is connected to the paired desktop"
   },
-  "linkConnectionConnecting": "Connecting",
+  "linkConnectionConnecting": "接続中",
   "@linkConnectionConnecting": {
     "description": "Mosix Link: the phone is connecting to the paired desktop"
   },
-  "linkConnectionDisconnected": "Not connected",
+  "linkConnectionDisconnected": "未接続",
   "@linkConnectionDisconnected": {
     "description": "Mosix Link: the paired desktop cannot be reached"
   },
-  "linkThisPhone": "This phone",
+  "linkThisPhone": "このスマートフォン",
   "@linkThisPhone": {
     "description": "Mosix Link: the phone's own row in the Devices sheet; choosing it plays music here again"
   },
-  "linkPlayingOn": "Playing on {name}",
+  "linkPlayingOn": "{name}で再生中",
   "@linkPlayingOn": {
     "description": "Mosix Link: shown in the player while the paired desktop plays in the phone's place",
     "placeholders": {
@@ -7417,7 +7426,7 @@
       }
     }
   },
-  "linkDesktopDownloads": "Downloads on {name}",
+  "linkDesktopDownloads": "{name}のダウンロード",
   "@linkDesktopDownloads": {
     "description": "Mosix Link: heading of the paired desktop's download queue",
     "placeholders": {
@@ -7426,7 +7435,7 @@
       }
     }
   },
-  "linkHandoffStarted": "Playing on {name}",
+  "linkHandoffStarted": "{name}で再生中",
   "@linkHandoffStarted": {
     "description": "Mosix Link: the paired desktop took over the phone's queue",
     "placeholders": {
@@ -7435,7 +7444,7 @@
       }
     }
   },
-  "linkHandoffSending": "Sending this song to {name}...",
+  "linkHandoffSending": "この曲を{name}に送信中...",
   "@linkHandoffSending": {
     "description": "Mosix Link: the phone uploads the current song, which the paired desktop lacks, before it plays there",
     "placeholders": {
@@ -7444,7 +7453,7 @@
       }
     }
   },
-  "linkHandoffMissing": "Playing on {name}. Not found there: {titles}",
+  "linkHandoffMissing": "{name}で再生中です。見つからない曲：{titles}",
   "@linkHandoffMissing": {
     "description": "Mosix Link: the paired desktop took over the phone's queue but lacks some tracks, listed by title",
     "placeholders": {
@@ -7456,7 +7465,7 @@
       }
     }
   },
-  "linkHandoffNotFound": "{name} has none of these tracks",
+  "linkHandoffNotFound": "これらの曲は{name}にありません",
   "@linkHandoffNotFound": {
     "description": "Mosix Link: the paired desktop has none of the tracks in the phone's queue",
     "placeholders": {
@@ -7465,11 +7474,11 @@
       }
     }
   },
-  "linkHandoffNothingPlaying": "Nothing is playing on this phone",
+  "linkHandoffNothingPlaying": "このスマートフォンでは何も再生されていません",
   "@linkHandoffNothingPlaying": {
     "description": "Mosix Link: Play on desktop needs a track playing on the phone"
   },
-  "linkContinueSkipped": "Not on this phone: {titles}",
+  "linkContinueSkipped": "このスマートフォンにない曲：{titles}",
   "@linkContinueSkipped": {
     "description": "Mosix Link: tracks of the desktop queue the phone could not play, listed by title",
     "placeholders": {
@@ -7478,11 +7487,11 @@
       }
     }
   },
-  "linkContinueNotFound": "None of these tracks are on this phone",
+  "linkContinueNotFound": "これらの曲はこのスマートフォンにありません",
   "@linkContinueNotFound": {
     "description": "Mosix Link: the phone has none of the tracks of the desktop queue"
   },
-  "linkRequestFailed": "Could not reach {name}",
+  "linkRequestFailed": "{name}に接続できませんでした",
   "@linkRequestFailed": {
     "description": "Mosix Link: a request to the paired desktop failed",
     "placeholders": {
@@ -7491,7 +7500,7 @@
       }
     }
   },
-  "linkDownloadOnDesktop": "Download on {name}",
+  "linkDownloadOnDesktop": "{name}でダウンロード",
   "@linkDownloadOnDesktop": {
     "description": "Mosix Link: queues a track, album or link for download in the paired desktop app",
     "placeholders": {
@@ -7500,7 +7509,7 @@
       }
     }
   },
-  "linkDownloadQueuedOnDesktop": "{count, plural, =1{Queued 1 track on {name}} other{Queued {count} tracks on {name}}}",
+  "linkDownloadQueuedOnDesktop": "{name}のダウンロードキューに{count}曲を追加しました",
   "@linkDownloadQueuedOnDesktop": {
     "description": "Mosix Link: the paired desktop queued downloads",
     "placeholders": {
@@ -7512,7 +7521,7 @@
       }
     }
   },
-  "linkOpenOnDesktop": "Open on {name}",
+  "linkOpenOnDesktop": "{name}で開く",
   "@linkOpenOnDesktop": {
     "description": "Mosix Link: opens a shared link in the paired desktop app",
     "placeholders": {
@@ -7521,7 +7530,7 @@
       }
     }
   },
-  "linkOpenedOnDesktop": "Opened on {name}",
+  "linkOpenedOnDesktop": "{name}で開きました",
   "@linkOpenedOnDesktop": {
     "description": "Mosix Link: the paired desktop opened the link",
     "placeholders": {
@@ -7530,7 +7539,7 @@
       }
     }
   },
-  "linkSendToDesktop": "Send to {name}",
+  "linkSendToDesktop": "{name}に送信",
   "@linkSendToDesktop": {
     "description": "Mosix Link: action on a shared link that offers to open or download it on the paired desktop",
     "placeholders": {
@@ -7539,7 +7548,7 @@
       }
     }
   },
-  "linkSaveToPhone": "Save to this phone",
+  "linkSaveToPhone": "このスマートフォンに保存",
   "@linkSaveToPhone": {
     "description": "Mosix Link: downloads songs of the paired desktop's library into the phone's download folder"
   },
@@ -7565,11 +7574,11 @@
       }
     }
   },
-  "linkSaveToPhoneCancelled": "Saving stopped",
+  "linkSaveToPhoneCancelled": "保存を停止しました",
   "@linkSaveToPhoneCancelled": {
     "description": "Mosix Link: the listener cancelled saving desktop songs to the phone"
   },
-  "linkTransferPhoneReceiving": "{count, plural, =1{Saving {title} from {name}} other{Saving {count} songs from {name}}}",
+  "linkTransferPhoneReceiving": "{count, plural, =1{{name}から「{title}」を保存中} other{{name}から{count}曲を保存中}}",
   "@linkTransferPhoneReceiving": {
     "description": "Mosix Link: snackbar and notification when the phone starts copying songs from the paired computer into its download folder; title is the song's title when there is one song",
     "placeholders": {
@@ -7584,7 +7593,7 @@
       }
     }
   },
-  "linkTransferPhoneOffered": "{count, plural, =1{{name} is sending {title} to this phone} other{{name} is sending {count} songs to this phone}}",
+  "linkTransferPhoneOffered": "{count, plural, =1{{name}がこのスマートフォンに「{title}」を送信しています} other{{name}がこのスマートフォンに{count}曲を送信しています}}",
   "@linkTransferPhoneOffered": {
     "description": "Mosix Link: snackbar when the paired computer starts sending songs to the phone; title is the song's title when there is one song",
     "placeholders": {
@@ -7599,11 +7608,11 @@
       }
     }
   },
-  "linkTransferPhoneView": "View",
+  "linkTransferPhoneView": "表示",
   "@linkTransferPhoneView": {
     "description": "Mosix Link: snackbar action that opens the list of song transfers"
   },
-  "linkTransferPhoneWith": "Transfer with {name}",
+  "linkTransferPhoneWith": "{name}との転送",
   "@linkTransferPhoneWith": {
     "description": "Mosix Link: tooltip and sheet title of a playlist's button that sends its songs to the paired computer or saves the computer's songs to the phone",
     "placeholders": {
@@ -7612,7 +7621,7 @@
       }
     }
   },
-  "linkTransferPhoneNothing": "None of these songs are on {name}",
+  "linkTransferPhoneNothing": "これらの曲は{name}にありません",
   "@linkTransferPhoneNothing": {
     "description": "Mosix Link: Save to this phone found none of the chosen songs in the paired computer's library",
     "placeholders": {
@@ -7621,7 +7630,7 @@
       }
     }
   },
-  "linkSendSending": "{count, plural, =1{Sending {title} to {name}} other{Sending {count} songs to {name}}}",
+  "linkSendSending": "{count, plural, =1{「{title}」を{name}に送信中} other{{count}曲を{name}に送信中}}",
   "@linkSendSending": {
     "description": "Mosix Link: snackbar and notification when the phone starts copying its own songs to the paired computer; title is the song's title when there is one song",
     "placeholders": {
@@ -7636,7 +7645,7 @@
       }
     }
   },
-  "linkSendNothing": "None of these songs can be sent to {name}",
+  "linkSendNothing": "{name}に送信できる曲がありません",
   "@linkSendNothing": {
     "description": "Mosix Link: none of the chosen songs is a file on this phone in a format the paired computer takes",
     "placeholders": {
@@ -7645,19 +7654,19 @@
       }
     }
   },
-  "linkDownloadStatusQueued": "Waiting",
+  "linkDownloadStatusQueued": "待機中",
   "@linkDownloadStatusQueued": {
     "description": "Mosix Link: a download on the paired desktop has not started"
   },
-  "linkDownloadStatusDownloading": "Downloading",
+  "linkDownloadStatusDownloading": "ダウンロード中",
   "@linkDownloadStatusDownloading": {
     "description": "Mosix Link: a download on the paired desktop is running"
   },
-  "linkDownloadStatusDone": "Done",
+  "linkDownloadStatusDone": "完了",
   "@linkDownloadStatusDone": {
     "description": "Mosix Link: a download on the paired desktop finished"
   },
-  "linkDownloadStatusFailed": "Failed",
+  "linkDownloadStatusFailed": "失敗",
   "@linkDownloadStatusFailed": {
     "description": "Mosix Link: a download on the paired desktop failed"
   },
@@ -7734,10 +7743,6 @@
       }
     }
   },
-  "aboutPaxsenixSubtitle": "Lyrics proxy for Musixmatch, Netease, Apple Music, QQ Music, Spotify, Deezer, YouTube, Kugou, and Genius",
-  "@aboutPaxsenixSubtitle": {
-    "description": "Subtitle for Paxsenix special thanks entry on the about page"
-  },
   "snackbarPlayingNext": "Playing next",
   "@snackbarPlayingNext": {
     "description": "Snackbar when a track is inserted as the next queue item"
@@ -7803,7 +7808,7 @@
   "@trackConvertDitherTriangular": {
     "description": "Lossless conversion triangular probability density function dither option"
   },
-  "trackConvertDitherTriangularHp": "Triangular HP",
+  "trackConvertDitherTriangularHp": "TPDF HP",
   "@trackConvertDitherTriangularHp": {
     "description": "Lossless conversion high-pass triangular dither option"
   },
@@ -8007,6 +8012,31 @@
   "@extensionVerificationOpenBrowser": {
     "description": "Button to open the extension verification URL in a browser"
   },
+  "settingsPartReading": "読む",
+  "settingsPartSpoken": "ポッドキャストと本",
+  "settingsPartFiles": "ファイル",
+  "settingsPartTags": "タグ",
+  "settingsPartStorage": "ストレージ",
+  "settingsPartGeneral": "全般",
+  "settingsPartBackup": "バックアップ",
+  "settingsPartAccounts": "アカウント",
+  "settingsFactThemeSystem": "端末に合わせる",
+  "settingsFactWallpaper": "壁紙の色",
+  "settingsFactGapless": "曲間なし",
+  "settingsFactPause": "曲間あり",
+  "settingsFactTranslated": "{language}に翻訳",
+  "settingsFactRomanized": "ローマ字付き",
+  "settingsFactAsSung": "原文のまま",
+  "settingsFactNoSongs": "まだ曲がありません",
+  "settingsUseLight": "ライトテーマにする",
+  "settingsUseDark": "ダークテーマにする",
+  "settingsSearchMostChanged": "よく変更される設定",
+  "settingsPictureMixer": "ミキサー",
+  "settingsPictureOutput": "入力 {input} kHz、出力 {output} kHz",
+  "settingsPictureSongSize": "{format}、1曲 約{size} MB",
+  "settingsPictureAskedFirst": "最初に {name} に問い合わせます",
+  "settingsPictureYourSongs": "あなたの曲",
+  "settingsPictureNoBackup": "まだバックアップがありません",
   "settingsSearchHint": "Search settings",
   "@settingsSearchHint": {
     "description": "Placeholder of the search field on the Settings tab"
@@ -8075,7 +8105,7 @@
   "@metadataCopyField": {
     "description": "Metadata menu action that copies the selected key and value"
   },
-  "mosixSearch": "Search",
+  "mosixSearch": "検索",
   "mosixContinuePlaying": "Continue Playing",
   "metadataCopyAll": "Copy all metadata",
   "@metadataCopyAll": {
@@ -8091,6 +8121,10 @@
   },
   "mosixFavorite": "お気に入り",
   "mosixGoToArtist": "アーティストを開く",
+  "artistInYourLibrary": "あなたのライブラリ",
+  "artistOnline": "オンライン",
+  "artistOnlineHint": "すべてのアルバムと曲を検索",
+  "artistOnlineSavedHint": "最後に見たときのページ",
   "@mosixFavorite": {
     "description": "Compact context menu action that adds a track to Loved"
   },
@@ -8170,7 +8204,7 @@
   "autoplayFromLibrary": "Autoplay from your Library",
   "autoplayDescription": "Continue with related songs from your Library when the queue ends.",
   "autoplayPersonalization": "Personalized autoplay",
-  "autoplayPersonalizationDescription": "Learn from songs you listen to and skip, privately on this device. Turning this off stops learning and restores ordinary autoplay.",
+  "autoplayPersonalizationDescription": "Learn from songs you listen to and skip, privately on this device. Turning this off stops preference learning. Song analysis and repeat prevention still work.",
   "autoplayResetLearning": "Reset recommendation learning",
   "autoplayResetLearningConfirmTitle": "Reset recommendation learning?",
   "autoplayResetLearningConfirmMessage": "Autoplay forgets what it learned from your listening and skips. This can't be undone.",
@@ -8245,7 +8279,7 @@
   "profileTitle": "Profile",
   "profileSetUp": "プロフィールを設定する",
   "profileEdit": "名前と写真を編集",
-  "backupIncludesProfile": "Includes your profile name and photo",
+  "backupIncludesProfile": "プロフィール、テーマ、イコライザー、歌詞のタイミングも含まれます",
   "profileName": "Name",
   "profileNameHint": "Your name",
   "profileChangePhoto": "Choose photo",
@@ -8476,7 +8510,7 @@
   "listeningStatsRecord": "Record listening",
   "listeningStatsDescription": "Stored only on this device, starting now. Records the built-in player only; pauses, buffering and seeking add no listening time. A play counts after 30 seconds.",
   "listeningStatsEmpty": "Play music with the built-in player to start your listening recap. Earlier listening cannot be recovered.",
-  "listeningStatsDays": "{days} days",
+  "listeningStatsDays": "{days}日",
   "@listeningStatsDays": {
     "placeholders": {
       "days": {
@@ -8484,7 +8518,7 @@
       }
     }
   },
-  "listeningStatsMinutes": "{minutes} min",
+  "listeningStatsMinutes": "{minutes}分",
   "@listeningStatsMinutes": {
     "placeholders": {
       "minutes": {
@@ -8716,6 +8750,19 @@
       }
     }
   },
+  "listeningRewindYearReady": "今年の音楽のまとめができました",
+  "listeningRewindAgain": "もう一度見る",
+  "listeningRewindMusicOn": "音楽をオンにする",
+  "listeningRewindMusicOff": "音楽をオフにする",
+  "listeningRewindWeeksOfMusic": "週間の音楽",
+  "listeningRewindReady": "振り返る準備ができました",
+  "listeningRewindWeeksWord": "{weeks, plural, other{週間}}",
+  "listeningRewindMonthsWord": "{months, plural, other{か月}}",
+  "listeningRewindYearWord": "今年",
+  "listeningRewindYearHeadline": "あなたの音楽の一年",
+  "listeningRewindFullDays": "{days, plural, other{昼も夜も休まず約{days}日分}}",
+  "listeningRewindRings": "再生1回ごとに1つの輪",
+  "listeningRewindFavoriteDayTitle": "{day}はあなたの日",
   "listeningRewindYearOutroTitle": "That was your {year}",
   "@listeningRewindYearOutroTitle": {
     "placeholders": {
@@ -8730,7 +8777,7 @@
   "weeklyReleasesEmpty": "No dated releases found in this period. Add favorite artists or try a longer period.",
   "weeklyReleasesUnavailable": "Some artists could not be checked. Their saved results are kept. Providers may not supply artist catalogs or exact release dates.",
   "weeklyReleasesLoadError": "Could not check new releases. Pull to refresh.",
-  "motionArtworkDescription": "Loop video covers supplied by metadata providers. Turn off to use still artwork and reduce battery use.",
+  "motionArtworkDescription": "Play animated covers in the player. Turn off to show still artwork.",
   "libraryLoading": "Loading Library…",
   "libraryLoadFailed": "Library could not be loaded. Retry to load the saved folders and track index.",
   "discordPresenceDescription": "Share the title, artist, album and progress of music played in the built-in player on your Discord profile. Local audio and artwork files are never uploaded. Clears when playback pauses or stops.",
@@ -8769,14 +8816,14 @@
     "description": "Shown after mute automation pauses playback; another explicit play request can override the pause."
   },
   "playbackPauseOnMuteDescription": "Pause at zero media volume and resume when raised. Manual pauses stay paused. Standard audio output only.",
-  "playbackOnHeadphonesConnected": "Play when headphones connect",
-  "playbackOnHeadphonesConnectedDescription": "Resume the current song when wired or Bluetooth headphones connect. Disconnecting pauses playback. Built-in player only.",
+  "playbackOnHeadphonesConnected": "Play when headphones or a car connect",
+  "playbackOnHeadphonesConnectedDescription": "Resume the current song when wired or Bluetooth headphones, or a car over Bluetooth, connect. Disconnecting pauses playback. Built-in player only.",
   "appearanceCustomFont": "カスタムフォント",
   "appearanceCustomFontSubtitle": "TTFまたはOTFファイルをインポートします（最大 10 MB）。テーマとシステムフォントを上書きします。",
   "appearanceCustomFontInvalid": "Could not load this font. Choose a valid TTF or OTF file up to 10 MB.",
   "appearanceCustomFontReset": "Use theme font",
   "equalizerTitle": "イコライザー",
-  "equalizerDescription": "5–31 bands, tone controls, preamp and dynamics",
+  "equalizerDescription": "5–31 bands or parametric filters, preamp and dynamics",
   "equalizerEnable": "Enable equalizer",
   "equalizerBands": "Bands",
   "equalizerTone": "Tone & stereo",
@@ -8795,12 +8842,54 @@
   "equalizerRatio": "Ratio",
   "equalizerAttack": "Attack",
   "equalizerRelease": "Release",
+  "equalizerShapeHint": "形を引っ張って音を変えます",
+  "equalizerCompare": "長押しで比較",
+  "equalizerWithout": "イコライザーなし",
+  "equalizerKeyWith": "イコライザーあり",
+  "equalizerKeyWithout": "なし",
+  "equalizerInput": "入力 {gain}",
+  "equalizerUntouched": "加工なし",
+  "equalizerZoneDeep": "重低音",
+  "equalizerZoneBass": "低音",
+  "equalizerZoneWarmth": "温かみ",
+  "equalizerZoneVoices": "声",
+  "equalizerZoneClarity": "明瞭さ",
+  "equalizerZoneAir": "空気感",
+  "equalizerShapeEmpty": "フィルターはまだありません。形をタップして追加するか、フィルターのリストを読み込んでください。",
+  "equalizerOutputEvery": "すべての出力",
+  "equalizerOutputThis": "この出力のみ",
+  "equalizerOutputOthers": "その他すべての出力",
+  "equalizerSavedSounds": "保存した音",
+  "equalizerDirectUsb": "Direct USBはイコライザーを通りません",
+  "equalizerDirectUsbNote": "Direct USBは音楽をそのままDACに送るため、イコライザーは休止しています。ほかの出力で再生すると元に戻ります。",
+  "headphonesTitle": "ヘッドホンに合わせる",
+  "headphonesMatchThis": "この機種に合わせる",
+  "headphonesMatch": "ヘッドホンを選ぶ",
+  "headphonesOnly": "ヘッドホン用",
+  "headphonesRests": "Direct USB中は休止",
+  "headphonesConnectFirst": "先にヘッドホンを接続してください",
+  "headphonesSearch": "メーカーまたは機種",
+  "headphonesConnected": "接続中",
+  "headphonesAll": "すべての機種",
+  "headphonesAnother": "別のヘッドホン",
+  "headphonesFound": "{count, plural, other{{count}機種}}",
+  "headphonesNone": "「{query}」の測定データはまだありません。AutoEqにあるのは、誰かが測定した機種だけです。",
+  "headphonesMeasuredBy": "測定",
+  "headphonesMeasuredByOne": "測定: {source}",
+  "headphonesMeasuredByMore": "測定: {source}、ほか{count}件",
+  "headphonesEvened": "補正中",
+  "headphonesEvenedFor": "{model}に合わせて補正しました",
+  "headphonesSoundNow": "補正前の音",
+  "headphonesOffline": "機種のリストを読み込むには、一度だけインターネット接続が必要です。",
+  "headphonesUnavailable": "AutoEqから応答がありません。しばらくしてからもう一度お試しください。",
+  "headphonesData": "データ提供: AutoEq",
+  "aboutAutoEqDesc": "Jaakko Pasanenによるヘッドホン補正データ（MITライセンス）。測定: oratory1990、crinacle、Rtings、Innerfidelity、Super Reviewなど。",
   "equalizerPresets": "Presets",
   "equalizerSavePreset": "Save preset",
   "equalizerPresetName": "Preset name",
   "equalizerImport": "Import preset",
   "equalizerExport": "Share preset",
-  "equalizerImportInvalid": "Choose a valid Mosix equalizer preset (JSON, up to 64 KB).",
+  "equalizerImportInvalid": "Choose a Mosix equalizer preset (JSON) or a filter list (text), up to 64 KB.",
   "equalizerSaved": "Preset saved",
   "equalizerResetTitle": "Reset equalizer?",
   "equalizerResetDescription": "Restore a flat curve, default tone and dynamics settings. Saved presets are kept.",
@@ -8880,7 +8969,7 @@
   "audioInfoLocationLocal": "端末ストレージ",
   "audioInfoLocationShared": "共有フォルダー",
   "audioInfoLocationNetwork": "ネットワークストレージ",
-  "audioInfoLocationLink": "{device} via Mosix Link",
+  "audioInfoLocationLink": "{device}（Mosix Link経由）",
   "@audioInfoLocationLink": {
     "description": "Audio info location of a song played from a paired computer or phone over Mosix Link; device is that device's name",
     "placeholders": {
@@ -9109,6 +9198,23 @@
   "desktopWindowed": "Windowed",
   "desktopWindowFullscreen": "Full screen",
   "desktopWindowBorderless": "Borderless",
+  "desktopTitleBarAutoHide": "枠なしウィンドウのタイトルバーを自動的に隠す",
+  "desktopTitleBarAutoHideHint": "ウィンドウの上端にポインターを移動すると、操作ボタンが表示されます。",
+  "desktopTitleBarNever": "隠さない",
+  "desktopTitleBarNowPlaying": "「再生中」のみ",
+  "desktopTitleBarAlways": "常に隠す",
+  "desktopPlayerExpanded": "プレーヤーを常に広げておく",
+  "desktopPlayerExpandedHint": "下部のプレーヤーに、スクロール中も常に操作ボタンを表示します",
+  "librarySongsShowCovers": "ジャケットを表示",
+  "librarySongsShowTable": "表で表示",
+  "searchPasteLink": "リンクを貼り付け",
+  "searchImportList": "リストを読み込む",
+  "searchTryProvider": "{name}で試す",
+  "searchHoldToTake": "曲を長押ししたまま動かすと、まとめて選べます",
+  "searchDragToTake": "曲の上をドラッグすると、まとめて選べます",
+  "searchKeyChoose": "選ぶ",
+  "appearanceCoverSearch": "検索結果をカバーで表示",
+  "appearanceCoverSearchHint": "検索結果を一覧ではなく、重ねたカバーで表示します",
   "desktopExitFullscreen": "Exit full screen",
   "desktopMinimizeWindow": "Minimize window",
   "desktopZoomWindow": "Maximize or restore window",
@@ -9145,27 +9251,27 @@
   "@desktopDownloadsCancel": {
     "description": "Tooltip of the button that cancels one download in the desktop downloads popover"
   },
-  "linkDesktopSettingsTitle": "Mosix on your phone",
+  "linkDesktopSettingsTitle": "スマートフォンのMosix",
   "@linkDesktopSettingsTitle": {
     "description": "Desktop Settings page that shares this computer's library with the Mosix phone app over the local network"
   },
-  "linkDesktopSettingsSubtitle": "Stream your library and control playback from your phone",
+  "linkDesktopSettingsSubtitle": "スマートフォンからライブラリをストリーミングしたり、再生を操作したりできます",
   "@linkDesktopSettingsSubtitle": {
     "description": "Subtitle of the Mosix on your phone entry in desktop Settings"
   },
-  "linkDesktopEnableTitle": "Share with Mosix on your phone",
+  "linkDesktopEnableTitle": "スマートフォンとの共有",
   "@linkDesktopEnableTitle": {
     "description": "Switch that turns on the local server phones connect to"
   },
-  "linkDesktopEnableSubtitle": "Your phone can browse, play and download through this computer on your local network",
+  "linkDesktopEnableSubtitle": "同じローカルネットワークのスマートフォンから、このパソコンを通じてライブラリの閲覧、再生、ダウンロードができます",
   "@linkDesktopEnableSubtitle": {
     "description": "Subtitle of the switch that shares the library with phones, while it is off"
   },
-  "linkDesktopStatusStarting": "Starting",
+  "linkDesktopStatusStarting": "起動中",
   "@linkDesktopStatusStarting": {
     "description": "Status of the phone link server while it starts"
   },
-  "linkDesktopStatusRunning": "On, {count, plural, =0{no phone connected} =1{1 phone connected} other{{count} phones connected}}",
+  "linkDesktopStatusRunning": "オン、{count, plural, =0{接続済みのスマートフォンなし} other{{count}台のスマートフォンが接続済み}}",
   "@linkDesktopStatusRunning": {
     "description": "Status of the phone link server while it runs, with the number of connected phones",
     "placeholders": {
@@ -9174,7 +9280,7 @@
       }
     }
   },
-  "linkDesktopStatusFailed": "Could not start: {error}",
+  "linkDesktopStatusFailed": "起動できませんでした：{error}",
   "@linkDesktopStatusFailed": {
     "description": "Status of the phone link server when it failed to start",
     "placeholders": {
@@ -9183,35 +9289,44 @@
       }
     }
   },
-  "linkDesktopFirewallHint": "Your computer may ask whether Mosix can accept incoming network connections. Allow it so your phone can connect.",
+  "linkDesktopFirewallHint": "Mosixへの外部からのネットワーク接続を許可するか、パソコンに確認が表示されることがあります。スマートフォンが接続できるように許可してください。",
   "@linkDesktopFirewallHint": {
     "description": "Hint shown while the phone link server is on, about the operating system firewall prompt"
   },
-  "linkDesktopSectionComputer": "This computer",
+  "linkDesktopSectionComputer": "このパソコン",
   "@linkDesktopSectionComputer": {
     "description": "Section of the phone link settings about this computer's name and address"
   },
-  "linkDesktopDeviceName": "Name",
+  "linkDesktopCouldNotStart": "起動できませんでした",
+  "linkDesktopTurnOnSharing": "共有をオンにする",
+  "linkDesktopClickToPlay": "クリックしてここで再生",
+  "linkDesktopTogetherHint": "「一緒に再生」はスマートフォンから始めます",
+  "linkDesktopRenameComputer": "名前を変更",
+  "linkDesktopTrustNetworkShort": "このネットワークの新しいスマートフォンは、PINも確認もなしでペアリングできます。他のネットワークでは引き続き確認が表示されます。",
+  "linkDesktopWhatItMayDo": "許可する操作",
+  "linkDesktopBackToDevices": "デバイスに戻る",
+  "linkDesktopPairCompareShapes": "アドレスは{address}です。このパソコンとのペアリングを求めています。同じ図形が表示されている場合だけ許可してください。",
+  "linkDesktopDeviceName": "名前",
   "@linkDesktopDeviceName": {
     "description": "Row and field label for the name phones see for this computer"
   },
-  "linkDesktopDeviceNameHint": "Phones show this name when they find this computer",
+  "linkDesktopDeviceNameHint": "スマートフォンでこのパソコンを探すと、この名前で表示されます",
   "@linkDesktopDeviceNameHint": {
     "description": "Helper text of the field that renames this computer for phones"
   },
-  "linkDesktopAddress": "Address",
+  "linkDesktopAddress": "アドレス",
   "@linkDesktopAddress": {
     "description": "Row that shows the network addresses phones and Subsonic apps connect to"
   },
-  "linkDesktopSecurityCode": "Security code",
+  "linkDesktopSecurityCode": "セキュリティコード",
   "@linkDesktopSecurityCode": {
     "description": "Row that shows the short certificate fingerprint phones compare while pairing"
   },
-  "linkDesktopSecurityCodeHint": "Your phone shows the same code when it pairs",
+  "linkDesktopSecurityCodeHint": "ペアリングのとき、スマートフォンにも同じコードが表示されます",
   "@linkDesktopSecurityCodeHint": {
     "description": "Subtitle explaining the security code row"
   },
-  "linkDesktopCatalogSongs": "{count, plural, =1{1 song shared} other{{count} songs shared}}",
+  "linkDesktopCatalogSongs": "{count}曲を共有中",
   "@linkDesktopCatalogSongs": {
     "description": "How many Library songs phones can see",
     "placeholders": {
@@ -9220,27 +9335,27 @@
       }
     }
   },
-  "linkDesktopSectionPhones": "Phones",
+  "linkDesktopSectionPhones": "スマートフォン",
   "@linkDesktopSectionPhones": {
     "description": "Section of the phone link settings that lists paired phones"
   },
-  "linkDesktopPairPhone": "Pair a phone",
+  "linkDesktopPairPhone": "スマートフォンをペアリング",
   "@linkDesktopPairPhone": {
     "description": "Row and dialog title that shows a code to pair a phone with this computer"
   },
-  "linkDesktopPairPhoneSubtitle": "Show a code to enter on your phone",
+  "linkDesktopPairPhoneSubtitle": "スマートフォンに入力するコードを表示します",
   "@linkDesktopPairPhoneSubtitle": {
     "description": "Subtitle of the Pair a phone row"
   },
-  "linkDesktopNoDevices": "No phones paired yet",
+  "linkDesktopNoDevices": "ペアリング済みのスマートフォンはまだありません",
   "@linkDesktopNoDevices": {
     "description": "Shown in the paired phones list when it is empty"
   },
-  "linkDesktopDeviceConnected": "Connected",
+  "linkDesktopDeviceConnected": "接続済み",
   "@linkDesktopDeviceConnected": {
     "description": "Status of a paired phone that is connected now"
   },
-  "linkDesktopDeviceLastSeen": "Last seen {date}",
+  "linkDesktopDeviceLastSeen": "最終接続：{date}",
   "@linkDesktopDeviceLastSeen": {
     "description": "Status of a paired phone that is not connected",
     "placeholders": {
@@ -9249,19 +9364,19 @@
       }
     }
   },
-  "linkDesktopDeviceNeverSeen": "Not connected yet",
+  "linkDesktopDeviceNeverSeen": "まだ接続されていません",
   "@linkDesktopDeviceNeverSeen": {
     "description": "Status of a paired device that never connected"
   },
-  "linkDesktopSubsonicApp": "Subsonic app",
+  "linkDesktopSubsonicApp": "Subsonicアプリ",
   "@linkDesktopSubsonicApp": {
     "description": "Label of a paired device that is a third-party Subsonic app"
   },
-  "linkDesktopRevoke": "Remove",
+  "linkDesktopRevoke": "削除",
   "@linkDesktopRevoke": {
     "description": "Tooltip and confirm button that removes a paired phone or Subsonic app"
   },
-  "linkDesktopRevokeTitle": "Remove {name}?",
+  "linkDesktopRevokeTitle": "{name}を削除しますか？",
   "@linkDesktopRevokeTitle": {
     "description": "Title of the dialog that confirms removing a paired device",
     "placeholders": {
@@ -9270,11 +9385,11 @@
       }
     }
   },
-  "linkDesktopRevokeMessage": "It has to pair again before it can connect to this computer.",
+  "linkDesktopRevokeMessage": "このパソコンに再び接続するには、もう一度ペアリングする必要があります。",
   "@linkDesktopRevokeMessage": {
     "description": "Message of the dialog that confirms removing a paired device"
   },
-  "linkDesktopRevoked": "{name} removed",
+  "linkDesktopRevoked": "{name}を削除しました",
   "@linkDesktopRevoked": {
     "description": "Snackbar after removing a paired device",
     "placeholders": {
@@ -9283,27 +9398,27 @@
       }
     }
   },
-  "linkDesktopSectionOtherApps": "Other apps",
+  "linkDesktopSectionOtherApps": "他のアプリ",
   "@linkDesktopSectionOtherApps": {
     "description": "Section of the phone link settings for third-party Subsonic apps"
   },
-  "linkDesktopAddSubsonicApp": "Add another Subsonic app",
+  "linkDesktopAddSubsonicApp": "他のSubsonicアプリを追加",
   "@linkDesktopAddSubsonicApp": {
     "description": "Row and dialog title that creates a key for a third-party Subsonic app"
   },
-  "linkDesktopAddSubsonicAppSubtitle": "Create a key for a Subsonic player on another device",
+  "linkDesktopAddSubsonicAppSubtitle": "別のデバイスのSubsonicプレイヤーで使うキーを作成します",
   "@linkDesktopAddSubsonicAppSubtitle": {
     "description": "Subtitle of the Add another Subsonic app row"
   },
-  "linkDesktopAppName": "App name",
+  "linkDesktopAppName": "アプリ名",
   "@linkDesktopAppName": {
     "description": "Field label for the name of a third-party Subsonic app"
   },
-  "linkDesktopCreateKey": "Create key",
+  "linkDesktopCreateKey": "キーを作成",
   "@linkDesktopCreateKey": {
     "description": "Button that creates a key for a third-party Subsonic app"
   },
-  "linkDesktopAppKeyTitle": "Connect {name}",
+  "linkDesktopAppKeyTitle": "{name}を接続",
   "@linkDesktopAppKeyTitle": {
     "description": "Title of the dialog that shows the details for a new Subsonic app key",
     "placeholders": {
@@ -9312,23 +9427,23 @@
       }
     }
   },
-  "linkDesktopAppKeyMessage": "Enter these details in the app. The key is shown only now.",
+  "linkDesktopAppKeyMessage": "この情報をアプリに入力してください。キーが表示されるのは今回だけです。",
   "@linkDesktopAppKeyMessage": {
     "description": "Message of the dialog that shows a new Subsonic app key"
   },
-  "linkDesktopServerAddress": "Server address",
+  "linkDesktopServerAddress": "サーバーアドレス",
   "@linkDesktopServerAddress": {
     "description": "Label of the server address a Subsonic app connects to"
   },
-  "linkDesktopUsername": "Username",
+  "linkDesktopUsername": "ユーザーネーム",
   "@linkDesktopUsername": {
     "description": "Label of the username a Subsonic app uses"
   },
-  "linkDesktopApiKey": "Password or API key",
+  "linkDesktopApiKey": "パスワードまたはAPIキー",
   "@linkDesktopApiKey": {
     "description": "Label of the key a Subsonic app uses as its password or API key"
   },
-  "linkDesktopCopy": "Copy {label}",
+  "linkDesktopCopy": "{label}をコピー",
   "@linkDesktopCopy": {
     "description": "Tooltip of a copy button next to a value",
     "placeholders": {
@@ -9337,11 +9452,11 @@
       }
     }
   },
-  "linkDesktopPairInstructions": "Open Mosix on your phone, choose this computer and enter this code.",
+  "linkDesktopPairInstructions": "スマートフォンでMosixを開き、このパソコンを選んで、このコードを入力してください。",
   "@linkDesktopPairInstructions": {
     "description": "Instructions in the pairing dialog above the code"
   },
-  "linkDesktopPairCheckCode": "Check that your phone shows security code {code}.",
+  "linkDesktopPairCheckCode": "スマートフォンにセキュリティコード{code}が表示されていることを確認してください。",
   "@linkDesktopPairCheckCode": {
     "description": "Line in the pairing dialog asking to compare the short certificate fingerprint",
     "placeholders": {
@@ -9350,7 +9465,7 @@
       }
     }
   },
-  "linkDesktopPairExpires": "The code expires in {time}",
+  "linkDesktopPairExpires": "コードの有効期限：あと{time}",
   "@linkDesktopPairExpires": {
     "description": "Countdown in the pairing dialog, as minutes and seconds",
     "placeholders": {
@@ -9359,7 +9474,7 @@
       }
     }
   },
-  "linkDesktopPaired": "Paired with {name}",
+  "linkDesktopPaired": "{name}とペアリングしました",
   "@linkDesktopPaired": {
     "description": "Snackbar after a phone paired",
     "placeholders": {
@@ -9368,15 +9483,15 @@
       }
     }
   },
-  "linkDesktopPairExpired": "The code expired. Pair again to get a new one.",
+  "linkDesktopPairExpired": "コードの有効期限が切れました。もう一度ペアリングすると、新しいコードが表示されます。",
   "@linkDesktopPairExpired": {
     "description": "Snackbar when the pairing code expired"
   },
-  "linkDesktopPairAttempts": "Too many wrong codes. Pair again to get a new one.",
+  "linkDesktopPairAttempts": "コードを間違えた回数が多すぎます。もう一度ペアリングすると、新しいコードが表示されます。",
   "@linkDesktopPairAttempts": {
     "description": "Snackbar when pairing ended after too many wrong codes"
   },
-  "linkDesktopPairFailed": "Could not start pairing",
+  "linkDesktopPairFailed": "ペアリングを開始できませんでした",
   "@linkDesktopPairFailed": {
     "description": "Snackbar when the pairing code could not be created"
   },
@@ -9422,7 +9537,7 @@
       }
     }
   },
-  "linkDesktopNotDelivered": "The phone did not receive it",
+  "linkDesktopNotDelivered": "スマートフォンに届きませんでした",
   "@linkDesktopNotDelivered": {
     "description": "Snackbar when a message could not reach a phone"
   },
@@ -9430,7 +9545,7 @@
   "@linkDesktopNothingToContinue": {
     "description": "Snackbar when Continue on phone is used without a current song"
   },
-  "linkTransferDesktopSendTo": "Send to {name}",
+  "linkTransferDesktopSendTo": "{name}に送信",
   "@linkTransferDesktopSendTo": {
     "description": "Mosix Link desktop: song menu action that copies this computer's songs to the connected phone {name}",
     "placeholders": {
@@ -9439,11 +9554,11 @@
       }
     }
   },
-  "linkTransferDesktopSaveHere": "Save to this computer",
+  "linkTransferDesktopSaveHere": "このパソコンに保存",
   "@linkTransferDesktopSaveHere": {
     "description": "Mosix Link desktop: song menu action that copies a connected phone's songs into this computer's download folder"
   },
-  "linkTransferDesktopSendingSong": "Sending \"{title}\" to {name}",
+  "linkTransferDesktopSendingSong": "「{title}」を{name}に送信中",
   "@linkTransferDesktopSendingSong": {
     "description": "Mosix Link desktop: snackbar when one song starts copying to the phone {name}",
     "placeholders": {
@@ -9455,7 +9570,7 @@
       }
     }
   },
-  "linkTransferDesktopSendingSongs": "{count, plural, =1{Sending 1 song to {name}} other{Sending {count} songs to {name}}}",
+  "linkTransferDesktopSendingSongs": "{count}曲を{name}に送信中",
   "@linkTransferDesktopSendingSongs": {
     "description": "Mosix Link desktop: snackbar when songs start copying to the phone {name}",
     "placeholders": {
@@ -9467,7 +9582,7 @@
       }
     }
   },
-  "linkTransferDesktopReceivingSong": "Receiving \"{title}\" from {name}",
+  "linkTransferDesktopReceivingSong": "{name}から「{title}」を受信中",
   "@linkTransferDesktopReceivingSong": {
     "description": "Mosix Link desktop: snackbar when one song of the phone {name} starts copying to this computer",
     "placeholders": {
@@ -9479,7 +9594,7 @@
       }
     }
   },
-  "linkTransferDesktopReceivingSongs": "{count, plural, =1{Receiving 1 song from {name}} other{Receiving {count} songs from {name}}}",
+  "linkTransferDesktopReceivingSongs": "{name}から{count}曲を受信中",
   "@linkTransferDesktopReceivingSongs": {
     "description": "Mosix Link desktop: snackbar when songs of the phone {name} start copying to this computer",
     "placeholders": {
@@ -9491,15 +9606,15 @@
       }
     }
   },
-  "linkTransferDesktopView": "View",
+  "linkTransferDesktopView": "表示",
   "@linkTransferDesktopView": {
     "description": "Mosix Link desktop: snackbar action that opens the list of song transfers"
   },
-  "linkTransferDesktopNothingToSend": "None of these songs can be sent right now",
+  "linkTransferDesktopNothingToSend": "今送信できる曲がありません",
   "@linkTransferDesktopNothingToSend": {
     "description": "Mosix Link desktop: snackbar when Send to phone finds no song file on this computer to send"
   },
-  "linkTransferDesktopNothingToSave": "None of these songs can be saved right now",
+  "linkTransferDesktopNothingToSave": "今保存できる曲がありません",
   "@linkTransferDesktopNothingToSave": {
     "description": "Mosix Link desktop: snackbar when Save to this computer finds no song of a connected phone"
   },
@@ -9515,7 +9630,7 @@
   "@settingsKeyboardShortcuts": {
     "description": "Desktop Settings page that lists the app's keyboard shortcuts"
   },
-  "settingsKeyboardShortcutsSubtitle": "Keys for playback, navigation and panels",
+  "settingsKeyboardShortcutsSubtitle": "Keyboard shortcuts, global hotkeys and Stream Deck",
   "@settingsKeyboardShortcutsSubtitle": {
     "description": "Subtitle of the Keyboard Shortcuts entry in desktop Settings"
   },
@@ -9531,107 +9646,99 @@
   "@desktopShortcutToggleSidebar": {
     "description": "Keyboard Shortcuts row for the shortcut that collapses or expands the desktop sidebar"
   },
-  "linkSettingsTitle": "Mosix on your computer",
+  "linkSettingsTitle": "他のデバイスのMosix",
   "@linkSettingsTitle": {
     "description": "Phone Settings entry that pairs the phone with the Mosix desktop app on the local network"
   },
-  "linkSettingsSubtitle": "Play and control your computer's library",
+  "linkSettingsSubtitle": "パソコンや別のスマートフォンのライブラリを再生、操作できます",
   "@linkSettingsSubtitle": {
     "description": "Subtitle of the Mosix on your computer entry in phone Settings"
   },
-  "linkPageTitle": "Computers",
+  "linkPageTitle": "デバイス",
   "@linkPageTitle": {
     "description": "Title of the page listing computers running Mosix that the phone can pair with; kept short for the large title"
   },
-  "linkPageDescription": "Pair with Mosix on your computer to play its library on this phone and control what it plays. Both devices need to be on the same network.",
+  "linkPageDescription": "パソコンや別のスマートフォンのMosixとペアリングすると、そのライブラリをこのスマートフォンで再生したり、相手の再生を操作したりできます。両方のデバイスが同じネットワークにある必要があります。",
   "@linkPageDescription": {
     "description": "Introduction at the top of the computers page"
   },
-  "linkPairedSection": "Paired computers",
+  "linkPairedSection": "ペアリング済みのデバイス",
   "@linkPairedSection": {
     "description": "Section header for computers this phone is paired with"
   },
-  "linkPhoneSection": "This phone",
+  "linkPhoneSection": "このスマートフォン",
   "@linkPhoneSection": {
     "description": "Section header for what this phone shares with and how it follows its paired computer"
   },
-  "linkShareSongsTitle": "Show songs on the computer",
+  "linkShareSongsTitle": "もう1台のデバイスに曲を表示",
   "@linkShareSongsTitle": {
     "description": "Switch title: this phone's songs appear in the paired computer's Library"
   },
-  "linkShareSongsSubtitle": "Songs on this phone appear in the computer's Library and play there while this phone is connected",
+  "linkShareSongsSubtitle": "接続している間、このスマートフォンの曲がもう1台のデバイスのライブラリに表示され、そこで再生できます",
   "@linkShareSongsSubtitle": {
     "description": "Switch subtitle for showing this phone's songs on the computer"
   },
-  "linkFollowDesktopTitle": "Follow the computer's playback",
+  "linkFollowDesktopTitle": "もう1台のデバイスの再生に連動",
   "@linkFollowDesktopTitle": {
     "description": "Switch title: the phone's player shows the computer when the computer starts playing"
   },
-  "linkFollowDesktopSubtitle": "When the computer starts playing, this phone shows and controls it",
+  "linkFollowDesktopSubtitle": "もう1台のデバイスで再生が始まった曲を、ここに表示して操作します",
   "@linkFollowDesktopSubtitle": {
     "description": "Switch subtitle for following the computer's playback"
   },
-  "linkNearbySection": "On this network",
+  "linkNearbySection": "このネットワーク",
   "@linkNearbySection": {
     "description": "Section header for computers running Mosix found on the local network"
   },
-  "linkSearching": "Looking for computers...",
+  "linkSearching": "デバイスを探しています...",
   "@linkSearching": {
     "description": "Row shown while the phone searches the local network for computers"
   },
-  "linkNoneFoundTitle": "No computers found",
+  "linkNoneFoundTitle": "デバイスが見つかりません",
   "@linkNoneFoundTitle": {
     "description": "Row shown when the phone is not searching and found no computer"
   },
-  "linkNoneFound": "Open Mosix on your computer and turn on Share with Mosix on your phone in its settings.",
+  "linkNoneFound": "もう一方のデバイスの Mosix Link で共有をオンにしてください。表示されない場合は、QR コードを読み取るか、ローカルアドレスとポートを入力してください。",
   "@linkNoneFound": {
     "description": "Hint under the search row when no computer was found yet; Share with Mosix on your phone is the name of the desktop setting"
   },
-  "linkAddManually": "Add by address",
+  "linkAddManually": "アドレスで追加",
   "@linkAddManually": {
     "description": "Button and dialog title for pairing with a computer by typing its address and port"
   },
-  "linkManualHost": "Computer address",
+  "linkManualHost": "デバイスのアドレス",
   "@linkManualHost": {
     "description": "Field label for the computer's IP address or host name"
   },
-  "linkManualPort": "Port",
+  "linkManualPort": "ポート",
   "@linkManualPort": {
     "description": "Field label for the network port of the Mosix desktop server"
   },
-  "linkManualMessage": "Mosix on your computer shows its address and port where you turn on sharing.",
+  "linkManualMessage": "アドレスとポートは、もう1台のデバイスのMosixで共有をオンにする画面に表示されます。",
   "@linkManualMessage": {
     "description": "Explains where to find the address and port to type"
   },
-  "linkContinue": "Continue",
+  "linkContinue": "続行",
   "@linkContinue": {
     "description": "Dialog action that continues to the PIN step after typing an address"
   },
-  "linkStateConnected": "Connected",
+  "linkStateConnected": "接続済み",
   "@linkStateConnected": {
     "description": "Status of the paired computer that is connected"
   },
-  "linkStateConnecting": "Connecting...",
+  "linkStateConnecting": "接続中...",
   "@linkStateConnecting": {
     "description": "Status of the paired computer while the phone connects to it"
   },
-  "linkStateDisconnected": "Not connected",
+  "linkStateDisconnected": "未接続",
   "@linkStateDisconnected": {
     "description": "Status of the paired computer when it cannot be reached"
   },
-  "linkStateInactive": "Tap to use this computer",
-  "@linkStateInactive": {
-    "description": "Status of a paired computer other than the one in use; tapping it makes it the one in use"
-  },
-  "linkActive": "In use",
-  "@linkActive": {
-    "description": "Label next to the paired computer the phone currently uses, shown when several are paired"
-  },
-  "linkForget": "Forget",
+  "linkForget": "ペアリングを解除",
   "@linkForget": {
     "description": "Action that unpairs a computer from this phone"
   },
-  "linkForgetTitle": "Forget {name}?",
+  "linkForgetTitle": "{name}とのペアリングを解除しますか？",
   "@linkForgetTitle": {
     "description": "Title of the dialog confirming that a paired computer is forgotten",
     "placeholders": {
@@ -9640,15 +9747,15 @@
       }
     }
   },
-  "linkForgetMessage": "This phone stops connecting to it. You can pair again later.",
+  "linkForgetMessage": "このスマートフォンはそのデバイスに接続しなくなります。後でもう一度ペアリングできます。",
   "@linkForgetMessage": {
     "description": "Explanation in the forget computer dialog"
   },
-  "linkForgetRemoveLibrary": "Also remove its music from Library",
+  "linkForgetRemoveLibrary": "ライブラリからもそのデバイスの音楽を削除",
   "@linkForgetRemoveLibrary": {
     "description": "Switch in the forget computer dialog that also removes the computer's network connection and Library source"
   },
-  "linkPinTitle": "Pair with {name}",
+  "linkPinTitle": "{name}とペアリング",
   "@linkPinTitle": {
     "description": "Title of the dialog asking for the pairing PIN",
     "placeholders": {
@@ -9657,7 +9764,7 @@
       }
     }
   },
-  "linkPinMessage": "Enter the 6-digit PIN shown on your computer.",
+  "linkPinMessage": "もう1台のデバイスに表示された6桁のPINを入力してください。",
   "@linkPinMessage": {
     "description": "Instruction in the pairing PIN dialog"
   },
@@ -9665,7 +9772,7 @@
   "@linkPinField": {
     "description": "Label of the pairing PIN field"
   },
-  "linkPinCode": "Your computer shows the code {code} next to the PIN. Pair only if it matches.",
+  "linkPinCode": "もう1台のデバイスでは、PINの横にコード{code}が表示されます。一致する場合だけペアリングしてください。",
   "@linkPinCode": {
     "description": "Security check in the PIN dialog; the placeholder is 8 hexadecimal characters of the computer's certificate fingerprint, grouped as 'ab12 cd34'",
     "placeholders": {
@@ -9674,15 +9781,15 @@
       }
     }
   },
-  "linkPinNotOpen": "Pairing is not open yet. Start pairing in Mosix on your computer to show a PIN.",
+  "linkPinNotOpen": "ペアリングはまだ始まっていません。もう1台のデバイスのMosixでペアリングを始めると、PINが表示されます。",
   "@linkPinNotOpen": {
     "description": "Note in the PIN dialog when the computer reports that no pairing window is open"
   },
-  "linkPair": "Pair",
+  "linkPair": "ペアリング",
   "@linkPair": {
     "description": "Action that sends the PIN to pair with the computer"
   },
-  "linkPaired": "Paired with {name}. Its music is being added to Library.",
+  "linkPaired": "{name}とペアリングしました。そのデバイスの音楽をライブラリに追加しています。",
   "@linkPaired": {
     "description": "Message after pairing succeeded",
     "placeholders": {
@@ -9691,35 +9798,35 @@
       }
     }
   },
-  "linkPairAgain": "Pair again",
+  "linkPairAgain": "もう一度ペアリング",
   "@linkPairAgain": {
     "description": "Action that repeats pairing with a computer that no longer accepts this phone"
   },
-  "linkTransfersTitle": "Transfers",
+  "linkTransfersTitle": "転送",
   "@linkTransfersTitle": {
     "description": "Mosix Link: title of the list of songs copied between this device and a linked phone or computer, and of the rows that open it"
   },
-  "linkTransfersInProgress": "In progress",
+  "linkTransfersInProgress": "進行中",
   "@linkTransfersInProgress": {
     "description": "Section of the Transfers list for transfers that are running or waiting their turn"
   },
-  "linkTransfersFinished": "Finished",
+  "linkTransfersFinished": "終了",
   "@linkTransfersFinished": {
     "description": "Section of the Transfers list for transfers that stopped: done, stopped by someone or failed"
   },
-  "linkTransfersClearFinished": "Clear finished",
+  "linkTransfersClearFinished": "終了した転送を消去",
   "@linkTransfersClearFinished": {
     "description": "Action that removes the finished transfers from the Transfers list; the copied songs stay"
   },
-  "linkTransfersEmptyTitle": "No transfers yet",
+  "linkTransfersEmptyTitle": "転送はまだありません",
   "@linkTransfersEmptyTitle": {
     "description": "Title of the empty Transfers list, also the status of the row that opens it while there is none"
   },
-  "linkTransfersEmptyMessage": "Send or save songs from a song's menu, an album or a selection.",
+  "linkTransfersEmptyMessage": "曲のメニュー、アルバム、または選択した曲から送信や保存ができます。",
   "@linkTransfersEmptyMessage": {
     "description": "Hint under the empty Transfers list naming where a transfer starts (the Send to and Save to this device actions)"
   },
-  "linkTransfersSending": "Sending {count, plural, =1{1 song} other{{count} songs}} to {name}",
+  "linkTransfersSending": "{count}曲を{name}に送信中",
   "@linkTransfersSending": {
     "description": "Title of a running or waiting transfer that copies this device's songs to a linked device",
     "placeholders": {
@@ -9731,7 +9838,7 @@
       }
     }
   },
-  "linkTransfersReceiving": "Receiving {count, plural, =1{1 song} other{{count} songs}} from {name}",
+  "linkTransfersReceiving": "{name}から{count}曲を受信中",
   "@linkTransfersReceiving": {
     "description": "Title of a running or waiting transfer that copies a linked device's songs to this device",
     "placeholders": {
@@ -9743,7 +9850,7 @@
       }
     }
   },
-  "linkTransfersSendingSong": "Sending {title} to {name}",
+  "linkTransfersSendingSong": "「{title}」を{name}に送信中",
   "@linkTransfersSendingSong": {
     "description": "Title of a running or waiting transfer of one song from this device; the placeholder is the song's title",
     "placeholders": {
@@ -9755,7 +9862,7 @@
       }
     }
   },
-  "linkTransfersReceivingSong": "Receiving {title} from {name}",
+  "linkTransfersReceivingSong": "{name}から「{title}」を受信中",
   "@linkTransfersReceivingSong": {
     "description": "Title of a running or waiting transfer of one song to this device; the placeholder is the song's title",
     "placeholders": {
@@ -9767,7 +9874,7 @@
       }
     }
   },
-  "linkTransfersSongsTo": "{count, plural, =1{1 song} other{{count} songs}} to {name}",
+  "linkTransfersSongsTo": "{name}へ{count}曲",
   "@linkTransfersSongsTo": {
     "description": "Title of a finished transfer from this device to a linked one; its outcome shows below",
     "placeholders": {
@@ -9779,7 +9886,7 @@
       }
     }
   },
-  "linkTransfersSongsFrom": "{count, plural, =1{1 song} other{{count} songs}} from {name}",
+  "linkTransfersSongsFrom": "{name}から{count}曲",
   "@linkTransfersSongsFrom": {
     "description": "Title of a finished transfer from a linked device to this one; its outcome shows below",
     "placeholders": {
@@ -9791,7 +9898,7 @@
       }
     }
   },
-  "linkTransfersSongTo": "{title} to {name}",
+  "linkTransfersSongTo": "{name}へ「{title}」",
   "@linkTransfersSongTo": {
     "description": "Title of a finished transfer of one song from this device; the placeholder is the song's title",
     "placeholders": {
@@ -9803,7 +9910,7 @@
       }
     }
   },
-  "linkTransfersSongFrom": "{title} from {name}",
+  "linkTransfersSongFrom": "{name}から「{title}」",
   "@linkTransfersSongFrom": {
     "description": "Title of a finished transfer of one song to this device; the placeholder is the song's title",
     "placeholders": {
@@ -9815,7 +9922,7 @@
       }
     }
   },
-  "linkTransfersPosition": "{position} of {total}",
+  "linkTransfersPosition": "{position}/{total}曲",
   "@linkTransfersPosition": {
     "description": "Which song of a running transfer is being copied, for example '3 of 12'",
     "placeholders": {
@@ -9836,11 +9943,11 @@
       }
     }
   },
-  "linkTransfersWaiting": "Waiting",
+  "linkTransfersWaiting": "待機中",
   "@linkTransfersWaiting": {
     "description": "Status of a transfer or song that waits for the ones before it"
   },
-  "linkTransfersSavedCount": "{count, plural, other{{count} saved}}",
+  "linkTransfersSavedCount": "{count}曲保存済み",
   "@linkTransfersSavedCount": {
     "description": "Outcome of a finished transfer: how many songs were copied",
     "placeholders": {
@@ -9849,7 +9956,7 @@
       }
     }
   },
-  "linkTransfersAlreadyThereCount": "{count, plural, other{{count} already there}}",
+  "linkTransfersAlreadyThereCount": "{count}曲はすでにあります",
   "@linkTransfersAlreadyThereCount": {
     "description": "Outcome of a finished transfer: how many songs the receiving device already had, so they were not copied again",
     "placeholders": {
@@ -9858,7 +9965,7 @@
       }
     }
   },
-  "linkTransfersFailedCount": "{count, plural, other{{count} failed}}",
+  "linkTransfersFailedCount": "{count}曲失敗",
   "@linkTransfersFailedCount": {
     "description": "Outcome of a finished transfer: how many songs could not be copied",
     "placeholders": {
@@ -9867,7 +9974,7 @@
       }
     }
   },
-  "linkTransfersStopped": "{done, plural, =0{Stopped} other{Stopped after {done} of {total}}}",
+  "linkTransfersStopped": "{done, plural, =0{停止しました} other{{total}曲中{done}曲で停止しました}}",
   "@linkTransfersStopped": {
     "description": "Outcome of a transfer someone stopped, with how many of its songs were finished",
     "placeholders": {
@@ -9879,15 +9986,15 @@
       }
     }
   },
-  "linkTransfersReasonDisconnected": "Connection lost",
+  "linkTransfersReasonDisconnected": "接続が切れました",
   "@linkTransfersReasonDisconnected": {
     "description": "Why a transfer failed: the devices lost their connection"
   },
-  "linkTransfersReasonNoFolder": "Choose a download folder first",
+  "linkTransfersReasonNoFolder": "先にダウンロードフォルダを選択してください",
   "@linkTransfersReasonNoFolder": {
     "description": "Why a transfer to this device failed: no download folder is set"
   },
-  "linkTransfersReasonNoFolderPeer": "{name} has no download folder",
+  "linkTransfersReasonNoFolderPeer": "{name}にダウンロードフォルダが設定されていません",
   "@linkTransfersReasonNoFolderPeer": {
     "description": "Why a transfer to the linked device failed: that device has no download folder set",
     "placeholders": {
@@ -9896,39 +10003,39 @@
       }
     }
   },
-  "linkTransfersReasonBusy": "Busy, try again later",
+  "linkTransfersReasonBusy": "今は受信できません。後でもう一度お試しください",
   "@linkTransfersReasonBusy": {
     "description": "Why a transfer failed: the receiving device could not take it now"
   },
-  "linkTransfersReasonError": "Something went wrong",
+  "linkTransfersReasonError": "問題が発生しました",
   "@linkTransfersReasonError": {
     "description": "Why a transfer failed, when there is no more specific reason"
   },
-  "linkTransfersSongSaved": "Saved",
+  "linkTransfersSongSaved": "保存済み",
   "@linkTransfersSongSaved": {
     "description": "State of one song in a transfer: it was copied"
   },
-  "linkTransfersSongAlreadyThere": "Already there",
+  "linkTransfersSongAlreadyThere": "すでにあります",
   "@linkTransfersSongAlreadyThere": {
     "description": "State of one song in a transfer: the receiving device already had it"
   },
-  "linkTransfersSongFailed": "Failed",
+  "linkTransfersSongFailed": "失敗",
   "@linkTransfersSongFailed": {
     "description": "State of one song in a transfer: it could not be copied"
   },
-  "linkTransfersSongCopying": "Copying",
+  "linkTransfersSongCopying": "コピー中",
   "@linkTransfersSongCopying": {
     "description": "State of the song a transfer copies right now"
   },
-  "linkTransfersSongNotCopied": "Not copied",
+  "linkTransfersSongNotCopied": "未コピー",
   "@linkTransfersSongNotCopied": {
     "description": "State of a song a stopped or failed transfer did not reach"
   },
-  "linkTransfersStop": "Stop transfer",
+  "linkTransfersStop": "転送を停止",
   "@linkTransfersStop": {
     "description": "Tooltip of the button that stops a running or waiting transfer; songs already copied stay"
   },
-  "linkTransfersActiveCount": "{count, plural, =1{1 transfer} other{{count} transfers}}",
+  "linkTransfersActiveCount": "{count}件の転送",
   "@linkTransfersActiveCount": {
     "description": "Status of the row that opens the Transfers list while several transfers run, followed by their progress",
     "placeholders": {
@@ -9937,7 +10044,7 @@
       }
     }
   },
-  "linkTransfersFinishedCount": "{count, plural, =1{1 transfer finished} other{{count} transfers finished}}",
+  "linkTransfersFinishedCount": "{count}件の転送が終了",
   "@linkTransfersFinishedCount": {
     "description": "Status of the row that opens the Transfers list when none runs: how many finished since the app opened",
     "placeholders": {
@@ -9946,67 +10053,67 @@
       }
     }
   },
-  "linkErrorBadPin": "That PIN is not right. Check the PIN on your computer and try again.",
+  "linkErrorBadPin": "PINが正しくありません。もう1台のデバイスのPINを確認して、もう一度お試しください。",
   "@linkErrorBadPin": {
     "description": "Pairing error when the PIN is wrong"
   },
-  "linkErrorPairingClosed": "Pairing is not open on your computer. Start pairing there, then try again.",
+  "linkErrorPairingClosed": "もう1台のデバイスでペアリングが始まっていません。そちらでペアリングを始めてから、もう一度お試しください。",
   "@linkErrorPairingClosed": {
     "description": "Pairing error when the computer has no pairing window open"
   },
-  "linkErrorTooManyAttempts": "Too many attempts. Wait a moment, then try again.",
+  "linkErrorTooManyAttempts": "試した回数が多すぎます。少し待ってから、もう一度お試しください。",
   "@linkErrorTooManyAttempts": {
     "description": "Pairing error when the computer rate limits pairing attempts"
   },
-  "linkErrorCertificateTitle": "Computer not verified",
+  "linkErrorCertificateTitle": "デバイスを確認できません",
   "@linkErrorCertificateTitle": {
     "description": "Title of the warning shown when the computer's certificate does not match what it reported"
   },
-  "linkErrorCertificate": "The computer's security certificate does not match what it reported. Someone on this network may be intercepting the connection, so pairing stopped.",
+  "linkErrorCertificate": "デバイスのセキュリティ証明書が、デバイスから伝えられた内容と一致しません。このネットワークの誰かが通信を傍受している可能性があるため、ペアリングを中止しました。",
   "@linkErrorCertificate": {
     "description": "Warning shown when the certificate seen during the connection differs from the computer's reported fingerprint"
   },
-  "linkErrorIncompatible": "This computer runs a Mosix version that cannot pair with this phone. Update Mosix on both devices.",
+  "linkErrorIncompatible": "そのデバイスのMosixは、このスマートフォンとペアリングできないバージョンです。両方のデバイスでMosixを更新してください。",
   "@linkErrorIncompatible": {
     "description": "Pairing error when the computer is not a compatible Mosix desktop"
   },
-  "linkErrorUnreachable": "The computer could not be reached. Check that Mosix is open on it and that both devices are on the same network.",
+  "linkErrorUnreachable": "デバイスに接続できませんでした。そのデバイスでMosixが開いていて、両方が同じネットワークにあることを確認してください。",
   "@linkErrorUnreachable": {
     "description": "Pairing error when the computer cannot be reached"
   },
-  "linkErrorTimeout": "The computer did not answer in time. Try again.",
+  "linkErrorTimeout": "デバイスから時間内に応答がありませんでした。もう一度お試しください。",
   "@linkErrorTimeout": {
     "description": "Pairing error when the computer does not answer"
   },
-  "linkErrorInvalidAddress": "Enter a valid address and port, such as 192.168.1.20 and 47710.",
+  "linkErrorInvalidAddress": "正しいアドレスとポートを入力してください。例：192.168.1.20と47710",
   "@linkErrorInvalidAddress": {
     "description": "Error for an address or port that cannot be used"
   },
-  "linkErrorFailed": "Pairing failed. Try again.",
+  "linkErrorFailed": "ペアリングできませんでした。もう一度お試しください。",
   "@linkErrorFailed": {
     "description": "Generic pairing error"
   },
-  "linkLocalNetworkTitle": "Local network access needed",
+  "linkLocalNetworkTitle": "ローカルネットワークへのアクセスが必要です",
   "@linkLocalNetworkTitle": {
     "description": "Title of the notice shown when the phone is not allowed to use the local network"
   },
-  "linkLocalNetworkMessage": "Mosix needs local network access to find your computer and connect to it.",
+  "linkLocalNetworkMessage": "ほかのデバイスを見つけて接続するには、Mosixにローカルネットワークへのアクセスを許可してください。",
   "@linkLocalNetworkMessage": {
     "description": "Explains why local network access is needed"
   },
-  "linkLocalNetworkAllow": "Allow access",
+  "linkLocalNetworkAllow": "アクセスを許可",
   "@linkLocalNetworkAllow": {
     "description": "Button that asks for local network access again"
   },
-  "linkWifiOffTitle": "Not on Wi-Fi",
+  "linkWifiOffTitle": "ローカルネットワークが見つかりません",
   "@linkWifiOffTitle": {
     "description": "Title of the notice shown when the phone is not connected to Wi-Fi or Ethernet"
   },
-  "linkWifiOffMessage": "Connect this phone to the same Wi-Fi network as your computer.",
+  "linkWifiOffMessage": "両方のデバイスを同じネットワークに接続するか、Wi-Fi または USB テザリングを使ってください。",
   "@linkWifiOffMessage": {
     "description": "Explains that the phone must join the computer's Wi-Fi network"
   },
-  "linkIssueUnauthorized": "{name} no longer accepts this phone. Pair again to reconnect.",
+  "linkIssueUnauthorized": "{name}がこのスマートフォンを受け付けなくなりました。再接続するには、もう一度ペアリングしてください。",
   "@linkIssueUnauthorized": {
     "description": "Notice when the paired computer refuses the phone's key",
     "placeholders": {
@@ -10015,7 +10122,7 @@
       }
     }
   },
-  "linkIssueCertificate": "{name} presented a different security certificate. Pair again only if you reinstalled or reset Mosix on that computer.",
+  "linkIssueCertificate": "{name}のセキュリティ証明書が以前と異なります。そのデバイスでMosixを再インストールまたはリセットした場合だけ、もう一度ペアリングしてください。",
   "@linkIssueCertificate": {
     "description": "Warning when a paired computer's certificate changed",
     "placeholders": {
@@ -10024,7 +10131,7 @@
       }
     }
   },
-  "linkIssueIncompatible": "Update Mosix on this phone and on {name} to connect.",
+  "linkIssueIncompatible": "接続するには、このスマートフォンと{name}のMosixを更新してください。",
   "@linkIssueIncompatible": {
     "description": "Notice when the paired computer speaks another protocol version",
     "placeholders": {
@@ -10060,7 +10167,7 @@
   "@playlistCreateFromFolder": {
     "description": "Create playlist option that uses the tracks of one Library folder"
   },
-  "playlistCreateFromFolderSubtitle": "Every track in one folder of your Library",
+  "playlistCreateFromFolderSubtitle": "Keep tracks in sync with a folder when your Library is scanned",
   "@playlistCreateFromFolderSubtitle": {
     "description": "Subtitle of the create playlist from folder option"
   },
@@ -10119,134 +10226,153 @@
   "@playlistImportFailed": {
     "description": "Snackbar when reading or parsing an imported playlist file fails"
   },
-  "recognizeTitle": "Identify Song",
+  "recognizeTitle": "曲を認識",
   "@recognizeTitle": {
     "description": "Title of the screen that identifies a song playing nearby through the microphone (keep short)"
   },
-  "recognizeSearchTooltip": "Identify a song playing nearby",
+  "recognizeSearchTooltip": "近くで流れている曲を認識",
   "@recognizeSearchTooltip": {
     "description": "Tooltip of the microphone button in the search field that opens song identification"
   },
-  "recognizeIdleTitle": "What's playing?",
+  "recognizeIdleTitle": "この曲は何？",
   "@recognizeIdleTitle": {
     "description": "Headline of the song identification screen before listening starts"
   },
-  "recognizeIdleMessage": "Hold your device near the music, then tap to listen.",
+  "recognizeIdleMessage": "デバイスを音楽に近づけてタップすると、聴き取りを始めます。",
   "@recognizeIdleMessage": {
     "description": "Hint under the headline before listening starts"
   },
-  "recognizeStartListening": "Start listening",
+  "recognizeStartListening": "聴き取りを開始",
   "@recognizeStartListening": {
     "description": "Accessible name of the large microphone button that starts listening"
   },
-  "recognizeServiceNote": "A sound fingerprint is sent to Shazam to find the song. The recording stays on your device.",
+  "recognizeServiceNote": "曲を探すため、音の特徴データをShazamに送信します。録音はデバイスの外に出ません。",
   "@recognizeServiceNote": {
     "description": "Privacy note on the identification screen; Shazam is the recognition service and must not be translated"
   },
-  "recognizeListening": "Listening…",
+  "recognizeListening": "聴き取り中…",
   "@recognizeListening": {
     "description": "Status while the microphone listens for a song"
   },
-  "recognizeListeningMessage": "Keep the music playing near your device.",
+  "recognizeListeningMessage": "デバイスの近くで音楽を流し続けてください。",
   "@recognizeListeningMessage": {
     "description": "Hint while the microphone listens"
   },
-  "recognizeSearching": "Searching…",
+  "recognizeSearching": "検索中…",
   "@recognizeSearching": {
     "description": "Status after listening stops while the last answer is on its way"
   },
-  "recognizeNoMatchTitle": "No match found",
+  "recognizeNoMatchTitle": "曲が見つかりません",
   "@recognizeNoMatchTitle": {
     "description": "Title when the recognition service did not know the song"
   },
-  "recognizeNoMatchMessage": "Try again closer to the music, or when it's louder.",
+  "recognizeNoMatchMessage": "音楽にもっと近づくか、音が大きいときにもう一度お試しください。",
   "@recognizeNoMatchMessage": {
     "description": "Hint when no song was found"
   },
-  "recognizeTryAgain": "Try Again",
+  "recognizeTryAgain": "もう一度試す",
   "@recognizeTryAgain": {
     "description": "Button that starts listening again after no match or an error"
   },
-  "recognizeQuietTitle": "Couldn't hear the music",
+  "recognizeQuietTitle": "音楽を聴き取れませんでした",
   "@recognizeQuietTitle": {
     "description": "Title when the microphone captured too little or too quiet audio to identify"
   },
-  "recognizeQuietMessage": "Move closer to the music and try again.",
+  "recognizeQuietMessage": "音楽に近づいて、もう一度お試しください。",
   "@recognizeQuietMessage": {
     "description": "Hint when the captured audio was too quiet or short"
   },
-  "recognizeNetworkTitle": "No connection",
+  "recognizeNetworkTitle": "接続がありません",
   "@recognizeNetworkTitle": {
     "description": "Title when identification failed because the network is unreachable"
   },
-  "recognizeNetworkMessage": "Check your internet connection and try again.",
+  "recognizeNetworkMessage": "インターネット接続を確認して、もう一度お試しください。",
   "@recognizeNetworkMessage": {
     "description": "Hint when identification failed because of the network"
   },
-  "recognizeRateLimitedTitle": "Too many tries",
+  "recognizeRateLimitedTitle": "試行回数が多すぎます",
   "@recognizeRateLimitedTitle": {
     "description": "Title when the recognition service asked to slow down"
   },
-  "recognizeRateLimitedMessage": "Wait a minute, then try again.",
+  "recognizeRateLimitedMessage": "1分ほど待ってから、もう一度お試しください。",
   "@recognizeRateLimitedMessage": {
     "description": "Hint when the recognition service rate limited the app"
   },
-  "recognizeUnavailableTitle": "Identification unavailable",
+  "recognizeUnavailableTitle": "曲の認識を利用できません",
   "@recognizeUnavailableTitle": {
     "description": "Title when the recognition service failed or answered unexpectedly"
   },
-  "recognizeUnavailableMessage": "The recognition service didn't answer. Try again later.",
+  "recognizeUnavailableMessage": "認識サービスから応答がありませんでした。しばらくしてからお試しください。",
   "@recognizeUnavailableMessage": {
     "description": "Hint when the recognition service failed"
   },
-  "recognizeMicrophoneTitle": "Microphone unavailable",
+  "recognizeMicrophoneTitle": "マイクを利用できません",
   "@recognizeMicrophoneTitle": {
     "description": "Title when the microphone could not record"
   },
-  "recognizeMicrophoneMessage": "No microphone is available, or another app is using it.",
+  "recognizeMicrophoneMessage": "マイクがないか、別のアプリが使用中です。",
   "@recognizeMicrophoneMessage": {
     "description": "Hint when the microphone could not record"
   },
-  "recognizePermissionTitle": "Microphone access is off",
+  "recognizePermissionTitle": "マイクへのアクセスがオフです",
   "@recognizePermissionTitle": {
     "description": "Title when microphone permission was denied"
   },
-  "recognizePermissionMessage": "Mosix uses the microphone only while you identify a song.",
+  "recognizePermissionMessage": "Mosixがマイクを使うのは、曲を認識している間だけです。",
   "@recognizePermissionMessage": {
     "description": "Explanation when microphone permission was denied"
   },
-  "recognizePermissionAllow": "Allow Microphone",
+  "recognizePermissionAllow": "マイクを許可",
   "@recognizePermissionAllow": {
     "description": "Button that asks for microphone permission again"
   },
-  "recognizePlay": "Play in Mosix",
+  "recognizePlay": "Mosixで再生",
   "@recognizePlay": {
     "description": "Button that plays the identified song from the downloads or library"
   },
-  "recognizeSearch": "Search in Mosix",
+  "recognizeSearch": "Mosixで検索",
   "@recognizeSearch": {
     "description": "Button that searches for the identified song when it is not in the library"
   },
-  "recognizeOpenInShazam": "Open in Shazam",
+  "recognizeOpenInShazam": "Shazamで開く",
   "@recognizeOpenInShazam": {
     "description": "Button that opens the identified song on the Shazam website; Shazam must not be translated"
   },
-  "recognizeListenAgain": "Listen Again",
+  "recognizeListenAgain": "もう一度聴き取る",
   "@recognizeListenAgain": {
     "description": "Button that starts a new identification from a result"
   },
-  "recognizeHistory": "Recently Identified",
+  "recognizeHistory": "最近認識した曲",
   "@recognizeHistory": {
     "description": "Section header for the list of songs identified before"
   },
-  "recognizeClearHistory": "Clear identified songs",
+  "recognizeClearHistory": "認識した曲を消去",
   "@recognizeClearHistory": {
     "description": "Tooltip of the header button that clears the identification history"
   },
-  "recognizeClearHistoryMessage": "Remove every song from this list?",
+  "recognizeClearHistoryMessage": "このリストからすべての曲を削除しますか？",
   "@recognizeClearHistoryMessage": {
     "description": "Confirmation message before clearing the identification history"
   },
+  "recognizeCloserTitle": "もっと近づけてください",
+  "recognizeCloserMessage": "ここからだと音楽が聴き取りにくいです。",
+  "recognizeCloserThanks": "よく聴こえます。そのままで。",
+  "recognizeStillListening": "まだ聴き取り中…",
+  "recognizeStillListeningMessage": "この曲はもう少し時間がかかります。",
+  "recognizeKeptMessage": "このページを開いている間、音は保持されます。オンラインに戻ったら、もう一度送信してください。",
+  "recognizeSendAgain": "もう一度送信",
+  "recognizeInLibrary": "ライブラリにあります",
+  "recognizeNotInLibrary": "まだライブラリにありません",
+  "recognizeSaved": "「最近認識した曲」に保存済み",
+  "recognizeComputerIdleMessage": "マイクで聴き取れる場所で音楽を流してください。",
+  "recognizeComputerServiceNote": "曲を探すため、音の特徴データをShazamに送信します。録音はコンピュータの外に出ません。",
+  "recognizeComputerListeningMessage": "コンピュータの近くで音楽を流し続けてください。",
+  "recognizeComputerNoMatchMessage": "音をもっと大きくするか、曲の別の部分でもう一度お試しください。",
+  "recognizeLouderTitle": "音量を少し上げてください",
+  "recognizeLouderThanks": "よく聴こえます。そのまま流してください。",
+  "recognizeLouderMessage": "音楽の音量を上げて、もう一度お試しください。",
+  "recognizeMicrophonePathMac": "システム設定 › プライバシーとセキュリティ › マイク",
+  "recognizeMicrophonePathWindows": "設定 › プライバシーとセキュリティ › マイク",
   "collectionSuggestionsTitle": "Suggested songs",
   "@collectionSuggestionsTitle": {
     "description": "Heading of the songs suggested below an album, single or playlist"
@@ -10421,5 +10547,703 @@
         "type": "String"
       }
     }
-  }
+  },
+  "onboardingWelcomeTitle": "Mosixへ\nようこそ",
+  "onboardingWelcomeMessage": "音楽を楽しむ準備をしましょう。",
+  "onboardingLanguageTitle": "言語を選択",
+  "onboardingLanguageMessage": "あとで設定から変更できます。",
+  "onboardingPermissionsTitle": "{count, plural, =1{必要な許可は\n1つだけ} =2{必要な許可は\n2つだけ} other{必要な許可は\n3つだけ}}",
+  "onboardingPermissionsMessage": "チケットをタップして許可します。",
+  "onboardingTicketStorageNote": "曲をこのスマホに保存",
+  "onboardingTicketNotifications": "通知",
+  "onboardingTicketNotificationsNote": "曲の準備ができたらお知らせ",
+  "onboardingTicketNearbyNote": "パソコンやテレビを検出",
+  "onboardingTicketAllowed": "許可済み",
+  "onboardingFolderTitle": "音楽の居場所を\n決めましょう",
+  "onboardingFolderMessage": "ここにある曲もライブラリに入ります。",
+  "onboardingFolderChosen": "新しい曲はここに保存",
+  "onboardingExtensionsTitle": "必要なものを\n追加",
+  "onboardingExtensionsMessage": "拡張を入れると、検索、ソース、歌詞が使えます。「{tab}」から追加できます。",
+  "onboardingExtensionSongInfo": "曲の情報",
+  "onboardingExtensionSources": "ソース",
+  "onboardingFindTitle": "曲を\n見つける",
+  "onboardingFindMessage": "曲名を入力するか、リンクを貼り付けます。",
+  "onboardingFindHint": "曲名またはリンク",
+  "onboardingSaveTitle": "保存して\nどこでも",
+  "onboardingSaveMessage": "音質を選べます。オフラインでも聴けます。",
+  "onboardingQualitySmall": "軽量",
+  "onboardingPlaysOffline": "オフライン再生",
+  "onboardingLibraryTitle": "すべて\nここに",
+  "onboardingLibraryMessage": "曲もアルバムもプレイリストも。",
+  "onboardingSongCount": "{count, plural, other{{count}曲}}",
+  "onboardingLookTitle": "あなた\n好みに",
+  "onboardingLookMessage": "色を選ぶと、アプリ全体が変わります。",
+  "onboardingReadyTitle": "いつでも\nどうぞ",
+  "onboardingReadyMessage": "準備ができました。",
+  "onboardingOpenApp": "Mosixを開く",
+  "onboardingSkip": "スキップ",
+  "onboardingFolderChange": "変更",
+  "onboardingFolderDropHint": "このウィンドウにフォルダをドロップすることもできます。",
+  "onboardingFolderDrop": "ここにドロップ",
+  "onboardingFolderJoins": "ライブラリに追加されます",
+  "onboardingFolderReady": "曲を入れる準備ができました",
+  "onboardingFolderSongs": "{count, plural, other{{count}曲見つかりました}}",
+  "onboardingSampleFolder": "マイアルバム",
+  "onboardingExtensionSearchNote": "曲、アルバム、アーティストを探す",
+  "onboardingExtensionSongInfoNote": "曲名、ジャケット、年",
+  "onboardingExtensionSourcesNote": "曲の入手元",
+  "onboardingExtensionLyricsNote": "曲に合わせて進む歌詞",
+  "onboardingQualityHiResNote": "24ビット",
+  "onboardingQualityLosslessNote": "CD音質",
+  "onboardingQualitySmallNote": "たくさん入る",
+  "onboardingKeyboardTitle": "キーボードで\n操作できます",
+  "onboardingKeyboardMessage": "スペースキーで再生と一時停止。{key}を押しながら矢印キーで、曲や音量を変えられます。",
+  "onboardingVolume": "音量 {percent}%",
+  "radioTitle": "ライブラジオ",
+  "podcastTitle": "ポッドキャスト",
+  "audiobookTitle": "オーディオブック",
+  "searchGetExtensions": "拡張を入手",
+  "homeNothingYetMessage": "ライブラリに追加した曲や再生した曲がここに表示されます。",
+  "homeFirstTitle": "あなたの音楽はここから",
+  "homeFirstWayPhone": "このスマートフォンの曲",
+  "homeFirstWayTablet": "このタブレットの曲",
+  "homeFirstWayExtensions": "拡張を使った検索",
+  "homeFirstWaySearch": "曲を検索",
+  "homeFirstWayComputer": "パソコンにある曲",
+  "homeFirstWayServer": "サーバーやNASにある曲",
+  "homeFirstWayThisComputer": "このパソコンの曲",
+  "homeFirstWayDevices": "ほかのデバイスにある曲",
+  "homeFirstWayPlaylist": "プレイリストファイル（M3U、CSV）",
+  "homeFirstAddFolder": "フォルダを追加",
+  "homeFirstPlayRadio": "ラジオを再生",
+  "homeFirstFindSong": "曲を探す",
+  "homeFirstPlayedSong": "はじめての曲",
+  "homeFirstPlayedStation": "はじめてのラジオ局",
+  "homeFirstPlayedPodcast": "はじめてのポッドキャスト",
+  "homeFirstPlayedBook": "はじめてのオーディオブック",
+  "homeFirstTitleByArtist": "{artist}「{title}」",
+  "homeFirstFillingUp": "ホームがにぎやかに",
+  "homeFirstFilled": "{total}のうち{count}",
+  "homeFirstSongs": "{count, plural, other{{count}曲}}",
+  "homeFirstAddingFolder": "{folder}フォルダを追加しています",
+  "homeFirstFromFolder": "{folder}フォルダから",
+  "homeFirstNoSongs": "{folder}に曲がありません",
+  "homeFirstStartListening": "聴きはじめる",
+  "homeFirstAdding": "{count, plural, other{{count}曲を追加中}}",
+  "homeFirstAdded": "{count, plural, other{{count}曲を追加しました}}",
+  "listeningStatsHoursMinutes": "{hours}時間{minutes}分",
+  "listeningStatsChart": "再生時間",
+  "listeningStatsLastDays": "過去{days}日間",
+  "listeningStatsThisYear": "今年",
+  "listeningStatsSame": "前とほぼ同じ",
+  "listeningStatsMoreDays": "その前の{days}日間より{time}長い",
+  "listeningStatsLessDays": "その前の{days}日間より{time}短い",
+  "listeningStatsMoreMonth": "前の月より{time}長い",
+  "listeningStatsLessMonth": "前の月より{time}短い",
+  "listeningStatsMoreMonthSoFar": "先月の同じ日までより{time}長い",
+  "listeningStatsLessMonthSoFar": "先月の同じ日までより{time}短い",
+  "listeningStatsMoreYear": "前の年より{time}長い",
+  "listeningStatsLessYear": "前の年より{time}短い",
+  "listeningStatsMoreYearSoFar": "昨年の同じ日までより{time}長い",
+  "listeningStatsLessYearSoFar": "昨年の同じ日までより{time}短い",
+  "listeningStatsNoMusic": "再生なし",
+  "listeningStatsMostly": "いちばん聴いた曲: {title}（{artist}）",
+  "listeningStatsFirstDay": "最初の日",
+  "listeningStatsSeeMonth": "{month}を見る",
+  "listeningStatsWholePeriod": "期間全体を表示",
+  "listeningStatsEarlier": "前へ",
+  "listeningStatsLater": "次へ",
+  "listeningStatsShowLess": "一部だけ表示",
+  "listeningStatsFirstBar": "曲を再生すると、今日の最初のバーが現れます。",
+  "listeningStatsTurnOnHint": "オンにすると、これから再生する曲がここに表示されます。",
+  "listeningStatsTurnOn": "記録をオンにする",
+  "listeningStatsRange": "{from}から{to}まで",
+  "listeningStatsRangeToday": "{from}から今日まで",
+  "listeningStatsPlaysOnDays": "{days, plural, other{{days}日間}}で{plays, plural, other{{plays}回}}再生",
+  "listeningStatsPlayToday": "今日の曲を再生",
+  "listeningStatsPlayDay": "この日の曲を再生",
+  "listeningStatsPlayDays": "この期間の曲を再生",
+  "listeningStatsPlayMonth": "{month}の曲を再生",
+  "listeningStatsPlayMonths": "これらの月の曲を再生",
+  "listeningStatsRewindHint": "1年をストーリーとして再生",
+  "listeningStatsRecordShort": "このデバイスにのみ保存されます。30秒再生すると1回と数えます。",
+  "linkPairFindTitle": "もう1台の\nデバイスを探す",
+  "linkPairFindMessage": "同じローカルネットワーク上の両方のデバイスで Mosix を開いてください。",
+  "linkPairTapDevice": "接続するデバイスをタップしてください。",
+  "linkPairFailedTitle": "うまく\nいきませんでした",
+  "linkPairAskingTitle": "少々\nお待ちください",
+  "linkPairCompareTitle": "両方とも\n同じコードですか？",
+  "linkPairCompareDiffers": "違います",
+  "linkPairWaitingTitle": "あと\n少しです",
+  "linkPairDeniedTitle": "今回は\nできませんでした",
+  "linkPairDiffersTitle": "確認して\n正解でした",
+  "linkPairDiffersMessage": "コードが違う場合は、別のデバイスです。何も共有されていません。",
+  "linkPairPinTitle": "表示されたPINを\n入力",
+  "linkPairPinWrongTitle": "PINが\n違います",
+  "linkPairConnectedTitle": "接続\nしました",
+  "linkPairSongs": "{count, plural, other{{count}曲がライブラリに加わっています。}}",
+  "linkConnectDevice": "デバイスを接続",
+  "linkConnectDeviceSubtitle": "パソコン、スマートフォン、タブレット",
+  "linkDevicePlaying": "再生中",
+  "linkDevicePaused": "一時停止中",
+  "linkDeviceTapToPlay": "タップしてここで再生",
+  "linkDeviceKindComputer": "パソコン",
+  "linkDeviceKindPhone": "スマートフォン",
+  "linkErrorCodeExpired": "このコードはもう使えません。もう1台のデバイスで新しいコードを表示して、読み取ってください。",
+  "linkErrorHostOutdated": "ペアリングするには、もう1台のデバイスに最新のMosixが必要です。更新してから、もう一度お試しください。",
+  "linkPairCompareAsking": "{name}に確認しています...",
+  "linkPairCompareMatch": "同じコードです",
+  "linkPairCompareMessage": "{name}にも同じコードが表示されていることを確認し、そちらでこのスマートフォンを許可してください。",
+  "linkPairCompareWaiting": "次に、{name}でこのスマートフォンを許可してください。",
+  "linkPairRequestCancelled": "リクエストをキャンセルしました。",
+  "linkPairRequestDenied": "もう1台のデバイスがリクエストを拒否しました。",
+  "linkPairRequestExpired": "リクエストの時間が切れました。もう一度お試しください。",
+  "linkPairUncompared": "{name}が確認なしでこのスマートフォンを許可したため、コードは照合されていません。そちらで「このネットワークを信頼」がオンになっている場合だけペアリングしてください。",
+  "linkPairUsePin": "PINを使う",
+  "linkPairedWithoutLibrary": "{name}とペアリングしました。そのデバイスの曲はライブラリに表示されません。",
+  "linkPlayTogether": "一緒に再生",
+  "linkScanCode": "コードを読み取る",
+  "linkScanFailed": "読み取り画面を開けませんでした。もう一度試すか、PINでペアリングしてください。",
+  "linkScanPermission": "Mosixはカメラを使えません。システムの設定で許可するか、PINでペアリングしてください。",
+  "linkScanUnknown": "ペアリング用のコードではないか、別のバージョンのMosixのコードです。",
+  "linkScanHint": "もう1台のデバイスのMosixに表示されたコードにカメラを向けてください",
+  "upNextSongCount": "{count}曲",
+  "upNextEndsAt": "{songs}、{time}に終了",
+  "upNextStopsAt": "{songs}、{time}に停止",
+  "upNextThenRepeats": "{songs}、その後は最初から",
+  "upNextThenSimilar": "{songs}、その後は似た曲",
+  "upNextLastSong": "最後の曲",
+  "upNextLastSongEndsAt": "最後の曲、{time}に終了",
+  "upNextMusicStopsAt": "{time}に音楽が止まります",
+  "upNextPlaysAt": "{time}に再生",
+  "upNextStartsIn": "あと{time}",
+  "upNextSwipeHint": "上にスワイプすると次に再生する曲が見られます",
+  "upNextPlayed": "再生済み",
+  "upNextHidePlayed": "隠す",
+  "upNextEmptyTitle": "この曲が最後です",
+  "upNextEmptyMessage": "曲が終わると音楽が止まります。",
+  "upNextSimilarFollow": "似た曲が続きます",
+  "upNextSimilarAfterLast": "最後の曲の後に似た曲を再生",
+  "upNextSimilarWaits": "キューのリピート中は待機します",
+  "upNextRemoved": "{title}を削除しました",
+  "upNextMovedNext": "次に{title}を再生します",
+  "songSound": "サウンド",
+  "songAbout": "情報",
+  "songFile": "ファイル",
+  "songChecking": "確認中…",
+  "songChecked": "確認済み",
+  "songCheckAgain": "もう一度確認",
+  "songReaches": "{frequency} まで",
+  "songNothingAbove": "{frequency} より上に音がありません",
+  "songNothingAboveReason": "低いビットレートや古い録音ではこうなります。",
+  "songNormalFor": "{format} では普通です",
+  "songLeavesOut": "{format} は {frequency} より上の音を省きます。",
+  "songLoudness": "ラウドネス",
+  "songDynamicRange": "ダイナミックレンジ",
+  "songHighestPeak": "最大ピーク",
+  "songNoClipping": "なし",
+  "songClippedSamples": "{count, plural, other{{count} サンプル}}",
+  "songTruePeak": "トゥルーピーク",
+  "songAverageLevel": "平均レベル (RMS)",
+  "songHighestSound": "最も高い音",
+  "songHighestPossible": "記録できる上限",
+  "songChannelPeaks": "チャンネルごとのピーク",
+  "songBitsInUse": "使用ビット数",
+  "songNumberOfTotal": "{number} / {total}",
+  "songIntact": "破損なし",
+  "songMatchesChecksum": "チェックサムと一致",
+  "songAllNumbers": "すべての数値",
+  "songFewerNumbers": "数値を減らす",
+  "songSavePicture": "画像を保存",
+  "songCompare": "比較",
+  "songLyricsLookHint": "Mosix がオンラインで探せます。",
+  "songLyricsLook": "オンラインで探す",
+  "songLooking": "検索中…",
+  "songNoWords": "この曲には歌詞がありません。",
+  "songLyricsGone": "歌詞はファイルの中にありました",
+  "songLyricsGoneHint": "ファイルが戻れば表示されます。オンラインでも探せます。",
+  "songLyricsInFile": "ファイル内",
+  "songLyricsSave": "ファイルに保存",
+  "songPlaceOfTotal": "{number} 曲目 / 全 {total} 曲",
+  "songPlace": "{number} 曲目",
+  "songTempo": "テンポ",
+  "songMissing": "未登録: {details}",
+  "songFindDetails": "探す",
+  "songDetailsAdded": "情報を追加しました",
+  "songCopied": "コピーしました",
+  "songDownloadedFrom": "ダウンロード元",
+  "songPageOnline": "この曲のオンラインページ",
+  "songFileGone": "ファイルが見つかりません",
+  "songFileGoneHint": "移動または削除されました。カバーのボタンでもう一度ダウンロードできます。",
+  "songDownloadingAgain": "もう一度ダウンロード中",
+  "songDownloadingAgainHint": "完了するとライブラリの元の場所に戻ります。",
+  "linkHideDisconnectedNeedsSongs": "使うには「ペアリング済みのデバイスの曲を表示」をオンにしてください。",
+  "linkForgotten": "{name}とのペアリングを解除しました",
+  "linkFileChangesUnavailable": "このスマートフォンから{name}の曲は変更できません。",
+  "linkFileJobNotAllowed": "許可されていません",
+  "dialogClose": "閉じる",
+  "selectionButtonLinkSend": "ペアリング済みのデバイスに送信",
+  "linkPartSharing": "共有と同期",
+  "linkPartSharingHint": "表示する曲、共有する曲、同期する内容",
+  "linkPartTheirSongs": "他のデバイスの曲",
+  "linkPartYourSongs": "他のデバイスでの自分の曲",
+  "linkPartKeepInSync": "同期する内容",
+  "linkShowComputerSongsHint": "オフにしても、接続と保存済みの曲はそのまま残ります",
+  "linkDeviceKindBrowser": "ウェブブラウザ",
+  "linkDeviceKindSpeaker": "スピーカー",
+  "linkDeviceKindCast": "キャストデバイス",
+  "linkDeviceUnnamed": "名前のないデバイス",
+  "linkDeviceCannotPlay": "今は再生できません",
+  "linkDeviceMoveFailed": "再生を{name}に移せませんでした。",
+  "linkDeviceWhyUpdate": "アプリの更新が必要です",
+  "linkDeviceWhyNotAllowed": "操作が許可されていません",
+  "linkDeviceWhyOffHere": "{name}が再生を許可していません",
+  "linkDeviceWhyTogether": "一緒に再生中です",
+  "linkDeviceMoveWaiting": "再生が始まるのを待っています",
+  "linkDeviceMoveNoAnswer": "{name}から応答がなかったため、再生は移っていません。",
+  "linkDeviceMoveRefused": "{name}で許可されていません。{name}のMosix Linkで許可できます。",
+  "linkDeviceMoveSourceRefused": "{name}で音楽の移動が許可されていません。{name}のMosix Linkで許可できます。",
+  "linkDeviceMoveLocked": "{name}のキューがロックされているため、何も移していません。",
+  "linkDeviceMoveAway": "{name}は現在接続されていません。",
+  "linkDeviceTakesOver": "{name}から再生を引き継ぎます",
+  "linkDeviceMoveBusy": "再生を別のデバイスに移しています。少し待ってから、もう一度お試しください。",
+  "linkDeviceMoveNothing": "移せる再生中の曲がありません。",
+  "linkDeviceMoveSkipped": "{name}で再生中です。{name}にない{count}曲は除かれました。",
+  "linkPlayTogetherSubtitle": "このスマートフォンと{name}",
+  "linkDesktopPlayTogetherSubtitle": "このパソコンと{name}",
+  "linkPlayTogetherTiming": "スマートフォンのタイミング",
+  "linkPlayTogetherEarlier": "早く",
+  "linkPlayTogetherLater": "遅く",
+  "linkPlayTogetherTimingHint": "Bluetoothなどでこのスマートフォンの音が遅れる場合は、早くしてください",
+  "linkPlayTogetherFailed": "{name}と一緒に再生できませんでした",
+  "linkPlayTogetherNeedsUpdate": "一緒に再生するには、{name}のMosixを更新してください",
+  "linkRefusedPlayer": "{name}では、このデバイスによるプレイヤーの操作が許可されていません。{name}のMosix Linkで許可できます。",
+  "linkRefusedCatalog": "{name}では、このデバイスによるライブラリの閲覧が許可されていません。{name}のMosix Linkで許可できます。",
+  "linkRefusedStream": "{name}では、このデバイスによる曲の再生が許可されていません。{name}のMosix Linkで許可できます。",
+  "linkRefusedTransfers": "{name}では、このデバイスによる曲のコピーが許可されていません。{name}のMosix Linkで許可できます。",
+  "linkRefusedCollections": "{name}では、このデバイスとのプレイリスト、お気に入りの曲、履歴の同期が許可されていません。{name}のMosix Linkで許可できます。",
+  "linkRefusedSettings": "{name}では、このデバイスとの設定の同期が許可されていません。{name}のMosix Linkで許可できます。",
+  "linkRefusedFiles": "{name}では、このデバイスによるファイルの変更と削除が許可されていません。{name}のMosix Linkで許可できます。",
+  "linkRefusedOther": "{name}では、このデバイスによるこの操作が許可されていません。{name}のMosix Linkで許可できます。",
+  "linkRefusedHereTransfers": "このデバイスでは、{name}からの曲のコピーが許可されていません。Mosix Linkの{name}のページで許可できます。",
+  "linkRefusedHereOther": "このデバイスでは、{name}によるこの操作が許可されていません。Mosix Linkの{name}のページで許可できます。",
+  "linkKeepOnPhone": "このスマートフォンに常に保存",
+  "linkKeepOnPhoneStop": "このスマートフォンへの保存をやめる",
+  "linkKeptOnPhone": "このスマートフォンに保存済み",
+  "homeLinkConnectedTo": "{name}に接続済み",
+  "homeLinkConnectedDevices": "{count}台のデバイスに接続済み",
+  "homeSectionLink": "接続済みのデバイス",
+  "homeSectionAboutLink": "別のデバイスがこのデバイスに接続している間に表示されます",
+  "linkPermissionsIntro": "{name}がここでできることです。変更は、接続中でもすぐに反映されます。",
+  "linkPermissionsLimited": "アクセス制限あり",
+  "linkPermissionsSubsonicOnly": "Subsonicアプリが使えるのは、ここにある音楽だけです。プレイヤーの操作、曲のコピー、同期はMosixアプリでのみ使えます。",
+  "linkPermissionsSectionPlayback": "再生",
+  "linkPermissionsSectionLibrary": "ライブラリ",
+  "linkPermissionsSectionSync": "同期",
+  "linkPermissionsSectionFiles": "ファイル",
+  "linkPermissionPlayerTitle": "プレイヤーの操作",
+  "linkPermissionPlayerSubtitle": "再生中の曲の確認、再生、一時停止、スキップ、キューの変更、一緒に再生",
+  "linkPermissionPlayQueueTitle": "再生キューを記憶",
+  "linkPermissionPlayQueueSubtitle": "アプリで停止した位置を保存し、続きから再生します",
+  "linkPermissionCatalogTitle": "ライブラリの閲覧",
+  "linkPermissionCatalogSubtitle": "ここにある曲を、カバーや歌詞とともに閲覧、検索できます",
+  "linkPermissionStreamTitle": "曲の再生",
+  "linkPermissionStreamSubtitle": "ここにある曲を再生、ダウンロードできます",
+  "linkPermissionCatalogDeviceSubtitle": "ここにある曲を、カバーや歌詞とともに閲覧、検索できます。オフにすると、もう一度オンにするまで、相手の曲もこのパソコンのライブラリに表示されません",
+  "linkPermissionStreamDeviceSubtitle": "ここにある曲を再生、ダウンロードできます。オフにすると、もう一度オンにするまで、相手の曲もこのパソコンのライブラリに表示されません",
+  "linkPermissionTransfersTitle": "曲のコピー",
+  "linkPermissionTransfersSubtitle": "デバイス間で曲をコピーし、相手の曲をここに表示できます。ダウンロードしたり開いたりするリンクをここに送信することもできます",
+  "linkPermissionTransfersPhoneSubtitle": "デバイス間で曲をコピーし、相手の曲をここに表示できます",
+  "linkPermissionCollectionsTitle": "プレイリスト、お気に入りの曲、履歴",
+  "linkPermissionCollectionsSubtitle": "プレイリスト、お気に入りの曲、お気に入りのアーティスト、再生履歴を両方で同じ内容に保ちます",
+  "linkPermissionCollectionsAppSubtitle": "プレイリストとお気に入りの曲を読み取り、変更し、再生した曲を記録できます",
+  "linkPermissionSettingsTitle": "プロフィールと設定",
+  "linkPermissionSettingsSubtitle": "名前、写真、サウンドとアプリの設定を両方で同じ内容に保ちます",
+  "linkPermissionFilesTitle": "ファイルの変更と削除",
+  "linkPermissionFilesSubtitle": "ここにある曲のファイルのタグ編集、変換、名前の変更、削除ができます",
+  "linkPermissionNeeds": "先に「{name}」をオンにしてください",
+  "linkComputerPermissionsTitle": "{name}に許可する操作",
+  "linkComputerPermissionsSubtitle": "このスマートフォンで許可する操作を選びます",
+  "linkComputerPermissionsIntro": "{name}がこのスマートフォンでできることです。変更は、接続中でもすぐに反映されます。Mosix Linkのページにある設定も引き続き適用されます。",
+  "linkComputerPermissionsSectionSongs": "このスマートフォンの曲",
+  "linkComputerPermissionsUnreadable": "{name}の設定を読み取れなかったため、このスマートフォンでは何も許可されていません。下でもう一度設定してください。",
+  "linkComputerPermissionsNotSaved": "変更を保存できませんでした。{name}に許可された操作は以前のままです。",
+  "linkComputerPermissionPlayerTitle": "このスマートフォンのプレイヤーの操作",
+  "linkComputerPermissionPlayerSubtitle": "{name}から、ここでの再生、一時停止、スキップ、キューの変更ができます",
+  "linkComputerPermissionRelayTitle": "他のスマートフォンによる音楽の移動",
+  "linkComputerPermissionRelaySubtitle": "{name}に接続したスマートフォンから、このスマートフォンのプレイヤーを操作したり、再生を引き継いだり、ここに音楽を移したりできます",
+  "linkPermissionRelaySubtitle": "接続済みの他のスマートフォンから、このスマートフォンのプレイヤーを操作したり、再生を引き継いだり、ここに音楽を移したりできます",
+  "linkComputerPermissionCatalogTitle": "このスマートフォンの曲を表示",
+  "linkComputerPermissionCatalogSubtitle": "このスマートフォンの曲を、歌詞とともに{name}のライブラリに表示します",
+  "linkComputerPermissionStreamTitle": "このスマートフォンの曲を再生",
+  "linkComputerPermissionStreamSubtitle": "{name}で曲を再生するときに、その曲を送信します",
+  "linkComputerPermissionFilesTitle": "このスマートフォンの曲を削除",
+  "linkComputerPermissionFilesSubtitle": "{name}から、このスマートフォンの曲を削除できます",
+  "linkComputerPermissionTransfersTitle": "ここに曲とリンクを送信",
+  "linkComputerPermissionTransfersSubtitle": "{name}の曲をこのスマートフォンに保存し、送られてきたリンクを開きます",
+  "linkComputerPermissionCollectionsSubtitle": "プレイリスト、お気に入りの曲、お気に入りのアーティスト、再生履歴を、このスマートフォンと{name}で同じ内容に保ちます",
+  "linkComputerPermissionSettingsSubtitle": "名前、写真、サウンドとアプリの設定を、このスマートフォンと{name}で同じ内容に保ちます",
+  "linkDesktopPairScan": "または、ペアリングするスマートフォンのMosix Linkで「コードを読み取る」をタップしてください。",
+  "linkDesktopPairQrLabel": "読み取り用のペアリングコード",
+  "linkPhoneQueueChanged": "{name}のキューが変更されました。もう一度お試しください。",
+  "linkPhoneNoAnswer": "{name}からまだ応答がありません",
+  "linkPhoneRefused": "{name}で変更できませんでした",
+  "linkPhoneAway": "{name}は接続されていません",
+  "linkPhoneSongsMissing": "{name}で見つからない曲：{titles}",
+  "linkDesktopPhoneChosen": "ここで選んだ曲を再生します",
+  "linkDesktopPhoneMayNotPlay": "再生するには、このスマートフォンの「プレイヤーの操作」をオンにしてください",
+  "linkDesktopPhoneAwayWaiting": "未接続です。選んだ曲は待機中です",
+  "linkDesktopPhoneNoAnswerWaiting": "まだ応答がありません。選んだ曲は待機中です",
+  "linkDesktopContinueHere": "ここで曲の続きを再生",
+  "linkDesktopTryAgain": "再試行",
+  "linkDesktopPlayHere": "ここで再生",
+  "linkCompressUploadsTitle": "ロスレスの曲を小さくして送信",
+  "linkCompressUploadsSubtitle": "FLAC、ALAC、WAV、AIFFの曲を、AAC 256 kbpsに変換してパソコンに送信します。音質は少し下がりますが、ファイルサイズとデータ使用量を抑えられます。変換中は、曲の再生が始まるまでに時間がかかることがあります",
+  "linkShowComputerSongsTitle": "ペアリング済みのデバイスの曲を表示",
+  "linkShowComputerSongsSubtitle": "オフにすると、Mosix Linkを切断せずに、ペアリング済みのデバイスの曲を非表示にします。このスマートフォンに保存した曲はライブラリに残ります。",
+  "linkHideDisconnectedTitle": "未接続のときは曲を非表示",
+  "linkHideDisconnectedSubtitle": "ペアリング済みのデバイスの曲は、未接続の間はライブラリに表示されず、接続すると再び表示されます",
+  "linkSyncLibraryTitle": "プレイリストとお気に入りの同期",
+  "linkSyncLibrarySubtitle": "プレイリスト、お気に入りの曲、ウィッシュリスト、お気に入りのアーティスト、再生履歴は常に同期されます",
+  "linkSyncSoundTitle": "サウンド設定を同期",
+  "linkSyncSoundSubtitle": "イコライザーのプリセット、音量の均一化レベル、ミックスのつなぎ方",
+  "linkSyncProfileTitle": "プロフィールを同期",
+  "linkSyncProfileSubtitle": "名前と写真",
+  "linkSyncSettingsTitle": "設定を同期",
+  "linkSyncSettingsSubtitle": "言語、歌詞の翻訳、スキップボタン、自動再生（画面、ストレージ、音声出力は対象外）",
+  "linkTransfersReasonForbidden": "{name}で許可されていません",
+  "linkTransfersReasonForbiddenHere": "このデバイスで許可されていません",
+  "linkTransfersWaitingForConnection": "接続を待っています",
+  "linkTransfersReasonNoSpace": "ストレージの空き容量が足りません",
+  "linkTransfersRetryFailed": "失敗した曲を再試行",
+  "linkTransfersRetrySong": "この曲を再試行",
+  "linkTransfersRetryUnavailable": "再試行するには{name}を接続してください",
+  "linkTransfersRetryRefused": "{name}がこれらの曲を受け付けませんでした。後でもう一度お試しください。",
+  "linkTransfersRetryGone": "この転送はもう再試行できません",
+  "linkPlayTogetherNothingPlaying": "先にどちらかのデバイスで曲を再生してください",
+  "dlnaLinkSubtitle": "パソコンやスマートフォンに接続したり、ダウンロードした曲をテレビと共有したりできます",
+  "linkPhoneHostSection": "このスマートフォンを共有",
+  "linkPhoneHostTitle": "他のスマートフォンとの共有",
+  "linkPhoneHostSubtitle": "Mosixを開いている間や再生中に、他のスマートフォンから曲を閲覧、再生できます",
+  "linkPhoneHostAndroidSubtitle": "この端末の画面がオフでも、ペア設定済みのスマートフォンから曲を閲覧、再生できます",
+  "linkPhoneHostActive": "他のスマートフォンと共有中",
+  "linkPhoneHostNameHint": "他のスマートフォンでこのスマートフォンを探すと、この名前で表示されます",
+  "linkPhoneHostSecurityCodeHint": "ペアリングのとき、もう1台のスマートフォンにも同じコードが表示されます",
+  "linkPhoneHostPairSubtitle": "もう1台のスマートフォンに入力するコードを表示します",
+  "linkPhoneHostPairInstructions": "もう1台のスマートフォンでMosixを開き、このスマートフォンを選んで、このコードを入力してください。",
+  "linkPhoneHostPairCheckCode": "もう1台のスマートフォンにセキュリティコード{code}が表示されていることを確認してください。",
+  "linkPhoneHostRevokeMessage": "このスマートフォンに再び接続するには、もう一度ペアリングする必要があります。",
+  "linkMetadataUpdateTitle": "メタデータを更新",
+  "linkKeepComputerDownloads": "{name}のダウンロードを保存",
+  "linkKeepComputerDownloadsSubtitle": "このスマートフォンにないダウンロード済みの曲を、今すぐ、そして接続するたびにすべてコピーします。ストレージを多く使うことがあります。オフにしても、保存済みの曲は残ります。",
+  "linkCompareLyrics": "埋め込まれた歌詞も比較",
+  "linkMetadataUpdateSubtitle": "{name}から保存した曲に、タグと歌詞の変更を反映します",
+  "linkMetadataUpdateDescription": "このスマートフォンに保存した曲のうち、{name}と情報が異なる曲です。反映する内容を選んでください。更新するまで何も変わりません。",
+  "linkMetadataUpdateComparing": "{name}と比較中…",
+  "linkMetadataUpdateFailedTitle": "{name}と比較できませんでした",
+  "linkMetadataUpdateFailedMessage": "{name}が接続されたままか確認して、もう一度お試しください。",
+  "linkMetadataUpdateNoneTitle": "すべて一致しています",
+  "linkMetadataUpdateNoneMessage": "{name}から保存した曲の情報は、元の曲と同じです。",
+  "linkMetadataUpdateDiffers": "{count}件の違い",
+  "linkMetadataUpdateChosen": "{count}件中{chosen}件を選択",
+  "linkMetadataUpdateApply": "{count}曲を更新",
+  "linkMetadataUpdateUpdating": "{done}/{total}曲を更新中…",
+  "linkMetadataUpdateResult": "{count, plural, =0{更新された曲はありません} other{{count}曲を更新しました}}",
+  "linkMetadataUpdateResultFailed": "{count}曲を更新できませんでした",
+  "linkMetadataUpdateSelectAll": "すべて選択",
+  "linkMetadataUpdateSelectNone": "すべて選択解除",
+  "linkMetadataUpdateOnPhone": "このスマートフォン：{value}",
+  "linkMetadataUpdateOnHost": "{name}：{value}",
+  "linkMetadataUpdateEmpty": "空",
+  "linkMetadataFieldYear": "年",
+  "linkPublicUrlTitle": "公開アドレス",
+  "linkPublicUrlNotSet": "未設定",
+  "linkPublicUrlSuggested": "もう1台のデバイスからの提案：{url}",
+  "linkPublicUrlError": "https://で始まり、ホスト名の後に何も付かないアドレスを入力してください。",
+  "linkStateConnectedInternet": "インターネット経由で接続済み",
+  "linkPublicIdentityTitle": "公開アドレスが別のデバイスを指しています",
+  "linkPublicIdentityMessage": "{name}の公開アドレスに別のデバイスが応答しているため、Mosixは自宅のネットワークを使っています。アドレスを変更するか、削除してください。",
+  "linkPublicUrlChange": "アドレスを変更",
+  "linkDesktopTrustNetworkTitle": "このネットワークを信頼",
+  "linkDesktopTrustNetworkSubtitle": "このネットワークの新しいスマートフォンは、PINも確認もなしでペアリングできます。信頼されるのは、オンにしたときにこのパソコンが接続しているネットワークだけで、他のネットワークでは確認が表示されます。別のネットワークを信頼するには、いったんオフにしてからもう一度オンにしてください。",
+  "linkDesktopPairRequestTitle": "{name}を許可しますか？",
+  "linkDesktopPairCompareMessage": "{name}（{address}）がこのパソコンとのペアリングを求めています。スマートフォンに同じコードが表示されている場合だけ許可してください。",
+  "linkDesktopPairRequestReplaces": "このIDでは{name}がすでにペアリング済みです。許可すると、そのペアリングは置き換えられます。このリクエストが別のデバイスからのものだった場合、{name}はもう一度ペアリングする必要があります。",
+  "linkDesktopPairRequestAllow": "許可",
+  "linkDesktopPairRequestDeny": "拒否",
+  "linkDesktopPairRequestGone": "このリクエストはすでに終了しています。",
+  "audiobookTimeLong": "長さ {time}",
+  "audiobookTimeInAll": "全 {time}",
+  "audiobookChapterOf": "第{number}章 / 全{count}章",
+  "audiobookChapterCount": "{count, plural, other{全{count}章}}",
+  "audiobookChaptersTo": "第1章から第{number}章",
+  "audiobookBackTo": "{time} に戻る",
+  "audiobookAuthorReads": "{author}、著者による朗読",
+  "audiobookAuthorReadBy": "{author}、朗読：{name}",
+  "audiobookAlreadyMarked": "ここにはすでにブックマークがあります",
+  "audiobookBookmarksHint": "ブックマークボタンをタップすると、この本の好きな場所を残せます。",
+  "podcastNewEpisodesCount": "{count, plural, other{{count}件の新着エピソード}}",
+  "podcastGoOnWith": "続きから：{title}",
+  "podcastNextEpisode": "次：{title}",
+  "podcastNothingNew": "新着はありません。すべて聴き終えました。",
+  "podcastDownloadsHere": "ダウンロードしたエピソードがここに表示されます。",
+  "libraryNewSongs": "{count, plural, other{新しい曲が{count}曲あります}}",
+  "libraryNoNewSongs": "新しい曲はありません",
+  "profileFaceDay": "1日",
+  "profileFaceWeek": "1週間",
+  "profilePart": "{amount}、再生全体の{percent}",
+  "profileQuietDay": "静かな一日",
+  "profileMostlyDecade": "中心は{decade}",
+  "profileGoalTo": "目標 {goal}",
+  "profileGoalLeft": "{goal}まであと{left}",
+  "profileFirstSteps": "最初の一歩",
+  "profileHalfArtists": "{count, plural, other{{count}組のアーティストで半分}}",
+  "profileReturnTo": "何度も戻ってくる曲",
+  "profileNewTitle": "はじめまして",
+  "profileNewNote": "聴くほどにリングが育ちます",
+  "shelfTabSongs": "曲",
+  "shelfTabLyrics": "歌詞",
+  "shelfTabNewMusic": "新着",
+  "shelfTabCovers": "カバー",
+  "shelfTabPlaylists": "プレイリスト",
+  "shelfSongsLine": "曲を見つけてダウンロード",
+  "shelfLyricsLine": "再生に合わせて、ひと言ずつ",
+  "shelfNewMusicLine": "新しい曲と、みんなが聴いている曲",
+  "shelfCoversLine": "すべてのファイルに正しい名前とカバー",
+  "shelfPlaylistsLine": "あなたのプレイリストをここへ",
+  "shelfSongsMissing": "曲を探すものはまだありません",
+  "shelfLyricsMissing": "歌詞を届けるものはまだありません",
+  "shelfNewMusicMissing": "チャートを届けるものはまだありません",
+  "shelfCoversMissing": "名前とカバーを整えるものはまだありません",
+  "shelfPlaylistsMissing": "プレイリストを移すものはまだありません",
+  "shelfBringsDownloads": "曲を見つけてダウンロードします",
+  "shelfBringsSongs": "曲を見つけます",
+  "shelfBringsLyrics": "曲の歌詞を届けます",
+  "shelfBringsNewMusic": "新着とチャートを表示します",
+  "shelfBringsCovers": "タイトルとカバーを補います",
+  "shelfBringsPlaylists": "プレイリストを移します",
+  "shelfOnPhone": "このスマートフォン",
+  "shelfOnTablet": "このタブレット",
+  "shelfOnComputer": "このパソコン",
+  "shelfToAdd": "追加できるもの",
+  "shelfUpdatesReady": "{count, plural, other{{count}件の更新があります}}",
+  "shelfUpdateAll": "すべて更新",
+  "shelfInstalledCount": "{count, plural, other{{count}個の拡張をインストール済み}}",
+  "shelfPickFirst": "最初のひとつを選びましょう",
+  "shelfInstalling": "インストール中",
+  "shelfUpdating": "更新中",
+  "shelfGetting": "バージョン{version}を取得中",
+  "shelfVersionReady": "バージョン{version}に更新できます",
+  "shelfVersionAndReady": "バージョン{version}、{newest}に更新できます",
+  "shelfNotAnswering": "応答なし",
+  "shelfServiceSilent": "サービスが応答しません",
+  "shelfAsking": "サービスに確認中",
+  "shelfCheck": "確認",
+  "shelfCheckAgain": "もう一度確認",
+  "shelfNotStarting": "起動できませんでした",
+  "shelfNeedsApp": "アプリのバージョン{version}が必要",
+  "shelfUpdateTo": "{version}に更新",
+  "shelfWhatItBrings": "できること",
+  "shelfSongsFromHere": "{count, plural, other{ここから届いた曲：{count}曲}}",
+  "shelfConnection": "接続",
+  "shelfAnswersIn": "{milliseconds}ミリ秒で応答",
+  "shelfSwitchedOff": "オフ",
+  "shelfMayReach": "{address}に接続できます",
+  "shelfMayReachCount": "{count, plural, other{{count}件のアドレスに接続できます}}",
+  "shelfMayReachAll": "すべてのアドレスに接続できます",
+  "shelfMayKeepData": "自身のデータを保存できます",
+  "shelfMaySaveFiles": "自身のフォルダにファイルを保存できます",
+  "shelfWorksWith": "対応バージョン",
+  "shelfWorksWithVersion": "バージョン{version}以降",
+  "shelfAdd": "追加",
+  "shelfRepoNote": "拡張はリポジトリから届きます。信頼できるリポジトリのアドレスを貼り付けると、その中身がここに並びます。",
+  "shelfOpen": "開く",
+  "shelfNobodyBrings": "リポジトリにはまだありません",
+  "downloadFromAddFirst": "ダウンロードするには拡張を追加してください",
+  "downloadFromSilent": "{name} が応答しません",
+  "downloadFromNamed": "{name} からダウンロード",
+  "downloadFromAdd": "拡張を追加",
+  "downloadFromAll": "すべての拡張",
+  "settingsPodcastNotice": "新しいエピソード",
+  "noticeVersionOut": "Mosix {version}が出ました",
+  "noticeVersionText": "開いて変更点を確認",
+  "noticeVersionSkip": "この版をスキップ",
+  "noticeNewEpisode": "新しいエピソード",
+  "noticeMoreSongs": "{count, plural, other{ライブラリに{count}曲追加されました}}",
+  "liveActivityOf": "{done}/{total}",
+  "outsideTitle": "通知とウィジェット",
+  "outsideSubtitle": "見た目と、受け取る通知",
+  "outsideShape": "カバーの形",
+  "outsideShapeShapes": "シェイプ",
+  "outsideShapeRounded": "角丸",
+  "outsideShapeCircle": "円",
+  "outsideCoverColors": "カバーの色",
+  "outsideCoverColorsSubtitle": "進行状況を曲の色で表示",
+  "outsidePictures": "通知にカバーを表示",
+  "outsidePicturesSubtitle": "ダウンロード完了時に保存した曲を表示",
+  "outsideCount": "ダウンロード中の表示",
+  "outsideCountStatusBar": "ステータスバー（Android 16以降）",
+  "outsideCountIsland": "Dynamic Island",
+  "outsideCountPercent": "パーセント",
+  "outsideNotices": "通知する内容",
+  "outsideNoticeDownloads": "ダウンロードの完了",
+  "outsideNoticeLibrary": "ライブラリの新しい曲",
+  "outsideNoticeVersions": "Mosixの新しいバージョン",
+  "outsideNoticeVersionsOff": "先に「{setting}」をオンにしてください",
+  "outsideWidgets": "ウィジェット",
+  "outsideDownloadsWidget": "ダウンロードウィジェットをカスタマイズ",
+  "outsideDownloadsWidgetSubtitle": "テーマ、色、透明度を変更",
+  "updateYouHave": "現在のバージョンは{current}です。",
+  "updateYouHaveSize": "現在のバージョンは{current}です。ダウンロードは{size} MBです。",
+  "updateAllChanges": "{count, plural, other{{count}件の変更をすべて見る}}",
+  "updateVersionChanges": "{count, plural, other{{version}、{count}件の変更}}",
+  "updateSkipVersion": "このバージョンをスキップ",
+  "updateDownloadingVersion": "{version}をダウンロード中",
+  "updateReceived": "{received} / {total} MB",
+  "updateReceivedLeft": "{received} / {total} MB、{left}",
+  "updateLeftMinutes": "{count, plural, other{残り約{count}分}}",
+  "updateLeftSeconds": "{count, plural, other{残り約{count}秒}}",
+  "updateLeftMoment": "残り数秒",
+  "updateStoppedTitle": "ダウンロードが止まりました",
+  "updateStoppedKept": "最後まで届きませんでした。{total} MBのうち{received} MBは保存済みで、次はその続きから始まります。",
+  "updateStoppedAnew": "最後まで届きませんでした。次は最初からやり直します。",
+  "updateReadyTitle": "インストールの準備ができました",
+  "updateReadyAndroid": "Androidがもう一度確認します。曲、プレイリスト、設定はそのまま残ります。",
+  "updateReadyComputer": "Mosixはいったん閉じて、また開きます。曲、プレイリスト、設定はそのまま残ります。",
+  "updateReadyMac": "Mosixが閉じ、新しいバージョンが別のウィンドウに表示されます。そこで「アプリケーション」にドラッグしてから、Mosixをもう一度開いてください。",
+  "updateCloseAndInstall": "閉じてインストール",
+  "updateNotInstalled": "インストールが始まりませんでした。もう一度お試しください。",
+  "updateCatchUpTitle": "そろそろ追いつきましょう",
+  "updateCatchUpText": "{count, plural, other{Mosix {current}のサポートは終了しました。1回の更新で{count}つのリリースをまとめて取り込めます。曲とプレイリストはそのまま残ります。}}",
+  "updateNewIn": "{version}の新機能",
+  "updateMissed": "見逃していた変更",
+  "updateMore": "続きを読む",
+  "folderLostTitle": "フォルダにアクセスできません",
+  "folderLostText": "Mosixは{folder}に保存できなくなりました。フォルダを選び直すか、Mosixのフォルダを使ってください。",
+  "folderChoose": "フォルダを選ぶ",
+  "folderLetChoose": "Mosixに任せる",
+  "folderBackTitle": "元どおりになりました",
+  "folderBackText": "ダウンロードは{folder}に保存されます。",
+  "folderAgainTitle": "フォルダをもう一度選んでください",
+  "folderAgainText": "Mosixが使うフォルダを、Androidに一度だけ指定する必要があります。音楽フォルダを選べば、ダウンロードは今までどおり使えます。",
+  "folderAgainDone": "これで完了です",
+  "announcementGotIt": "わかりました",
+  "verificationTitle": "ブラウザで完了してください",
+  "verificationText": "{extension}が、ロボットでないことを確認しています。ページはブラウザで開いています。Mosixはここで待っています。",
+  "verificationTextClosed": "{extension}が、ロボットでないことを確認しています。ページが自動で開かなかったため、ここから開くか、リンクをコピーしてください。",
+  "verificationPaste": "ブラウザの結果を貼り付け",
+  "verificationOpen": "ページを開く",
+  "verificationAgain": "ページをもう一度開く",
+  "verificationDoneTitle": "確認できました",
+  "verificationDoneText": "このまま続きます。",
+  "batchAllDone": "すべて完了",
+  "batchRunInBackground": "バックグラウンドで続ける",
+  "updateInstall": "インストール",
+  "extensionVerificationFailed": "確認できませんでした",
+  "offlineSaving": "オフライン用に保存中",
+  "offlineAlreadySaving": "別の保存がまだ終わっていません。終わってからこれらの曲を保存してください。",
+  "outputPlayThrough": "再生先",
+  "outputAutomatic": "自動",
+  "outputAutomaticHint": "Androidの共有ミキサー（AudioTrack）。すべての出力に対応",
+  "outputAutomaticComputerHint": "システムミキサー。ほかのアプリと共有します",
+  "outputUsbDac": "USB DAC",
+  "outputUsbDacHint": "Androidのビットパーフェクトミキサーモード。リサンプリングもミックスもなし",
+  "outputUsbDacNeedsAndroid": "Android 14以降が必要です",
+  "outputUsbDirect": "USB DAC（直接）",
+  "outputUsbDirectHint": "Mosix独自のUSBドライバー。PCM、DoP、ネイティブDSDに対応",
+  "outputHiResPlayer": "ハイレゾプレーヤー",
+  "outputHiResPlayerHint": "AAudio。曲ごとのサンプルレートで開きます",
+  "outputConnected": "{name}が接続されています",
+  "outputRests": "この出力では、イコライザー、AutoMix、音量の均一化は使われません。",
+  "outputExclusive": "排他",
+  "outputExclusiveHint": "{driver}の排他モード。曲ごとのサンプルレートで出力し、ほかのアプリの音は出ません。",
+  "outputExclusiveRests": "AutoMixとプレビューはオフです。ビットパーフェクトにするには、音量を最大にし、イコライザーと音量の均一化をオフにしてください。",
+  "outputHeadphones": "ヘッドホンとスピーカー",
+  "outputVolumeTitle": "先に音量を下げてください",
+  "outputVolumeMessage": "DACはスマートフォンよりずっと大きな音が出ることがあり、本体のボタンでは調整できない場合があります。",
+  "outputVolumeDown": "下げました",
+  "outputNotNow": "今はしない",
+  "settingsPicturePlugIn": "DACを接続してください",
+  "outputBitDepthHint": "DACに送る最小のサンプルサイズ。曲は補われるだけで、削られません。",
+  "outputAtLeastBits": "{bits}ビット以上",
+  "outputSampleFormat": "サンプル形式",
+  "outputTrackFormatHint": "自動では16ビットまでの曲を16ビットで、それを超える曲を32ビット浮動小数点で送ります。",
+  "outputAaudioFormatHint": "自動では曲が収まる最小の形式を使います。小さすぎる形式は飛ばします。",
+  "outputBuffer": "バッファー",
+  "outputBufferHint": "長いと端末が忙しくても途切れにくく、短いと反応が速くなります。",
+  "outputBursts": "バッファー（バースト単位）",
+  "outputBurstsHint": "バーストは、音声ハードウェアが一度に受け取る量です。",
+  "outputSharing": "共有モード",
+  "outputSharingExclusiveHint": "Androidのミキサーを通しません。対応しない端末では拒否されます。",
+  "outputShared": "共有",
+  "outputSharedHint": "Androidのミキサーを通るため、ビットパーフェクトではありません。どの端末でも使えます。",
+  "outputPerformance": "パフォーマンスモード",
+  "outputPerformanceLow": "低遅延",
+  "outputPerformanceNone": "なし",
+  "outputPerformancePower": "省電力",
+  "outputFilter": "リサンプリングフィルター",
+  "outputFilterHint": "元のレートをDACが拒否した曲だけに使います。",
+  "outputFilterSharp": "急峻",
+  "outputFilterSharpHint": "44.1 kHzで20 kHzまで平坦",
+  "outputFilterGentle": "緩やか",
+  "outputFilterGentleHint": "44.1 kHzで17.6 kHzまで平坦。リンギングが少なめ",
+  "outputUsbTransfers": "USBバス上の音声",
+  "outputUsbTransfersHint": "先に渡しておく量です。音がプツプツする場合は増やしてください。",
+  "outputRateHint": "固定すると、レートの違う曲はすべてリサンプリングされます。",
+  "outputFilterLength": "リサンプリングフィルターの長さ",
+  "outputFilterLengthHint": "タップ数。長いほどきれいで、処理も重くなります。",
+  "outputDeviceBuffer": "デバイスのバッファー",
+  "outputDeviceBufferHint": "{driver}を通してサウンドカードに要求します。",
+  "outputNextSong": "形式、レート、バッファーは次の曲から適用されます。",
+  "outputReset": "手動設定をリセット",
+  "outputResetHint": "手動で設定したものをすべて自動に戻します。",
+  "outputBitPerfectModes": "ビットパーフェクト対応形式",
+  "outputThisDevice": "このデバイス",
+  "outputPerformanceHint": "Androidがストリームをどう最適化するかを選びます。",
+  "outputFormat16Loss": "ハイレゾ曲は余分なビットが失われます",
+  "outputComputerFormatHint": "自動では曲ごとの形式をそのまま使います。",
+  "playbackGainTitle": "ゲイン",
+  "playbackGainDescription": "小さい曲を大きく、大きい曲を小さく再生します",
+  "playbackGainRememberDescription": "オフにすると、全体に設定したゲインを使います",
+  "playbackGainPeaksNote": "0 dBを超えると、最も大きい部分が圧縮されたり音割れしたりすることがあります。",
+  "playbackGainLowerOnly": "この出力では、ゲインで音量を下げることしかできません。",
+  "playbackGainUnavailable": "キャスト、USBダイレクト、ビットパーフェクトなど、この出力では曲がそのまま再生されるため、ゲインは効きません。",
+  "playbackTempoRememberSong": "この曲で記憶",
+  "playbackTempoRememberShow": "この番組で記憶",
+  "playbackTempoRememberBook": "この本で記憶",
+  "playbackTempoReset": "リセット",
+  "playbackBpmSong": "この曲は {bpm} BPM です",
+  "playbackBpmFinding": "拍を検出しています…",
+  "playbackBpmUnknown": "一定の拍が見つかりません。曲に合わせてタップして設定してください。",
+  "playbackBpmRange": "この曲は {slowest}～{fastest} BPM で再生できます",
+  "playbackBpmTap": "拍をタップ",
+  "playbackBpmKeepTapping": "そのままタップを続ける",
+  "playbackBpmSlower": "1 BPM 遅く",
+  "playbackBpmFaster": "1 BPM 速く",
+  "playbackBpmHalve": "曲の BPM を半分にする",
+  "playbackBpmDouble": "曲の BPM を 2 倍にする",
+  "lockPlayerTitle": "ロック画面",
+  "lockPlayerSubtitle": "再生中の曲をロック画面に表示",
+  "lockPlayerShow": "ロック画面に表示",
+  "lockPlayerShowSubtitle": "上にスワイプでロック解除、下にスワイプでスマートフォン本来のロック画面",
+  "lockPlayerLook": "デザイン",
+  "lockPlayerLookClock": "時計",
+  "lockPlayerLookCover": "ジャケット",
+  "lockPlayerMovingCovers": "動くジャケット",
+  "lockPlayerMovingCoversSubtitle": "「ジャケット」では、動画があればそれを再生します",
+  "lockPlayerWhilePaused": "一時停止中も表示",
+  "lockPlayerSwipe": "スワイプで曲を切り替え",
+  "lockPlayerUnlock": "ロック解除",
+  "lockPlayerAllowTitle": "Mosix をロック画面に表示しますか？",
+  "lockPlayerAllowMessage": "Android では「他のアプリの上に重ねて表示」の許可が必要です。次のページで Mosix を探してオンにしてください。この許可はこのプレーヤーだけに使います。",
+  "lockPlayerNotAllowed": "許可が必要です",
+  "lockPlayerNotAllowedMessage": "Mosix の「他のアプリの上に重ねて表示」をオンにしてください。それまでロック画面には表示されません。",
+  "lockPlayerMaker": "表示されないとき",
+  "lockPlayerMakerAllow": "「ロック画面に表示」を許可",
+  "lockPlayerMakerAllowSubtitle": "この端末にはもう一つ許可があります。アプリの権限の中にあります",
+  "lockPlayerIdleTitle": "待機画面",
+  "lockPlayerIdleSubtitle": "パソコンを使っていない間、再生中の曲を表示",
+  "lockPlayerIdleShow": "パソコンを使っていないときに表示",
+  "lockPlayerIdleShowSubtitle": "Mosix のウィンドウで曲を再生している間。何か操作すると閉じます。",
+  "lockPlayerIdleAfter": "表示するまでの時間"
 }

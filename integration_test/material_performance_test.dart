@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/playback_seek_slider.dart';
@@ -24,6 +25,8 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
             body: Center(
               child: ValueListenableBuilder<bool>(

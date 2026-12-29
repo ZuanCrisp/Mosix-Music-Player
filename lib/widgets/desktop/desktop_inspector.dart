@@ -5,8 +5,8 @@ import 'package:audio_service/audio_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/lyrics_translation_provider.dart';
@@ -14,14 +14,20 @@ import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/theme/app_tokens.dart';
+import 'package:mosix/theme/material_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/desktop/desktop_navigation.dart'
     show DesktopSidebar;
+import 'package:mosix/widgets/desktop/desktop_top_row.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart'
-    show desktopTitleBarHeight, desktopWindowFullScreen;
+    show
+        DesktopTitleBarColor,
+        desktopTitleBarHeightFor,
+        desktopWindowFullScreen;
 import 'package:mosix/widgets/lyrics_options_button.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/mosix_player_queue.dart';
@@ -30,6 +36,7 @@ import 'package:mosix/widgets/player_kinds/player_transcript.dart';
 import 'package:mosix/widgets/player_lyrics_section.dart';
 import 'package:mosix/widgets/player_queue_sheet.dart';
 import 'package:mosix/widgets/no_scrollbars.dart';
+import 'package:mosix/widgets/repainting_slide_transition.dart';
 
 enum DesktopInspectorPanel { lyrics, upNext }
 
@@ -94,10 +101,28 @@ void closeDesktopNowPlaying() {
   if (desktopWindowFullScreen.value) desktopInspectorPanel.value = null;
 }
 
-/// Whether the inspector floats over the content in a window [windowWidth]
-/// wide, which is narrower than [desktopInspectorBesideBreakpoint].
+/// The narrowest page Material keeps beside its inspector; with less room
+/// the inspector floats over the page as a side sheet.
+const double desktopInspectorMinPaneWidth = 560;
+
+/// Whether Material's inspector floats over a content area [areaWidth]
+/// wide, so the page beside it is never narrower than
+/// [desktopInspectorMinPaneWidth].
+bool materialInspectorFloats(double areaWidth) =>
+    areaWidth - desktopInspectorWidth < desktopInspectorMinPaneWidth;
+
+/// Where the shell last laid the inspector: true over the content, null
+/// until a shell lays it out.
+bool? _inspectorFloats;
+
+/// Records where the shell placed the inspector, for Escape and shelves.
+void reportDesktopInspectorFloats(bool floats) => _inspectorFloats = floats;
+
+/// Whether the inspector floats over the content: as the shell last laid
+/// it out, or before that, in a window [windowWidth] narrower than
+/// [desktopInspectorBesideBreakpoint].
 bool desktopInspectorOverlays(double windowWidth) =>
-    windowWidth < desktopInspectorBesideBreakpoint;
+    _inspectorFloats ?? windowWidth < desktopInspectorBesideBreakpoint;
 
 /// Whether Escape or Back has a player layer to close in a window
 /// [windowWidth] wide.
@@ -166,12 +191,36 @@ class DesktopInspector extends ConsumerWidget {
       DesktopInspectorPanel.upNext => l10n.nowPlayingUpNext,
     };
 
+    // At the window's right edge the window buttons sit over the panel's top.
+    final buttonRoom = DesktopWindowButtonRoom.trailingOf(context);
+
     Widget content(BuildContext context) {
       final colorScheme = Theme.of(context).colorScheme;
+      final close = AppIconButton(
+        key: const ValueKey('desktop-inspector-close'),
+        tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+        color: colorScheme.onSurfaceVariant,
+        icon: AppIcon(mosix ? CupertinoIcons.xmark : Icons.close),
+        onPressed: () => desktopInspectorPanel.value = null,
+      );
+      final underButtons = buttonRoom > 0;
       final header = Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(20, 8, 8, 4),
+        padding: underButtons
+            ? EdgeInsetsDirectional.fromSTEB(
+                8,
+                4,
+                buttonRoom,
+                math.max(
+                  4,
+                  desktopTitleBarHeightFor(context) -
+                      4 -
+                      context.tokens.minTouchTarget,
+                ),
+              )
+            : const EdgeInsetsDirectional.fromSTEB(20, 8, 8, 4),
         child: Row(
           children: [
+            if (underButtons) ...[close, const SizedBox(width: 4)],
             Expanded(
               child: Semantics(
                 header: true,
@@ -185,28 +234,32 @@ class DesktopInspector extends ConsumerWidget {
                 ),
               ),
             ),
-            AppIconButton(
-              key: const ValueKey('desktop-inspector-close'),
-              tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-              color: colorScheme.onSurfaceVariant,
-              icon: AppIcon(mosix ? CupertinoIcons.xmark : Icons.close),
-              onPressed: () => desktopInspectorPanel.value = null,
-            ),
+            if (!underButtons) close,
           ],
         ),
       );
       final Widget body;
       if (!hasTrack) {
+        Widget note(Color color) => Text(
+          l10n.nowPlayingNothingPlaying,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: color),
+        );
         body = Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(
-              l10n.nowPlayingNothingPlaying,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
+            // Mosix's side pane takes the page's artwork tint.
+            child: mosix && !glass
+                ? ValueListenableBuilder<Color?>(
+                    valueListenable: ShellNavigationService.chromeSurface,
+                    builder: (context, tint, _) => note(
+                      inspectorSecondaryTextOn(
+                        colorScheme,
+                        DesktopSidebar.panelColor(context, tint),
+                      ),
+                    ),
+                  )
+                : note(colorScheme.onSurfaceVariant),
           ),
         );
       } else {
@@ -226,13 +279,17 @@ class DesktopInspector extends ConsumerWidget {
       }
       // The player capsule's toggles close Mosix's panel, which has no
       // header. Beside the content, Up Next sets its mode buttons in the
-      // title bar row and lyrics start under it.
+      // title bar row and lyrics start under it. Window buttons in that row
+      // move both under them.
       if (mosix) {
-        final top = glass
+        final queue = panel == DesktopInspectorPanel.upNext && hasTrack;
+        final top = underButtons
+            ? desktopTitleBarHeightFor(context) + (queue ? 2 : 0)
+            : glass
             ? 12.0
-            : panel == DesktopInspectorPanel.upNext && hasTrack
+            : queue
             ? 8.0
-            : desktopTitleBarHeight;
+            : desktopTitleBarHeightFor(context);
         return Padding(
           padding: EdgeInsets.only(top: top),
           child: body,
@@ -247,7 +304,7 @@ class DesktopInspector extends ConsumerWidget {
       );
     }
 
-    final Widget panelSurface;
+    Widget panelSurface;
     final mosixContent = Material(
       type: MaterialType.transparency,
       child: Builder(builder: content),
@@ -266,6 +323,15 @@ class DesktopInspector extends ConsumerWidget {
           child: mosixContent,
         ),
       );
+      if (buttonRoom > 0) {
+        // Light window buttons over the dark glass in either appearance.
+        panelSurface = DesktopTitleBarColor(
+          layer: 1,
+          ownTitleBarOnly: true,
+          color: const Color(0xff363636),
+          child: panelSurface,
+        );
+      }
     } else if (mosix) {
       // Beside the content it is a side panel in the sidebar's material,
       // tinted with it.
@@ -282,19 +348,57 @@ class DesktopInspector extends ConsumerWidget {
         child: mosixContent,
       );
     } else {
+      // Over the page it is a side sheet, a step up from the panel beside it.
       final colorScheme = Theme.of(context).colorScheme;
       panelSurface = Material(
-        color: colorScheme.surfaceContainerLow,
+        color: overlay
+            ? colorScheme.surfaceContainer
+            : colorScheme.surfaceContainerLow,
         child: Builder(builder: content),
+      );
+    }
+
+    final towardPage = Offset(
+      Directionality.of(context) == TextDirection.rtl ? 4 : -4,
+      0,
+    );
+    if (!mosix) {
+      // Beside the page the tone alone sets it apart; over the page its
+      // leading corners round and a shadow falls on the page.
+      final radius = Radius.circular(context.tokens.radiusSheet);
+      return Semantics(
+        container: true,
+        explicitChildNodes: true,
+        label: title,
+        child: Container(
+          key: ValueKey('desktop-inspector-${panel.name}'),
+          width: desktopInspectorWidth,
+          clipBehavior: Clip.antiAlias,
+          decoration: overlay
+              ? BoxDecoration(
+                  borderRadius: BorderRadiusDirectional.horizontal(
+                    start: radius,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.shadow.withValues(alpha: 0.2),
+                      blurRadius: 24,
+                      offset: towardPage,
+                    ),
+                  ],
+                )
+              : const BoxDecoration(),
+          child: NoScrollbars(child: panelSurface),
+        ),
       );
     }
 
     // Mosix's edge is one device pixel on a Retina screen, as measured.
     final divider = BorderSide(
-      color: mosix
-          ? MosixTheme.metadataDividerColor(context)
-          : Theme.of(context).colorScheme.outlineVariant,
-      width: mosix ? 0.5 : 1,
+      color: MosixTheme.metadataDividerColor(context),
+      width: 0.5,
     );
     return Semantics(
       container: true,
@@ -302,31 +406,21 @@ class DesktopInspector extends ConsumerWidget {
       label: title,
       child: Container(
         key: ValueKey('desktop-inspector-${panel.name}'),
-        width: glass
-            ? mosixGlassInspectorWidth
-            : mosix
-            ? mosixInspectorWidth
-            : desktopInspectorWidth,
+        width: glass ? mosixGlassInspectorWidth : mosixInspectorWidth,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          border: overlay && !mosix
-              ? null
-              : BorderDirectional(
-                  start: overlay
-                      ? BorderSide(color: Colors.white.withValues(alpha: 0.1))
-                      : divider,
-                ),
-          // The shadow falls toward the content the Mosix glass pane floats
-          // over; Material relies on its container tier.
-          boxShadow: overlay && mosix
+          border: BorderDirectional(
+            start: overlay
+                ? BorderSide(color: Colors.white.withValues(alpha: 0.1))
+                : divider,
+          ),
+          // The shadow falls toward the content the glass pane floats over.
+          boxShadow: overlay
               ? [
                   BoxShadow(
                     color: Colors.black.withValues(alpha: 0.18),
                     blurRadius: 24,
-                    offset: Offset(
-                      Directionality.of(context) == TextDirection.rtl ? 4 : -4,
-                      0,
-                    ),
+                    offset: towardPage,
                   ),
                 ]
               : null,
@@ -353,21 +447,27 @@ AppMotionSpec desktopInspectorMotion(BuildContext context) => context.isMosix
 /// Material's [desktopInspectorMotion] spring, for an opening that goes on
 /// from the pane's own velocity.
 SpringDescription _inspectorSpring() =>
-    MotionPace.spring(M3EMotion.expressiveSpatialDefault.toDescription());
+    MotionPace.spring(Springs.expressiveDefaultSpatial);
 
 /// Opens and closes [panel] with motion, keeping the last panel on screen
-/// while it leaves. Beside the content the pane grows from the trailing
-/// edge and pushes the content aside; as an [overlay] it slides in over it.
+/// while it leaves. Beside the content Mosix's pane grows from the trailing
+/// edge and pushes the content aside, while Material's takes its width at
+/// once and slides into it; as an [overlay] it slides in over the content.
 /// Switching between panels cross-fades.
 class DesktopInspectorTransition extends StatefulWidget {
   const DesktopInspectorTransition({
     super.key,
     required this.panel,
+    this.elsewhere,
     required this.builder,
     this.overlay = false,
   });
 
   final DesktopInspectorPanel? panel;
+
+  /// The panel while its other place, beside or over the page, shows it. A
+  /// panel that only changes places is there at once, never in both.
+  final DesktopInspectorPanel? elsewhere;
 
   /// Called once per panel shown; it must depend on nothing but the panel.
   final Widget Function(BuildContext context, DesktopInspectorPanel panel)
@@ -380,7 +480,7 @@ class DesktopInspectorTransition extends StatefulWidget {
 }
 
 class _DesktopInspectorTransitionState extends State<DesktopInspectorTransition>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   // Created up front: a lazy controller first read when the panel opens
   // would start at the open value and skip the first opening. Its value is
   // the pane's openness on screen, which the open spring may carry past 1,
@@ -388,9 +488,10 @@ class _DesktopInspectorTransitionState extends State<DesktopInspectorTransition>
   late final AnimationController _controller;
   late DesktopInspectorPanel? _shown = widget.panel;
 
-  /// The shown panel as last built, kept through the parent's rebuilds (a
-  /// resize frame) so the lyrics or queue are not built again for each.
-  Widget? _panelView;
+  // Keep each pane through resize frames. During a switch the two panes
+  // keep their paint order, even if the user switches back straight away.
+  final _views = <DesktopInspectorPanel, Widget>{};
+  AnimationController? _blend;
 
   @override
   void initState() {
@@ -401,21 +502,67 @@ class _DesktopInspectorTransitionState extends State<DesktopInspectorTransition>
     );
   }
 
+  // Now Playing can switch panels while the shell is hidden. Reveal the
+  // selected panel immediately when the shell returns.
+  bool get _still =>
+      MaterialMotionScope.reduced(context) ||
+      !TickerMode.valuesOf(context).enabled;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_still) {
+      _controller.value = widget.panel == null ? 0 : 1;
+      _shown = widget.panel;
+      _settlePanels();
+    }
+  }
+
+  void _settlePanels() {
+    _views.removeWhere((panel, _) => panel != _shown);
+    _blend?.value = 1;
+  }
+
+  void _show(DesktopInspectorPanel panel, {required bool immediate}) {
+    if (panel == _shown) return;
+    _shown = panel;
+    if (immediate || _views.isEmpty || _controller.value <= 0) {
+      return _settlePanels();
+    }
+    final fade = AppMotion.effects(
+      context,
+      const AppMotionSpec(Duration.zero, Curves.linear),
+      mosix: MosixMotion.effects,
+    );
+    if (fade.duration == Duration.zero) return _settlePanels();
+    final blend = _blend ??=
+        AnimationController(vsync: SteadyStartTicks(this, smoothGaps: true))
+          ..addStatusListener((status) {
+            if (status.isCompleted && _views.length > 1) {
+              setState(() => _views.removeWhere((key, _) => key != _shown));
+            }
+          });
+    // The outgoing opacity is exactly the complement of the incoming one.
+    // Reversing a cross-fade must never start a fresh transparent pane.
+    final from = _views.containsKey(panel) ? 1 - blend.value : 0.0;
+    blend.value = from;
+    blend.animateTo(1, duration: fade.duration * (1 - from), curve: fade.curve);
+  }
+
   @override
   void didUpdateWidget(DesktopInspectorTransition oldWidget) {
     super.didUpdateWidget(oldWidget);
     final panel = widget.panel;
-    if ((panel == null) == (oldWidget.panel == null)) {
-      if (panel != null) _shown = panel;
-      return;
-    }
-    final reduce = MediaQuery.disableAnimationsOf(context);
+    final moved =
+        (panel == null ? widget.elsewhere : oldWidget.elsewhere) != null;
+    final reduce = _still || moved;
+    if (panel != null) _show(panel, immediate: reduce);
+    if ((panel == null) == (oldWidget.panel == null)) return;
     // Mosix's pane takes its timed curve for the share of the way left.
     final mosix = desktopInspectorMotion(context);
     Duration mosixTime(double distance) =>
         mosix.duration * distance.clamp(0.0, 1.0);
     if (panel != null) {
-      _shown = panel;
       if (reduce) {
         _controller.value = 1;
       } else if (context.isMosix) {
@@ -439,7 +586,10 @@ class _DesktopInspectorTransitionState extends State<DesktopInspectorTransition>
     } else {
       void finish() {
         if (mounted && widget.panel == null && _controller.value == 0) {
-          setState(() => _shown = null);
+          setState(() {
+            _shown = null;
+            _settlePanels();
+          });
         }
       }
 
@@ -470,12 +620,14 @@ class _DesktopInspectorTransitionState extends State<DesktopInspectorTransition>
   @override
   void reassemble() {
     super.reassemble();
-    _panelView = null;
+    _views.clear();
+    _settlePanels();
   }
 
   @override
   void dispose() {
     _controller.dispose();
+    _blend?.dispose();
     super.dispose();
   }
 
@@ -483,61 +635,122 @@ class _DesktopInspectorTransitionState extends State<DesktopInspectorTransition>
   Widget build(BuildContext context) {
     final shown = _shown;
     if (shown == null) return const SizedBox.shrink();
-    // Switching panels cross-fades on the effects spring of the style.
-    final crossFade = AppMotion.effects(
-      context,
-      const AppMotionSpec(Duration.zero, Curves.linear),
-      mosix: MosixMotion.effects,
-    );
-    final content = AnimatedSwitcher(
-      duration: crossFade.duration,
-      switchInCurve: crossFade.curve,
-      switchOutCurve: crossFade.leaving,
-      // Panels keep their fixed width while they cross-fade.
-      layoutBuilder: (current, previous) => Stack(
-        alignment: AlignmentDirectional.topStart,
-        children: [...previous, ?current],
-      ),
-      child: _panelView?.key == ValueKey(shown)
-          ? _panelView
-          : _panelView = KeyedSubtree(
-              key: ValueKey(shown),
-              child: widget.builder(context, shown),
+    _views.putIfAbsent(shown, () => widget.builder(context, shown));
+    final opacity = _blend ?? kAlwaysCompleteAnimation;
+    // Until the pane has slid away it still shields the page beneath it,
+    // just as it does before the incoming controls become visible.
+    final input = widget.panel == null ? kAlwaysDismissedAnimation : opacity;
+    final content = Stack(
+      alignment: AlignmentDirectional.topStart,
+      children: [
+        for (final entry in _views.entries)
+          _PaneInput(
+            key: ValueKey(entry.key),
+            opacity: entry.key == shown ? input : null,
+            child: ExcludeFocus(
+              excluding: entry.key != widget.panel,
+              child: ExcludeSemantics(
+                excluding: entry.key != widget.panel,
+                child: FadeTransition(
+                  opacity: entry.key == shown
+                      ? opacity
+                      : ReverseAnimation(opacity),
+                  child: entry.value,
+                ),
+              ),
             ),
+          ),
+      ],
     );
-    final rtl = Directionality.of(context) == TextDirection.rtl;
-    return AnimatedBuilder(
-      animation: _controller,
-      child: RepaintBoundary(child: content),
-      builder: (context, child) {
-        // The open spring may overshoot. A floating panel can slide a little
-        // past its place, but the pane beside the content stops at its
-        // width: growing past it would narrow the content below its final
-        // size, flip its layout breakpoints and flip them back.
-        final spring = _controller.value;
-        final value = widget.overlay
-            ? math.max(0.0, spring)
-            : spring.clamp(0.0, 1.0);
-        if (widget.overlay) {
-          final translation = Offset((1 - value) * (rtl ? -1 : 1), 0);
-          // An opacity layer would hide the backdrop from Mosix's glass.
-          return FractionalTranslation(
-            translation: translation,
-            child: context.isMosix
-                ? child
-                : Opacity(opacity: value.clamp(0.0, 1.0), child: child),
-          );
-        }
-        return ClipRect(
-          child: Align(
+    final pane = RepaintBoundary(child: content);
+    final mosix = context.isMosix;
+    if (!widget.overlay && mosix) {
+      // Only Mosix's split pane changes the layout of its neighbour.
+      return ClipRect(
+        child: AnimatedBuilder(
+          animation: _controller,
+          child: pane,
+          builder: (context, child) => Align(
             alignment: AlignmentDirectional.centerStart,
-            widthFactor: value,
+            widthFactor: _controller.value.clamp(0.0, 1.0),
             child: child,
           ),
-        );
-      },
+        ),
+      );
+    }
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final slide = RepaintingSlideTransition(
+      position: _controller.drive(
+        Animatable<Offset>.fromCallback((spring) {
+          // A floating pane can overshoot. The pane beside the content
+          // stops at its width so it cannot cross a layout breakpoint.
+          final value = widget.overlay
+              ? math.max(0.0, spring)
+              : spring.clamp(0.0, 1.0);
+          return Offset((1 - value) * (rtl ? -1 : 1), 0);
+        }),
+      ),
+      // An opacity layer would hide the backdrop from Mosix's glass.
+      child: mosix
+          ? pane
+          : FadeTransition(
+              opacity: _controller.drive(
+                Animatable<double>.fromCallback((t) => t.clamp(0.0, 1.0)),
+              ),
+              child: pane,
+            ),
     );
+    return widget.overlay ? slide : ClipRect(child: slide);
   }
+}
+
+/// A departing pane is inert. While the incoming pane is still transparent,
+/// a click belongs to neither its controls nor the scrim underneath.
+class _PaneInput extends SingleChildRenderObjectWidget {
+  const _PaneInput({super.key, required this.opacity, required super.child});
+
+  final Animation<double>? opacity;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderPaneInput(opacity);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderPaneInput renderObject,
+  ) => renderObject.opacity = opacity;
+}
+
+class _RenderPaneInput extends RenderProxyBox {
+  _RenderPaneInput(this.opacity);
+
+  Animation<double>? opacity;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final alpha = opacity?.value;
+    if (alpha == null) return false;
+    if (alpha < 0.5 / 255) return size.contains(position);
+    return super.hitTest(result, position: position);
+  }
+}
+
+/// [scheme]'s secondary text on [fill], moved toward its primary text where
+/// a page's artwork tint on the side pane leaves it under 4.5:1.
+@visibleForTesting
+Color inspectorSecondaryTextOn(ColorScheme scheme, Color fill) {
+  double contrast(Color text) {
+    final x = text.computeLuminance();
+    final y = fill.computeLuminance();
+    return (math.max(x, y) + 0.05) / (math.min(x, y) + 0.05);
+  }
+
+  var text = scheme.onSurfaceVariant;
+  for (var step = 1; step <= 10 && contrast(text) < 4.5; step++) {
+    text = Color.lerp(scheme.onSurfaceVariant, scheme.onSurface, step / 10)!;
+  }
+  return text;
 }
 
 /// The current track's lyrics, loaded on their own so the inspector works
@@ -551,8 +764,26 @@ class _InspectorLyrics extends ConsumerStatefulWidget {
   ConsumerState<_InspectorLyrics> createState() => _InspectorLyricsState();
 }
 
+/// The tags and lyrics the inspector's views share, so a view that takes
+/// over from another has them from its first frame.
+class _InspectorMetadata {
+  static PlayerMetadataController? _shared;
+  static int _views = 0;
+
+  static PlayerMetadataController hold() {
+    _views++;
+    return _shared ??= PlayerMetadataController();
+  }
+
+  static void release() {
+    if (--_views > 0) return;
+    _shared?.dispose();
+    _shared = null;
+  }
+}
+
 class _InspectorLyricsState extends ConsumerState<_InspectorLyrics> {
-  final _metadata = PlayerMetadataController();
+  final _metadata = _InspectorMetadata.hold();
   final _seekPreview = PlaybackSeekPreview();
   ProviderSubscription<AsyncValue<MediaItem?>>? _mediaItemSub;
   late final LyricsTranslationController _lyricsTranslation;
@@ -580,7 +811,7 @@ class _InspectorLyricsState extends ConsumerState<_InspectorLyrics> {
   void dispose() {
     _mediaItemSub?.close();
     _lyricsTranslation.cancel(owner: this);
-    _metadata.dispose();
+    _InspectorMetadata.release();
     _seekPreview.dispose();
     super.dispose();
   }

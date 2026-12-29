@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:audio_service/audio_service.dart';
@@ -10,14 +11,19 @@ import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/services/link/link_source_names.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
+import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/lossless_mark.dart';
 import 'package:mosix/widgets/mosix_playback_time.dart';
 import 'package:mosix/widgets/mosix_player_slider.dart';
+import 'package:mosix/widgets/playback_seek_slider.dart';
+import 'package:mosix/widgets/playback_time_builder.dart';
 import 'package:mosix/widgets/player_playback_controls.dart';
+import 'package:mosix/widgets/slider_hold.dart' show ScrubTime;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/empty_lyrics_sidecar.dart';
@@ -29,6 +35,9 @@ void main() {
     required Map<String, dynamic> file,
     required String mode,
     required bool mosix,
+    bool phoneLayout = false,
+    MediaItem? playing,
+    Stream<PlaybackState> states = const Stream.empty(),
   }) async {
     SharedPreferences.setMockInitialValues({});
     final metadata = PlayerMetadataController(
@@ -56,7 +65,15 @@ void main() {
               AppSettings(libraryQualityLabelMode: mode),
             ),
           ),
-          playbackStateProvider.overrideWith((ref) => const Stream.empty()),
+          playbackStateProvider.overrideWith((ref) => states),
+          if (playing != null) ...[
+            currentMediaItemProvider.overrideWithBuild(
+              (ref, notifier) => Stream.value(playing),
+            ),
+            linkSourceNamesProvider.overrideWithValue(const {
+              'studio': 'Studio PC',
+            }),
+          ],
         ],
         child: MaterialApp(
           theme: theme,
@@ -69,6 +86,7 @@ void main() {
               seekPreview: preview,
               colorScheme: theme.colorScheme,
               metadata: metadata,
+              phoneLayout: phoneLayout,
             ),
           ),
         ),
@@ -80,6 +98,93 @@ void main() {
   const opus = {'format': 'opus', 'sample_rate': 48000, 'bitrate': 375};
   const cd = {'format': 'flac', 'bit_depth': 16, 'sample_rate': 44100};
   const hiRes = {'format': 'flac', 'bit_depth': 24, 'sample_rate': 96000};
+
+  testWidgets('position reports move the slider but keep unchanged times', (
+    tester,
+  ) async {
+    final states = StreamController<PlaybackState>();
+    addTearDown(states.close);
+    await pumpControls(
+      tester,
+      file: cd,
+      mode: AppSettings.libraryQualityLabelBitDepthOnly,
+      mosix: false,
+      phoneLayout: true,
+      states: states.stream,
+    );
+    Future<void> report(int milliseconds) async {
+      final position = Duration(milliseconds: milliseconds);
+      states.add(
+        PlaybackState(
+          processingState: AudioProcessingState.ready,
+          updatePosition: position,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      final slider = tester.widget<PlaybackSeekSlider>(
+        find.byType(PlaybackSeekSlider),
+      );
+      expect(slider.position, position);
+    }
+
+    await report(10000);
+    final elapsed = find.byType(ScrubTime).first;
+    final total = find.byType(ScrubTime).last;
+    final elapsedWidgets = <Widget>{tester.widget(elapsed)};
+    final totalWidgets = <Widget>{tester.widget(total)};
+    final sliderTheme = find
+        .ancestor(
+          of: find.byType(PlaybackSeekSlider),
+          matching: find.byType(SliderTheme),
+        )
+        .first;
+    final themes = <Widget>{tester.widget(sliderTheme)};
+    for (final ms in [10200, 10400, 10600, 10800]) {
+      await report(ms);
+      elapsedWidgets.add(tester.widget(elapsed));
+      totalWidgets.add(tester.widget(total));
+      themes.add(tester.widget(sliderTheme));
+    }
+    expect(themes, hasLength(1));
+    expect(elapsedWidgets, hasLength(1));
+    expect(totalWidgets, hasLength(1));
+    await report(11000);
+    expect(find.text('0:11'), findsOneWidget);
+    expect(tester.widget(total), same(totalWidgets.single));
+
+    // Beginning a drag changes both labels, even within the same second.
+    final preview = tester
+        .widget<PlayerPlaybackControls>(find.byType(PlayerPlaybackControls))
+        .seekPreview;
+    final slider = tester.widget(find.byType(PlaybackSeekSlider));
+    final session = preview.begin(const Duration(milliseconds: 11100));
+    await tester.pump();
+    final held = tester.widget<ScrubTime>(elapsed);
+    expect(held.scrubbing, isTrue);
+    expect(tester.widget<ScrubTime>(total).scrubbing, isTrue);
+    final clocks = find.byType(PlaybackTimeBuilder);
+    final inputs = <Widget>{};
+    for (var i = 0; i < 24; i++) {
+      preview.update(session, Duration(milliseconds: 11125 + i * 32));
+      await tester.pump(const Duration(microseconds: 8333));
+      inputs.add(tester.widget(clocks));
+    }
+    expect(inputs, hasLength(1));
+    expect(tester.widget(elapsed), same(held));
+    expect(tester.widget(find.byType(PlaybackSeekSlider)), same(slider));
+    preview.update(session, const Duration(milliseconds: 12000));
+    await tester.pump();
+    expect(find.text('0:12'), findsOneWidget);
+    preview.update(session, const Duration(milliseconds: 10850));
+    await tester.pump();
+    expect(find.text('0:10'), findsOneWidget);
+    preview.end(session);
+    await tester.pump();
+    expect(find.text('0:11'), findsOneWidget);
+    expect(tester.widget<ScrubTime>(elapsed).scrubbing, isFalse);
+    expect(tester.widget<ScrubTime>(total).scrubbing, isFalse);
+  });
 
   testWidgets('Mosix names a lossless tier in a plate, whatever the label '
       'mode', (tester) async {
@@ -199,6 +304,88 @@ void main() {
       closeTo(target.center.dy, 0.5),
     );
     expect(tester.getRect(find.text('0:00')).center.dy, target.center.dy);
+  });
+
+  testWidgets('a Material phone draws the pill as a quiet tint', (
+    tester,
+  ) async {
+    Future<Color?> fill({required bool phone}) async {
+      await pumpControls(
+        tester,
+        file: cd,
+        mode: AppSettings.libraryQualityLabelBitDepthOnly,
+        mosix: false,
+        phoneLayout: phone,
+      );
+      final plate = tester.widget<DecoratedBox>(
+        find
+            .ancestor(
+              of: find.textContaining('FLAC'),
+              matching: find.byType(DecoratedBox),
+            )
+            .first,
+      );
+      return (plate.decoration as BoxDecoration).color;
+    }
+
+    final scheme = AppTheme.dark().colorScheme;
+    expect(await fill(phone: false), scheme.surfaceContainerHigh);
+    expect(await fill(phone: true), scheme.onSurface.withValues(alpha: 0.08));
+    expect(find.textContaining('FLAC'), findsOneWidget);
+  });
+
+  testWidgets('a Material phone names a network song\'s source in the Audio '
+      'info sheet', (tester) async {
+    Future<String?> subtitle(MediaItem playing, {required bool phone}) async {
+      await pumpControls(
+        tester,
+        file: cd,
+        mode: AppSettings.libraryQualityLabelBitDepthOnly,
+        mosix: false,
+        phoneLayout: phone,
+        playing: playing,
+      );
+      await tester.tap(find.textContaining('FLAC'));
+      await tester.pumpAndSettle();
+      final sheet = find.ancestor(
+        of: find.text('Audio info'),
+        matching: find.byType(AppBottomSheet),
+      );
+      final value = tester.widget<AppBottomSheet>(sheet).subtitle;
+      await tester.pumpWidget(const SizedBox());
+      return value;
+    }
+
+    const quality = 'FLAC  ·  16-bit  ·  44.1 kHz';
+    const streamed = MediaItem(
+      id: 'song',
+      title: 'Song',
+      extras: {'source': 'network://studio/song.flac'},
+    );
+    const offline = MediaItem(
+      id: 'song',
+      title: 'Song',
+      extras: {
+        'source': '/music/song.flac',
+        'originSource': 'network://studio/song.flac',
+      },
+    );
+    const local = MediaItem(
+      id: 'song',
+      title: 'Song',
+      extras: {'source': '/music/song.flac'},
+    );
+    expect(
+      await subtitle(streamed, phone: true),
+      '$quality\nStreaming from Studio PC',
+    );
+    expect(
+      await subtitle(offline, phone: true),
+      '$quality\nPlaying from this device',
+    );
+    // Only for songs that have a source, and only where the face drops it.
+    expect(await subtitle(local, phone: true), quality);
+    expect(await subtitle(streamed, phone: false), quality);
   });
 
   testWidgets('Material keeps a lossless song\'s figures', (tester) async {

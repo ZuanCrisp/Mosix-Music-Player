@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/providers/user_profile_provider.dart';
+import 'package:mosix/services/link/client/link_client_controller.dart';
 import 'package:mosix/services/link/link_client_api.dart';
 import 'package:mosix/services/link/link_host_router.dart';
 import 'package:mosix/services/link/sync/link_profile_sync.dart';
@@ -46,8 +47,10 @@ class _ProfileStore extends UserProfileStore {
     required String name,
     Uint8List? photo,
     bool removePhoto = false,
+    String? shape,
     int? nameEditedMs,
     int? photoEditedMs,
+    int? shapeEditedMs,
   }) async {
     var path = removePhoto ? null : profile.photoPath;
     if (photo != null) {
@@ -58,12 +61,18 @@ class _ProfileStore extends UserProfileStore {
     return profile = UserProfile(
       name: name.trim(),
       photoPath: path,
+      shape: shape ?? profile.shape,
       nameEditedMs:
           nameEditedMs ??
           (name.trim() == profile.name ? profile.nameEditedMs : clock()),
       photoEditedMs:
           photoEditedMs ??
           (path == profile.photoPath ? profile.photoEditedMs : clock()),
+      shapeEditedMs:
+          shapeEditedMs ??
+          (shape == null || shape == profile.shape
+              ? profile.shapeEditedMs
+              : clock()),
     );
   }
 }
@@ -134,6 +143,7 @@ class _FakeClient implements LinkClientApi {
     String name,
     File file, {
     void Function(int sent)? onProgress,
+    String? purpose,
   }) => throw UnimplementedError();
 
   Future<void> close() async {
@@ -147,9 +157,15 @@ const _timing = LinkSoundSyncSettings(
   messageDebounce: Duration(milliseconds: 10),
 );
 
+<<<<<<< HEAD
 Future<void> _eventually(bool Function() condition) async {
   for (var attempt = 0; attempt < 1500; attempt++) {
     if (condition()) return;
+=======
+Future<void> _eventually(FutureOr<bool> Function() condition) async {
+  for (var attempt = 0; attempt < 300; attempt++) {
+    if (await condition()) return;
+>>>>>>> theirs
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
   fail('Timed out waiting for profile sync');
@@ -180,6 +196,9 @@ Future<_Side> _side(_Clock clock, {bool enabled = false}) async {
   final store = _ProfileStore(await linkSyncTempDirectory(), clock.call);
   final container = ProviderContainer(
     overrides: [
+      linkClientForServerProvider.overrideWith(
+        (ref, _) => ref.watch(linkActiveClientProvider),
+      ),
       userProfileStoreProvider.overrideWithValue(store),
       linkProfileSyncProvider.overrideWith(
         (ref) => LinkSoundSync(
@@ -211,19 +230,24 @@ Future<void> _edit(
   String? name,
   Uint8List? photo,
   bool removePhoto = false,
+  String? shape,
 }) => side.container
     .read(userProfileProvider.notifier)
     .save(
       name: name ?? side.store.profile.name,
       photo: photo,
       removePhoto: removePhoto,
+      shape: shape,
     );
 
 _FakeClient _connect(_Side phone, _Side desk) {
   final client = _FakeClient(desk.container.read(_deskRouter));
   addTearDown(client.close);
-  phone.container.read(linkProfileSyncRunnerProvider);
   phone.container.read(linkActiveClientProvider.notifier).set(client);
+  phone.container.listen(
+    linkProfileSyncRunnerForServerProvider('desk-1'),
+    (_, _) {},
+  );
   return client;
 }
 
@@ -292,7 +316,7 @@ void main() {
       await _edit(phone, name: 'Ann', photo: _png(1));
       final client = _connect(phone, desk);
       await phone.container
-          .read(linkProfileSyncRunnerProvider.notifier)
+          .read(linkProfileSyncRunnerForServerProvider('desk-1').notifier)
           .syncNow();
       client.pushed.add({
         'type': LinkSoundSyncMessages.preferencesChanged,
@@ -325,7 +349,7 @@ void main() {
 
       // A second round moves no picture.
       await phone.container
-          .read(linkProfileSyncRunnerProvider.notifier)
+          .read(linkProfileSyncRunnerForServerProvider('desk-1').notifier)
           .syncNow();
       expect(client.posts, hasLength(3));
       expect(client.posts.last.containsKey('photo'), isFalse);
@@ -376,18 +400,35 @@ void main() {
       expect(desk.store.profile.name, 'Ann C');
     });
 
+    test('the shape of the photo travels both ways', () async {
+      final clock = _Clock();
+      final desk = await _side(clock);
+      final phone = await _side(clock, enabled: true);
+      await _edit(phone, name: 'Ann', shape: 'clover');
+      final client = _connect(phone, desk);
+      await _eventually(() => desk.store.profile.shape == 'clover');
+
+      await _edit(desk, shape: 'sun');
+      await desk.container.read(linkProfileSyncProvider).captureLocal();
+      client.pushed.add({
+        'type': LinkSoundSyncMessages.preferencesChanged,
+        'scope': LinkSyncScopes.profile,
+      });
+      await _eventually(() => phone.store.profile.shape == 'sun');
+      expect(phone.store.profile.name, 'Ann');
+    });
+
     test('of two pictures the one set later stays on both', () async {
       final clock = _Clock();
       final desk = await _side(clock);
       final phone = await _side(clock, enabled: true);
       await _edit(desk, name: 'Desk name', photo: _png(3));
       await _edit(phone, name: 'Phone name', photo: _png(4));
-      final deskPhotoBefore = desk.store.profile.photoPath;
       _connect(phone, desk);
       await _eventually(
-        () =>
+        () async =>
             desk.store.profile.name == 'Phone name' &&
-            desk.store.profile.photoPath != deskPhotoBefore,
+            orderedEquals(_png(4)).matches(await _photo(desk), {}),
       );
       expect(await _photo(desk), _png(4));
       expect(phone.store.profile.name, 'Phone name');
@@ -446,5 +487,15 @@ void main() {
     final renamed = await store.save(name: 'Bea', nameEditedMs: 12);
     expect(renamed.nameEditedMs, 12);
     expect(renamed.photoEditedMs, 77);
+
+    // The shape is dated once it is chosen, and stays with the photo.
+    expect(renamed.shape, isNull);
+    expect(renamed.shapeEditedMs, isNull);
+    final shaped = await store.save(name: 'Bea', shape: 'clover');
+    expect(shaped.shape, 'clover');
+    expect(shaped.shapeEditedMs, isNotNull);
+    final kept = await store.save(name: 'Bea', photo: _png(2));
+    expect(kept.shape, 'clover');
+    expect((await store.read()).shapeEditedMs, shaped.shapeEditedMs);
   });
 }

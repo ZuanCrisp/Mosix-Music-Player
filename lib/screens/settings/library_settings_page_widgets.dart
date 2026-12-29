@@ -6,6 +6,9 @@ class _LibrarySourceSettingsItem extends StatelessWidget {
   /// Whether [source] is a paired computer or phone over Mosix Link.
   final bool link;
 
+  /// Whether that device is a phone.
+  final bool phone;
+
   /// Files the last finished scan of [source] could not read.
   final LibraryScanFailures? failures;
   final bool isScanning;
@@ -18,11 +21,14 @@ class _LibrarySourceSettingsItem extends StatelessWidget {
   final ValueChanged<bool> onEnabledChanged;
   final VoidCallback onScan;
   final VoidCallback onFullScan;
-  final VoidCallback onRemove;
+
+  /// Asks first, in the sheet of the folder's actions.
+  final Future<void> Function() onRemove;
 
   const _LibrarySourceSettingsItem({
     required this.source,
     this.link = false,
+    this.phone = false,
     required this.failures,
     required this.isScanning,
     required this.isFinalizing,
@@ -54,18 +60,19 @@ class _LibrarySourceSettingsItem extends StatelessWidget {
     if (diff.inHours < 1) return context.l10n.timeMinutesAgo(diff.inMinutes);
     if (diff.inDays < 1) return context.l10n.timeHoursAgo(diff.inHours);
     if (diff.inDays < 7) return context.l10n.dateDaysAgo(diff.inDays);
-    return '${value.day}/${value.month}/${value.year}';
+    return DateFormat.yMMMd(
+      Localizations.localeOf(context).toLanguageTag(),
+    ).format(value);
   }
 
   Future<void> _showActions(BuildContext context) async {
     final canScan =
         enabled && source.enabled && source.available && !isScanning;
     final hasFailures = !isScanning && failures?.files.isNotEmpty == true;
-    final action = await showAppBottomSheet<String>(
+    final action = await showPagedBottomSheet<String>(
       context: context,
-      useRootNavigator: true,
       title: _title(),
-      builder: (context) => Column(
+      builder: (sheet) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           AppSheetOptions(
@@ -75,29 +82,30 @@ class _LibrarySourceSettingsItem extends StatelessWidget {
                 leading: const AppIcon(Icons.refresh_rounded),
                 title: Text(context.l10n.libraryScan),
                 subtitle: Text(context.l10n.libraryScanSubtitle),
-                onTap: canScan ? () => Navigator.pop(context, 'scan') : null,
+                onTap: canScan ? () => Navigator.pop(sheet, 'scan') : null,
               ),
               AppSheetOption(
                 enabled: canScan,
                 leading: const AppIcon(Icons.sync_rounded),
                 title: Text(context.l10n.libraryForceFullScan),
                 subtitle: Text(context.l10n.libraryForceFullScanSubtitle),
-                onTap: canScan
-                    ? () => Navigator.pop(context, 'full_scan')
-                    : null,
+                onTap: canScan ? () => Navigator.pop(sheet, 'full_scan') : null,
               ),
               if (hasFailures)
                 AppSheetOption(
                   leading: const AppIcon(Icons.report_outlined),
                   title: Text(context.l10n.libraryUnreadableFilesTitle),
                   subtitle: Text(context.l10n.libraryUnreadableFilesAction),
-                  onTap: () => Navigator.pop(context, 'failures'),
+                  onTap: () => continueInSheet(sheet, () async {
+                    if (!context.mounted) return;
+                    await _showFailures(context, failures!);
+                  }),
                 ),
               if (canRevealInFileManager(source.path))
                 AppSheetOption(
                   leading: const AppIcon(revealInFileManagerIcon),
                   title: Text(revealInFileManagerLabel(context.l10n)),
-                  onTap: () => Navigator.pop(context, 'reveal'),
+                  onTap: () => Navigator.pop(sheet, 'reveal'),
                 ),
               AppSheetOption(
                 leading: AppIcon(
@@ -108,7 +116,7 @@ class _LibrarySourceSettingsItem extends StatelessWidget {
                   context.l10n.libraryRemoveFolder,
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
-                onTap: () => Navigator.pop(context, 'remove'),
+                onTap: () => continueInSheet(sheet, onRemove),
               ),
             ],
           ),
@@ -122,12 +130,8 @@ class _LibrarySourceSettingsItem extends StatelessWidget {
         onScan();
       case 'full_scan':
         onFullScan();
-      case 'failures':
-        await _showFailures(context, failures!);
       case 'reveal':
         await revealWithFeedback(context, source.path);
-      case 'remove':
-        onRemove();
     }
   }
 
@@ -214,7 +218,9 @@ class _LibrarySourceSettingsItem extends StatelessWidget {
       enabled: enabled,
       child: SettingsItem(
         icon: link
-            ? Icons.computer
+            ? phone
+                  ? Icons.phone_android
+                  : Icons.computer
             : source.path.startsWith('network://')
             ? Icons.dns_outlined
             : source.isRemovable
@@ -318,6 +324,17 @@ class _AnimatedScanCount extends StatelessWidget {
   }
 }
 
+/// When the library was last scanned, in words.
+String _lastScanned(AppLocalizations l10n, DateTime? at) {
+  if (at == null) return l10n.libraryLastScannedNever;
+  final since = DateTime.now().difference(at);
+  if (since.inMinutes < 1) return l10n.timeJustNow;
+  if (since.inHours < 1) return l10n.timeMinutesAgo(since.inMinutes);
+  if (since.inDays < 1) return l10n.timeHoursAgo(since.inHours);
+  if (since.inDays < 7) return l10n.dateDaysAgo(since.inDays);
+  return DateFormat.yMMMd(l10n.localeName.replaceAll('_', '-')).format(at);
+}
+
 class _LibraryHeroCard extends StatelessWidget {
   final int itemCount;
   final int excludedDownloadedCount;
@@ -342,19 +359,6 @@ class _LibraryHeroCard extends StatelessWidget {
     required this.scannedFiles,
     this.lastScannedAt,
   });
-
-  String _formatLastScanned(BuildContext context) {
-    if (lastScannedAt == null) return context.l10n.libraryLastScannedNever;
-    final now = DateTime.now();
-    final diff = now.difference(lastScannedAt!);
-
-    if (diff.inMinutes < 1) return context.l10n.timeJustNow;
-    if (diff.inHours < 1) return context.l10n.timeMinutesAgo(diff.inMinutes);
-    if (diff.inDays < 1) return context.l10n.timeHoursAgo(diff.inHours);
-    if (diff.inDays < 7) return context.l10n.dateDaysAgo(diff.inDays);
-
-    return '${lastScannedAt!.day}/${lastScannedAt!.month}/${lastScannedAt!.year}';
-  }
 
   String _scanStatus(BuildContext context) => scanIsFinalizing
       ? context.l10n.libraryScanFinalizing
@@ -438,12 +442,26 @@ class _LibraryHeroCard extends StatelessWidget {
             ),
         ] else
           Text(
-            context.l10n.libraryLastScanned(_formatLastScanned(context)),
+            context.l10n.libraryLastScanned(
+              _lastScanned(context.l10n, lastScannedAt),
+            ),
             style: note,
           ),
       ],
     );
   }
+
+  /// The big count.
+  Widget _count(BuildContext context, int count) => Text(
+    count.toString(),
+    style: TextStyle(
+      fontSize: 48,
+      fontWeight: FontWeight.bold,
+      color: Theme.of(context).colorScheme.onSurface,
+      height: 1.0,
+      letterSpacing: -2,
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -599,16 +617,7 @@ class _LibraryHeroCard extends StatelessWidget {
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: AlignmentDirectional.centerStart,
-                  child: Text(
-                    displayCount.toString(),
-                    style: TextStyle(
-                      fontSize: 48,
-                      fontWeight: FontWeight.bold,
-                      color: colorScheme.onSurface,
-                      height: 1.0,
-                      letterSpacing: -2,
-                    ),
-                  ),
+                  child: _count(context, displayCount),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -689,7 +698,7 @@ class _LibraryHeroCard extends StatelessWidget {
                       const SizedBox(width: 6),
                       Text(
                         context.l10n.libraryLastScanned(
-                          _formatLastScanned(context),
+                          _lastScanned(context.l10n, lastScannedAt),
                         ),
                         style: TextStyle(
                           fontSize: 12,

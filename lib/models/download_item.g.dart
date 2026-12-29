@@ -8,6 +8,7 @@ part of 'download_item.dart';
 
 DownloadItem _$DownloadItemFromJson(Map<String, dynamic> json) => DownloadItem(
   id: json['id'] as String,
+  operationSeed: json['operationSeed'] as String?,
   track: Track.fromJson(json['track'] as Map<String, dynamic>),
   service: json['service'] as String,
   status:
@@ -28,11 +29,13 @@ DownloadItem _$DownloadItemFromJson(Map<String, dynamic> json) => DownloadItem(
   fromBatch: json['fromBatch'] as bool? ?? false,
   preserveQualityVariant: json['preserveQualityVariant'] as bool? ?? false,
   networkDownloadFolder: json['networkDownloadFolder'] as String? ?? '',
+  replacesMissingFile: json['replacesMissingFile'] as String? ?? '',
 );
 
 Map<String, dynamic> _$DownloadItemToJson(DownloadItem instance) =>
     <String, dynamic>{
       'id': instance.id,
+      'operationSeed': ?instance.operationSeed,
       'track': instance.track,
       'service': instance.service,
       'status': _$DownloadStatusEnumMap[instance.status]!,
@@ -51,6 +54,7 @@ Map<String, dynamic> _$DownloadItemToJson(DownloadItem instance) =>
       'fromBatch': instance.fromBatch,
       'preserveQualityVariant': instance.preserveQualityVariant,
       'networkDownloadFolder': instance.networkDownloadFolder,
+      'replacesMissingFile': instance.replacesMissingFile,
     };
 
 const _$DownloadStatusEnumMap = {

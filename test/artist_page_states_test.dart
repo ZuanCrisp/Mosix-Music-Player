@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +14,7 @@ import 'package:mosix/models/track.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/track_provider.dart';
 import 'package:mosix/screens/artist_screen.dart';
@@ -18,10 +23,14 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/collection_hero/hero_buttons.dart'
+    show HeroMainButton;
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_settings.dart';
+import 'support/menu_flow.dart';
+import 'support/shelf_fixture.dart';
 import 'support/tooltip_finder.dart';
 
 const _album = ArtistAlbum(
@@ -53,10 +62,14 @@ Future<void> _pumpArtist(
   AppSettings settings = const AppSettings(),
   List<Override> overrides = const [],
   Future<Object?> Function(MethodCall)? backend,
+  Size size = const Size(430, 932),
+  double textScale = 1,
 }) async {
   SharedPreferences.setMockInitialValues({});
-  await tester.binding.setSurfaceSize(const Size(430, 932));
-  addTearDown(() => tester.binding.setSurfaceSize(null));
+  // The view size, which the page takes its form from.
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   const channel = MethodChannel('com.zuancrisp.mosix/backend');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -73,6 +86,10 @@ Future<void> _pumpArtist(
         theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery.withClampedTextScaling(
+          minScaleFactor: textScale,
+          child: child!,
+        ),
         home: ArtistScreen(
           artistId: artistId,
           artistName: 'Example Artist',
@@ -166,13 +183,14 @@ void main() {
       },
     );
 
-    await tester.tap(findByTooltip('Download Discography'));
+    // The one large button, in the corner of the portrait.
+    await tester.tap(find.byType(HeroMainButton));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Download All'));
     await tester.pumpAndSettle();
 
     expect(
-      find.text('All 2 tracks are already downloaded or queued'),
+      find.text('All 2 songs are already downloaded or queued'),
       findsOneWidget,
     );
     expect(find.textContaining('0 added'), findsNothing);
@@ -212,13 +230,184 @@ void main() {
       },
     );
 
-    await tester.tap(findByTooltip('Download Discography'));
+    await tester.tap(find.byType(HeroMainButton));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Download All'));
     await tester.pumpAndSettle();
 
     // An empty service is refused by the queue as "not found".
     expect(queue.services, ['example-downloader']);
+    await _disposeArtist(tester);
+  });
+
+  testWidgets('Back from where to download leads to how much of the '
+      'discography', (tester) async {
+    final queue = _Queue();
+    final albums = Completer<Object?>();
+    await _pumpArtist(
+      tester,
+      mosix: false,
+      artistId: 'one-sheet',
+      albums: const [_album],
+      topTracks: _topTracks,
+      settings: const AppSettings(askQualityBeforeDownload: true),
+      overrides: [
+        repoProvider.overrideWith(
+          () => ShelfRepo(const RepoState(isInitialized: true)),
+        ),
+        extensionProvider.overrideWith(
+          () => ShelfInstalled(
+            ExtensionState(
+              isInitialized: true,
+              extensions: [
+                shelfCopy(
+                  shelfOffer('First', ['download'], installed: '1.4.0'),
+                  download: true,
+                ).copyWith(
+                  qualityOptions: const [
+                    QualityOption(id: 'full', label: 'Full'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        downloadQueueProvider.overrideWith(() => queue),
+        downloadHistoryBatchExistsProvider.overrideWith(
+          (ref, request) async => const <String>{},
+        ),
+      ],
+      backend: (call) async {
+        if (call.method != 'getProviderMetadata') return null;
+        final args = call.arguments as Map<Object?, Object?>;
+        return args['resource_type'] == 'album' ? albums.future : null;
+      },
+    );
+    final all = find.text('Download All').hitTestable();
+    final full = find.text('Full').hitTestable();
+    await tester.tap(find.byType(HeroMainButton));
+    await tester.pumpAndSettle();
+    await tester.tap(all);
+    await tester.pumpAndSettle();
+    expect(full, findsOneWidget);
+    expect(all, findsNothing);
+    expect(openSurfaces(), 1);
+
+    await tester.tap(backButton());
+    await tester.pumpAndSettle();
+    expect(all, findsOneWidget);
+    expect(openSurfaces(), 1);
+
+    // The albums are read on a page of the same sheet, which then closes.
+    await tester.tap(all);
+    await tester.pumpAndSettle();
+    await tester.tap(full);
+    await turnPage(tester);
+    expect(find.text('Cancel').hitTestable(), findsOneWidget);
+    expect(openSurfaces(), 1);
+    expect(queue.services, isEmpty);
+    albums.complete({
+      'track_list': [
+        {
+          'id': 'example-track-1',
+          'name': 'Example Track 1',
+          'artists': 'Example Artist',
+        },
+      ],
+    });
+    await tester.pumpAndSettle();
+    expect(openSurfaces(), 0);
+    expect(queue.services, ['first']);
+    await _disposeArtist(tester);
+  });
+
+  testWidgets('Select all takes the releases beside the discography', (
+    tester,
+  ) async {
+    final fetched = <Object?>{};
+    const album = {
+      'id': 'example-album',
+      'name': 'Example Album',
+      'release_date': '2024',
+      'total_tracks': 2,
+      'album_type': 'album',
+    };
+    const release = {
+      'id': 'example-release',
+      'name': 'Example Release',
+      'release_date': '2025',
+      'total_tracks': 3,
+      'album_type': 'single',
+    };
+    await _pumpArtist(
+      tester,
+      mosix: false,
+      artistId: 'select-releases',
+      settings: const AppSettings(askQualityBeforeDownload: false),
+      overrides: [
+        extensionProvider.overrideWith(_Extensions.new),
+        downloadQueueProvider.overrideWith(_Queue.new),
+        downloadHistoryBatchExistsProvider.overrideWith(
+          (ref, request) async => const <String>{},
+        ),
+      ],
+      backend: (call) async {
+        if (call.method != 'getProviderMetadata') return null;
+        final args = call.arguments as Map<Object?, Object?>;
+        if (args['resource_type'] != 'album') {
+          return {
+            'albums': [album],
+            // The album listed again counts once.
+            'releases': [album, release],
+            'top_tracks': <Object>[],
+          };
+        }
+        fetched.add(args['resource_id']);
+        return {'track_list': <Object>[]};
+      },
+    );
+
+    await tester.tap(find.byType(HeroMainButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select Albums...'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Select All'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 selected'), findsOneWidget);
+    await tester.tap(find.text('Download Selected'));
+    await tester.pumpAndSettle();
+    expect(fetched, {'example-album', 'example-release'});
+    await _disposeArtist(tester);
+  });
+
+  testWidgets('albums listed without a track count never read "0 songs"', (
+    tester,
+  ) async {
+    await _pumpArtist(
+      tester,
+      mosix: false,
+      artistId: 'no-track-counts',
+      albums: const [
+        ArtistAlbum(
+          id: 'example-album',
+          name: 'Example Album',
+          releaseDate: '2024',
+          totalTracks: 0,
+          albumType: 'album',
+          artists: 'Example Artist',
+          providerId: 'example-provider',
+        ),
+      ],
+      topTracks: _topTracks,
+    );
+    await tester.tap(find.byType(HeroMainButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Albums Only'), findsOneWidget);
+    expect(find.textContaining('0 songs'), findsNothing);
+    await tester.tap(find.text('Select Albums...'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(find.textContaining('0 songs'), findsNothing);
     await _disposeArtist(tester);
   });
 
@@ -239,6 +428,30 @@ void main() {
         find.text('This source has no albums or songs by this artist.'),
         findsOneWidget,
       );
+      await _disposeArtist(tester);
+    });
+
+    testWidgets('five popular songs have room for large text '
+        '(Mosix=$mosix)', (tester) async {
+      await _pumpArtist(
+        tester,
+        mosix: mosix,
+        artistId: 'large-text-$mosix',
+        textScale: 2,
+        size: const Size(430, 1600),
+        albums: const [_album],
+        topTracks: [
+          for (var i = 0; i < 5; i++)
+            Track(
+              id: 'large-$i',
+              name: 'Popular $i',
+              artistName: 'Example Artist',
+              albumName: 'Example Album',
+              duration: 180,
+            ),
+        ],
+      );
+      expect(find.text('Popular 4'), findsOneWidget);
       await _disposeArtist(tester);
     });
 
@@ -272,25 +485,144 @@ void main() {
       tester,
       mosix: false,
       artistId: 'captions',
+      size: const Size(430, 1800),
       albums: const [
         _album,
+        // Only the album in turn names itself above; this one has a shelf.
         ArtistAlbum(
           id: 'undated-album',
           name: 'Undated Album',
           releaseDate: '',
           totalTracks: 3,
-          albumType: 'album',
+          albumType: 'compilation',
           artists: 'Example Artist',
           providerId: 'example-provider',
         ),
       ],
       topTracks: _topTracks,
     );
-    expect(find.text('2024 · 2 tracks'), findsOneWidget);
+    expect(find.text('2024 · 2 songs'), findsOneWidget);
     // No leading space when the album has no date.
-    expect(find.text('3 tracks'), findsOneWidget);
+    expect(find.text('3 songs'), findsOneWidget);
     await _disposeArtist(tester);
   });
+
+  for (final desktop in [true, false]) {
+    testWidgets('a wide computer pane sets Popular as two runs of five, a '
+        'tablet keeps one (desktop: $desktop)', (tester) async {
+      await _pumpArtist(
+        tester,
+        mosix: false,
+        artistId: 'popular-runs-$desktop',
+        size: const Size(1280, 900),
+        backend: (call) async {
+          if (call.method != 'getProviderMetadata') return null;
+          return {
+            'albums': <Object>[],
+            'top_tracks': [
+              for (var i = 1; i <= 8; i++) {'id': 'song-$i', 'name': 'Song $i'},
+            ],
+          };
+        },
+        topTracks: [
+          for (var i = 1; i <= 8; i++)
+            Track(
+              id: 'song-$i',
+              name: 'Song $i',
+              artistName: 'Example Artist',
+              albumName: 'Example Album',
+              duration: 180,
+            ),
+        ],
+      );
+      // Set after loading: the page's data calls need the phone backend. A
+      // new width lays the section out again.
+      debugDesktopPlatformOverride = desktop;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      tester.view.physicalSize = Size(desktop ? 1900 : 1300, 900);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Song 5'));
+      await tester.pumpAndSettle();
+      Rect row(String name) =>
+          tester.getRect(find.text(name).hitTestable().first);
+      final one = row('Song 1');
+      if (desktop) {
+        // Songs 6 to 8 start a second run beside the first five.
+        final six = row('Song 6');
+        expect(six.top, one.top);
+        expect(six.left, greaterThan(one.right));
+        expect(row('Song 5').top, greaterThan(one.top));
+      } else {
+        final two = row('Song 2');
+        expect(two.left, one.left);
+        expect(two.top, greaterThan(one.top));
+        expect(find.text('Song 6').hitTestable(), findsNothing);
+      }
+      debugDesktopPlatformOverride = null;
+      await _disposeArtist(tester);
+    });
+  }
+
+  for (final mosix in [false, true]) {
+    testWidgets('a ${mosix ? 'Mosix' : 'Material'} computer right click on '
+        'a Popular song ${mosix ? 'keeps its menu' : 'also saves its cover'}', (
+      tester,
+    ) async {
+      await _pumpArtist(
+        tester,
+        mosix: mosix,
+        artistId: 'popular-cover-$mosix',
+        size: const Size(1280, 900),
+        topTracks: const [
+          Track(
+            id: 'song-1',
+            name: 'Song 1',
+            artistName: 'Example Artist',
+            albumName: 'Example Album',
+            duration: 180,
+            coverUrl: 'https://example.com/cover.jpg',
+          ),
+        ],
+        backend: (call) async {
+          if (call.method != 'getProviderMetadata') return null;
+          return {
+            'albums': <Object>[],
+            'top_tracks': [
+              {
+                'id': 'song-1',
+                'name': 'Song 1',
+                'artists': 'Example Artist',
+                'cover_url': 'https://example.com/cover.jpg',
+              },
+            ],
+          };
+        },
+      );
+      debugDesktopPlatformOverride = true;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      tester.view.physicalSize = const Size(1300, 900);
+      await tester.pumpAndSettle();
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('Song 1').hitTestable().first),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      // The Material menu keeps it on its Copy page.
+      expect(find.text(mosix ? 'Copy artist' : 'Copy'), findsOneWidget);
+      expect(
+        find.text('Save Cover Art'),
+        mosix ? findsNothing : findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      // The menu waits this long for the colours of its cover.
+      await tester.pump(const Duration(seconds: 5));
+      debugDesktopPlatformOverride = null;
+      await _disposeArtist(tester);
+    });
+  }
 
   testWidgets('the Mosix popular pager keeps its page when album '
       'selection starts', (tester) async {

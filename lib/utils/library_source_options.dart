@@ -8,7 +8,6 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/widgets/network_offline_actions.dart'
     show offlineDeviceFilterLabel;
 
-/// One choice of the Library's source picker.
 class LibrarySourceOption {
   const LibrarySourceOption(
     this.value,

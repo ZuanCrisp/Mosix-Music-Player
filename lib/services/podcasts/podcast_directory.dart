@@ -9,7 +9,6 @@ import 'package:mosix/utils/ttl_cache.dart';
 /// The public podcast search index the directory reads.
 const _directoryHost = 'itunes.apple.com';
 
-/// One show the directory knows.
 @immutable
 class PodcastSearchResult {
   const PodcastSearchResult({

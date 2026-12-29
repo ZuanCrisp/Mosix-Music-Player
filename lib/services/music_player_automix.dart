@@ -8,11 +8,8 @@ Stopwatch Function() autoMixStopwatch = Stopwatch.new;
 // Plans, positions and leads are song time, which passes [playbackSpeed]
 // times faster than the clock that times fades and waits. AutoMix and
 // gapless playback run only on decks that apply the speed.
-
-/// Song time that passes in [clock].
 Duration _songTime(Duration clock) => clock * playbackSpeed.value;
 
-/// Clock time [song] takes to play.
 Duration _clockTime(Duration song) => song * (1 / playbackSpeed.value);
 
 /// A lead before a song's end, in song time, that still leaves at least
@@ -118,7 +115,7 @@ class _MusicAutoMix {
   bool get _canMix =>
       !handler._cast.active &&
       handler._settings.autoMix &&
-      !handler._settings.usbBitPerfect &&
+      !handler._songsUnchanged &&
       // A second deck cannot open a device held in exclusive mode.
       !playbackExclusiveOutput.value &&
       !handler._player.isDirect &&
@@ -296,7 +293,10 @@ class _MusicAutoMix {
       if (plan == null) return;
       await deck.seek(plan.incomingStart);
       await deck.setPlaybackRate(plan.rate);
-      final volume = await handler._normalizationVolumeFor(
+      if (!_current(generation)) return;
+      _next = next;
+      final volume = await handler._volumeFor(
+        next,
         nextPath,
         cacheKey: next.isContentUri ? next.source : null,
       );
@@ -335,7 +335,6 @@ class _MusicAutoMix {
       effectTail = null;
       _prepared = deck;
       deck = null;
-      _next = next;
       _nextIndex = nextIndex;
       _nextPath = nextPath;
       _nextDuration = nextDuration;
@@ -359,7 +358,10 @@ class _MusicAutoMix {
       if (effectDeck != null) await handler._disposeDeck(effectDeck);
       if (effectTail != null) await effectTail.dispose();
       _preparationPins.remove(generation);
-      if (generation == _generation) _setPreparing(false);
+      if (generation == _generation) {
+        if (_prepared == null) _next = null;
+        _setPreparing(false);
+      }
       await handler._cleanupPendingResolvedPaths();
     }
   }

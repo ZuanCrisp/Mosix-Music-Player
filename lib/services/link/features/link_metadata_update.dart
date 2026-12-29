@@ -5,8 +5,13 @@ import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/services/link/features/link_save_offline.dart';
 import 'package:mosix/services/link/features/link_track_refs.dart';
 import 'package:mosix/services/link/link_client_api.dart';
+<<<<<<< HEAD
 import 'package:mosix/services/link/link_protocol.dart' show linkFileLyricsText;
 import 'package:mosix/services/metadata_cover_resources.dart';
+=======
+import 'package:mosix/services/link/link_protocol.dart'
+    show linkFileLyricsText;
+>>>>>>> theirs
 import 'package:mosix/services/metadata_persistence_service.dart';
 import 'package:mosix/services/network_library_scanner.dart'
     show networkLibraryRow;
@@ -426,7 +431,7 @@ class LinkMetadataApplier {
     required this.artistTagMode,
     Future<MetadataSaveResult> Function(MetadataSaveRequest request)? save,
     Future<void> Function(String path)? publish,
-  }) : save = save ?? _saveWithEditor,
+  }) : save = save ?? MetadataPersistenceService.saveOnce,
        publish = publish ?? SourceMetadataEvents.instance.publish;
 
   /// Saves a copy's new history record, updating the Library.
@@ -436,17 +441,6 @@ class LinkMetadataApplier {
 
   /// Tells the player and open pages a file's tags changed.
   final Future<void> Function(String path) publish;
-
-  static Future<MetadataSaveResult> _saveWithEditor(
-    MetadataSaveRequest request,
-  ) async {
-    final covers = MetadataCoverResources();
-    try {
-      return await MetadataPersistenceService(covers: covers).save(request);
-    } finally {
-      await covers.dispose();
-    }
-  }
 
   /// Updates [updates] one by one; a copy that fails is counted and the
   /// rest go on.

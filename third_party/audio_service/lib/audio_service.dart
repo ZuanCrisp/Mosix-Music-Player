@@ -1192,12 +1192,31 @@ class AudioService {
       sendingQueue = false;
     }
 
+    int? sentIosCount;
+    Future<void> sendIosCount(int count) async {
+      if (sentIosCount == count) return;
+      sentIosCount = count;
+      try {
+        await const MethodChannel('com.ryanheise.audio_service.client.methods')
+            .invokeMethod<void>('setQueueCount', count);
+      } on MissingPluginException {
+        // Older native plugins do not publish the queue count.
+      } catch (e) {
+        if (sentIosCount == count) sentIosCount = null;
+        _asyncError.add(e);
+      }
+    }
+
     _handler.queue.listen((queue) {
       if (_config.preloadArtwork) {
         _loadAllArtwork(queue);
       }
-      // Only the Android plugin reads the queue; the darwin and web plugins
-      // and the desktop sessions ignore it.
+      // iOS already receives the absolute index in the playback state.
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        unawaited(sendIosCount(queue.length));
+        return;
+      }
+      // Only Android reads the queue entries.
       if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
       window.updateQueue(queue, _handler.playbackState.value.queueIndex);
       // A queued send already takes the newest window. The playing item
@@ -1362,6 +1381,24 @@ class AudioService {
   static Future<void> refreshNowPlayingInfo() async {
     await const MethodChannel('com.ryanheise.audio_service.client.methods')
         .invokeMethod<void>('refreshNowPlayingInfo');
+  }
+
+  /// Offers the moving cover of the item with [id], a video file on this
+  /// device, to the iOS 26 Lock Screen; a null [path] takes it away. It also
+  /// stays for a following item with the same [artUri] until that item's own
+  /// call. Not shown in Low Power Mode, with Reduce Motion, or when the system
+  /// has no place for the video's shape. Call only on iOS.
+  static Future<void> setMovingCover({
+    required String id,
+    String? artUri,
+    String? path,
+  }) async {
+    await const MethodChannel('com.ryanheise.audio_service.client.methods')
+        .invokeMethod<void>('setMovingCover', <String, dynamic>{
+      'id': id,
+      'artUri': artUri,
+      'path': path,
+    });
   }
 
   /// Stops the service.

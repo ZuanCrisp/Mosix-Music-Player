@@ -12,14 +12,91 @@ import 'package:mosix/widgets/settings_form.dart'
     show SettingsFormSegments, SettingsFormSlider;
 import 'package:mosix/widgets/settings_form_choice.dart' show SettingsFormPopUp;
 import 'package:mosix/widgets/app_slider.dart';
+import 'package:mosix/widgets/slider_hold.dart' show SliderHoldScope;
 import 'package:mosix/widgets/slider_value_header.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/utils/audio_conversion_utils.dart';
+import 'package:mosix/utils/conversion_size.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/convert_size_bars.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/sheet_pages.dart';
+
+/// What a [BatchConvertSheet] was set to.
+class BatchConvertChoice {
+  const BatchConvertChoice({
+    required this.format,
+    required this.bitrate,
+    required this.quality,
+    required this.processing,
+    required this.keepOriginal,
+  });
+
+  final String format;
+  final String bitrate;
+  final LosslessConversionQuality quality;
+  final LosslessConversionProcessing processing;
+  final bool keepOriginal;
+}
+
+/// The conversion options as a step of [flow], a sheet of its own over
+/// [context] where there are no pages.
+SheetStep<BatchConvertChoice> batchConvertStep(
+  SheetFlow flow,
+  BuildContext context, {
+  required List<String> formats,
+  required String title,
+  String? subtitle,
+  String? confirmLabel,
+  String Function(
+    String format,
+    String bitrate,
+    bool isLosslessTarget,
+    LosslessConversionQuality losslessQuality,
+  )?
+  confirmLabelBuilder,
+  bool sourceIsLossless = true,
+  int? sourceBitDepth,
+  int? sourceSampleRate,
+  List<ConversionSource>? sources,
+}) {
+  Widget page(BuildContext sheetContext) => BatchConvertSheet(
+    formats: formats,
+    title: title,
+    subtitle: subtitle,
+    confirmLabel: confirmLabel,
+    confirmLabelBuilder: confirmLabelBuilder,
+    sourceIsLossless: sourceIsLossless,
+    sourceBitDepth: sourceBitDepth,
+    sourceSampleRate: sourceSampleRate,
+    sources: sources,
+    onConvert: (format, bitrate, quality, processing, keepOriginal) =>
+        SheetFlow.answer(
+          sheetContext,
+          BatchConvertChoice(
+            format: format,
+            bitrate: bitrate,
+            quality: quality,
+            processing: processing,
+            keepOriginal: keepOriginal,
+          ),
+        ),
+  );
+  return flow.step(
+    page,
+    otherwise: () => showAppModalBottomSheet<BatchConvertChoice>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      // The sheet draws its own glass.
+      mosixGlass: false,
+      builder: page,
+    ),
+  );
+}
 
 /// Conversion options shared by the queue, album and single-track sheets.
 class BatchConvertSheet extends StatefulWidget {
@@ -37,6 +114,9 @@ class BatchConvertSheet extends StatefulWidget {
   final bool sourceIsLossless;
   final int? sourceBitDepth;
   final int? sourceSampleRate;
+
+  /// The files, to show how large they get. Null leaves the sizes out.
+  final List<ConversionSource>? sources;
   final void Function(
     String format,
     String bitrate,
@@ -57,6 +137,7 @@ class BatchConvertSheet extends StatefulWidget {
     this.subtitle,
     this.sourceBitDepth,
     this.sourceSampleRate,
+    this.sources,
   });
 
   @override
@@ -102,8 +183,116 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
     final bitDepthOptions = availableLosslessBitDepthOptions(
       widget.sourceBitDepth,
     );
+    final inMenu = SheetPageScope.innerOf(context) != null;
     final sampleRateOptions = availableLosslessSampleRateOptions(
       widget.sourceSampleRate,
+    );
+
+    final options = <Widget>[
+      _choiceSection(
+        cs,
+        context.l10n.trackConvertTargetFormat,
+        values: widget.formats,
+        labelOf: (format) => format,
+        selected: _selectedFormat,
+        onSelect: _selectFormat,
+      ),
+
+      if (!_isLosslessTarget)
+        _choiceSection(
+          cs,
+          context.l10n.trackConvertBitrate,
+          values: _bitrates,
+          labelOf: (br) => br,
+          selected: _selectedBitrate,
+          onSelect: (br) => _selectedBitrate = br,
+        ),
+
+      if (_isLosslessTarget && bitDepthOptions.isNotEmpty)
+        _choiceSection<int?>(
+          cs,
+          context.l10n.audioAnalysisBitDepth,
+          values: [null, ...bitDepthOptions],
+          labelOf: (depth) =>
+              losslessBitDepthLabel(depth, originalLabel: labels.original),
+          selected: _selectedMaxBitDepth,
+          onSelect: (depth) {
+            _selectedMaxBitDepth = depth;
+            if (depth == null) _selectedDither = 'auto';
+          },
+        ),
+
+      if (_isLosslessTarget && sampleRateOptions.isNotEmpty)
+        _choiceSection<int?>(
+          cs,
+          context.l10n.audioAnalysisSampleRate,
+          values: [null, ...sampleRateOptions],
+          labelOf: (rate) =>
+              losslessSampleRateLabel(rate, originalLabel: labels.original),
+          selected: _selectedMaxSampleRate,
+          onSelect: (rate) {
+            _selectedMaxSampleRate = rate;
+            if (rate == null) {
+              _selectedResampler = 'swr';
+              _selectedResamplerQuality = null;
+            }
+          },
+        ),
+
+      if (_isLosslessTarget && _selectedMaxBitDepth != null)
+        _choiceSection(
+          cs,
+          context.l10n.trackConvertDithering,
+          values: losslessDitherOptions,
+          labelOf: context.l10n.losslessDitherOptionLabel,
+          selected: _selectedDither,
+          onSelect: (mode) => _selectedDither = mode,
+          description: _selectedDither == 'auto'
+              ? context.l10n.trackConvertDitherSmartDescription
+              : null,
+          footer: _selectedDither == 'auto' ? _smartDitherType(cs) : null,
+        ),
+
+      if (_isLosslessTarget && _selectedMaxSampleRate != null)
+        _choiceSection(
+          cs,
+          context.l10n.trackConvertResampler,
+          values: losslessResamplerOptions,
+          labelOf: context.l10n.losslessResamplerOptionLabel,
+          selected: _selectedResampler,
+          onSelect: (mode) {
+            if (mode == _selectedResampler) return;
+            _selectedResampler = mode;
+            // Each resampler has its own levels and default.
+            _selectedResamplerQuality = null;
+          },
+          footer: _resamplerQuality(cs),
+        ),
+    ];
+    final note = _selectedMaxBitDepth == null && _selectedMaxSampleRate == null
+        ? context.l10n.trackConvertLosslessHint
+        : context.l10n.trackConvertLosslessOutputWithCap(
+            losslessQualityLabel(
+              _quality,
+              originalLabel: labels.original,
+              originalQualityLabel: labels.originalQuality,
+            ),
+          );
+    final showNote = _isLosslessTarget && widget.sourceIsLossless;
+    final convertButton = SizedBox(
+      width: double.infinity,
+      child: AppActionButton(
+        onPressed: _convert,
+        icon: const Icon(Icons.swap_horiz),
+        style: FilledButton.styleFrom(
+          padding: EdgeInsets.symmetric(
+            vertical: SheetPageFrame.of(context) == SheetPageForm.panel
+                ? 10
+                : 16,
+          ),
+        ),
+        label: Text(_confirmLabel()),
+      ),
     );
 
     // Isolate viewInsets so keyboard animation frames do not rebuild the
@@ -135,94 +324,8 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
                 ),
               ],
               const SizedBox(height: 20),
-
-              _choiceSection(
-                cs,
-                context.l10n.trackConvertTargetFormat,
-                values: widget.formats,
-                labelOf: (format) => format,
-                selected: _selectedFormat,
-                onSelect: _selectFormat,
-              ),
-
-              if (!_isLosslessTarget)
-                _choiceSection(
-                  cs,
-                  context.l10n.trackConvertBitrate,
-                  values: _bitrates,
-                  labelOf: (br) => br,
-                  selected: _selectedBitrate,
-                  onSelect: (br) => _selectedBitrate = br,
-                ),
-
-              if (_isLosslessTarget && bitDepthOptions.isNotEmpty)
-                _choiceSection<int?>(
-                  cs,
-                  context.l10n.audioAnalysisBitDepth,
-                  values: [null, ...bitDepthOptions],
-                  labelOf: (depth) => losslessBitDepthLabel(
-                    depth,
-                    originalLabel: labels.original,
-                  ),
-                  selected: _selectedMaxBitDepth,
-                  onSelect: (depth) {
-                    _selectedMaxBitDepth = depth;
-                    if (depth == null) _selectedDither = 'auto';
-                  },
-                ),
-
-              if (_isLosslessTarget && sampleRateOptions.isNotEmpty)
-                _choiceSection<int?>(
-                  cs,
-                  context.l10n.audioAnalysisSampleRate,
-                  values: [null, ...sampleRateOptions],
-                  labelOf: (rate) => losslessSampleRateLabel(
-                    rate,
-                    originalLabel: labels.original,
-                  ),
-                  selected: _selectedMaxSampleRate,
-                  onSelect: (rate) {
-                    _selectedMaxSampleRate = rate;
-                    if (rate == null) {
-                      _selectedResampler = 'swr';
-                      _selectedResamplerQuality = null;
-                    }
-                  },
-                ),
-
-              if (_isLosslessTarget && _selectedMaxBitDepth != null)
-                _choiceSection(
-                  cs,
-                  context.l10n.trackConvertDithering,
-                  values: losslessDitherOptions,
-                  labelOf: context.l10n.losslessDitherOptionLabel,
-                  selected: _selectedDither,
-                  onSelect: (mode) => _selectedDither = mode,
-                  description: _selectedDither == 'auto'
-                      ? context.l10n.trackConvertDitherSmartDescription
-                      : null,
-                  footer: _selectedDither == 'auto'
-                      ? _smartDitherType(cs)
-                      : null,
-                ),
-
-              if (_isLosslessTarget && _selectedMaxSampleRate != null)
-                _choiceSection(
-                  cs,
-                  context.l10n.trackConvertResampler,
-                  values: losslessResamplerOptions,
-                  labelOf: context.l10n.losslessResamplerOptionLabel,
-                  selected: _selectedResampler,
-                  onSelect: (mode) {
-                    if (mode == _selectedResampler) return;
-                    _selectedResampler = mode;
-                    // Each resampler has its own levels and default.
-                    _selectedResamplerQuality = null;
-                  },
-                  footer: _resamplerQuality(cs),
-                ),
-
-              if (_isLosslessTarget && widget.sourceIsLossless)
+              ...options,
+              if (showNote)
                 Container(
                   width: double.infinity,
                   margin: const EdgeInsets.only(bottom: 12),
@@ -250,20 +353,7 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          _selectedMaxBitDepth == null &&
-                                  _selectedMaxSampleRate == null
-                              ? context.l10n.trackConvertLosslessHint
-                              : context.l10n.trackConvertLosslessOutputWithCap(
-                                  losslessQualityLabel(
-                                    LosslessConversionQuality(
-                                      maxBitDepth: _selectedMaxBitDepth,
-                                      maxSampleRate: _selectedMaxSampleRate,
-                                    ),
-                                    originalLabel: labels.original,
-                                    originalQualityLabel:
-                                        labels.originalQuality,
-                                  ),
-                                ),
+                          note,
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(
                                 color: context.isMosix
@@ -291,19 +381,111 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
               ),
 
               const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: AppActionButton(
-                  onPressed: _convert,
-                  icon: const Icon(Icons.swap_horiz),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                  ),
-                  label: Text(_confirmLabel()),
-                ),
-              ),
+              convertButton,
             ],
           ),
+        ),
+      ),
+    );
+    // A phone: the shared sheet title, labelled groups, a quiet note and
+    // Convert kept at the bottom, in reach, while the options scroll.
+    final tokens = context.tokens;
+    final phoneSheet = AppScrollableSheet(
+      builder: (context, scrollController) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Under a menu's cover the title stays, with the way back.
+            if (inMenu) ...[
+              const AppSheetHandle(),
+              SheetPageHeader(title: widget.title, subtitle: widget.subtitle),
+            ],
+            Flexible(
+              child: SingleChildScrollView(
+                controller: scrollController,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!inMenu) const AppSheetHandle(),
+                    if (!inMenu)
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          tokens.gapXl,
+                          tokens.gapLg,
+                          tokens.gapXl,
+                          widget.subtitle == null ? tokens.gapSm : tokens.gapXs,
+                        ),
+                        child: Text(
+                          widget.title,
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                      ),
+                    if (widget.subtitle case final subtitle? when !inMenu)
+                      Padding(
+                        padding: EdgeInsets.symmetric(horizontal: tokens.gapXl),
+                        child: Text(
+                          subtitle,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                    if (widget.sources case final sources?) _sizes(sources),
+                    ...options,
+                    if (showNote)
+                      Padding(
+                        key: const ValueKey('convert-lossless-note'),
+                        padding: EdgeInsets.fromLTRB(
+                          tokens.gapXl,
+                          tokens.gapMd,
+                          tokens.gapXl,
+                          0,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: tokens.gapSm,
+                          children: [
+                            Icon(
+                              Icons.verified_outlined,
+                              size: 18,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            Expanded(
+                              child: Text(
+                                note,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: cs.onSurfaceVariant),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    SizedBox(height: tokens.gapLg),
+                    SettingsGroup(
+                      connected: true,
+                      children: [
+                        SettingsSwitchItem(
+                          title: context.l10n.trackConvertKeepOriginal,
+                          subtitle:
+                              context.l10n.trackConvertKeepOriginalDescription,
+                          value: _keepOriginal,
+                          onChanged: (value) =>
+                              setState(() => _keepOriginal = value),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              // As wide as the boxes, which keep this edge in a panel too.
+              padding: EdgeInsets.fromLTRB(16, tokens.gapMd, 16, 16),
+              child: convertButton,
+            ),
+          ],
         ),
       ),
     );
@@ -321,8 +503,32 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
         padding: EdgeInsets.only(
           bottom: MediaQuery.viewInsetsOf(context).bottom,
         ),
-        child: desktopInfoLayout(context) ? desktopSheet : sheet,
+        child: desktopInfoLayout(context)
+            ? desktopSheet
+            : phoneSheetLayout(context)
+            ? phoneSheet
+            : sheet,
       ),
+    );
+  }
+
+  Widget _sizes(List<ConversionSource> sources) {
+    var (now, after) = (0, 0);
+    for (final source in sources) {
+      now += source.bytes;
+      after += source.bytesAs(
+        _selectedFormat,
+        kbps: int.tryParse(_selectedBitrate.replaceAll('k', '')),
+        maxBitDepth: _selectedMaxBitDepth,
+        maxSampleRate: _selectedMaxSampleRate,
+      );
+    }
+    return ConvertSizeBars(
+      now: now,
+      after: after,
+      target: _isLosslessTarget
+          ? _selectedFormat
+          : '$_selectedFormat $_selectedBitrate',
     );
   }
 
@@ -685,7 +891,7 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
         defaultLosslessResamplerQuality(_selectedResampler);
     final label = l10n.losslessResamplerQualityLabel(quality);
     final note = textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant);
-    return Column(
+    final row = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SliderValueHeader(
@@ -712,6 +918,7 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
         Text(l10n.trackConvertResamplerQualityDescription, style: note),
       ],
     );
+    return SliderHoldScope(child: row);
   }
 
   Widget _card(
@@ -759,11 +966,12 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
     String? description,
     Widget? footer,
   }) {
-    return _card(
-      cs,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    // A phone puts the label over the box, as its other sheet groups do.
+    final phone = phoneSheetLayout(context);
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!phone)
           Padding(
             padding: const EdgeInsetsDirectional.only(start: 2, bottom: 12),
             child: Text(
@@ -775,7 +983,9 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
               ),
             ),
           ),
-          Wrap(
+        // A single choice, so its selection travels between the chips.
+        AppChoiceChipGroup(
+          child: Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
@@ -788,23 +998,44 @@ class _BatchConvertSheetState extends State<BatchConvertSheet> {
                 ),
             ],
           ),
-          if (description != null)
-            Padding(
-              padding: EdgeInsets.only(top: context.tokens.gapMd),
-              child: Text(
-                description,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+        ),
+        if (description != null)
+          Padding(
+            padding: EdgeInsets.only(top: context.tokens.gapMd),
+            child: Text(
+              description,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+            ),
+          ),
+        if (footer != null)
+          Padding(
+            padding: EdgeInsets.only(top: context.tokens.gapMd),
+            child: footer,
+          ),
+      ],
+    );
+    if (!phone) return _card(cs, child: body);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSectionHeader(title: label),
+        SettingsGroup(
+          connected: true,
+          children: [
+            // The box spans the sheet whatever the chips' width.
+            SizedBox(
+              width: double.infinity,
+              child: Padding(
+                padding: EdgeInsets.all(context.tokens.rowPaddingH),
+                child: body,
               ),
             ),
-          if (footer != null)
-            Padding(
-              padding: EdgeInsets.only(top: context.tokens.gapMd),
-              child: footer,
-            ),
-        ],
-      ),
+          ],
+        ),
+      ],
     );
   }
 

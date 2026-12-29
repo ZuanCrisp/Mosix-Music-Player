@@ -77,9 +77,35 @@ void main() {
           final target = find.text(text).last;
           await tester.ensureVisible(target);
           await tester.pumpAndSettle();
+<<<<<<< HEAD
           await tester.tap(target);
           await tester.pumpAndSettle();
         }
+=======
+          if (!mosix && size.width < 600) {
+            // A Material phone's intro is the quiet note colour.
+            final intro = tester.widget<Text>(
+              find.text(
+                lookupAppLocalizations(
+                  const Locale('en'),
+                ).metadataSeparatorsDescription,
+              ),
+            );
+            expect(
+              intro.style?.color,
+              Theme.of(
+                tester.element(find.byType(MetadataSeparatorSettingsPage)),
+              ).colorScheme.onSurfaceVariant,
+            );
+          }
+          Future<void> tap(String text) async {
+            final target = find.text(text).last;
+            await tester.ensureVisible(target);
+            await tester.pumpAndSettle();
+            await tester.tap(target);
+            await tester.pumpAndSettle();
+          }
+>>>>>>> theirs
 
         await tap('Artist');
         expect(find.byType(AppSheetHandle).hitTestable(), findsOneWidget);

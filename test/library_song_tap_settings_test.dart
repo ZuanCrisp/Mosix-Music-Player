@@ -6,11 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/album_track_time.dart';
+import 'package:mosix/models/library_artist_grouping.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/settings/library_settings_page.dart';
+import 'package:mosix/screens/settings/places/settings_place.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
@@ -18,6 +20,8 @@ import 'package:mosix/utils/settings_search_catalog.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/song_row_tap.dart';
+
+import 'support/settings_part_page.dart';
 
 const _title = 'Tapping a song';
 const _playDescription =
@@ -61,7 +65,9 @@ Future<ProviderContainer> _pumpPage(
         theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: const LibrarySettingsPage(),
+        home: mosix
+            ? const LibrarySettingsPage()
+            : const SettingsPartPage(SettingsPart.folders),
       ),
     ),
   );
@@ -146,6 +152,34 @@ void main() {
       expect(
         jsonDecode(prefs.getString('app_settings')!),
         containsPair('showAlbumTrackFormat', true),
+      );
+    });
+
+    testWidgets('artist grouping is searchable and persists ($mosix)', (
+      tester,
+    ) async {
+      const title = 'Artist grouping';
+      final container = await _pumpPage(tester, mosix: mosix, target: title);
+      final l10n = tester.element(find.text(title)).l10n;
+      expect(
+        SettingsSearchCatalog(l10n).library
+            .singleWhere((entry) => entry.title == title)
+            .matches(SettingsSearchQuery('various artists')),
+        isTrue,
+      );
+      expect(find.text(l10n.trackAlbumArtist), findsOneWidget);
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l10n.libraryTrackArtist));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(settingsProvider).libraryArtistGrouping,
+        LibraryArtistGrouping.track,
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        jsonDecode(prefs.getString('app_settings')!),
+        containsPair('libraryArtistGrouping', 'track'),
       );
     });
 

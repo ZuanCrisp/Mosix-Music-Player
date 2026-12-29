@@ -39,11 +39,16 @@ void main() {
   });
 
   test('a custom order keeps the former fallback after Apple Music', () async {
-    expect(await load(['lrclib', 'apple_music', 'netease'], 12), [
+    expect(await load(['lrclib', 'apple_music', 'genius'], 12), [
       'lrclib',
       'apple_music',
+<<<<<<< HEAD
       'mornye_lyrics',
       'netease',
+=======
+      'mosix_lyrics',
+      'genius',
+>>>>>>> theirs
     ]);
   });
 
@@ -56,7 +61,7 @@ void main() {
   });
 
   test('orders without Apple Music are left alone', () async {
-    expect(await load(['lrclib', 'netease'], 12), ['lrclib', 'netease']);
+    expect(await load(['lrclib', 'genius'], 12), ['lrclib', 'genius']);
   });
 
   test('choices made after the migration are kept', () async {

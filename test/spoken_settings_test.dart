@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
 import 'package:material_ui/material_ui.dart';
@@ -37,14 +39,15 @@ Future<ProviderContainer> _pump(
   WidgetTester tester,
   Widget page, {
   bool mosix = false,
+  Locale? locale,
   AppSettings settings = const AppSettings(),
-  bool permission = true,
   int downloadsSize = 0,
-  List<String>? asked,
+  Future<int>? pendingSize,
   List<({String folder, String label})?>? folders,
+  Size size = const Size(400, 900),
 }) async {
   SharedPreferences.setMockInitialValues({});
-  tester.view.physicalSize = const Size(400, 900);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final container = ProviderContainer(
@@ -52,11 +55,9 @@ Future<ProviderContainer> _pump(
       initialSettingsProvider.overrideWithValue(settings),
       localLibraryProvider.overrideWith(_Library.new),
       extensionProvider.overrideWith(_Extensions.new),
-      podcastDownloadsSizeProvider.overrideWith((ref) async => downloadsSize),
-      notificationPermissionRequestProvider.overrideWithValue(() async {
-        asked?.add('notification');
-        return permission;
-      }),
+      podcastDownloadsSizeProvider.overrideWith(
+        (ref) async => pendingSize ?? downloadsSize,
+      ),
       podcastFolderPickerProvider.overrideWithValue(
         (title, current) async => folders?.removeAt(0),
       ),
@@ -67,6 +68,7 @@ Future<ProviderContainer> _pump(
     UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
+        locale: locale,
         theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
@@ -102,6 +104,19 @@ Future<AppLocalizations> _l10n(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'Ukrainian podcast settings use the localized heading and controls',
+    (tester) async {
+      const locale = Locale('uk');
+      await _pump(tester, const PodcastsSettingsPage(), locale: locale);
+      final uk = lookupAppLocalizations(locale);
+      expect(find.text(uk.settingsSpokenSection), findsWidgets);
+      expect(find.text(uk.settingsRadioTab), findsOneWidget);
+      expect(find.text(uk.settingsPodcastAutoRefresh), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final mosix in [false, true]) {
     final style = mosix ? 'Mosix' : 'Material';
 
@@ -156,7 +171,8 @@ void main() {
       await _tap(tester, 'Episode folder');
       expect(settings().podcastFolder, '/files/podcasts');
       expect(settings().podcastFolderLabel, 'Podcasts');
-      expect(find.text('Podcasts'), findsOneWidget);
+      // The section above the row has the same name.
+      expect(find.widgetWithText(SettingsItem, 'Podcasts'), findsOneWidget);
 
       await _tap(tester, 'Keep new episodes in the app');
       expect(settings().podcastFolder, isEmpty);
@@ -165,7 +181,27 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the Radio tab is off until switched on ($style)', (
+    testWidgets(
+      'a tablet says where Settings goes for the Radio tab ($style)',
+      (tester) async {
+        debugDesktopPlatformOverride = false;
+        addTearDown(() => debugDesktopPlatformOverride = null);
+        await _pump(
+          tester,
+          const PodcastsSettingsPage(),
+          mosix: mosix,
+          size: const Size(900, 1200),
+        );
+        // Only Material gives the tab Settings' place in the bar.
+        expect(
+          find.textContaining('profile button'),
+          mosix ? findsNothing : findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('the Radio tab is on until switched off ($style)', (
       tester,
     ) async {
       debugDesktopPlatformOverride = false;
@@ -176,13 +212,15 @@ void main() {
         mosix: mosix,
       );
       AppSettings settings() => container.read(settingsProvider);
-      expect(settings().showsRadioTab, isFalse);
-      // Only a Material phone gives the tab Settings' place in the bar.
+      expect(settings().showsRadioTab, isTrue);
+      // Mosix never lists Settings in the bar, so the tab moves nothing.
       expect(
         find.textContaining('profile button'),
         mosix ? findsNothing : findsOneWidget,
       );
 
+      await _tap(tester, 'Radio tab');
+      expect(settings().showsRadioTab, isFalse);
       await _tap(tester, 'Radio tab');
       expect(settings().showsRadioTab, isTrue);
       // Another app playing the music leaves nothing for the tab to play.
@@ -192,41 +230,7 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
-
-    testWidgets('notices ask for the permission first ($style)', (
-      tester,
-    ) async {
-      final asked = <String>[];
-      final container = await _pump(
-        tester,
-        const PodcastsSettingsPage(),
-        mosix: mosix,
-        permission: false,
-        asked: asked,
-      );
-      await _tap(tester, 'Notify about new episodes');
-      expect(asked, ['notification']);
-      expect(container.read(settingsProvider).podcastNewEpisodeNotice, isFalse);
-      expect(find.textContaining('Notifications are off'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
   }
-
-  testWidgets('notices turn on once allowed, and off without asking', (
-    tester,
-  ) async {
-    final asked = <String>[];
-    final container = await _pump(
-      tester,
-      const PodcastsSettingsPage(),
-      asked: asked,
-    );
-    await _tap(tester, 'Notify about new episodes');
-    expect(container.read(settingsProvider).podcastNewEpisodeNotice, isTrue);
-    await _tap(tester, 'Notify about new episodes');
-    expect(container.read(settingsProvider).podcastNewEpisodeNotice, isFalse);
-    expect(asked, ['notification']);
-  });
 
   testWidgets('the downloads row shows the space and opens Podcasts', (
     tester,
@@ -240,6 +244,27 @@ void main() {
     await _tap(tester, 'Episode downloads');
     expect(find.byType(PodcastsScreen), findsOneWidget);
   });
+
+  for (final mosix in [false, true]) {
+    testWidgets('the download size has its room before it is read ($mosix)', (
+      tester,
+    ) async {
+      final size = Completer<int>();
+      await _pump(
+        tester,
+        const PodcastsSettingsPage(),
+        mosix: mosix,
+        size: const Size(400, 2000),
+        pendingSize: size.future,
+      );
+      double below() => tester.getTopLeft(find.text('Audiobook folders')).dy;
+      final before = below();
+      size.complete(3 * 1024 * 1024);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('used'), findsOneWidget);
+      expect(below(), before);
+    });
+  }
 
   testWidgets('Audiobook folders opens Audiobooks', (tester) async {
     await _pump(tester, const PodcastsSettingsPage());
@@ -282,7 +307,7 @@ void main() {
         '(${mosix ? 'Mosix' : 'Material'})', (tester) async {
       final container = await _pump(
         tester,
-        const PlaybackSettingsPage(),
+        const PlaybackSettingsPage(section: PlaybackSettingsSection.controls),
         mosix: mosix,
       );
       AppSettings settings() => container.read(settingsProvider);
@@ -332,7 +357,6 @@ void main() {
     final spoken = targets(catalog.spoken);
     for (final title in [
       'Check for new episodes',
-      'Notify about new episodes',
       'Download new episodes',
       'Remove downloads after listening',
       'Episode folder',

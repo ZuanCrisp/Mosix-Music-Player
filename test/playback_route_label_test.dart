@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/services/cast_output.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/playback_route_label.dart';
 
 void main() {
@@ -33,9 +34,10 @@ void main() {
     messenger.setMockMethodCallHandler(castChannel, null);
   });
 
-  Widget host() => ProviderScope(
+  Widget host({bool mosix = false}) => ProviderScope(
     overrides: [wirelessOutputNameProvider.overrideWith((ref) => names.stream)],
     child: MaterialApp(
+      theme: mosix ? MosixTheme.build(Brightness.light) : null,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
@@ -65,11 +67,32 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('Playing on Kitchen speaker'), findsOneWidget);
+    // Material lets the old line fade out in place first.
+    expect(find.text('From the server'), findsOneWidget);
+    await tester.pumpAndSettle();
     expect(find.text('From the server'), findsNothing);
     expect(
       tester.widget<Text>(find.text('Playing on Kitchen speaker')).style?.color,
       const Color(0xff123456),
     );
+
+    names.add(null);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('From the server'), findsOneWidget);
+    expect(find.byKey(const ValueKey('playback-route')), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('playback-route')), findsNothing);
+  });
+
+  testWidgets('a Mosix label swaps at once', (tester) async {
+    await tester.pumpWidget(host(mosix: true));
+    await tester.pump();
+    names.add('Kitchen speaker');
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Playing on Kitchen speaker'), findsOneWidget);
+    expect(find.text('From the server'), findsNothing);
 
     names.add(null);
     await tester.pump();

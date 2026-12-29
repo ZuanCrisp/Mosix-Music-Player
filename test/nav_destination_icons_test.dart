@@ -45,6 +45,65 @@ void main() {
     expect(scale(tester), 1);
   });
 
+  testWidgets('a late icon tick keeps pace with the selected pill', (
+    tester,
+  ) async {
+    tester.view.display.refreshRate = 120;
+    addTearDown(tester.view.display.resetRefreshRate);
+    Future<double> firstStep(Duration elapsed) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pumpIcon(tester);
+      await tester.pump();
+      await tester.pump(elapsed);
+      return scale(tester);
+    }
+
+    final regular = await firstStep(const Duration(microseconds: 8333));
+    expect(regular, inExclusiveRange(0.1, 1));
+    expect(await firstStep(const Duration(milliseconds: 90)), regular);
+    const tick = Duration(microseconds: 8333);
+    for (var i = 0; i < 7; i++) {
+      await tester.pump(tick);
+    }
+    final start = scale(tester);
+    await tester.pump(tick);
+    final before = scale(tester);
+    await tester.pump(tick * 4);
+    expect(scale(tester) - before, inExclusiveRange(0, 2 * (before - start)));
+    await tester.pumpAndSettle();
+    expect(scale(tester), 1);
+  });
+
+  testWidgets('reduced motion finishes an icon already springing in', (
+    tester,
+  ) async {
+    final reduced = ValueNotifier(false);
+    addTearDown(reduced.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: ValueListenableBuilder<bool>(
+          valueListenable: reduced,
+          child: const Center(child: BouncingIcon(child: Icon(Icons.home))),
+          builder: (_, value, child) => MediaQuery(
+            data: MediaQueryData(disableAnimations: value),
+            child: child!,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(scale(tester), inExclusiveRange(0.1, 1));
+    reduced.value = true;
+    await tester.pump();
+    expect(scale(tester), 1);
+    expect(tester.binding.transientCallbackCount, 0);
+    reduced.value = false;
+    await tester.pump();
+    expect(scale(tester), 1);
+  });
+
   for (final mosix in [true, false]) {
     testWidgets(
       '${mosix ? 'Mosix' : 'Reduced motion'} shows the selected icon at '

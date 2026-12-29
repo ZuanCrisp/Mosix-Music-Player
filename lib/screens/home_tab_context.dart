@@ -19,13 +19,13 @@ final homeHiResAlbumsProvider =
       );
       ref.watch(downloadHistoryProvider.select((s) => s.loadedIndexVersion));
       if (includeLocal) ref.watch(localLibraryIndexRevisionProvider);
+      final day = listeningDay(ref.watch(homeTodayProvider));
       final memo = ref.read(_homeContextMemoProvider);
       final counts = await ref.watch(
         libraryCountsProvider(
           homeHiResCountsRequest(includeLocal: includeLocal),
         ).future,
       );
-      final day = listeningDay(DateTime.now());
       final page = await LibraryDatabase.instance.getQueueAlbumPageResult(
         homeHiResAlbumQuery(
           includeLocal: includeLocal,
@@ -61,36 +61,63 @@ class _HomeHiResSection extends ConsumerWidget {
       );
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => _HomeSection(
-    title: context.l10n.homeHiResInYourLibrary,
-    inset: inset,
-    shelf: true,
-    child: _HomeLibraryAlbumsShelf(
-      albums:
-          ref.watch(homeHiResAlbumsProvider.select((s) => s.value)) ?? const [],
-      inset: context.isMosix ? inset + 8 : inset,
-    ),
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final title = context.l10n.homeHiResInYourLibrary;
+    final albums =
+        ref.watch(homeHiResAlbumsProvider.select((s) => s.value)) ?? const [];
+    if (_homeDesktop(context)) {
+      return _HomeCoverSection(
+        title: title,
+        covers: [
+          for (final album in albums) _homeAlbumCover(context, ref, album),
+        ],
+      );
+    }
+    return _HomeSection(
+      title: title,
+      inset: inset,
+      shelf: true,
+      child: _HomeLibraryAlbumsShelf(
+        albums: albums,
+        inset: context.isMosix ? inset + 8 : inset,
+      ),
+    );
+  }
 }
 
 /// One row naming the attached Link device, opening its Devices sheet;
 /// absent while none is attached.
 class _HomeLinkSection extends ConsumerWidget {
-  const _HomeLinkSection({required this.inset});
+  const _HomeLinkSection({required this.inset, required this.last});
 
   final double inset;
+
+  /// Named while the row leaves.
+  final HomeLinkDevice? last;
 
   static bool hasContent(WidgetRef ref) =>
       ref.watch(homeLinkDeviceProvider) != null;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final device = ref.watch(homeLinkDeviceProvider);
+    final device = ref.watch(homeLinkDeviceProvider) ?? last;
     if (device == null) return const SizedBox.shrink();
     final l10n = context.l10n;
     final title = device.count > 1
         ? l10n.homeLinkConnectedDevices(device.count)
         : l10n.homeLinkConnectedTo(device.name);
+    if (_homeDesktop(context)) {
+      return _HomeNoteRows(
+        rows: [
+          _HomeNoteRow(
+            key: const ValueKey('home-link-device'),
+            icon: device.phone ? Icons.phone_android : Icons.computer,
+            title: title,
+            onTap: () => _open(context, device),
+          ),
+        ],
+      );
+    }
     if (_homeMosixDesktop(context)) {
       return Padding(
         padding: EdgeInsets.symmetric(horizontal: inset),
@@ -133,7 +160,7 @@ class _HomeLinkSection extends ConsumerWidget {
     } else if (isDesktopPlatform) {
       unawaited(showDesktopLinkDevicesSheet(context));
     } else {
-      unawaited(pushPage<void>(context, (_) => const LinkSettingsPage()));
+      unawaited(_openDevices(context));
     }
   }
 }

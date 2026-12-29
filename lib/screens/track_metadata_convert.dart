@@ -142,7 +142,7 @@ extension _TrackMetadataConvertAndCueSplit on _TrackMetadataScreenState {
       if (pathOrUri.startsWith('content://')) {
         final uri = Uri.parse(pathOrUri);
         if (uri.pathSegments.isNotEmpty) {
-          var last = Uri.decodeComponent(uri.pathSegments.last);
+          var last = uri.pathSegments.last;
           if (last.contains('/')) {
             last = last.split('/').last;
           }
@@ -222,7 +222,7 @@ extension _TrackMetadataConvertAndCueSplit on _TrackMetadataScreenState {
     );
   }
 
-  void _showConvertSheet(BuildContext context) {
+  Future<void> _showConvertSheet(BuildContext context) async {
     final currentFormat = _currentFileFormat;
     final isLosslessSource = isLosslessConversionSource(currentFormat);
 
@@ -232,25 +232,37 @@ extension _TrackMetadataConvertAndCueSplit on _TrackMetadataScreenState {
       sourceSampleRate: sampleRate,
     );
 
-    final labels = context.l10n.losslessConversionLabels;
+    final l10n = context.l10n;
+    final labels = l10n.losslessConversionLabels;
 
-    showAppModalBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      isScrollControlled: true,
-      // The sheet draws its own glass.
-      mosixGlass: false,
-      builder: (sheetContext) => BatchConvertSheet(
+    final convert = await SheetFlow.run<BatchConvertChoice?>(context, (
+      flow,
+    ) async {
+      final options = batchConvertStep(
+        flow,
+        context,
         formats: formats,
-        title: context.l10n.trackConvertTitle,
+        title: l10n.trackConvertTitle,
         subtitle: currentFormat,
         sourceIsLossless: isLosslessSource,
         sourceBitDepth: bitDepth,
         sourceSampleRate: sampleRate,
+        sources: switch ((_fileSize, duration)) {
+          (final size?, final seconds?) when size > 0 && seconds > 0 => [
+            ConversionSource(
+              format: currentFormat,
+              bytes: size,
+              seconds: seconds,
+              bitDepth: bitDepth,
+              sampleRate: sampleRate,
+            ),
+          ],
+          _ => null,
+        },
         confirmLabelBuilder:
             (format, bitrate, isLosslessTarget, losslessQuality) {
               return isLosslessTarget
-                  ? context.l10n.trackConvertActionLabelLossless(
+                  ? l10n.trackConvertActionLabelLossless(
                       currentFormat,
                       format,
                       losslessQualityLabel(
@@ -259,36 +271,41 @@ extension _TrackMetadataConvertAndCueSplit on _TrackMetadataScreenState {
                         originalQualityLabel: labels.originalQuality,
                       ),
                     )
-                  : context.l10n.trackConvertActionLabelLossy(
+                  : l10n.trackConvertActionLabelLossy(
                       currentFormat,
                       format,
                       bitrate,
                     );
             },
-        onConvert:
-            (
-              format,
-              bitrate,
-              losslessQuality,
-              losslessProcessing,
-              keepOriginal,
-            ) {
-              Navigator.pop(sheetContext);
-              _confirmAndConvert(
-                context: this.context,
-                sourceFormat: currentFormat,
-                targetFormat: format,
-                bitrate: bitrate,
-                losslessQuality: losslessQuality,
-                losslessProcessing: losslessProcessing,
-                keepOriginal: keepOriginal,
-              );
-            },
+      );
+      while (true) {
+        final choice = await options.ask();
+        if (choice == null || !mounted) return null;
+        final question = flow.question(
+          title: l10n.trackConvertConfirmTitle,
+          message: _convertQuestion(l10n, currentFormat, choice),
+          confirmLabel: l10n.trackConvertFormat,
+          confirmIsDefault: true,
+        );
+        if (await question.ask() ?? false) return choice;
+        // A dialog has no page before it.
+        if (!flow.hasPages) return null;
+      }
+    });
+    // It tells its own progress, over the page.
+    if (convert == null || !mounted) return;
+    unawaited(
+      _performConversion(
+        targetFormat: convert.format,
+        bitrate: convert.bitrate,
+        losslessQuality: convert.quality,
+        losslessProcessing: convert.processing,
+        keepOriginal: convert.keepOriginal,
       ),
     );
   }
 
-  void _showCueSplitSheet(BuildContext context) async {
+  Future<void> _showCueSplitSheet(BuildContext context) async {
     var cuePath = cleanFilePath;
     final unknownAlbum = context.l10n.unknownAlbum;
     final unknownArtist = context.l10n.unknownArtist;
@@ -297,118 +314,102 @@ extension _TrackMetadataConvertAndCueSplit on _TrackMetadataScreenState {
       cuePath = cuePath.replaceFirst(trackSuffix, '');
     }
 
-    showAppSnackBar(
-      context,
-      content: Text(context.l10n.snackbarLoadingCueSheet),
-    );
+    final split = await SheetFlow.run<Future<void> Function()?>(context, (
+      flow,
+    ) async {
+      final l10n = context.l10n;
+      Future<void> failed(String message) async {
+        if (!mounted) return;
+        if (!flow.hasPages || !flow.isOpen) {
+          _showSnackBarMessage(message);
+          return;
+        }
+        await flow
+            .step<bool>(
+              (_) => ReEnrichResultPage(
+                title: l10n.cueSplitTitle,
+                message: message,
+              ),
+            )
+            .ask();
+      }
 
-    try {
-      final cueInfo = await PlatformBridge.parseCueSheet(cuePath);
+      final Map<String, dynamic>? cueInfo;
+      try {
+        final parsing = PlatformBridge.parseCueSheet(cuePath);
+        if (flow.hasPages) {
+          cueInfo = await flow.wait(
+            parsing,
+            title: l10n.cueSplitTitle,
+            label: l10n.snackbarLoadingCueSheet,
+          );
+        } else {
+          showAppSnackBar(context, content: Text(l10n.snackbarLoadingCueSheet));
+          cueInfo = await parsing;
+          if (!mounted) return null;
+          ScaffoldMessenger.of(this.context).hideCurrentSnackBar();
+        }
+      } catch (e) {
+        _log.e('Failed to parse CUE sheet: $e');
+        await failed(l10n.cueSplitFailed);
+        return null;
+      }
+      if (cueInfo == null || !mounted) return null;
 
-      if (!mounted) return;
-      ScaffoldMessenger.of(this.context).hideCurrentSnackBar();
-
-      if (cueInfo.containsKey('error')) {
-        _showSnackBarMessage(this.context.l10n.cueSplitNoAudioFile);
-        return;
+      final audioPath = cueInfo['audio_path'] as String? ?? '';
+      if (cueInfo.containsKey('error') || audioPath.isEmpty) {
+        await failed(l10n.cueSplitNoAudioFile);
+        return null;
       }
 
       final album = cueInfo['album'] as String? ?? unknownAlbum;
       final artist = cueInfo['artist'] as String? ?? unknownArtist;
-      final audioPath = cueInfo['audio_path'] as String? ?? '';
       final genre = cueInfo['genre'] as String? ?? '';
       final date = cueInfo['date'] as String? ?? '';
       final tracksRaw = cueInfo['tracks'] as List<dynamic>? ?? [];
-
-      if (audioPath.isEmpty) {
-        _showSnackBarMessage(this.context.l10n.cueSplitNoAudioFile);
-        return;
-      }
-
       final tracks = tracksRaw
           .map((t) => CueSplitTrackInfo.fromJson(t as Map<String, dynamic>))
           .toList();
-
       if (tracks.isEmpty) {
-        _showSnackBarMessage(this.context.l10n.cueSplitFailed);
-        return;
+        await failed(l10n.cueSplitFailed);
+        return null;
       }
 
-      if (!mounted) return;
-
-      showAppModalBottomSheet<void>(
-        context: this.context,
-        useRootNavigator: true,
-        isScrollControlled: true,
-        builder: (sheetContext) => CueSplitSheet(
-          album: album,
-          artist: artist,
-          tracks: tracks,
-          onSplit: () {
-            Navigator.pop(sheetContext);
-            _confirmAndSplitCue(
-              context: this.context,
-              cuePath: cuePath,
-              audioPath: audioPath,
-              album: album,
-              artist: artist,
-              genre: genre,
-              date: date,
-              tracks: tracks,
-            );
-          },
+      final contents = flow.step<bool>(
+        (_) => Builder(
+          builder: (sheetContext) => CueSplitSheet(
+            album: album,
+            artist: artist,
+            tracks: tracks,
+            onSplit: () => SheetFlow.answer(sheetContext, true),
+          ),
         ),
       );
-    } catch (e) {
-      if (!mounted) return;
-      _showSnackBarMessage(this.context.l10n.cueSplitFailed);
-      _log.e('Failed to parse CUE sheet: $e');
-    }
-  }
-
-  void _confirmAndSplitCue({
-    required BuildContext context,
-    required String cuePath,
-    required String audioPath,
-    required String album,
-    required String artist,
-    required String genre,
-    required String date,
-    required List<CueSplitTrackInfo> tracks,
-  }) {
-    showAppDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        return AppAlertDialog(
-          title: Text(dialogContext.l10n.cueSplitConfirmTitle),
-          content: Text(
-            dialogContext.l10n.cueSplitConfirmMessage(album, tracks.length),
-          ),
-          actions: [
-            AppDialogAction(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text(dialogContext.l10n.dialogCancel),
-            ),
-            AppDialogAction(
-              filled: true,
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                _performCueSplit(
-                  cuePath: cuePath,
-                  audioPath: audioPath,
-                  album: album,
-                  artist: artist,
-                  genre: genre,
-                  date: date,
-                  tracks: tracks,
-                );
-              },
-              child: Text(dialogContext.l10n.cueSplitButton),
-            ),
-          ],
+      final question = flow.question(
+        title: l10n.cueSplitConfirmTitle,
+        message: l10n.cueSplitConfirmMessage(album, tracks.length),
+        confirmLabel: l10n.cueSplitButton,
+      );
+      while (await contents.ask() ?? false) {
+        if (!mounted) return null;
+        if (!(await question.ask() ?? false)) {
+          if (flow.hasPages) continue;
+          return null;
+        }
+        return () => _performCueSplit(
+          cuePath: cuePath,
+          audioPath: audioPath,
+          album: album,
+          artist: artist,
+          genre: genre,
+          date: date,
+          tracks: tracks,
         );
-      },
-    );
+      }
+      return null;
+    });
+    // It tells its own progress, over the page.
+    if (split != null && mounted) unawaited(split());
   }
 
   Future<Directory> _resolvePersistentCueSplitOutputDir() async {
@@ -643,76 +644,30 @@ extension _TrackMetadataConvertAndCueSplit on _TrackMetadataScreenState {
     }
   }
 
-  void _confirmAndConvert({
-    required BuildContext context,
-    required String sourceFormat,
-    required String targetFormat,
-    required String bitrate,
-    LosslessConversionQuality losslessQuality =
-        const LosslessConversionQuality(),
-    LosslessConversionProcessing losslessProcessing =
-        const LosslessConversionProcessing(),
-    bool keepOriginal = false,
-  }) {
-    final isLossless = isLosslessConversionTarget(targetFormat);
-    showAppDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        return AppAlertDialog(
-          title: Text(dialogContext.l10n.trackConvertConfirmTitle),
-          content: Text(
-            keepOriginal
-                ? dialogContext.l10n.trackConvertConfirmKeepOriginal(
-                    sourceFormat,
-                    targetFormat,
-                  )
-                : isLossless && losslessQuality.hasCaps
-                ? dialogContext.l10n.trackConvertConfirmMessageLosslessCapped(
-                    sourceFormat,
-                    targetFormat,
-                    losslessQualityLabel(
-                      losslessQuality,
-                      originalLabel:
-                          dialogContext.l10n.losslessConversionLabels.original,
-                      originalQualityLabel: dialogContext
-                          .l10n
-                          .losslessConversionLabels
-                          .originalQuality,
-                    ),
-                  )
-                : isLossless
-                ? dialogContext.l10n.trackConvertConfirmMessageLossless(
-                    sourceFormat,
-                    targetFormat,
-                  )
-                : dialogContext.l10n.trackConvertConfirmMessage(
-                    sourceFormat,
-                    targetFormat,
-                    bitrate,
-                  ),
-          ),
-          actions: [
-            AppDialogAction(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text(dialogContext.l10n.dialogCancel),
-            ),
-            AppDialogAction(
-              filled: true,
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                _performConversion(
-                  targetFormat: targetFormat,
-                  bitrate: bitrate,
-                  losslessQuality: losslessQuality,
-                  losslessProcessing: losslessProcessing,
-                  keepOriginal: keepOriginal,
-                );
-              },
-              child: Text(dialogContext.l10n.trackConvertFormat),
-            ),
-          ],
-        );
-      },
+  static String _convertQuestion(
+    AppLocalizations l10n,
+    String source,
+    BatchConvertChoice choice,
+  ) {
+    final target = choice.format;
+    if (choice.keepOriginal) {
+      return l10n.trackConvertConfirmKeepOriginal(source, target);
+    }
+    if (!isLosslessConversionTarget(target)) {
+      return l10n.trackConvertConfirmMessage(source, target, choice.bitrate);
+    }
+    if (!choice.quality.hasCaps) {
+      return l10n.trackConvertConfirmMessageLossless(source, target);
+    }
+    final labels = l10n.losslessConversionLabels;
+    return l10n.trackConvertConfirmMessageLosslessCapped(
+      source,
+      target,
+      losslessQualityLabel(
+        choice.quality,
+        originalLabel: labels.original,
+        originalQualityLabel: labels.originalQuality,
+      ),
     );
   }
 
@@ -829,6 +784,9 @@ class CueSplitSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (context.isMosix && isDesktopPlatform) return _desktop(context);
+    if (materialPhoneLayout(context) || SheetPageScope.isIn(context)) {
+      return _phone(context);
+    }
     final colorScheme = Theme.of(context).colorScheme;
     return SafeArea(
       child: Padding(
@@ -938,6 +896,102 @@ class CueSplitSheet extends StatelessWidget {
             const SizedBox(height: 8),
           ],
         ),
+      ),
+    );
+  }
+
+  /// A phone: the shared sheet title, the album as gray lines, the tracks as
+  /// one connected run with plain numbers and Split at the bottom.
+  Widget _phone(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final tokens = context.tokens;
+    final gray = textTheme.bodyMedium?.copyWith(
+      color: colorScheme.onSurfaceVariant,
+    );
+    return SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const AppSheetHandle(),
+          SheetPageHeader(title: context.l10n.cueSplitTitle),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              tokens.gapXl,
+              0,
+              tokens.gapXl,
+              tokens.gapMd,
+            ),
+            child: Text(
+              [
+                context.l10n.cueSplitAlbum(album),
+                context.l10n.cueSplitArtist(artist),
+                context.l10n.cueSplitTrackCount(tracks.length),
+              ].join('\n'),
+              style: gray,
+            ),
+          ),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.45,
+            ),
+            child: ListView.builder(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              itemCount: tracks.length,
+              itemBuilder: (context, index) {
+                final track = tracks[index];
+                final durationStr = _duration(track);
+                return ConnectedGroupRow(
+                  index: index,
+                  count: tracks.length,
+                  child: ListTile(
+                    leading: SizedBox(
+                      width: 28,
+                      child: Text(
+                        '${track.number}',
+                        textAlign: TextAlign.center,
+                        style: gray?.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    title: Text(
+                      track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: track.artist.isNotEmpty
+                        ? Text(
+                            track.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          )
+                        : null,
+                    trailing: durationStr.isNotEmpty
+                        ? Text(durationStr, style: gray)
+                        : null,
+                  ),
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              tokens.gapLg,
+              tokens.gapLg,
+              tokens.gapLg,
+              tokens.gapLg,
+            ),
+            child: ExpressiveButton(
+              onPressed: onSplit,
+              icon: const Icon(Icons.call_split),
+              child: Text(context.l10n.cueSplitButton),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -74,6 +74,17 @@ void main() {
     }
   });
 
+  test('the volume row shows unless it was hidden', () {
+    final unset = AppSettings.fromJson(const {});
+    expect(unset.playerShowVolume, isTrue);
+    for (final shown in [true, false]) {
+      final chosen = AppSettings.fromJson(
+        unset.copyWith(playerShowVolume: shown).toJson(),
+      );
+      expect(chosen.playerShowVolume, shown);
+    }
+  });
+
   test('cover fade is medium unless a known extent is saved', () {
     expect(AppSettings.fromJson(const {}).playerCoverFade, 'medium');
     for (final value in ['short', 'medium', 'long']) {
@@ -119,7 +130,9 @@ void main() {
             theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
-            home: const PlaybackSettingsPage(),
+            home: const PlaybackSettingsPage(
+              section: PlaybackSettingsSection.playerScreen,
+            ),
           ),
         ),
       );
@@ -174,7 +187,9 @@ void main() {
             theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
-            home: const PlaybackSettingsPage(),
+            home: const PlaybackSettingsPage(
+              section: PlaybackSettingsSection.playerScreen,
+            ),
           ),
         ),
       );
@@ -206,7 +221,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('moving background is a Mosix switch that is saved and '
+    testWidgets('moving background is a switch that is saved and '
         'searchable, mosix $mosix', (tester) async {
       SharedPreferences.setMockInitialValues({});
       tester.view.physicalSize = const Size(390, 844);
@@ -221,21 +236,18 @@ void main() {
             theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
-            home: const PlaybackSettingsPage(),
+            home: const PlaybackSettingsPage(
+              section: PlaybackSettingsSection.playerScreen,
+            ),
           ),
         ),
       );
-      // Its neighbour in the cover group, which both styles show.
+      final title = find.text('Moving background');
       await tester.scrollUntilVisible(
-        find.text('Whole cover'),
+        title,
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      final title = find.text('Moving background');
-      if (!mosix) {
-        expect(title, findsNothing);
-        return;
-      }
       await tester.ensureVisible(title);
       await tester.pumpAndSettle();
       await tester.tap(title);
@@ -272,11 +284,19 @@ void main() {
     expect(restored.copyWith(locale: 'id').playerCoverSize, 0.7);
   });
 
-  for (final style in ['default', 'fullscreen']) {
+  for (final (style, phone) in [
+    ('default', true),
+    ('fullscreen', true),
+    ('fullscreen', false),
+  ]) {
     testWidgets('the Cover size slider saves on release and is off for a '
-        'full screen cover ($style)', (tester) async {
+        'full screen cover ($style, ${phone ? 'phone' : 'tablet'})', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues({});
-      tester.view.physicalSize = const Size(390, 844);
+      tester.view.physicalSize = phone
+          ? const Size(390, 844)
+          : const Size(1200, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final container = ProviderContainer(
@@ -294,11 +314,26 @@ void main() {
             theme: AppTheme.light(),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
-            home: const PlaybackSettingsPage(),
+            home: const PlaybackSettingsPage(
+              section: PlaybackSettingsSection.playerScreen,
+            ),
           ),
         ),
       );
       final slider = find.byKey(const ValueKey('player-cover-size-slider'));
+      if (style == 'fullscreen') {
+        // Material hides the size until the card cover is chosen; a tablet
+        // used to keep it greyed out on one long page.
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(
+            const ValueKey('player-cover-size-slider'),
+            skipOffstage: false,
+          ),
+          findsNothing,
+        );
+        return;
+      }
       await tester.scrollUntilVisible(
         slider,
         200,
@@ -308,17 +343,12 @@ void main() {
       await tester.pumpAndSettle();
       final row = tester.widget<AppSlider>(slider);
       expect(row.value, 1);
-      if (style == 'default') {
-        row.onChanged!(0.5);
-        await tester.pump();
-        expect(container.read(settingsProvider).playerCoverSize, 1);
-        row.onChangeEnd!(0.5);
-        await tester.pumpAndSettle();
-        expect(container.read(settingsProvider).playerCoverSize, 0.5);
-      } else {
-        expect(row.onChanged, isNull);
-        expect(row.onChangeEnd, isNull);
-      }
+      row.onChanged!(0.5);
+      await tester.pump();
+      expect(container.read(settingsProvider).playerCoverSize, 1);
+      row.onChangeEnd!(0.5);
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).playerCoverSize, 0.5);
       final l10n = AppLocalizations.of(tester.element(slider));
       expect(
         SettingsSearchCatalog(l10n).playback.where(
@@ -378,7 +408,9 @@ void main() {
           theme: AppTheme.light(),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: const PlaybackSettingsPage(),
+          home: const PlaybackSettingsPage(
+            section: PlaybackSettingsSection.playerScreen,
+          ),
         ),
       ),
     );
@@ -434,7 +466,9 @@ void main() {
                   : AppTheme.light(),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
-              home: const PlaybackSettingsPage(),
+              home: const PlaybackSettingsPage(
+                section: PlaybackSettingsSection.playerScreen,
+              ),
             ),
           ),
         );
@@ -508,7 +542,9 @@ void main() {
               data: MediaQuery.of(context).copyWith(accessibleNavigation: true),
               child: child!,
             ),
-            home: const PlaybackSettingsPage(),
+            home: const PlaybackSettingsPage(
+              section: PlaybackSettingsSection.playerScreen,
+            ),
           ),
         ),
       );

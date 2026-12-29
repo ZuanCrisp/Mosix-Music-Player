@@ -1,41 +1,46 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_action_button.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/track.dart';
+import 'package:mosix/providers/download_history_provider.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/library_album_artwork_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/audio_analysis_cache.dart';
 import 'package:mosix/services/cache_maintenance_service.dart';
+import 'package:mosix/services/cache_overview.dart';
 import 'package:mosix/services/cover_cache_manager.dart';
+import 'package:mosix/services/csv_import_service.dart';
 import 'package:mosix/providers/player_motion_artwork_provider.dart';
-import 'package:mosix/services/motion_artwork_store.dart';
 import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
 import 'package:mosix/services/explore_cache_store.dart';
 import 'package:mosix/services/library_cleanup.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/services/platform_bridge.dart';
-import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/settings_page_frame.dart';
+import 'package:mosix/widgets/settings_previews_library.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/expressive_button.dart';
-import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/error_card.dart';
+import 'package:mosix/widgets/loaded_sliver_fade_in.dart';
 
 class CacheManagementPage extends ConsumerStatefulWidget {
   const CacheManagementPage({super.key});
@@ -46,8 +51,9 @@ class CacheManagementPage extends ConsumerStatefulWidget {
 }
 
 class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
-  _CacheOverview? _overview;
-  bool _isLoading = true;
+  /// The sizes measured last stand until the new ones are in.
+  late CacheOverview? _overview = ref.read(cacheOverviewProvider);
+  late bool _isLoading = _overview == null;
   String? _busyAction;
 
   /// Why the first read failed, shown in place of the rows.
@@ -56,17 +62,18 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
   @override
   void initState() {
     super.initState();
-    _refreshOverview();
+    _refreshOverview(quiet: true);
   }
 
   bool get _isBusy => _busyAction != null;
 
-  Future<void> _refreshOverview() async {
+  /// A [quiet] one over known sizes shows no sign of it.
+  Future<void> _refreshOverview({bool quiet = false}) async {
     if (!mounted) return;
-    setState(() => _isLoading = true);
+    if (!quiet) setState(() => _isLoading = true);
 
     try {
-      final overview = await _buildOverview();
+      final overview = await ref.read(cacheOverviewProvider.notifier).measure();
       if (!mounted) return;
       setState(() {
         _overview = overview;
@@ -85,71 +92,6 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
         context,
         content: Text(context.l10n.snackbarError(context.friendlyError(e))),
       );
-    }
-  }
-
-  Future<_CacheOverview> _buildOverview() async {
-    final appCacheDirFuture = getApplicationCacheDirectory();
-    final tempDirFuture = getTemporaryDirectory();
-    final appSupportDirFuture = getApplicationSupportDirectory();
-    final coverStatsFuture = CoverCacheManager.getStats();
-    final motionStatsFuture = MotionArtworkStore.defaultDirectory().then(
-      CacheMaintenanceService.scanDirectory,
-    );
-    final prefsFuture = SharedPreferences.getInstance();
-    final trackCacheEntriesFuture = _getTrackCacheSizeSafe();
-
-    final appCacheDir = await appCacheDirFuture;
-    final tempDir = await tempDirFuture;
-    final appCachePath = p.normalize(appCacheDir.path);
-    final tempPath = p.normalize(tempDir.path);
-    final tempIsSameAsAppCache = appCachePath == tempPath;
-
-    final appCacheStatsFuture = CacheMaintenanceService.scanDirectory(
-      Directory(appCachePath),
-    );
-    final tempStatsFuture = tempIsSameAsAppCache
-        ? Future<DirectoryStats?>.value(null)
-        : CacheMaintenanceService.scanDirectory(Directory(tempPath));
-
-    final appSupportDir = await appSupportDirFuture;
-    final libraryCoverStatsFuture = CacheMaintenanceService.scanDirectory(
-      Directory('${appSupportDir.path}/library_covers'),
-    );
-    final audioAnalysisStatsFuture = CacheMaintenanceService.scanDirectory(
-      AudioAnalysisDiskCache.directoryIn(appSupportDir.path),
-    );
-
-    final prefs = await prefsFuture;
-    final exploreBytes = await ExploreCacheStore(prefs).sizeBytes();
-    final hasExploreCache = exploreBytes > 0;
-
-    final appCacheStats = await appCacheStatsFuture;
-    final tempStats = await tempStatsFuture;
-    final coverStats = await coverStatsFuture;
-    final libraryCoverStats = await libraryCoverStatsFuture;
-    final audioAnalysisStats = await audioAnalysisStatsFuture;
-    final trackCacheEntries = await trackCacheEntriesFuture;
-
-    return _CacheOverview(
-      appCacheStats: appCacheStats,
-      tempStats: tempStats,
-      tempIsSameAsAppCache: tempIsSameAsAppCache,
-      coverStats: coverStats,
-      motionStats: await motionStatsFuture,
-      libraryCoverStats: libraryCoverStats,
-      audioAnalysisStats: audioAnalysisStats,
-      exploreCacheBytes: exploreBytes,
-      hasExploreCache: hasExploreCache,
-      trackCacheEntries: trackCacheEntries,
-    );
-  }
-
-  Future<int> _getTrackCacheSizeSafe() async {
-    try {
-      return await PlatformBridge.getTrackCacheSize();
-    } catch (_) {
-      return 0;
     }
   }
 
@@ -305,6 +247,74 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
     });
   }
 
+  Future<void> _repairArtwork() async {
+    final l10n = context.l10n;
+    final useCsv = await showAppDialog<bool>(
+      context: context,
+      builder: (context) {
+        // Material says what each choice reads and keeps Cancel the only
+        // bare label; Mosix and TV keep the plain alert.
+        final material = materialRefreshedLayout(context);
+        return AppAlertDialog(
+          icon: material ? const AppIcon(Icons.image_search_outlined) : null,
+          title: Text(l10n.cacheRepairArtwork),
+          content: material
+              ? const _RepairArtworkSources()
+              : Text(l10n.cacheRepairArtworkDesc),
+          actions: [
+            AppDialogAction(
+              onPressed: () => Navigator.pop(context),
+              child: Text(l10n.dialogCancel),
+            ),
+            AppDialogAction(
+              outlined: material,
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(l10n.cacheRepairArtworkCsv),
+            ),
+            AppDialogAction(
+              filled: true,
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(l10n.cacheRepairArtworkLocal),
+            ),
+          ],
+        );
+      },
+    );
+    if (!mounted || useCsv == null) return;
+    await _runAction('repair_artwork', () async {
+      final history = ref.read(downloadHistoryProvider.notifier);
+      var csv = const <Track>[];
+      if (useCsv) {
+        final file = await FilePicker.pickFile(
+          type: FileType.custom,
+          allowedExtensions: ['csv'],
+        );
+        if (file == null) return;
+        csv = await CsvImportService.parsePlaylistInBackground(
+          await file.readAsBytes(),
+          format: 'csv',
+        );
+        if (!csv.any((track) => track.coverUrl != null)) {
+          if (mounted) {
+            showAppSnackBar(
+              context,
+              content: Text(l10n.cacheRepairArtworkNoImages),
+            );
+          }
+          return;
+        }
+      }
+      final result = await history.repairMissingArtwork(csv);
+      if (!mounted) return;
+      showAppSnackBar(
+        context,
+        content: Text(
+          l10n.cacheRepairArtworkResult(result.downloads, result.entries),
+        ),
+      );
+    });
+  }
+
   String _sizeLabel(int fileCount, int totalSizeBytes) {
     if (fileCount == 0 || totalSizeBytes == 0) return context.l10n.cacheNoData;
     return context.l10n.cacheSizeWithFiles(
@@ -314,6 +324,7 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
   }
 
   /// A cache row whose clear button confirms with [title] as the target.
+  /// [footer] carries a phone's share line.
   Widget _clearRow(
     IconData icon,
     String title,
@@ -322,10 +333,12 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
     String actionKey,
     Future<void> Function() action, {
     bool showDivider = true,
+    Widget? footer,
   }) => SettingsItem(
     icon: icon,
     title: title,
     subtitle: '$description\n$sizeInfo',
+    footer: footer,
     trailing: _buildClearTrailing(
       actionKey,
       () => _confirmAndRunAction(
@@ -336,6 +349,197 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
     ),
     showDivider: showDivider,
   );
+
+  /// Every cached kind in row order, with the bytes it holds on disk; track
+  /// lookups count entries, so they hold none here.
+  List<_CacheKind> _kinds(CacheOverview overview) {
+    final l10n = context.l10n;
+    final temp = overview.tempIsSameAsAppCache ? null : overview.tempStats;
+    return [
+      (
+        icon: Icons.folder_outlined,
+        title: l10n.cacheAppDirectory,
+        description: l10n.cacheAppDirectoryDesc,
+        size: _sizeLabel(
+          overview.appCacheStats.fileCount,
+          overview.appCacheStats.totalSizeBytes,
+        ),
+        key: 'clear_app_cache',
+        action: _clearAppCache,
+        bytes: overview.appCacheStats.totalSizeBytes,
+      ),
+      if (temp != null)
+        (
+          icon: Icons.timer_outlined,
+          title: l10n.cacheTempDirectory,
+          description: l10n.cacheTempDirectoryDesc,
+          size: _sizeLabel(temp.fileCount, temp.totalSizeBytes),
+          key: 'clear_temp_cache',
+          action: _clearTempCache,
+          bytes: temp.totalSizeBytes,
+        ),
+      (
+        icon: Icons.image_outlined,
+        title: l10n.cacheCoverImage,
+        description: l10n.cacheCoverImageDesc,
+        size: _sizeLabel(
+          overview.coverStats.fileCount,
+          overview.coverStats.totalSizeBytes,
+        ),
+        key: 'clear_cover_cache',
+        action: _clearCoverCache,
+        bytes: overview.coverStats.totalSizeBytes,
+      ),
+      (
+        icon: Icons.library_music_outlined,
+        title: l10n.cacheLibraryCover,
+        description: l10n.cacheLibraryCoverDesc,
+        size: _sizeLabel(
+          overview.libraryCoverStats.fileCount,
+          overview.libraryCoverStats.totalSizeBytes,
+        ),
+        key: 'clear_library_cover_cache',
+        action: _clearLibraryCoverCache,
+        bytes: overview.libraryCoverStats.totalSizeBytes,
+      ),
+      (
+        icon: Icons.graphic_eq_outlined,
+        title: l10n.cacheAudioAnalysis,
+        description: l10n.cacheAudioAnalysisDesc,
+        size: _sizeLabel(
+          overview.audioAnalysisStats.fileCount,
+          overview.audioAnalysisStats.totalSizeBytes,
+        ),
+        key: 'clear_audio_analysis_cache',
+        action: _clearAudioAnalysisCache,
+        bytes: overview.audioAnalysisStats.totalSizeBytes,
+      ),
+      (
+        icon: Icons.video_library_outlined,
+        title: l10n.cacheMotionArtwork,
+        description: l10n.cacheMotionArtworkDesc,
+        size: overview.motionStats.totalSizeBytes > 0
+            ? formatBytes(overview.motionStats.totalSizeBytes)
+            : l10n.cacheNoData,
+        key: 'clear_motion_artwork',
+        action: _clearMotionArtwork,
+        bytes: overview.motionStats.totalSizeBytes,
+      ),
+      (
+        icon: Icons.explore_outlined,
+        title: l10n.cacheExploreFeed,
+        description: l10n.cacheExploreFeedDesc,
+        size: overview.hasExploreCache
+            ? l10n.cacheSizeOnly(formatBytes(overview.exploreCacheBytes))
+            : l10n.cacheNoData,
+        key: 'clear_explore_cache',
+        action: _clearExploreCache,
+        bytes: overview.exploreCacheBytes,
+      ),
+      (
+        icon: Icons.memory_outlined,
+        title: l10n.cacheTrackLookup,
+        description: l10n.cacheTrackLookupDesc,
+        size: overview.trackCacheEntries > 0
+            ? l10n.cacheEntries(overview.trackCacheEntries)
+            : l10n.cacheNoData,
+        key: 'clear_track_cache',
+        action: _clearTrackCache,
+        bytes: 0,
+      ),
+    ];
+  }
+
+  /// Each kind's share of the total, in row order.
+  List<double> _shares(CacheOverview overview) {
+    final total = overview.totalKnownDiskCacheBytes;
+    return [
+      for (final kind in _kinds(overview)) total > 0 ? kind.bytes / total : 0.0,
+    ];
+  }
+
+  /// Material's summary: the total over one bar split by kind, then Clear
+  /// all in the error colour.
+  Widget _partOverview(CacheOverview overview) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final tokens = context.tokens;
+    final total = overview.totalKnownDiskCacheBytes;
+    final motion = AppMotion.surface(context);
+    return SettingsGroup(
+      connected: true,
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: tokens.rowPaddingH,
+            vertical: tokens.gapLg,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      container: true,
+                      label: context.l10n.cacheEstimatedTotal(
+                        formatBytes(total),
+                      ),
+                      excludeSemantics: true,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            context.l10n.cacheSummaryTitle,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          // The total rolls to its new size after a clear.
+                          TweenAnimationBuilder<double>(
+                            tween: Tween(
+                              begin: total.toDouble(),
+                              end: total.toDouble(),
+                            ),
+                            duration: motion.duration,
+                            curve: motion.curve,
+                            builder: (context, value, _) => Text(
+                              formatBytes(value.round()),
+                              style: theme.textTheme.headlineMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: colorScheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  _refreshButton(),
+                ],
+              ),
+              const SizedBox(height: 12),
+              StorageShareBar(shares: _shares(overview)),
+            ],
+          ),
+        ),
+        SettingsItem(
+          icon: Icons.delete_sweep_outlined,
+          iconColor: colorScheme.error,
+          title: context.l10n.cacheClearAll,
+          titleColor: colorScheme.error,
+          subtitle: context.l10n.cacheSummarySubtitle,
+          trailing: _busyAction == 'clear_all'
+              ? const AppLoadingIndicator(size: 18, strokeWidth: 2)
+              : null,
+          showChevron: false,
+          onTap: _isBusy ? null : _confirmClearAll,
+          showDivider: false,
+        ),
+      ],
+    );
+  }
 
   Widget _buildClearTrailing(String actionKey, VoidCallback onPressed) {
     final form = MosixSettingsForm.of(context);
@@ -372,7 +576,7 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
 
   /// The desktop form's summary: the estimate as a plain row and its two
   /// actions as push buttons, in place of the tinted card.
-  List<Widget> _formOverview(_CacheOverview overview) => settingsSectionSlivers(
+  List<Widget> _formOverview(CacheOverview overview) => settingsSectionSlivers(
     title: context.l10n.cacheSummaryTitle,
     children: [
       SettingsFormTextRow(
@@ -431,305 +635,289 @@ class _CacheManagementPageState extends ConsumerState<CacheManagementPage> {
     );
   }
 
+  /// Measures anew. A later refresh keeps the rows in place and spins here.
+  Widget _refreshButton() {
+    final form = MosixSettingsForm.of(context);
+    if (_isLoading && _overview != null) {
+      return SizedBox.square(
+        dimension: form ? 22 : 48,
+        child: Center(
+          child: AppLoadingIndicator(size: form ? 14 : 18, strokeWidth: 2),
+        ),
+      );
+    }
+    return AppIconButton(
+      tooltip: context.l10n.cacheRefresh,
+      onPressed: _isBusy ? null : _refreshOverview,
+      icon: const AppIcon(Icons.refresh),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final mosix = context.isMosix;
     final form = MosixSettingsForm.of(context);
     final overview = _overview;
+    // Material has the refresh in its own summary.
+    final part = materialRefreshedLayout(context);
+    final kinds = overview == null ? const <_CacheKind>[] : _kinds(overview);
+    final shares = overview == null ? const <double>[] : _shares(overview);
 
     return MosixSettingsTheme(
-      child: Scaffold(
-        body: CustomScrollView(
-          slivers: [
-            AppSliverHeader.page(
-              title: context.l10n.cacheTitle,
-              actions: [
-                // A later refresh keeps the rows in place and spins here.
-                if (_isLoading && overview != null)
-                  SizedBox.square(
-                    dimension: form ? 22 : 48,
-                    child: Center(
-                      child: AppLoadingIndicator(
-                        size: form ? 14 : 18,
-                        strokeWidth: 2,
+      child: SettingsPageFrame(
+        title: context.l10n.cacheTitle,
+        actions: [if (!part) _refreshButton()],
+        slivers: [
+          LoadedSliverFadeIn(
+            key: const ValueKey('cache-sizes'),
+            loading: overview == null && _isLoading,
+            sliver: SliverMainAxisGroup(
+              slivers: [
+                if (overview == null &&
+                    !_isLoading &&
+                    _loadError != null &&
+                    form)
+                  SliverToBoxAdapter(
+                    child: SettingsInfoCard(
+                      tone: SettingsInfoTone.error,
+                      icon: Icons.error_outline,
+                      message: context.l10n.cacheLoadFailed(
+                        context.friendlyError(_loadError),
+                      ),
+                      action: SettingsFormPushButton(
+                        title: context.l10n.dialogRetry,
+                        onPressed: _refreshOverview,
                       ),
                     ),
                   )
-                else
-                  AppIconButton(
-                    tooltip: context.l10n.cacheRefresh,
-                    onPressed: _isBusy ? null : _refreshOverview,
-                    icon: const AppIcon(Icons.refresh),
+                else if (overview == null && !_isLoading && _loadError != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      // Material says the failure first and keeps the cause under it.
+                      child: part
+                          ? ErrorCard(
+                              title: context.l10n.cacheLoadFailedTitle,
+                              error: context.friendlyError(_loadError),
+                              colorScheme: colorScheme,
+                              onRetry: _refreshOverview,
+                            )
+                          : ErrorCard(
+                              error: context.l10n.cacheLoadFailed(
+                                context.friendlyError(_loadError),
+                              ),
+                              colorScheme: colorScheme,
+                              onRetry: _refreshOverview,
+                            ),
+                    ),
+                  )
+                else if (overview == null && part)
+                  const SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 200,
+                      child: Center(child: AppLoadingIndicator()),
+                    ),
+                  )
+                else if (overview == null)
+                  const SliverFillRemaining(
+                    child: Center(child: AppLoadingIndicator()),
+                  )
+                else ...[
+                  if (form)
+                    ..._formOverview(overview)
+                  else if (part)
+                    SliverToBoxAdapter(child: _partOverview(overview))
+                  else
+                    SliverToBoxAdapter(
+                      child: _overviewSurface(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              context.l10n.cacheSummaryTitle,
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: mosix
+                                        ? colorScheme.onSurface
+                                        : colorScheme.onPrimaryContainer,
+                                  ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              context.l10n.cacheEstimatedTotal(
+                                formatBytes(overview.totalKnownDiskCacheBytes),
+                              ),
+                              style: Theme.of(context).textTheme.bodyLarge
+                                  ?.copyWith(
+                                    color: mosix
+                                        ? colorScheme.onSurface
+                                        : colorScheme.onPrimaryContainer,
+                                  ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              context.l10n.cacheSummarySubtitle,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: mosix
+                                        ? colorScheme.onSurfaceVariant
+                                        : colorScheme.onPrimaryContainer
+                                              .withValues(alpha: 0.85),
+                                  ),
+                            ),
+                            const SizedBox(height: 12),
+                            SettingsSearchTarget(
+                              label: context.l10n.cacheClearAll,
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  AppActionButton(
+                                    isDestructive: true,
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor:
+                                          colorScheme.secondaryContainer,
+                                      foregroundColor:
+                                          colorScheme.onSecondaryContainer,
+                                    ),
+                                    onPressed: _isBusy
+                                        ? null
+                                        : _confirmClearAll,
+                                    icon: const AppIcon(
+                                      Icons.delete_sweep_outlined,
+                                    ),
+                                    label: Text(context.l10n.cacheClearAll),
+                                  ),
+                                  AppActionButton(
+                                    outlined: true,
+                                    glass: false,
+                                    onPressed: _isBusy || _isLoading
+                                        ? null
+                                        : _refreshOverview,
+                                    icon: const AppIcon(Icons.refresh),
+                                    label: Text(context.l10n.cacheRefreshStats),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                  ...settingsSectionSlivers(
+                    title: context.l10n.cacheSectionStorage,
+                    children: [
+                      for (final (index, kind) in kinds.indexed)
+                        _clearRow(
+                          kind.icon,
+                          kind.title,
+                          kind.description,
+                          kind.size,
+                          kind.key,
+                          kind.action,
+                          showDivider: index < kinds.length - 1,
+                          // Material shows each kind's part of the bar above.
+                          footer: part && shares[index] > 0
+                              ? Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: StorageShareLine(
+                                    share: shares[index],
+                                    index: index,
+                                  ),
+                                )
+                              : null,
+                        ),
+                    ],
                   ),
+
+                  ...settingsSectionSlivers(
+                    title: context.l10n.cacheSectionMaintenance,
+                    children: [
+                      SettingsItem(
+                        icon: Icons.image_search_outlined,
+                        title: context.l10n.cacheRepairArtwork,
+                        subtitle: context.l10n.cacheRepairArtworkDesc,
+                        onTap: _isBusy ? null : _repairArtwork,
+                        trailing: _busyAction == 'repair_artwork'
+                            ? const AppLoadingIndicator(
+                                size: 18,
+                                strokeWidth: 2,
+                              )
+                            : null,
+                      ),
+                      SettingsItem(
+                        icon: Icons.cleaning_services_outlined,
+                        title: context.l10n.cacheCleanupUnused,
+                        subtitle: context.l10n.cacheCleanupUnusedDesc,
+                        trailing: _buildClearTrailing(
+                          'cleanup_unused',
+                          _cleanupUnusedData,
+                        ),
+                        showDivider: false,
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
-
-            if (overview == null && !_isLoading && _loadError != null && form)
-              SliverToBoxAdapter(
-                child: SettingsInfoCard(
-                  tone: SettingsInfoTone.error,
-                  icon: Icons.error_outline,
-                  message: context.l10n.cacheLoadFailed(
-                    context.friendlyError(_loadError),
-                  ),
-                  action: SettingsFormPushButton(
-                    title: context.l10n.dialogRetry,
-                    onPressed: _refreshOverview,
-                  ),
-                ),
-              )
-            else if (overview == null && !_isLoading && _loadError != null)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: ErrorCard(
-                    error: context.l10n.cacheLoadFailed(
-                      context.friendlyError(_loadError),
-                    ),
-                    colorScheme: colorScheme,
-                    onRetry: _refreshOverview,
-                  ),
-                ),
-              )
-            else if (overview == null)
-              const SliverFillRemaining(
-                child: Center(child: AppLoadingIndicator()),
-              )
-            else ...[
-              if (form)
-                ..._formOverview(overview)
-              else
-                SliverToBoxAdapter(
-                  child: _overviewSurface(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          context.l10n.cacheSummaryTitle,
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: mosix
-                                    ? colorScheme.onSurface
-                                    : colorScheme.onPrimaryContainer,
-                              ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          context.l10n.cacheEstimatedTotal(
-                            formatBytes(overview.totalKnownDiskCacheBytes),
-                          ),
-                          style: Theme.of(context).textTheme.bodyLarge
-                              ?.copyWith(
-                                color: mosix
-                                    ? colorScheme.onSurface
-                                    : colorScheme.onPrimaryContainer,
-                              ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          context.l10n.cacheSummarySubtitle,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(
-                                color: mosix
-                                    ? colorScheme.onSurfaceVariant
-                                    : colorScheme.onPrimaryContainer.withValues(
-                                        alpha: 0.85,
-                                      ),
-                              ),
-                        ),
-                        const SizedBox(height: 12),
-                        SettingsSearchTarget(
-                          label: context.l10n.cacheClearAll,
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              AppActionButton(
-                                isDestructive: true,
-                                style: FilledButton.styleFrom(
-                                  backgroundColor:
-                                      colorScheme.secondaryContainer,
-                                  foregroundColor:
-                                      colorScheme.onSecondaryContainer,
-                                ),
-                                onPressed: _isBusy ? null : _confirmClearAll,
-                                icon: const AppIcon(
-                                  Icons.delete_sweep_outlined,
-                                ),
-                                label: Text(context.l10n.cacheClearAll),
-                              ),
-                              AppActionButton(
-                                outlined: true,
-                                glass: false,
-                                onPressed: _isBusy || _isLoading
-                                    ? null
-                                    : _refreshOverview,
-                                icon: const AppIcon(Icons.refresh),
-                                label: Text(context.l10n.cacheRefreshStats),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-              ...settingsSectionSlivers(
-                title: context.l10n.cacheSectionStorage,
-                children: [
-                  _clearRow(
-                    Icons.folder_outlined,
-                    context.l10n.cacheAppDirectory,
-                    context.l10n.cacheAppDirectoryDesc,
-                    _sizeLabel(
-                      overview.appCacheStats.fileCount,
-                      overview.appCacheStats.totalSizeBytes,
-                    ),
-                    'clear_app_cache',
-                    _clearAppCache,
-                  ),
-                  if (!overview.tempIsSameAsAppCache &&
-                      overview.tempStats != null)
-                    _clearRow(
-                      Icons.timer_outlined,
-                      context.l10n.cacheTempDirectory,
-                      context.l10n.cacheTempDirectoryDesc,
-                      _sizeLabel(
-                        overview.tempStats!.fileCount,
-                        overview.tempStats!.totalSizeBytes,
-                      ),
-                      'clear_temp_cache',
-                      _clearTempCache,
-                    ),
-                  _clearRow(
-                    Icons.image_outlined,
-                    context.l10n.cacheCoverImage,
-                    context.l10n.cacheCoverImageDesc,
-                    _sizeLabel(
-                      overview.coverStats.fileCount,
-                      overview.coverStats.totalSizeBytes,
-                    ),
-                    'clear_cover_cache',
-                    _clearCoverCache,
-                  ),
-                  _clearRow(
-                    Icons.library_music_outlined,
-                    context.l10n.cacheLibraryCover,
-                    context.l10n.cacheLibraryCoverDesc,
-                    _sizeLabel(
-                      overview.libraryCoverStats.fileCount,
-                      overview.libraryCoverStats.totalSizeBytes,
-                    ),
-                    'clear_library_cover_cache',
-                    _clearLibraryCoverCache,
-                  ),
-                  _clearRow(
-                    Icons.graphic_eq_outlined,
-                    context.l10n.cacheAudioAnalysis,
-                    context.l10n.cacheAudioAnalysisDesc,
-                    _sizeLabel(
-                      overview.audioAnalysisStats.fileCount,
-                      overview.audioAnalysisStats.totalSizeBytes,
-                    ),
-                    'clear_audio_analysis_cache',
-                    _clearAudioAnalysisCache,
-                  ),
-                  _clearRow(
-                    Icons.video_library_outlined,
-                    context.l10n.cacheMotionArtwork,
-                    context.l10n.cacheMotionArtworkDesc,
-                    overview.motionStats.totalSizeBytes > 0
-                        ? formatBytes(overview.motionStats.totalSizeBytes)
-                        : context.l10n.cacheNoData,
-                    'clear_motion_artwork',
-                    _clearMotionArtwork,
-                  ),
-                  _clearRow(
-                    Icons.explore_outlined,
-                    context.l10n.cacheExploreFeed,
-                    context.l10n.cacheExploreFeedDesc,
-                    overview.hasExploreCache
-                        ? context.l10n.cacheSizeOnly(
-                            formatBytes(overview.exploreCacheBytes),
-                          )
-                        : context.l10n.cacheNoData,
-                    'clear_explore_cache',
-                    _clearExploreCache,
-                  ),
-                  _clearRow(
-                    Icons.memory_outlined,
-                    context.l10n.cacheTrackLookup,
-                    context.l10n.cacheTrackLookupDesc,
-                    overview.trackCacheEntries > 0
-                        ? context.l10n.cacheEntries(overview.trackCacheEntries)
-                        : context.l10n.cacheNoData,
-                    'clear_track_cache',
-                    _clearTrackCache,
-                    showDivider: false,
-                  ),
-                ],
-              ),
-
-              ...settingsSectionSlivers(
-                title: context.l10n.cacheSectionMaintenance,
-                children: [
-                  SettingsItem(
-                    icon: Icons.cleaning_services_outlined,
-                    title: context.l10n.cacheCleanupUnused,
-                    subtitle: context.l10n.cacheCleanupUnusedDesc,
-                    trailing: _buildClearTrailing(
-                      'cleanup_unused',
-                      _cleanupUnusedData,
-                    ),
-                    showDivider: false,
-                  ),
-                ],
-              ),
-
-              const NavBarSliverSpacer(),
-            ],
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _CacheOverview {
-  final DirectoryStats appCacheStats;
-  final DirectoryStats? tempStats;
-  final bool tempIsSameAsAppCache;
-  final CacheStats coverStats;
-  final DirectoryStats motionStats;
-  final DirectoryStats libraryCoverStats;
-  final DirectoryStats audioAnalysisStats;
-  final int exploreCacheBytes;
-  final bool hasExploreCache;
-  final int trackCacheEntries;
+/// The Repair artwork prompt on Material: each choice by its button's
+/// label with what it takes covers from, then what stays untouched.
+class _RepairArtworkSources extends StatelessWidget {
+  const _RepairArtworkSources();
 
-  const _CacheOverview({
-    required this.appCacheStats,
-    this.tempStats,
-    required this.tempIsSameAsAppCache,
-    required this.coverStats,
-    required this.motionStats,
-    required this.libraryCoverStats,
-    required this.audioAnalysisStats,
-    required this.exploreCacheBytes,
-    required this.hasExploreCache,
-    required this.trackCacheEntries,
-  });
-
-  int get totalKnownDiskCacheBytes {
-    return appCacheStats.totalSizeBytes +
-        (tempStats?.totalSizeBytes ?? 0) +
-        coverStats.totalSizeBytes +
-        libraryCoverStats.totalSizeBytes +
-        audioAnalysisStats.totalSizeBytes +
-        motionStats.totalSizeBytes +
-        exploreCacheBytes;
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final tokens = context.tokens;
+    final label = TextStyle(
+      color: Theme.of(context).colorScheme.onSurface,
+      fontWeight: FontWeight.w600,
+    );
+    Widget source(String name, String hint) => Text.rich(
+      TextSpan(
+        text: '$name\n',
+        style: label,
+        children: [
+          TextSpan(text: hint, style: DefaultTextStyle.of(context).style),
+        ],
+      ),
+    );
+    // Scrolls above the pinned actions where a large text size fills it.
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          source(
+            l10n.cacheRepairArtworkLocal,
+            l10n.cacheRepairArtworkLocalHint,
+          ),
+          SizedBox(height: tokens.gapMd),
+          source(l10n.cacheRepairArtworkCsv, l10n.cacheRepairArtworkCsvHint),
+          SizedBox(height: tokens.gapMd),
+          Text(l10n.cacheRepairArtworkKeeps),
+        ],
+      ),
+    );
   }
 }
+
+typedef _CacheKind = ({
+  IconData icon,
+  String title,
+  String description,
+  String size,
+  String key,
+  Future<void> Function() action,
+  int bytes,
+});

@@ -128,6 +128,80 @@ void main() {
   });
 
   for (final mosix in [true, false]) {
+    testWidgets(
+      'the lyric arrow moves during a shorter line fade (mosix: $mosix)',
+      (tester) async {
+        final view = await pumpPreview(
+          tester,
+          metadata: await _metadata(
+            LyricsParser.parse(
+              '[00:01.00]A much longer first line\n[00:04.00]Short',
+            ),
+          ),
+          mosix: mosix,
+        );
+        final arrow = find.byIcon(
+          mosix ? CupertinoIcons.forward : Icons.chevron_right,
+        );
+        view.playback.add(_at(const Duration(seconds: 2), playing: false));
+        await tester.pumpAndSettle();
+        final before = tester.getTopLeft(arrow).dx;
+        view.playback.add(_at(const Duration(seconds: 5), playing: false));
+        await tester.pump();
+        // A size animation starts during layout, on the next frame.
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(find.text('A much longer first line'), findsOneWidget);
+        expect(find.text('Short'), findsOneWidget);
+        final during = tester.getTopLeft(arrow).dx;
+        expect(during, lessThan(before));
+        await tester.pumpAndSettle();
+        final after = tester.getTopLeft(arrow).dx;
+        expect(after, lessThan(during));
+        expect(
+          after,
+          closeTo(tester.getTopRight(find.text('Short')).dx + 4, 0.1),
+        );
+      },
+    );
+
+    testWidgets('the preview keeps the lead over a TTML backing vocal '
+        '(mosix: $mosix)', (tester) async {
+      final lyrics = LyricsParser.parse(
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:m="http://www.w3.org/ns/ttml#metadata"><body>'
+        '<p begin="102s" end="106s">'
+        '<span begin="102s" end="104s">Main </span>'
+        '<span begin="104s" end="106s">line</span>'
+        '<span m:role="x-bg" begin="103s" end="105s">(Echo)</span></p>'
+        '<p begin="107s" end="110s">Next lead</p></body></tt>',
+      );
+      final view = await pumpPreview(
+        tester,
+        metadata: await _metadata(lyrics),
+        mosix: mosix,
+      );
+      view.playback.add(_at(const Duration(seconds: 104), playing: false));
+      await tester.pumpAndSettle();
+      LyricLine sung() => tester
+          .widget<WordTimedLyricLine>(find.byType(WordTimedLyricLine))
+          .line;
+      expect(sung().text, 'Main line');
+      expect(sung().words, lyrics.lines.first.words);
+      final scroller = tester.widget<LyricLineScroller>(
+        find.byType(LyricLineScroller),
+      );
+      expect(scroller.nextStart, const Duration(seconds: 107));
+      expect(lyrics.lines[1].isBackground, isTrue);
+
+      final drag = view.seekPreview.begin(const Duration(seconds: 107));
+      await tester.pumpAndSettle();
+      expect(find.text('Next lead'), findsOneWidget);
+      view.seekPreview.end(drag);
+      await tester.pumpAndSettle();
+      expect(sung().text, 'Main line');
+    });
+
     testWidgets('follows the sung line and opens lyrics (mosix: $mosix)', (
       tester,
     ) async {
@@ -169,6 +243,37 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('backing entries do not interrupt the lead timer or fill a gap', (
+    tester,
+  ) async {
+    final lyrics = LyricsParser.parse('''
+[00:04.00]Lead
+[bg:<00:04.00>First echo<00:05.00>]
+[bg:<00:06.00>Later echo<00:07.00>]
+[00:08.00](Next lead)
+[00:09.00]
+[00:13.00]Last lead
+''');
+    final view = await pumpPreview(tester, metadata: await _metadata(lyrics));
+    view.playback.add(_at(const Duration(milliseconds: 4500)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('Lead'), findsOneWidget);
+    final scroller = tester.widget<LyricLineScroller>(
+      find.byType(LyricLineScroller),
+    );
+    expect(scroller.nextStart, const Duration(seconds: 8));
+    // Keep the playback clock running without another position report.
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Lead'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('(Next lead)'), findsOneWidget);
+    view.playback.add(_at(const Duration(seconds: 11), playing: false));
+    await tester.pumpAndSettle();
+    expect(find.text('•••'), findsOneWidget);
+  });
 
   testWidgets('moves to the next line on time without a new state', (
     tester,
@@ -302,18 +407,24 @@ void main() {
 [00:15.00]
 ''');
     final view = await pumpPreview(tester, metadata: await _metadata(lyrics));
-    Finder slide() => find.descendant(
-      of: find.byType(LyricLineScroller),
-      matching: find.byType(Transform),
+    final viewport = find.ancestor(
+      of: find.text(long),
+      matching: find.byType(LyricLineScroller),
     );
     double offset() =>
-        tester.widget<Transform>(slide()).transform.getTranslation().x;
+        tester.getTopLeft(find.text(long)).dx - tester.getTopLeft(viewport).dx;
 
     // A line that fits stays still.
     view.playback.add(_at(const Duration(seconds: 1), playing: false));
     await tester.pumpAndSettle();
     expect(find.text('Short line'), findsOneWidget);
-    expect(slide(), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(LyricLineScroller),
+        matching: find.byType(ShaderMask),
+      ),
+      findsNothing,
+    );
 
     view.playback.add(_at(const Duration(seconds: 5)));
     await tester.pump();
@@ -370,16 +481,6 @@ void main() {
         metadata: await _metadata(lyrics),
         mosix: mosix,
       );
-      double offset() => tester
-          .widget<Transform>(
-            find.descendant(
-              of: find.byType(LyricLineScroller),
-              matching: find.byType(Transform),
-            ),
-          )
-          .transform
-          .getTranslation()
-          .x;
       Rect line() => tester.getRect(
         find.ancestor(
           of: find.text(long),
@@ -387,6 +488,7 @@ void main() {
         ),
       );
       Rect text() => tester.getRect(find.text(long));
+      double offset() => text().right - line().right;
 
       view.playback.add(_at(const Duration(seconds: 5)));
       await tester.pump();
@@ -434,16 +536,9 @@ void main() {
         LyricsParser.parse('[00:05.00]$long\n[00:15.00]\n'),
       ),
     );
-    double offset() => tester
-        .widget<Transform>(
-          find.descendant(
-            of: find.byType(LyricLineScroller),
-            matching: find.byType(Transform),
-          ),
-        )
-        .transform
-        .getTranslation()
-        .x;
+    double offset() =>
+        tester.getTopLeft(find.text(long)).dx -
+        tester.getTopLeft(find.byType(LyricLineScroller)).dx;
 
     view.playback.add(_at(const Duration(seconds: 5)));
     await tester.pump();
@@ -529,6 +624,11 @@ void main() {
           translationWords: timedTranslation
               ? timed(['translated ', 'words'])
               : const [],
+        ),
+        LyricLine(
+          time: const Duration(seconds: 5),
+          text: '(Echo)',
+          isBackground: true,
         ),
       ],
     );

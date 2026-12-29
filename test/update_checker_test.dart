@@ -15,6 +15,9 @@ import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/widgets/update_dialog.dart';
+import 'package:mosix/widgets/update_sheet.dart';
+
+import 'support/reduced_motion.dart';
 
 Map<String, Object?> release(String version) => {
   'tag_name': 'v$version',
@@ -30,6 +33,7 @@ Map<String, Object?> release(String version) => {
         'name': 'Mosix-v$version-$abi.apk',
         'browser_download_url': 'https://example.test/Mosix-v$version-$abi.apk',
         'digest': 'sha256:${List.filled(64, 'a').join()}',
+        'size': 104000000,
       },
   ],
 };
@@ -306,11 +310,50 @@ void main() {
     );
     final stable = await checker.checkForUpdate();
     expect(stable?.version, '5.0.5');
+<<<<<<< HEAD
     expect(stable?.releasesBehind, 3);
+=======
+    expect(stable?.releasesBehind, UpdateChecker.forceUpdateThreshold);
+    expect(stable?.missed, [
+      for (final version in ['5.0.5', '5.0.0', '4.9.6'])
+        (version: version, notes: '- Release notes'),
+    ]);
+>>>>>>> theirs
     expect(
       (await checker.checkForUpdate(channel: 'preview'))?.version,
       '5.0.6-preview',
     );
+  });
+
+  test('a preview build is offered only a later preview', () async {
+    for (final (installed, latest, offered) in [
+      ('3.0.0-alpha.4', '3.0.0-beta.1', true),
+      ('3.0.0-beta.2', '3.0.0-beta.10', true),
+      ('3.0.0-preview2', '3.0.0-preview10', true),
+      ('3.0.0-beta', '3.0.0-beta.2', true),
+      ('3.0.0-beta.1', '3.0.0-alpha.4', false),
+      ('3.0.0-beta.1', '3.0.0-beta.1', false),
+      ('3.0.0', '3.0.0-beta.1', false),
+      ('3.0.0-beta.1', '3.0.0', true),
+    ]) {
+      final checker = UpdateChecker(
+        installedVersion: installed,
+        isAndroid: true,
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode([
+              {...release(latest), 'prerelease': latest.contains('-')},
+            ]),
+            200,
+          ),
+        ),
+      );
+      expect(
+        (await checker.checkForUpdate(channel: 'preview'))?.version,
+        offered ? latest : isNull,
+        reason: '$installed to $latest',
+      );
+    }
   });
 
   test(
@@ -339,6 +382,7 @@ void main() {
   });
 
   for (final mosix in [false, true]) {
+<<<<<<< HEAD
     testWidgets('freshly discovered release opens the update dialog ($mosix)', (
       tester,
     ) async {
@@ -375,10 +419,52 @@ void main() {
                     }
                   },
                   child: const Text('Check now'),
+=======
+    testWidgets(
+      'freshly discovered release opens the update dialog ($mosix)',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        if (!mosix) reduceMotion(tester);
+        final prompt = find.byType(mosix ? UpdateDialog : UpdateSheet);
+        final checker = UpdateChecker(
+          installedVersion: '5.0.0',
+          isAndroid: true,
+          supportedAbis: ['arm64-v8a'],
+          client: MockClient(
+            (_) async => http.Response(jsonEncode([release('5.0.5')]), 200),
+          ),
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [lowEndDeviceProvider.overrideWithValue(false)],
+            child: MaterialApp(
+              theme: mosix ? MosixTheme.build(Brightness.dark) : null,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () async {
+                      final update = await checker.checkForUpdate();
+                      if (context.mounted && update != null) {
+                        await showUpdateDialog(
+                          context,
+                          updateInfo: update,
+                          onDisableUpdates: () {},
+                        );
+                      }
+                    },
+                    child: const Text('Check now'),
+                  ),
+>>>>>>> theirs
                 ),
               ),
             ),
           ),
+<<<<<<< HEAD
         ),
       );
       await tester.runAsync(() async {
@@ -396,6 +482,28 @@ void main() {
       expect(find.text('Download & Install').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+=======
+        );
+        await tester.runAsync(() async {
+          await tester.tap(find.text('Check now'));
+          for (var i = 0; i < 100; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+            await tester.pump();
+            if (prompt.evaluate().isNotEmpty) return;
+          }
+        });
+        await tester.pumpAndSettle();
+        expect(prompt, findsOneWidget);
+        expect(find.textContaining('5.0.5'), findsWidgets);
+        expect(find.textContaining('Release notes'), findsOneWidget);
+        expect(
+          find.text(mosix ? 'Download & Install' : 'Download').hitTestable(),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+>>>>>>> theirs
   }
 
   testWidgets('installs without a package offer the release page', (
@@ -405,6 +513,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    reduceMotion(tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [lowEndDeviceProvider.overrideWithValue(false)],
@@ -434,9 +543,9 @@ void main() {
     await tester.tap(find.text('Check now'));
     await tester.pumpAndSettle();
     expect(find.text('View Release').hitTestable(), findsOneWidget);
-    expect(find.text('Download & Install'), findsNothing);
+    expect(find.text('Download'), findsNothing);
 
-    // No browser takes the link: the dialog stays and says so.
+    // No browser takes the link: the sheet stays and says so.
     const launcher = MethodChannel('plugins.flutter.io/url_launcher');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       launcher,
@@ -450,7 +559,7 @@ void main() {
     );
     await tester.tap(find.text('View Release'));
     await tester.pumpAndSettle();
-    expect(find.byType(UpdateDialog), findsOneWidget);
+    expect(find.byType(UpdateSheet), findsOneWidget);
     expect(find.text('Unable to open link. Please try again.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -458,7 +567,9 @@ void main() {
   testWidgets('written notes show whole, without the folded commit list', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 844);
+    // The Mosix dialog has the notes as one text; a Material sheet has them
+    // on a page of its own.
+    tester.view.physicalSize = const Size(800, 1280);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -470,6 +581,7 @@ void main() {
       ProviderScope(
         overrides: [lowEndDeviceProvider.overrideWithValue(false)],
         child: MaterialApp(
+          theme: MosixTheme.build(Brightness.light),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(

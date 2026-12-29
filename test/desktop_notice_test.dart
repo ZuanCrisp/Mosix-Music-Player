@@ -119,32 +119,35 @@ void main() {
   });
 
   for (final (mosix, desktop) in [(true, false), (false, true)]) {
-    testWidgets(
-      'the card and the picture stay for mosix $mosix, computer $desktop',
-      (tester) async {
-        await _pump(
-          tester,
-          mosix: mosix,
-          desktop: desktop,
-          builder: (context) => Column(
-            children: [
-              Expanded(child: _empty(() {})),
-              ErrorCard(
-                error: 'Could not reach the server',
-                colorScheme: Theme.of(context).colorScheme,
-                onRetry: () {},
-              ),
-            ],
-          ),
-        );
+    testWidgets('the picture and a boxed failure stay for mosix $mosix, '
+        'computer $desktop', (tester) async {
+      await _pump(
+        tester,
+        mosix: mosix,
+        desktop: desktop,
+        builder: (context) => Column(
+          children: [
+            Expanded(child: _empty(() {})),
+            ErrorCard(
+              error: 'Could not reach the server',
+              colorScheme: Theme.of(context).colorScheme,
+              onRetry: () {},
+            ),
+          ],
+        ),
+      );
 
-        expect(find.byType(AppContentCard), findsOneWidget);
-        expect(find.byType(DesktopPushButton), findsNothing);
-        expect(find.byType(DesktopTextAction), findsNothing);
-        expect(find.byType(ExpressiveButton), findsNWidgets(2));
-        expect(tester.takeException(), isNull);
-      },
-    );
+      // Mosix keeps the solid card; Material says it in a tonal row.
+      expect(
+        find.byType(AppContentCard),
+        mosix ? findsOneWidget : findsNothing,
+      );
+      expect(find.byType(StateBadge), mosix ? findsNothing : findsOneWidget);
+      expect(find.byType(DesktopPushButton), findsNothing);
+      expect(find.byType(DesktopTextAction), findsNothing);
+      expect(find.byType(ExpressiveButton), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    });
   }
 
   testWidgets('outside a desktop block the shared button keeps its size', (

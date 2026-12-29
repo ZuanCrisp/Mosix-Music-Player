@@ -1,7 +1,10 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/rendering.dart'
+    show SliverConstraints, SliverGridLayout, SliverGridRegularTileLayout;
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/desktop/sliver_wheel_zoom.dart';
 
 class AnimatedLibrarySliverGrid extends StatefulWidget {
   final double maxCrossAxisExtent;
@@ -14,6 +17,15 @@ class AnimatedLibrarySliverGrid extends StatefulWidget {
   final double? minExtent;
   final double? maxExtent;
 
+  /// When set, each cell is a square cover plus this much height for its
+  /// caption, in place of [childAspectRatio], so captions fit at any text
+  /// size without spare room under them.
+  final double? captionExtent;
+
+  /// Takes a mouse wheel turned over the grid with Ctrl or Cmd held, as its
+  /// vertical travel, in place of a scroll.
+  final ValueChanged<double>? onWheelZoom;
+
   const AnimatedLibrarySliverGrid({
     super.key,
     required this.maxCrossAxisExtent,
@@ -25,6 +37,8 @@ class AnimatedLibrarySliverGrid extends StatefulWidget {
     this.extentScale = 1,
     this.minExtent,
     this.maxExtent,
+    this.captionExtent,
+    this.onWheelZoom,
   });
 
   @override
@@ -36,6 +50,7 @@ class _AnimatedLibrarySliverGridState extends State<AnimatedLibrarySliverGrid>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final CurvedAnimation _curve;
+  final _layout = _GridLayout();
   late double _beginExtent;
   late double _endExtent;
 
@@ -94,6 +109,12 @@ class _AnimatedLibrarySliverGridState extends State<AnimatedLibrarySliverGrid>
 
   @override
   Widget build(BuildContext context) {
+    final onWheelZoom = widget.onWheelZoom;
+    if (onWheelZoom == null) return _sized(context);
+    return SliverWheelZoom(onZoom: onWheelZoom, sliver: _sized(context));
+  }
+
+  Widget _sized(BuildContext context) {
     final extentListenable = widget.extentListenable;
     if (extentListenable != null) {
       return ValueListenableBuilder<double>(
@@ -116,12 +137,72 @@ class _AnimatedLibrarySliverGridState extends State<AnimatedLibrarySliverGrid>
   }
 
   Widget _grid(double extent) => SliverGrid(
-    gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+    gridDelegate: _LibraryGridDelegate(
+      last: _layout,
       maxCrossAxisExtent: extent,
       mainAxisSpacing: widget.mainAxisSpacing,
       crossAxisSpacing: widget.crossAxisSpacing,
       childAspectRatio: widget.childAspectRatio,
+      captionExtent: widget.captionExtent,
     ),
     delegate: widget.delegate,
   );
+}
+
+/// Last layout of this sliver, shared across the steps of a pinch or spring.
+class _GridLayout {
+  SliverConstraints? constraints;
+  int columns = 0;
+}
+
+class _LibraryGridDelegate extends SliverGridDelegateWithMaxCrossAxisExtent {
+  const _LibraryGridDelegate({
+    required this.last,
+    required super.maxCrossAxisExtent,
+    required super.mainAxisSpacing,
+    required super.crossAxisSpacing,
+    required super.childAspectRatio,
+    required this.captionExtent,
+  });
+
+  final _GridLayout last;
+  final double? captionExtent;
+
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) {
+    final columns = super.getLayout(constraints) as SliverGridRegularTileLayout;
+    last
+      ..constraints = constraints
+      ..columns = columns.crossAxisCount;
+    final caption = captionExtent;
+    if (caption == null) return columns;
+    final height = columns.childCrossAxisExtent + caption;
+    return SliverGridRegularTileLayout(
+      crossAxisCount: columns.crossAxisCount,
+      mainAxisStride: height + mainAxisSpacing,
+      crossAxisStride: columns.crossAxisStride,
+      childMainAxisExtent: height,
+      childCrossAxisExtent: columns.childCrossAxisExtent,
+      reverseCrossAxis: columns.reverseCrossAxis,
+    );
+  }
+
+  @override
+  bool shouldRelayout(SliverGridDelegateWithMaxCrossAxisExtent oldDelegate) {
+    if (oldDelegate is! _LibraryGridDelegate ||
+        oldDelegate.last != last ||
+        oldDelegate.captionExtent != captionExtent ||
+        oldDelegate.mainAxisSpacing != mainAxisSpacing ||
+        oldDelegate.crossAxisSpacing != crossAxisSpacing ||
+        oldDelegate.childAspectRatio != childAspectRatio) {
+      return true;
+    }
+    if (oldDelegate.maxCrossAxisExtent == maxCrossAxisExtent) return false;
+    // The extent only chooses how many columns fit. Ask the SDK for that
+    // count before visiting the children. A resize still lays out normally.
+    final room = last.constraints;
+    if (room == null) return true;
+    final next = super.getLayout(room) as SliverGridRegularTileLayout;
+    return next.crossAxisCount != last.columns;
+  }
 }

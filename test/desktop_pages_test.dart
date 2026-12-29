@@ -81,6 +81,27 @@ const _track = MediaItem(id: 'track', title: 'A song', artist: 'An artist');
 ThemeData _theme(bool mosix) =>
     mosix ? MosixTheme.build(Brightness.light) : AppTheme.light();
 
+/// Clicks the player's button with [key], which the Material player shows
+/// while a mouse rests on it.
+Future<void> _tapInPlayer(WidgetTester tester, String key) async {
+  final island = find.byKey(const ValueKey('desktop-player-island'));
+  TestGesture? mouse;
+  if (island.evaluate().isNotEmpty) {
+    mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getRect(island).centerLeft + const Offset(90, 0));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(find.byKey(ValueKey(key)));
+  await tester.pumpAndSettle();
+  if (mouse == null) return;
+  await mouse.removePointer();
+  // A tooltip still open under the mouse would take Escape.
+  await tester.pump(const Duration(milliseconds: 200));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -125,7 +146,7 @@ void main() {
     ),
   );
 
-  test('downloads summary matches the previous count and progress', () {
+  test('downloads ring matches the rows visible in the popover', () {
     const progress = [-0.2, 0.0, 1 / 3, 0.5, 1.4, 0.71, 0.1];
     final items = [
       for (var i = 0; i < 90; i++)
@@ -135,6 +156,8 @@ void main() {
           DownloadStatus.values[i * 5 % DownloadStatus.values.length],
           progress: progress[i % progress.length],
         ),
+      // The last row for a duplicate ID is the one the popover displays.
+      _download('0', 'Retry', DownloadStatus.finalizing),
     ];
     for (var length = 0; length <= items.length; length++) {
       // The ring must count exactly the rows the popover lists.
@@ -150,9 +173,11 @@ void main() {
             ? item.progress.clamp(0.0, 1.0)
             : 0;
       }
-      expect(desktopDownloadsSummary(items.sublist(0, length)), (
+      expect(desktopDownloadsRing(lookup), (
         count: active.length,
-        progress: active.isEmpty ? 0.0 : total / active.length,
+        progressPercent: active.isEmpty
+            ? 0
+            : (total / active.length * 100).round(),
       ));
     }
   });
@@ -160,6 +185,7 @@ void main() {
   for (final mosix in [false, true]) {
     final style = mosix ? 'Mosix' : 'Material';
 
+<<<<<<< HEAD
     group('$style settings', () {
       testWidgets('shows categories beside the selected page', (tester) async {
         final semantics = tester.ensureSemantics();
@@ -171,35 +197,61 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+=======
+    // Material has places instead, see settings_places_test.dart.
+    if (mosix) {
+      group('Mosix settings', () {
+        testWidgets('shows categories beside the selected page', (
+          tester,
+        ) async {
+          final semantics = tester.ensureSemantics();
+          await setWindow(tester, 1400);
+          await tester.pumpWidget(
+            app(
+              mosix: true,
+              home: Scaffold(
+                body: SettingsTab(
+                  remoteConfigService: AppRemoteConfigService(
+                    client: MockClient((_) async => http.Response('{}', 200)),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+>>>>>>> theirs
 
-        final list = find.byKey(const ValueKey('settings-category-list'));
-        expect(list, findsOneWidget);
-        final appearance = find.descendant(
-          of: list,
-          matching: find.byKey(const ValueKey('settings-category:Appearance')),
-        );
-        expect(appearance, findsOneWidget);
-        // The first category opens in the detail pane, not as a route.
-        expect(find.byType(Navigator), findsNWidgets(2));
+          final list = find.byKey(const ValueKey('settings-category-list'));
+          expect(list, findsOneWidget);
+          final appearance = find.descendant(
+            of: list,
+            matching: find.byKey(
+              const ValueKey('settings-category:Appearance'),
+            ),
+          );
+          expect(appearance, findsOneWidget);
+          // The first category opens in the detail pane, not as a route.
+          expect(find.byType(Navigator), findsNWidgets(2));
 
-        await tester.tap(appearance);
-        await tester.pumpAndSettle();
-        final detail = find.descendant(
-          of: find.byType(Navigator).last,
-          matching: find.text('Appearance'),
-        );
-        expect(detail, findsWidgets);
-        expect(
-          tester.getSemantics(
-            find.descendant(of: appearance, matching: find.byType(InkWell)),
-          ),
-          isSemantics(isSelected: true, hasTapAction: true),
-        );
-        semantics.dispose();
-        expect(list, findsOneWidget);
-        expect(tester.takeException(), isNull);
-      });
+          await tester.tap(appearance);
+          await tester.pumpAndSettle();
+          final detail = find.descendant(
+            of: find.byType(Navigator).last,
+            matching: find.text('Appearance'),
+          );
+          expect(detail, findsWidgets);
+          expect(
+            tester.getSemantics(
+              find.descendant(of: appearance, matching: find.byType(InkWell)),
+            ),
+            isSemantics(isSelected: true, hasTapAction: true),
+          );
+          semantics.dispose();
+          expect(list, findsOneWidget);
+          expect(tester.takeException(), isNull);
+        });
 
+<<<<<<< HEAD
       testWidgets('a new category ${mosix ? 'cuts in' : 'fades in'}', (
         tester,
       ) async {
@@ -274,12 +326,38 @@ void main() {
         await tester.sendEventToBinding(wheel.hover(tester.getCenter(list)));
         for (var i = 0; i < 20 && about.hitTestable().evaluate().isEmpty; i++) {
           await tester.sendEventToBinding(wheel.scroll(const Offset(0, 120)));
+=======
+        testWidgets('opens on the first category, with support beside About', (
+          tester,
+        ) async {
+          final semantics = tester.ensureSemantics();
+          // Tall enough to build every category.
+          tester.view.physicalSize = const Size(1400, 2400);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            app(
+              mosix: true,
+              home: Scaffold(
+                body: SettingsTab(
+                  remoteConfigService: AppRemoteConfigService(
+                    client: MockClient(
+                      (_) async => http.Response(
+                        '{"donate":{"monthly_goal":{"enabled":true,'
+                        '"active":true,"progress_ratio":0.09,'
+                        '"progress_percent":9,"display":{"percentage":true}}}}',
+                        200,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+>>>>>>> theirs
           await tester.pumpAndSettle();
-        }
-        expect(about.hitTestable(), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
+<<<<<<< HEAD
       testWidgets('the single list shows a scrollbar', (tester) async {
         await setWindow(tester, 600);
         await tester.pumpWidget(
@@ -305,8 +383,172 @@ void main() {
           find.byKey(const ValueKey('settings-category-list')),
           findsNothing,
         );
+=======
+          final list = find.byKey(const ValueKey('settings-category-list'));
+          final categories = [
+            for (final element
+                in find
+                    .descendant(
+                      of: list,
+                      matching: find.byWidgetPredicate((widget) {
+                        final key = widget.key;
+                        return key is ValueKey<String> &&
+                            key.value.startsWith('settings-category:');
+                      }),
+                    )
+                    .evaluate())
+              (element.widget.key! as ValueKey<String>).value,
+          ];
+          expect(categories.sublist(0, 2), [
+            'settings-category:profile',
+            'settings-category:Appearance',
+          ]);
+          expect(categories.sublist(categories.length - 2), [
+            'settings-category:Support Development',
+            'settings-category:About',
+          ]);
+          expect(
+            tester.getSemantics(
+              find.descendant(
+                of: find.byKey(const ValueKey('settings-category:Appearance')),
+                matching: find.byType(InkWell),
+              ),
+            ),
+            isSemantics(isSelected: true),
+          );
+          // The goal and its percentage belong to the Donate page.
+          expect(
+            find.descendant(of: list, matching: find.text('9%')),
+            findsNothing,
+          );
+          semantics.dispose();
+          expect(tester.takeException(), isNull);
+        });
+
+        testWidgets('a new category takes the place of the last one', (
+          tester,
+        ) async {
+          await setWindow(tester, 1400);
+          await tester.pumpWidget(
+            app(
+              mosix: true,
+              home: Scaffold(
+                body: SettingsTab(
+                  remoteConfigService: AppRemoteConfigService(
+                    client: MockClient((_) async => http.Response('{}', 200)),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final other = find.byWidgetPredicate((widget) {
+            final key = widget.key;
+            return key is ValueKey<String> &&
+                key.value.startsWith('settings-category:') &&
+                // The profile page spins until its overview has loaded.
+                key.value != 'settings-category:profile' &&
+                key.value != 'settings-category:Appearance';
+          }).first;
+          await tester.tap(other);
+          await tester.pump();
+          // The previous category's navigator is gone at once.
+          expect(find.byType(Navigator), findsNWidgets(2));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        });
+
+        testWidgets('has a scrollbar and the wheel reaches the last category', (
+          tester,
+        ) async {
+          // A short window: the last categories start below the fold.
+          tester.view.physicalSize = const Size(1400, 480);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            app(
+              mosix: true,
+              home: Scaffold(
+                body: SettingsTab(
+                  remoteConfigService: AppRemoteConfigService(
+                    client: MockClient((_) async => http.Response('{}', 200)),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final list = find.byKey(const ValueKey('settings-category-list'));
+          // Without a wheel, the bar is the only way down with a mouse.
+          expect(
+            find.descendant(of: list, matching: find.byType(Scrollbar)),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: find.byType(Navigator).last,
+              matching: find.byType(Scrollbar),
+            ),
+            findsWidgets,
+          );
+          final about = find.byKey(const ValueKey('settings-category:About'));
+          expect(about.hitTestable(), findsNothing);
+          final wheel = TestPointer(1, PointerDeviceKind.mouse);
+          await tester.sendEventToBinding(wheel.hover(tester.getCenter(list)));
+          for (
+            var i = 0;
+            i < 20 && about.hitTestable().evaluate().isEmpty;
+            i++
+          ) {
+            await tester.sendEventToBinding(wheel.scroll(const Offset(0, 120)));
+            await tester.pumpAndSettle();
+          }
+          expect(about.hitTestable(), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+        testWidgets('the single list has a scrollbar', (tester) async {
+          await setWindow(tester, 600);
+          await tester.pumpWidget(
+            app(
+              mosix: true,
+              home: Scaffold(
+                body: SettingsTab(
+                  remoteConfigService: AppRemoteConfigService(
+                    client: MockClient((_) async => http.Response('{}', 200)),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(Scrollbar), findsWidgets);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+        testWidgets('keeps the single list in narrow panes', (tester) async {
+          await setWindow(tester, 600);
+          await tester.pumpWidget(
+            app(
+              mosix: true,
+              home: Scaffold(
+                body: SettingsTab(
+                  remoteConfigService: AppRemoteConfigService(
+                    client: MockClient((_) async => http.Response('{}', 200)),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('settings-category-list')),
+            findsNothing,
+          );
+        });
+>>>>>>> theirs
       });
-    });
+    }
 
     group('$style inspector', () {
       List<Override> playerOverrides({Stream<MediaItem?>? items}) => [
@@ -378,8 +620,7 @@ void main() {
         final lyrics = find.byKey(const ValueKey('desktop-inspector-lyrics'));
         expect(lyrics, findsNothing);
 
-        await tester.tap(find.byKey(const ValueKey('desktop-player-lyrics')));
-        await tester.pumpAndSettle();
+        await _tapInPlayer(tester, 'desktop-player-lyrics');
         expect(lyrics, findsOneWidget);
         expect(
           tester.getSize(lyrics).width,
@@ -409,8 +650,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(upNext, findsOneWidget);
 
-        await tester.tap(find.byKey(const ValueKey('desktop-player-up-next')));
-        await tester.pumpAndSettle();
+        await _tapInPlayer(tester, 'desktop-player-up-next');
         expect(desktopInspectorPanel.value, isNull);
         expect(tester.takeException(), isNull);
       });
@@ -433,8 +673,31 @@ void main() {
         });
       }
 
-      testWidgets('floats over the content at 1000', (tester) async {
-        await pumpShell(tester, 1000);
+      if (!mosix) {
+        testWidgets('sits beside a page with room for it and stays on Escape', (
+          tester,
+        ) async {
+          await pumpShell(tester, 1000);
+          await pressShortcut(tester, LogicalKeyboardKey.keyL);
+          final lyrics = find.byKey(const ValueKey('desktop-inspector-lyrics'));
+          final content = tester.getRect(
+            find.ancestor(
+              of: find.text('content'),
+              matching: find.byType(Center),
+            ),
+          );
+          expect(content.right, tester.getRect(lyrics).left);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(lyrics, findsOneWidget);
+          expect(tester.takeException(), isNull);
+        });
+      }
+
+      // Material floats it once the page beside it would be under 560 dp.
+      final narrow = mosix ? 1000.0 : 900.0;
+      testWidgets('floats over the content at $narrow', (tester) async {
+        await pumpShell(tester, narrow);
         await pressShortcut(tester, LogicalKeyboardKey.keyL);
         final lyrics = find.byKey(const ValueKey('desktop-inspector-lyrics'));
         expect(lyrics, findsOneWidget);
@@ -444,8 +707,8 @@ void main() {
             matching: find.byType(Center),
           ),
         );
-        expect(content.right, 1000);
-        expect(tester.getRect(lyrics).right, 1000);
+        expect(content.right, narrow);
+        expect(tester.getRect(lyrics).right, narrow);
         expect(tester.getRect(lyrics).left, lessThan(content.right));
 
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -580,16 +843,14 @@ void main() {
         );
 
         // A window that is not full screen shows lyrics in the panel.
-        await tester.tap(find.byKey(const ValueKey('desktop-player-lyrics')));
-        await tester.pumpAndSettle();
+        await _tapInPlayer(tester, 'desktop-player-lyrics');
         expect(player, findsNothing);
         expect(inspectorLyrics, findsOneWidget);
         desktopInspectorPanel.value = null;
 
         desktopWindowFullScreen.value = true;
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('desktop-player-lyrics')));
-        await tester.pumpAndSettle();
+        await _tapInPlayer(tester, 'desktop-player-lyrics');
         expect(player, findsOneWidget);
         expect(
           find.byKey(const ValueKey('desktop-now-playing-lyrics')),

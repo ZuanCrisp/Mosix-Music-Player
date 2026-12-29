@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,7 @@ import 'package:mosix/services/cast_output.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/cast_device_picker.dart';
 import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 
@@ -64,6 +66,7 @@ const _receivers = [
     'kind': 'dlna',
   },
   {'id': 'fcast:den', 'name': 'Den', 'kind': 'fcast'},
+  {'id': 'bluos:192.0.2.30:11000', 'name': 'NODE', 'kind': 'bluos'},
   {'id': 'next:1', 'name': 'Attic', 'kind': 'a-future-protocol'},
 ];
 
@@ -124,7 +127,10 @@ void main() {
     );
     await tester.tap(find.text('Open'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
+    // The first frames of a sheet count as short ones, however late they are.
+    for (var frame = 0; frame < 10; frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
   }
 
   Map<String, Object?>? lastCall(String method) =>
@@ -138,28 +144,43 @@ void main() {
       expect(find.text('Cast to TV'), findsOneWidget);
       expect(
         find.text(
-          'Google Cast, DLNA and FCast devices on the same Wi-Fi network',
+          'Google Cast, DLNA, FCast and BluOS devices on the same Wi-Fi network',
         ),
         findsOneWidget,
       );
       expect(
-        find.text('Looking for Google Cast, DLNA and FCast devices…'),
+        find.text('Looking for Google Cast, DLNA, FCast and BluOS devices…'),
         findsOneWidget,
       );
       expect(lastCall('discover'), {'on': true});
 
       sender.devices(_receivers);
-      await tester.pump();
+      // The sheet animates from the searching row to the new list height.
+      await tester.pumpAndSettle();
       expect(find.text('Living Room'), findsOneWidget);
       expect(find.text('Google Cast · Stick'), findsOneWidget);
       expect(find.text('DLNA · Speaker One'), findsOneWidget);
       expect(find.text('FCast'), findsOneWidget);
+      expect(find.text('BluOS'), findsOneWidget);
       // A kind this build does not know is listed without a protocol name.
       expect(find.text('Attic'), findsOneWidget);
       expect(find.byKey(const ValueKey('cast-device-searching')), findsNothing);
       expect(find.byKey(const ValueKey('cast-stop')), findsNothing);
 
       await tester.tap(find.text('Kitchen'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      if (!mosix) {
+        // A phone shows the receiver checked before the sheet closes.
+        expect(
+          tester
+              .widget<AppSheetOption>(
+                find.widgetWithText(AppSheetOption, 'Kitchen'),
+              )
+              .selected,
+          isTrue,
+        );
+      }
       await tester.pumpAndSettle();
       expect(lastCall('connect'), {'deviceId': 'dlna:uuid-1'});
       expect(output.connected, isTrue);
@@ -194,17 +215,20 @@ void main() {
       await open(tester, mosix: mosix, kinds: CastKind.others);
       expect(find.text('Other TVs and speakers'), findsOneWidget);
       expect(
-        find.text('DLNA and FCast devices on the same Wi-Fi network'),
+        find.text('DLNA, FCast and BluOS devices on the same Wi-Fi network'),
         findsOneWidget,
       );
-      expect(find.text('Looking for DLNA and FCast devices…'), findsOneWidget);
+      expect(
+        find.text('Looking for DLNA, FCast and BluOS devices…'),
+        findsOneWidget,
+      );
       expect(lastCall('discover'), {
         'on': true,
-        'kinds': ['dlna', 'fcast', 'roku'],
+        'kinds': ['dlna', 'fcast', 'bluos', 'roku'],
       });
 
       sender.devices(_receivers);
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.text('Living Room'), findsNothing);
       expect(find.text('Kitchen'), findsOneWidget);
       expect(find.text('Den'), findsOneWidget);
@@ -213,6 +237,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(lastCall('connect'), {'deviceId': 'fcast:den'});
       expect(output.kind, CastKind.fcast);
+    });
+
+    testWidgets('$style connects to a BluOS player by endpoint', (
+      tester,
+    ) async {
+      await open(tester, mosix: mosix, kinds: CastKind.others);
+      sender.devices(_receivers);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('NODE'));
+      await tester.pumpAndSettle();
+      expect(lastCall('connect'), {'deviceId': 'bluos:192.0.2.30:11000'});
+      expect(output.kind, CastKind.bluos);
     });
   }
 
@@ -247,7 +283,7 @@ void main() {
         expect(searching.textAlign, TextAlign.center);
 
         sender.devices(_receivers);
-        await tester.pump();
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Den'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
@@ -267,8 +303,31 @@ void main() {
     );
   }
 
+  for (final (reason, notice) in [
+    ('BLUOS_SETUP_REQUIRED', 'Set up this player in the BluOS app first.'),
+    (
+      'BLUOS_PRIMARY_REQUIRED',
+      'Select the primary player of this BluOS group.',
+    ),
+  ]) {
+    testWidgets('BluOS offers guidance for $reason', (tester) async {
+      output.dispose();
+      output = CastOutput(
+        transport: _FailingConnect(sender, reason: reason),
+        nativePicker: false,
+      );
+      await open(tester, mosix: false);
+      sender.devices(_receivers);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('NODE'));
+      await tester.pumpAndSettle();
+      expect(find.text(notice), findsOneWidget);
+      expect(output.connected, isFalse);
+    });
+  }
+
   testWidgets('a search that finds nothing says what to check', (tester) async {
-    const searching = 'Looking for Google Cast, DLNA and FCast devices…';
+    const searching = 'Looking for Google Cast, DLNA, FCast and BluOS devices…';
     const nothing =
         'No devices found yet. Check that the TV or speaker is on and on '
         'the same Wi-Fi as this device.';
@@ -306,7 +365,7 @@ void main() {
       );
       await open(tester, mosix: mosix);
       sender.devices(_receivers);
-      await tester.pump();
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Den'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -326,14 +385,19 @@ void main() {
 }
 
 class _FailingConnect implements CastTransport {
-  _FailingConnect(this.inner);
+  _FailingConnect(this.inner, {this.reason});
 
   final _FakeSender inner;
+  final String? reason;
 
   @override
   Future<Object?> invoke(String method, [Map<String, Object?>? arguments]) =>
       method == 'connect'
-      ? Future.error(StateError('unreachable'))
+      ? Future.error(
+          reason == null
+              ? StateError('unreachable')
+              : PlatformException(code: 'CAST_UNAVAILABLE', message: reason),
+        )
       : inner.invoke(method, arguments);
 
   @override

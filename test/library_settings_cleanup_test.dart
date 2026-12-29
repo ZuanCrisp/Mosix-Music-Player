@@ -11,6 +11,7 @@ import 'package:mosix/providers/download_history_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/settings/library_settings_page.dart';
+import 'package:mosix/screens/settings/places/settings_place.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -20,6 +21,8 @@ import 'package:mosix/widgets/settings_group.dart';
 
 import 'support/app_icon_finder.dart';
 import 'support/fixed_settings.dart';
+import 'support/menu_flow.dart';
+import 'support/settings_part_page.dart';
 
 class _Library extends LocalLibraryNotifier {
   _Library(this._initial, this._cleanup);
@@ -32,6 +35,11 @@ class _Library extends LocalLibraryNotifier {
 
   @override
   Future<int> cleanupMissingFiles({String? iosBookmark}) => _cleanup();
+
+  List<LocalLibraryItem> _missing = const [];
+
+  @override
+  Future<List<LocalLibraryItem>> findMissingFiles() async => _missing;
 
   void _beginScan() => state = state.copyWith(isScanning: true);
 }
@@ -48,6 +56,11 @@ class _History extends DownloadHistoryNotifier {
 
   @override
   Future<int> cleanupOrphanedDownloads() => _cleanup();
+
+  List<DownloadHistoryItem> _orphaned = const [];
+
+  @override
+  Future<List<DownloadHistoryItem>> findOrphanedDownloads() async => _orphaned;
 
   @override
   Future<({int relinked, int missing})> findMovedDownloads() =>
@@ -88,11 +101,14 @@ Finder get _findMovedRow => find.byWidgetPredicate(
   (widget) => widget is SettingsItem && widget.title == 'Find Moved Downloads',
 );
 
+/// Mounts the library settings and scrolls to the tools, or stays at the
+/// top of a Material phone's folders with [folders].
 Future<void> _mount(
   WidgetTester tester, {
   required bool mosix,
   required _Library library,
   required _History history,
+  bool folders = false,
 }) async {
   SharedPreferences.setMockInitialValues({});
   tester.view.physicalSize = const Size(430, 1000);
@@ -113,11 +129,14 @@ Future<void> _mount(
         theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: const LibrarySettingsPage(),
+        home: mosix
+            ? const LibrarySettingsPage()
+            : const SettingsPartPage(SettingsPart.folders),
       ),
     ),
   );
   await tester.pumpAndSettle();
+  if (folders && !mosix) return;
   await tester.scrollUntilVisible(find.text('Cleanup Missing Files'), 300);
   await tester.pumpAndSettle();
 }
@@ -149,6 +168,7 @@ void main() {
         mosix: mosix,
         library: library,
         history: _History(0, () async => 0),
+        folders: true,
       );
       // The folder rows sit above the actions the setup scrolled to.
       await tester.drag(find.byType(Scrollable).first, const Offset(0, 3000));
@@ -168,12 +188,22 @@ void main() {
         mosix: mosix,
         library: library,
         history: _History(0, () async => 0),
+        folders: true,
       );
       await tester.scrollUntilVisible(find.text('Retry'), -300);
       await tester.pumpAndSettle();
       expect(
         find.textContaining('Library could not be loaded'),
         findsOneWidget,
+      );
+      // A Material phone shows the failure as a settings row, not a banner.
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is SettingsItem &&
+              widget.title.startsWith('Library could not be loaded'),
+        ),
+        mosix ? findsNothing : findsOneWidget,
       );
       expect(find.text('Saved music'), findsOneWidget);
       await tester.tap(find.text('Retry'));
@@ -228,6 +258,73 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('cleanup offers the missing songs again first ($mosix)', (
+      tester,
+    ) async {
+      var calls = 0;
+      LocalLibraryItem song(String path) => LocalLibraryItem(
+        id: path,
+        trackName: 'Song',
+        artistName: 'Artist',
+        albumName: 'Album',
+        filePath: path,
+        scannedAt: DateTime(2026),
+      );
+      await _mount(
+        tester,
+        mosix: mosix,
+        library: _Library(LocalLibraryState(totalCount: 3), () async {
+          calls++;
+          return 2;
+        }).._missing = [song('/gone/a.flac'), song('/gone/b.flac')],
+        // A download can have a scanned row too; it counts once.
+        history: _History(1, () async => 0)
+          .._orphaned = [
+            DownloadHistoryItem(
+              id: 'download',
+              trackName: 'Song',
+              artistName: 'Artist',
+              albumName: 'Album',
+              filePath: '/gone/a.flac',
+              service: 'example-provider',
+              downloadedAt: DateTime(2026),
+            ),
+          ],
+      );
+      Future<void> open() async {
+        await tester.tap(find.text('Cleanup Missing Files'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('the 2 songs online'), findsOneWidget);
+      }
+
+      // Closing the sheet changes nothing.
+      await open();
+      Navigator.of(tester.element(find.text('Remove from Library'))).pop();
+      await tester.pumpAndSettle();
+      expect(calls, 0);
+      expect(tester.widget<SettingsItem>(_cleanupRow).onTap, isNotNull);
+
+      await open();
+      await tester.tap(find.text('Download again'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('The files of 2 songs'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(calls, 0);
+
+      if (mosix) {
+        await open();
+      } else {
+        // No to the downloads leads back to the first question.
+        expect(openSurfaces(), 1);
+      }
+      await tester.tap(find.text('Remove from Library').hitTestable());
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      expect(find.text('Removed 2 missing files from library'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('a running cleanup keeps its row as tall ($mosix)', (
       tester,
     ) async {
@@ -239,9 +336,10 @@ void main() {
         history: _History(8, () async => 0),
       );
       // The idle row keeps the spinner's place, so the spinner cannot push
-      // a word of the subtitle to a new line.
+      // a word of the subtitle to a new line. The press scales the row, not
+      // its size.
       final idle = tester.widget<SettingsItem>(_cleanupRow).trailing;
-      final title = tester.getRect(find.text('Cleanup Missing Files'));
+      final row = tester.getSize(_cleanupRow);
       await tester.tap(find.text('Cleanup Missing Files'));
       await tester.pump();
       final spinner = find.descendant(
@@ -250,7 +348,7 @@ void main() {
       );
       expect(idle, isA<SizedBox>());
       expect((idle! as SizedBox).width, tester.getSize(spinner).width);
-      expect(tester.getRect(find.text('Cleanup Missing Files')), title);
+      expect(tester.getSize(_cleanupRow), row);
       done.complete(0);
       await tester.pumpAndSettle();
     });

@@ -409,6 +409,40 @@ void main() {
     expect(menu, findsNothing);
   });
 
+  testWidgets('moving the highlight rebuilds only the affected rows', (
+    tester,
+  ) async {
+    await openMenu(tester);
+    await tester.pumpAndSettle();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: const Offset(700, 500));
+    final labels = find.descendant(of: menu, matching: find.byType(Text));
+    final rows = labels.evaluate().toSet();
+    expect(rows, hasLength(5));
+    final rebuilt = <String>[];
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      previous?.call(element, builtOnce);
+      if (rows.contains(element)) {
+        rebuilt.add((element.widget as Text).data!);
+      }
+    };
+    try {
+      await mouse.moveTo(tester.getCenter(find.text('Play')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(highlighted(tester, 'Favorite'), isTrue);
+      await mouse.moveTo(const Offset(700, 500));
+      await tester.pump();
+      expect(highlighted(tester, 'Favorite'), isFalse);
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
+    expect(rebuilt, unorderedEquals(['Play', 'Play', 'Favorite', 'Favorite']));
+  });
+
   testWidgets('a chosen row blinks, then the menu fades as its action runs', (
     tester,
   ) async {
@@ -626,9 +660,11 @@ void main() {
     expect(picked, isEmpty);
   });
 
-  testWidgets('a right press opens the menu; held, its release closes it', (
-    tester,
-  ) async {
+  Future<List<int>> pumpRightClickTarget(
+    WidgetTester tester, {
+    int rows = 1,
+  }) async {
+    final picked = <int>[];
     tester.view.physicalSize = const Size(800, 600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -643,11 +679,12 @@ void main() {
                 position: position,
                 groups: [
                   [
-                    ContextMenuAction(
-                      icon: Icons.play_arrow,
-                      label: 'Play',
-                      onSelected: () {},
-                    ),
+                    for (var i = 0; i < rows; i++)
+                      ContextMenuAction(
+                        icon: Icons.play_arrow,
+                        label: 'Action $i',
+                        onSelected: () => picked.add(i),
+                      ),
                   ],
                 ],
               ),
@@ -660,6 +697,63 @@ void main() {
         ),
       ),
     );
+    return picked;
+  }
+
+  for (final movement in [0.0, 5.0]) {
+    testWidgets(
+      'right click keeps a tall menu open with $movement px of movement',
+      (tester) async {
+        final picked = await pumpRightClickTarget(tester, rows: 20);
+        // The menu has to shift up to fit, putting its second row under the mouse.
+        const point = Offset(200, 147);
+        final mouse = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryButton,
+        );
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: point);
+        await mouse.down(point);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 40));
+        expect(rowOf(tester, 'Action 1').contains(point), isTrue);
+        expect(highlighted(tester, 'Action 1'), isTrue);
+        if (movement > 0) await mouse.moveBy(Offset(movement, 0));
+        await mouse.up();
+        await tester.pumpAndSettle();
+        expect(picked, isEmpty);
+        expect(menu, findsOneWidget);
+
+        await tester.tap(find.text('Action 2'), kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(picked, [2]);
+        expect(menu, findsNothing);
+      },
+      variant: TargetPlatformVariant.desktop(),
+    );
+  }
+
+  testWidgets('a right drag still chooses the row it ends on', (tester) async {
+    final picked = await pumpRightClickTarget(tester, rows: 20);
+    final mouse = await tester.startGesture(
+      const Offset(200, 147),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryButton,
+    );
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    await mouse.moveTo(tester.getCenter(find.text('Action 4')));
+    await tester.pump();
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(picked, [4]);
+    expect(menu, findsNothing);
+  }, variant: TargetPlatformVariant.desktop());
+
+  testWidgets('a right press opens the menu; held, its release closes it', (
+    tester,
+  ) async {
+    final picked = await pumpRightClickTarget(tester);
     final press = await tester.startGesture(
       const Offset(200, 200),
       kind: PointerDeviceKind.mouse,
@@ -672,6 +766,61 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(menu, findsNothing);
+    expect(picked, isEmpty);
+  });
+
+  testWidgets('the arrow keys scroll a menu taller than the window', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: MosixTheme.build(Brightness.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showContextMenu(
+                context,
+                position: const Offset(100, 20),
+                groups: [
+                  [
+                    for (var i = 0; i < 20; i++)
+                      ContextMenuAction(
+                        icon: Icons.album,
+                        label: 'Row $i',
+                        onSelected: () {},
+                      ),
+                  ],
+                ],
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+    // The pointer rests on the menu, where the rows pass under it.
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: tester.getCenter(find.text('Row 0')));
+    await tester.pump();
+    for (var i = 0; i < 12; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+    }
+    expect(highlighted(tester, 'Row 12'), isTrue);
+    final panel = tester.getRect(menu);
+    expect(rowOf(tester, 'Row 12').bottom, lessThanOrEqualTo(panel.bottom));
+    for (var i = 0; i < 12; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+    }
+    expect(highlighted(tester, 'Row 0'), isTrue);
+    expect(rowOf(tester, 'Row 0').top, greaterThanOrEqualTo(panel.top));
   });
 
   testWidgets('Escape fades the menu out with its highlight', (tester) async {

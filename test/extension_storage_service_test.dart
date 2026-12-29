@@ -90,6 +90,130 @@ void main() {
   File localKey() =>
       File('${root.path}/support/extension_data/.master_key_unsecured');
 
+  test('only a new secure installation opts in to device identity', () async {
+    final storage = await ExtensionStorageService.prepare();
+    final marker = File('${storage.dataDir}/.v2-device-install');
+    expect(await marker.length(), 0);
+    ExtensionStorageService.resetForTesting();
+    expect(
+      (await ExtensionStorageService.prepare()).masterKey,
+      storage.masterKey,
+    );
+    expect(await marker.exists(), isTrue);
+  });
+
+  test('an upgrade never creates a fresh installation marker', () async {
+    await seed('support/extension_data/example/settings.json', [123, 125]);
+    final storage = await ExtensionStorageService.prepare();
+    final marker = File('${storage.dataDir}/.v2-device-install');
+    expect(await marker.exists(), isFalse);
+    ExtensionStorageService.resetForTesting();
+    await Directory('${root.path}/support').delete(recursive: true);
+    expect(
+      (await ExtensionStorageService.prepare()).masterKey,
+      storage.masterKey,
+    );
+    expect(await marker.exists(), isFalse);
+  });
+
+  test('a device-bound key cannot be moved to unsecured storage', () async {
+    linux();
+    await ExtensionStorageService.prepare();
+    await seed('support/extension_data/.v2-device.enc', [1, 2, 3]);
+    await expectLater(
+      ExtensionStorageService.setUnsecuredStorage(true),
+      throwsA(isA<ExtensionStorageModeException>()),
+    );
+    expect(await localKey().exists(), isFalse);
+  });
+
+  test(
+    'a secure upgrade is detected again even after the first update',
+    () async {
+      await seed('support/extension_data/example/settings.json', [123, 125]);
+      final original = await ExtensionStorageService.prepare();
+      final marker = File('${original.dataDir}/.v2-device-upgrade');
+      expect(await marker.exists(), isFalse);
+      await seed('support/extension_data/signed_sessions/example.json', [
+        123,
+        125,
+      ]);
+      for (var i = 0; i < 2; i++) {
+        ExtensionStorageService.resetForTesting();
+        final upgraded = await ExtensionStorageService.prepare();
+        expect(upgraded.masterKey, original.masterKey);
+        expect(await marker.length(), 0);
+        expect(
+          await File('${upgraded.dataDir}/.v2-device-install').exists(),
+          isFalse,
+        );
+      }
+    },
+  );
+
+  test('unsecured storage cannot enroll legacy provider sessions', () async {
+    linux();
+    await seed('support/extension_data/signed_sessions/example.json', [
+      123,
+      125,
+    ]);
+    await ExtensionStorageService.setUnsecuredStorage(true);
+    final storage = await ExtensionStorageService.prepare();
+    expect(
+      await File('${storage.dataDir}/.v2-device-upgrade').exists(),
+      isFalse,
+    );
+  });
+
+  test('losing the secure key revokes a pending device upgrade', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    await seed('support/extension_data/signed_sessions/example.json', [
+      123,
+      125,
+    ]);
+    final original = await ExtensionStorageService.prepare();
+    final marker = File('${original.dataDir}/.v2-device-upgrade');
+    ExtensionStorageService.resetForTesting();
+    await ExtensionStorageService.prepare();
+    expect(await marker.exists(), isTrue);
+    values.clear();
+    for (var i = 0; i < 2; i++) {
+      ExtensionStorageService.resetForTesting();
+      final recovered = await ExtensionStorageService.prepare();
+      expect(recovered.masterKey, isNot(original.masterKey));
+      expect(await marker.exists(), isFalse);
+    }
+  });
+
+  test('losing the secure key ends the identity of the device', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final original = await ExtensionStorageService.prepare();
+    final marker = File('${original.dataDir}/.v2-device-install');
+    expect(await marker.exists(), isTrue);
+    final receipt = await seed('support/extension_data/.v2-device-a.enc', [1]);
+    values.clear();
+    for (var i = 0; i < 2; i++) {
+      ExtensionStorageService.resetForTesting();
+      final recovered = await ExtensionStorageService.prepare();
+      expect(recovered.masterKey, isNot(original.masterKey));
+      expect(await marker.exists(), isFalse);
+      expect(await receipt.exists(), isFalse);
+      expect(await File('${receipt.path}.lost').readAsBytes(), [1]);
+    }
+  });
+
+  test('a phone that lost its key in 5.6.0 recovers', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final key = base64Encode(List.filled(32, 7));
+    await seed(
+      'support/extension_data/.master_key_unsecured',
+      utf8.encode(key),
+    );
+    final marker = await seed('support/extension_data/.v2-device-install', []);
+    expect((await ExtensionStorageService.prepare()).masterKey, key);
+    expect(await marker.exists(), isFalse);
+  });
+
   test('mode changes serialize with startup and waiting preparation', () async {
     linux();
     final reading = Completer<void>();
@@ -420,7 +544,7 @@ void main() {
       await Directory(
         storage.dataDir,
       ).list().map((entry) => entry.uri.pathSegments.last).toList(),
-      ['.key_record'],
+      unorderedEquals(['.key_record', '.v2-device-install']),
     );
   });
 

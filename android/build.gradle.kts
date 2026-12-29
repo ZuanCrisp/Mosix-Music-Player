@@ -8,7 +8,7 @@ allprojects {
 // Media3 modules must all be one version. The app's playback engine and
 // video_player_android (exoplayer plus its HLS, DASH, RTSP and
 // SmoothStreaming modules) each ask for their own, so pin the whole group.
-extra["media3Version"] = "1.11.1"
+extra["media3Version"] = "1.11.2"
 subprojects {
     configurations.configureEach {
         resolutionStrategy.eachDependency {
@@ -31,6 +31,19 @@ subprojects {
 
                 defaultConfig {
                     multiDexEnabled = true
+                    if (project.name == "whisper_ggml_plus") {
+                        // Hide the linked static runtime and inference archives
+                        // while keeping the plugin's own FFI functions public.
+                        // Packed relocations are supported on our API 24 floor.
+                        externalNativeBuild {
+                            cmake {
+                                arguments(
+                                    "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=" +
+                                        "-Wl,--exclude-libs,ALL,--icf=safe,--pack-dyn-relocs=android",
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

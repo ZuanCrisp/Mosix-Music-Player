@@ -2,19 +2,24 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoColors, CupertinoDynamicColor;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/services/cast_output.dart';
 import 'package:mosix/services/music_player_service.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart';
+import 'package:mosix/widgets/settings_group.dart' show materialRefreshedLayout;
+import 'package:mosix/widgets/sheet_choice_settle.dart';
 
 /// The protocol names of [kinds] (every named kind when null) as one phrase,
-/// such as "Google Cast, DLNA and FCast".
+/// such as "Google Cast, DLNA, FCast and BluOS".
 String castKindNames(AppLocalizations l10n, [Set<CastKind>? kinds]) {
   var names = [
     for (final kind in CastKind.named)
@@ -36,18 +41,35 @@ Future<void> showCastDevicePicker(
   BuildContext context, {
   CastOutput? output,
   Set<CastKind>? kinds,
-}) {
-  final l10n = context.l10n;
-  return showAppBottomSheet<void>(
-    context: context,
-    useRootNavigator: true,
-    title: kinds == null || kinds.contains(CastKind.cast)
-        ? l10n.audioOutputCast
-        : l10n.audioOutputCastOther,
-    subtitle: l10n.audioOutputCastDescription(castKindNames(l10n, kinds)),
-    builder: (context) =>
-        CastDeviceList(output: output ?? CastOutput.instance, kinds: kinds),
-  );
+}) => showAppModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  useRootNavigator: true,
+  builder: (_) =>
+      CastDevicePage(output: output ?? CastOutput.instance, kinds: kinds),
+);
+
+/// The sheet of [showCastDevicePicker], also a page after another.
+class CastDevicePage extends StatelessWidget {
+  const CastDevicePage({super.key, required this.output, this.kinds});
+
+  final CastOutput output;
+
+  /// See [CastDeviceList.kinds].
+  final Set<CastKind>? kinds;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final kinds = this.kinds;
+    return AppBottomSheet(
+      title: kinds == null || kinds.contains(CastKind.cast)
+          ? l10n.audioOutputCast
+          : l10n.audioOutputCastOther,
+      subtitle: l10n.audioOutputCastDescription(castKindNames(l10n, kinds)),
+      child: CastDeviceList(output: output, kinds: kinds),
+    );
+  }
 }
 
 class CastDeviceList extends StatefulWidget {
@@ -62,9 +84,11 @@ class CastDeviceList extends StatefulWidget {
   State<CastDeviceList> createState() => _CastDeviceListState();
 }
 
-class _CastDeviceListState extends State<CastDeviceList> {
+class _CastDeviceListState extends State<CastDeviceList>
+    with SingleTickerProviderStateMixin, SheetChoiceSettle {
   /// How long an empty list waits before it says nothing was found.
   static const _patience = Duration(seconds: 15);
+  static const _still = AppMotionSpec(Duration.zero, Curves.linear);
 
   String? _connecting;
   Timer? _emptyTimer;
@@ -120,7 +144,7 @@ class _CastDeviceListState extends State<CastDeviceList> {
   }
 
   Future<void> _connect(CastDevice device) async {
-    if (_connecting != null) return;
+    if (_connecting != null || choiceSettling) return;
     final output = widget.output;
     if (output.connected && output.deviceId == device.id) {
       Navigator.pop(context);
@@ -134,13 +158,30 @@ class _CastDeviceListState extends State<CastDeviceList> {
       // The player moves its queue to the receiver once the session reports in.
       if (identical(output, CastOutput.instance)) await initMusicPlayer();
       await output.connect(device.id);
-      if (mounted) Navigator.pop(context);
+      // Material shows the receiver checked before the sheet closes.
+      if (mounted) {
+        settleThen(
+          () => Navigator.pop(context),
+          show: () => _connecting = null,
+        );
+      }
     } on Object catch (error) {
       AppLogger('Cast').w('Could not connect to ${device.name}: $error');
       if (!mounted) return;
+      final l10n = context.l10n;
+      final message =
+          device.kind == CastKind.bluos && error is PlatformException
+          ? error.message ?? ''
+          : '';
       setState(() {
         _connecting = null;
-        _notice = context.l10n.audioOutputCastConnectFailed(device.name);
+        if (message.contains('BLUOS_PRIMARY_REQUIRED')) {
+          _notice = l10n.audioOutputBluosPrimary;
+        } else if (message.contains('BLUOS_SETUP_REQUIRED')) {
+          _notice = l10n.audioOutputBluosSetup;
+        } else {
+          _notice = l10n.audioOutputCastConnectFailed(device.name);
+        }
       });
     }
   }
@@ -151,11 +192,11 @@ class _CastDeviceListState extends State<CastDeviceList> {
     } on Object catch (error) {
       AppLogger('Cast').w('Could not end Cast session: $error');
     }
-    if (mounted) Navigator.pop(context);
+    if (mounted) settleThen(() => Navigator.pop(context));
   }
 
   static IconData _icon(CastKind kind, bool connected) => switch (kind) {
-    CastKind.dlna => Icons.speaker_outlined,
+    CastKind.dlna || CastKind.bluos => Icons.speaker_outlined,
     _ => connected ? Icons.cast_connected : Icons.cast,
   };
 
@@ -183,6 +224,34 @@ class _CastDeviceListState extends State<CastDeviceList> {
         if (context.isMosix && isDesktopPlatform) {
           return _desktop(context, devices, connected: connected);
         }
+        final refreshed = materialRefreshedLayout(context);
+        final swap = AppMotion.effectsFast(context, _still);
+        // Material eases between the glyph and the spinner of a receiver
+        // being reached.
+        Widget leading(CastDevice device) {
+          final live = connected && output.deviceId == device.id;
+          if (!refreshed) {
+            return _connecting == device.id
+                ? const AppLoadingIndicator(size: 24, strokeWidth: 2.5)
+                : Icon(_icon(device.kind, live));
+          }
+          return AnimatedSwitcher(
+            duration: swap.duration,
+            switchInCurve: swap.curve,
+            switchOutCurve: swap.leaving,
+            child: _connecting == device.id
+                ? const AppLoadingIndicator(
+                    key: ValueKey('connecting'),
+                    size: 24,
+                    strokeWidth: 2.5,
+                  )
+                : AppIcon.adaptive(
+                    _icon(device.kind, live),
+                    key: ValueKey(_icon(device.kind, live)),
+                  ),
+          );
+        }
+
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -218,17 +287,7 @@ class _CastDeviceListState extends State<CastDeviceList> {
                       key: ValueKey('cast-device-${device.id}'),
                       title: Text(device.name),
                       subtitle: _describe(device),
-                      leading: _connecting == device.id
-                          ? const AppLoadingIndicator(
-                              size: 24,
-                              strokeWidth: 2.5,
-                            )
-                          : Icon(
-                              _icon(
-                                device.kind,
-                                connected && output.deviceId == device.id,
-                              ),
-                            ),
+                      leading: leading(device),
                       selected: connected && output.deviceId == device.id,
                       onTap: () => _connect(device),
                     ),

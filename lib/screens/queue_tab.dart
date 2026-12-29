@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math show exp, max;
 import 'dart:math' show Random;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:mosix/widgets/open_audio_button.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:flutter/foundation.dart'
@@ -15,6 +17,7 @@ import 'package:mosix/widgets/app_content_card.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/shared_axis_page_switch.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
 import 'package:mosix/widgets/swipe_delete_dismissible.dart';
 import 'package:mosix/widgets/download_state_switcher.dart';
@@ -24,6 +27,7 @@ import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/page_transitions.dart';
+import 'package:mosix/routes/mosix_zoom_route.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/pinned_section_sliver_list.dart';
@@ -31,25 +35,53 @@ import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/batch_progress_dialog.dart';
+import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/expressive_button.dart';
+<<<<<<< HEAD
 import 'package:mosix/widgets/album_detail_header.dart' show HeaderFilledButton;
+=======
+import 'package:mosix/widgets/expressive_pressable.dart';
+import 'package:mosix/widgets/holiday_snow.dart';
+import 'package:mosix/widgets/shelf_tile_ink.dart';
+import 'package:mosix/widgets/album_detail_header.dart'
+    show HeaderFilledButton;
+import 'package:mosix/widgets/album_gap_fill_sheet.dart';
+>>>>>>> theirs
 import 'package:mosix/widgets/app_search_field.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/library_artist_picture.dart';
 import 'package:mosix/widgets/library_directory_view.dart';
+import 'package:mosix/widgets/library_pull_refresh.dart';
 import 'package:mosix/widgets/library_search_results.dart';
+import 'package:mosix/widgets/loaded_sliver_fade_in.dart'
+    show LoadedSliverFadeIn, fadeLoadedState, loadingMarkDelay;
 import 'package:mosix/widgets/library_source_note.dart';
 import 'package:mosix/widgets/library_track_selection_bar.dart';
 import 'package:mosix/widgets/library_view_toggle.dart';
+import 'package:mosix/widgets/cover_columns.dart';
+import 'package:mosix/widgets/cover_restack.dart';
+import 'package:mosix/widgets/genre_card.dart';
+import 'package:mosix/widgets/search_tools_row.dart';
+import 'package:mosix/widgets/soft_cover.dart';
+import 'package:mosix/widgets/up_next/song_face.dart' show songShapeOf;
+import 'package:mosix/screens/onboarding/onboarding_shapes.dart'
+    show SoftShape;
+import 'package:mosix/utils/genre_tags.dart';
+import 'package:mosix/utils/library_artist_name.dart';
 import 'package:mosix/widgets/library_selection_playback_actions.dart';
 import 'package:mosix/widgets/local_library_artwork_builder.dart';
 import 'package:mosix/widgets/drag_select.dart';
 import 'package:mosix/widgets/library_playlist_drag_source.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
+import 'package:mosix/widgets/playlist_pocket/library_pocket.dart';
+import 'package:mosix/widgets/playlist_pocket/playlist_shelf.dart';
+import 'package:mosix/widgets/playlist_pocket/pocket_motion.dart';
+import 'package:mosix/widgets/playlist_pocket/songs_in_hand.dart';
 import 'package:mosix/widgets/create_playlist_sheet.dart';
 import 'package:mosix/widgets/tool_button_group.dart';
-import 'package:flutter/rendering.dart' show RenderSliver;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, RenderSliver;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat;
@@ -58,8 +90,10 @@ import 'package:mosix/providers/library_genres_provider.dart';
 import 'package:mosix/providers/library_counts_provider.dart';
 import 'package:mosix/providers/folder_playlists_provider.dart';
 import 'package:mosix/services/folder_playlists.dart';
+import 'package:mosix/providers/playlist_order_provider.dart';
 import 'package:mosix/screens/folder_playlist_screen.dart';
-import 'package:mosix/providers/library_directory_provider.dart';
+import 'package:mosix/screens/playlist_order_page.dart';
+import 'package:mosix/widgets/header_toolbar_actions.dart' show showHeaderMenu;
 import 'package:mosix/providers/library_search_provider.dart';
 import 'package:mosix/providers/library_source_provider.dart';
 import 'package:mosix/services/platform_bridge.dart';
@@ -68,17 +102,20 @@ import 'package:mosix/widgets/library_fast_scroller.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
+import 'package:mosix/utils/arrival_day.dart';
 import 'package:mosix/utils/audio_quality_badge_policy.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/library_format_filters.dart';
 import 'package:mosix/utils/library_source_options.dart';
 import 'package:mosix/utils/ordered_range_selection.dart';
+import 'package:mosix/utils/page_choices.dart';
 import 'package:mosix/utils/saf_download_tree.dart';
 import 'package:mosix/models/download_item.dart';
 import 'package:mosix/models/home_pin.dart';
 import 'package:mosix/models/library_source.dart';
 import 'package:mosix/models/settings.dart';
+import 'package:mosix/models/track.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/widgets/network_offline_actions.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
@@ -102,6 +139,7 @@ import 'package:mosix/screens/listening_rewind_screen.dart';
 import 'package:mosix/screens/favorite_artists_screen.dart';
 import 'package:mosix/screens/downloaded_album_screen.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/collection_hero/collection_press.dart';
 import 'package:mosix/widgets/track_artwork_thumbnail.dart';
 import 'package:mosix/screens/library_artist_screen.dart';
 import 'package:mosix/screens/library_tracks_folder_screen.dart';
@@ -109,6 +147,9 @@ import 'package:mosix/screens/library_mix_screen.dart';
 import 'package:mosix/screens/local_album_screen.dart';
 import 'package:mosix/screens/mosix_library_screen.dart';
 import 'package:mosix/screens/settings/library_settings_page.dart';
+import 'package:mosix/screens/settings/places/settings_place.dart';
+import 'package:mosix/screens/settings/places/settings_place_route.dart';
+import 'package:mosix/controllers/catalog_track_selection.dart';
 import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/controllers/completion_bridge_tracker.dart';
 import 'package:mosix/controllers/embedded_cover_versions.dart';
@@ -121,11 +162,23 @@ import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/widgets/download_service_picker.dart';
 import 'package:mosix/widgets/animated_library_sliver_grid.dart';
 import 'package:mosix/widgets/animation_utils.dart';
+import 'package:mosix/widgets/motion/fold_away.dart';
+import 'package:mosix/widgets/motion/glyph_swap.dart';
+import 'package:mosix/widgets/motion/arriving_row.dart' show moveListRows;
+import 'package:mosix/widgets/motion/leaving_rows.dart';
+import 'package:mosix/widgets/motion/rolling_count_text.dart';
+import 'package:mosix/widgets/motion/room_switcher.dart';
+import 'package:mosix/widgets/motion/selection_shift.dart';
+import 'package:mosix/widgets/motion/step_swap.dart';
+import 'package:mosix/widgets/opens_at.dart';
+import 'package:mosix/widgets/selection_action_button.dart';
 import 'package:mosix/widgets/selection_bottom_bar.dart';
 import 'package:mosix/widgets/smoothed_progress.dart';
 import 'package:mosix/widgets/song_row_tap.dart';
 import 'package:mosix/widgets/track_collection_quick_actions.dart';
+import 'package:mosix/widgets/track_detail_actions.dart';
 import 'package:mosix/widgets/two_finger_pinch_listener.dart';
+import 'package:mosix/utils/desktop_folders.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/compact_menu.dart' show CompactMenuPress;
 import 'package:mosix/widgets/desktop/context_menu.dart';
@@ -133,17 +186,32 @@ import 'package:mosix/widgets/desktop/desktop_link_transfer_actions.dart';
 import 'package:mosix/widgets/desktop/desktop_album_grid.dart';
 import 'package:mosix/widgets/home_pin_action.dart';
 import 'package:mosix/widgets/desktop/desktop_download_row.dart';
+import 'package:mosix/widgets/desktop/desktop_grid_keys.dart';
 import 'package:mosix/widgets/desktop/desktop_info_section.dart'
     show desktopInfoLabelGap, desktopInfoLabelWidth, desktopInfoNoteStyle;
 import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
 import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart'
     show DesktopSheetButtons;
+<<<<<<< HEAD
 import 'package:mosix/widgets/settings_form_choice.dart' show SettingsFormPopUp;
+=======
+import 'package:mosix/widgets/desktop/desktop_sidebar_playlist_menu.dart'
+    show showDesktopPlaylistMenu;
+import 'package:mosix/widgets/settings_form_choice.dart'
+    show SettingsFormPopUp;
+>>>>>>> theirs
 import 'package:mosix/widgets/desktop/desktop_table_columns.dart';
+import 'package:mosix/widgets/desktop/desktop_top_row.dart'
+    show DesktopWindowButtonRoom;
 import 'package:mosix/widgets/desktop/hover_play_button.dart';
 import 'package:mosix/widgets/desktop/library_track_menu.dart';
+import 'package:mosix/widgets/desktop/row_action_reveal.dart';
+import 'package:mosix/widgets/desktop/selection_bar_room.dart';
+import 'package:mosix/widgets/desktop/sliver_wheel_zoom.dart';
+import 'package:mosix/widgets/desktop/song_drag.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
+import 'package:mosix/widgets/tv_navigation.dart';
 
 part 'queue_tab_helpers.dart';
 part 'queue_tab_widgets.dart';
@@ -157,10 +225,22 @@ part 'queue_tab_item_widgets.dart';
 part 'queue_tab_download_labels.dart';
 part 'queue_tab_download_dialogs.dart';
 part 'queue_tab_filter_sheet.dart';
+part 'queue_tab_covers.dart';
 
-const _historyItemForCompletionBridge = CompletionBridgeTracker.historyItemFor;
+typedef _QueueSummary = ({int failed, bool active, bool paused, bool retry});
 
-class QueueTab extends ConsumerStatefulWidget {
+_QueueSummary _watchQueueSummary(WidgetRef ref) => ref.watch(
+  downloadQueueProvider.select(
+    (state) => (
+      failed: state.failedCount,
+      active: state.queuedCount > 0,
+      paused: state.isPaused,
+      retry: state.failedCount > 0 && !state.isProcessing,
+    ),
+  ),
+);
+
+class QueueTab extends ConsumerStatefulWidget implements WideContentPage {
   final String? librarySection;
 
   /// Whether the shell shows this tab; it does when this is null. A
@@ -168,7 +248,50 @@ class QueueTab extends ConsumerStatefulWidget {
   /// again.
   final ValueListenable<bool>? tabActive;
 
-  const QueueTab({super.key, this.librarySection, this.tabActive});
+  /// How many of [aheadParts] stand ready before the first visit, null from
+  /// that visit on. Until then the tab reads nothing and shows no page.
+  final int? ahead;
+
+  /// The title, the page pills and the tools.
+  static const aheadParts = 3;
+
+  const QueueTab({super.key, this.librarySection, this.tabActive, this.ahead});
+
+  /// What the parts built ahead are made of, or null while building them
+  /// would start a read or show something else than the first visit does.
+  static Object? aheadOf(WidgetRef ref) {
+    final settings = ref.read(settingsProvider);
+    final local = settings.localLibraryEnabled;
+    if (!ref.read(downloadHistoryProvider.exists) ||
+        !ref.read(downloadQueueProvider.exists) ||
+        !ref.read(libraryCollectionsProvider.exists) ||
+        local && !ref.read(localLibraryProvider.exists)) {
+      return null;
+    }
+    final mode = settings.historyFilterMode;
+    final history = ref.read(downloadHistoryProvider);
+    final collections = ref.read(libraryCollectionsProvider);
+    final library = local ? ref.read(localLibraryProvider) : null;
+    final songs = library?.totalCount ?? 0;
+    if (!const {'all', 'albums', 'singles'}.contains(mode) ||
+        !{'last', mode}.contains(settings.defaultLibraryView) ||
+        settings.historySortMode.startsWith('favorite-') ||
+        ref.read(downloadQueueProvider).items.isNotEmpty ||
+        history.loadedIndexVersion == 0 ||
+        !collections.isLoaded ||
+        (library?.isLoading ?? false) ||
+        history.totalCount + songs == 0) {
+      return null;
+    }
+    return (
+      settings,
+      history.totalCount,
+      songs,
+      collections,
+      ref.read(librarySourceProvider),
+      ref.read(playerUiEnabledProvider),
+    );
+  }
 
   @override
   ConsumerState<QueueTab> createState() => _QueueTabState();
@@ -176,6 +299,9 @@ class QueueTab extends ConsumerStatefulWidget {
 
 class _QueueTabState extends ConsumerState<QueueTab> {
   static const int _libraryPageSize = 300;
+
+  /// Downloads just finished or removed, kept while their rows close up.
+  final _leavingDownloads = LeavingRows<String>();
   final LibraryFileAvailabilityCache _fileExistsCache =
       LibraryFileAvailabilityCache();
   late final CompletionBridgePlayableProbeCache _completionBridgePlayableProbe;
@@ -188,6 +314,9 @@ class _QueueTabState extends ConsumerState<QueueTab> {
   // One extracted embedded cover rebuilds only the rows showing that file,
   // not every visible cover in the tab.
   final _embeddedCoverVersions = EmbeddedCoverVersions();
+
+  /// Songs whose cell shows the web cover until their file's own is in.
+  final _webCoverShown = <String>{};
   final Set<String> _dirtyEmbeddedCoverPaths = {};
   bool _embeddedCoverBroadcastAll = false;
 
@@ -195,6 +324,12 @@ class _QueueTabState extends ConsumerState<QueueTab> {
   bool _hasMoreSelectableTracks = false;
   Object? _pendingSelectAll;
   bool _isDraggingLibraryTrack = false;
+
+  /// Where a finger carries songs over a tablet's page.
+  final _carriedSongs = ValueNotifier<Offset?>(null);
+  // The hold that started the selection still drags: Material's banner and
+  // tools wait for the finger to lift before they fold.
+  bool _foldWaitsForDrag = false;
   // Watched in build: the pager builds its pages after build returns.
   bool _desktopSongsTable = true;
   final Set<String> _selectedIds = {};
@@ -206,7 +341,6 @@ class _QueueTabState extends ConsumerState<QueueTab> {
     onEnd: () {
       _slideSelectBase = null;
       _slideSelectFilter = null;
-      _slideSelectItems = const [];
       _slideSelectItemIds = const [];
     },
   );
@@ -214,7 +348,6 @@ class _QueueTabState extends ConsumerState<QueueTab> {
   /// The filter page and song order a slide runs over, and the selection it
   /// began with.
   String? _slideSelectFilter;
-  List<UnifiedLibraryItem> _slideSelectItems = const [];
   List<String> _slideSelectItemIds = const [];
   Set<String>? _slideSelectBase;
   final SelectionOverlayController _selectionOverlay =
@@ -261,24 +394,6 @@ class _QueueTabState extends ConsumerState<QueueTab> {
     return mode == 'albums' && _albumsShowSingles ? 'singles' : mode;
   }
 
-  /// The page the pager rests on. It changes once a move has settled, so a
-  /// drag under way is never cut short by the page it is heading for.
-  int _restingPage = 0;
-
-  /// Whether the page at [index] lists song rows, which take the queue
-  /// swipe. A grid of songs, the collection pages and folder rows have none.
-  bool _pageHasSongRows(int index, String viewMode) =>
-      switch (_modeForPage(index)) {
-        'all' || 'singles' => viewMode != 'grid',
-        // Folders open on their own page; only songs beside them swipe.
-        'folders' => ref.watch(
-          libraryDirectoryIndexProvider.select(
-            (index) => index.value?.root.tracks.isNotEmpty ?? false,
-          ),
-        ),
-        _ => false,
-      };
-
   bool _isPageControllerInitialized = false;
   bool _pagerReplacedBySearch = false;
   bool _wasTabVisible = false;
@@ -293,8 +408,42 @@ class _QueueTabState extends ConsumerState<QueueTab> {
   final ValueNotifier<bool> _searchFieldHidden = ValueNotifier(false);
   bool _searchFieldCheckScheduled = false;
 
+  /// The Material Library: whether the search field is open over the tools,
+  /// the covers that restack, the size chosen on each page, and the pinch
+  /// or wheel that changes it.
+  bool _searchOpen = false;
+  final _restack = GlobalKey<CoverRestackState>();
+  final _coverColumns = <String, int>{};
+  Offset? _pinchAt;
+  double _pinchBase = 1;
+  double _wheelTravel = 0;
+
   /// Counts page refreshes, so a newer one or a reset drops an older read.
   int _pageRefresh = 0;
+  late final _refreshPace = QueueLibraryRefreshPace(
+    loadedPages: () => _pager.pagedOffsets.values.fold(
+      0,
+      (pages, offset) => pages + offset ~/ _libraryPageSize + 1,
+    ),
+    refresh: () => unawaited(_refreshLoadedPages()),
+  );
+
+  /// The page the tab shows, whether the Library holds more of it than is
+  /// loaded, and whether it is being read.
+  ({String mode, bool hasMore, bool loading}) _openPage = (
+    mode: '',
+    hasMore: false,
+    loading: false,
+  );
+
+  /// The songs loaded for that page and how many it has in all.
+  ({List<UnifiedLibraryItem> songs, int total}) _openSongs = (
+    songs: const [],
+    total: 0,
+  );
+
+  /// The next page is being read, which the end of the list shows.
+  final _loadingMore = ValueNotifier(false);
   String _searchQuery = '';
   Timer? _searchDebounce;
   final CompletionBridgeTracker _completionBridgeTracker =
@@ -328,15 +477,24 @@ class _QueueTabState extends ConsumerState<QueueTab> {
   }
 
   String _libraryQualityLabelMode = AppSettings.libraryQualityLabelBitDepthOnly;
-  final _libraryGridExtent = ValueNotifier(_libraryGridDefaultExtent);
+  final _libraryGridExtent = ValueNotifier(
+    (PageChoices.libraryGridExtent ?? _libraryGridDefaultExtent).clamp(
+      _libraryGridMinExtent,
+      _libraryGridMaxExtent,
+    ),
+  );
+
+  /// Runs while a wheel zoom has not been kept yet.
+  Timer? _libraryGridExtentKeep;
   double? _libraryGridPinchStartExtent;
   List<UnifiedLibraryItem>? _sectionItems;
   String? _sectionSort;
   String? _sectionLocale;
+  DateTime? _sectionDay;
   List<_LibrarySection> _cachedTrackSections = const [];
   List<UserPlaylistCollection>? _playlistIndexesSource;
   String? _playlistIndexesQuery;
-  String? _playlistIndexesSort;
+  (PlaylistSort, PlaylistOrder)? _playlistIndexesSort;
   List<int> _playlistIndexesCache = const [];
   (List<LibraryBrowseEntry>, List<_LibrarySection>)? _artistSectionsCache;
   (List<LibraryBrowseEntry>, List<_LibrarySection>)? _genreSectionsCache;
@@ -347,21 +505,11 @@ class _QueueTabState extends ConsumerState<QueueTab> {
   final Map<(String, int), _QueueLibraryPageData> _historySnapshots = {};
   final Map<int, QueueLibraryCounts> _historySnapshotCountsByTotal = {};
 
-  /// Filter data per mode with the page and totals it came
-  /// from, so an unchanged page keeps its filtered rows across rebuilds.
-  final Map<String, (_QueueLibraryPageData, int?, int?, _FilterContentData)>
-  _filterDataByMode = {};
-
   /// Per mode, what the page derives from its loaded songs: their ids, the
   /// songs without the pinned download rows, their navigation lists and the
   /// desktop table rows. Each is kept while its inputs stay the same, so a
   /// click or a resize does not walk every loaded song.
   final Map<String, _LoadedSongs> _loadedSongsByMode = {};
-  final Map<
-    String,
-    (List<UnifiedLibraryItem>, List<DownloadHistoryItem>, _LibraryNavigation)
-  >
-  _navigationByMode = {};
   final Map<String, _LibrarySongTableRows> _songTableByMode = {};
 
   final QueueLibraryPager<
@@ -388,6 +536,34 @@ class _QueueTabState extends ConsumerState<QueueTab> {
   /// through this forwarder.
   void _setState(VoidCallback fn) => setState(fn);
 
+  /// Counts the changes [_keep] cannot see in what a part is built from: the
+  /// tab's own fields and the theme, size and language around it.
+  int _changes = 0;
+  final _kept = <String, (Object, Widget)>{};
+
+  /// The [part] as it was last built while [from] stays the same. A provider
+  /// that concerns another part then leaves its rows and covers alone.
+  Widget _keep(String part, Object from, Widget Function() build) {
+    final key = (_changes, from);
+    final kept = _kept[part];
+    if (kept != null && kept.$1 == key) return kept.$2;
+    final widget = build();
+    _kept[part] = (key, widget);
+    return widget;
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    _changes++;
+    super.setState(fn);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _changes++;
+  }
+
   void _handleLibraryGridPinchStart() {
     _libraryGridPinchStartExtent = _libraryGridExtent.value;
   }
@@ -405,7 +581,28 @@ class _QueueTabState extends ConsumerState<QueueTab> {
   }
 
   void _handleLibraryGridPinchEnd() {
+    final start = _libraryGridPinchStartExtent;
     _libraryGridPinchStartExtent = null;
+    if (start != null && start != _libraryGridExtent.value) _keepGridExtent();
+  }
+
+  void _keepGridExtent() =>
+      PageChoices.libraryGridExtent = _libraryGridExtent.value;
+
+  /// Ctrl or Cmd with the mouse wheel resizes the grid within the pinch's
+  /// range: wheel up for larger covers.
+  void _handleLibraryGridWheel(double dy) {
+    final nextExtent = (_libraryGridExtent.value * math.exp(-dy / 600)).clamp(
+      _libraryGridMinExtent,
+      _libraryGridMaxExtent,
+    );
+    if (nextExtent == _libraryGridExtent.value) return;
+    _libraryGridExtent.value = nextExtent;
+    _libraryGridExtentKeep?.cancel();
+    _libraryGridExtentKeep = Timer(
+      const Duration(milliseconds: 500),
+      _keepGridExtent,
+    );
   }
 
   @override
@@ -419,6 +616,7 @@ class _QueueTabState extends ConsumerState<QueueTab> {
       onPlayable: _fileExistsCache.markExists,
     );
     _libraryScrollController.addListener(_scheduleSearchFieldCheck);
+    _searchFocusNode.addListener(_onSearchFocusChanged);
   }
 
   void _initializePageController() {
@@ -442,7 +640,6 @@ class _QueueTabState extends ConsumerState<QueueTab> {
         ref.read(settingsProvider.notifier).setHistoryFilterMode(initialMode);
       });
     }
-    _restingPage = initialPage;
     _filterPageController = PageController(initialPage: initialPage);
   }
 
@@ -455,14 +652,13 @@ class _QueueTabState extends ConsumerState<QueueTab> {
     final page = _pageIndexFor(filterMode).clamp(0, _filterModes.length - 1);
     final previous = _filterPageController;
     _filterPageController = PageController(initialPage: page);
-    _restingPage = page;
     previous?.dispose();
   }
 
   /// When the shell switches back to this tab and a fixed default view is
   /// configured, jump the filter pager to it.
   void _applyDefaultLibraryViewOnTabVisible() {
-    if (widget.librarySection != null) return;
+    if (widget.librarySection != null || widget.ahead != null) return;
     // Route transitions also disable TickerMode. Only a shell tab change
     // should reset the user's current album/single view.
     final isVisible = widget.tabActive?.value ?? true;
@@ -505,17 +701,22 @@ class _QueueTabState extends ConsumerState<QueueTab> {
     DownloadedEmbeddedCoverResolver.previewsCleared.removeListener(
       _onEmbeddedCoverChanged,
     );
+    _refreshPace.dispose();
+    _loadingMore.dispose();
     _slideSelect.dispose();
     _hideSelectionOverlay();
     _hidePlaylistSelectionOverlay();
     _fileExistsCache.dispose();
     _completionBridgePlayableProbe.dispose();
+    if (_libraryGridExtentKeep?.isActive ?? false) _keepGridExtent();
+    _libraryGridExtentKeep?.cancel();
     _libraryGridExtent.dispose();
     _filterPageController?.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     _libraryScrollController.dispose();
     _searchFieldHidden.dispose();
+    _carriedSongs.dispose();
     _searchDebounce?.cancel();
     super.dispose();
   }
@@ -587,7 +788,12 @@ class _QueueTabState extends ConsumerState<QueueTab> {
         );
       }
     }
-    if (mounted) _searchFocusNode.requestFocus();
+    if (!mounted) return;
+    if (_coverLibrary(context) && !isDesktopPlatform) {
+      _openSearch();
+    } else {
+      _searchFocusNode.requestFocus();
+    }
   }
 
   Widget _buildSearchAction() => ValueListenableBuilder<bool>(
@@ -613,18 +819,67 @@ class _QueueTabState extends ConsumerState<QueueTab> {
     },
   );
 
+  // Counts and page rows arrive separately. Keep the field across both
+  // updates, while still following the locale and the width of the pane.
+  late final _scrollingSearch = SliverToBoxAdapter(
+    key: _searchFieldKey,
+    child: Builder(
+      builder: (context) {
+        final edge = 16 + wideListInset(context);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(edge, 8, edge, 0),
+          child: GestureDetector(
+            onTap: () {},
+            child: AppSearchField(
+              controller: _searchController,
+              focusNode: _searchFocusNode,
+              hintText: context.l10n.librarySearchHint,
+              clearTooltip: context.l10n.dialogClear,
+              samplesBackdrop: false,
+              onChanged: _onSearchChanged,
+              onClear: _clearSearch,
+            ),
+          ),
+        );
+      },
+    ),
+  );
+
   /// Mosix on a computer lists Songs in a desktop music library app's
   /// striped table, with the page's tools in the toolbar, unless the
-  /// earlier list was chosen in Appearance.
+  /// list with covers was chosen. A pane too narrow for the columns shows
+  /// that list too.
   bool _songsTableLayout(BuildContext context, String filterMode) =>
+      _songsTableOffered(context, filterMode) && _desktopSongsTable;
+
+  /// The narrowest pane whose columns still show a title.
+  static const _songsTableMinWidth = 480.0;
+
+  bool _songsTableOffered(BuildContext context, String filterMode) =>
       context.isMosix &&
       isDesktopPlatform &&
       widget.librarySection != null &&
       (filterMode == 'all' || filterMode == 'singles') &&
-      _desktopSongsTable;
+      MediaQuery.sizeOf(context).width >= _songsTableMinWidth;
+
+  /// Switches Songs between the table and the list with covers, the choice
+  /// Appearance has too.
+  Widget _songsViewSwitch(BuildContext context) => IconButton(
+    key: const ValueKey('songs-view-switch'),
+    tooltip: _desktopSongsTable
+        ? context.l10n.librarySongsShowCovers
+        : context.l10n.librarySongsShowTable,
+    icon: AppIcon(
+      _desktopSongsTable ? CupertinoIcons.square_list : CupertinoIcons.table,
+    ),
+    onPressed: () => ref
+        .read(settingsProvider.notifier)
+        .setDesktopSongsTable(!_desktopSongsTable),
+  );
 
   /// The Songs table's toolbar: More with Shuffle and Create playlist, then
-  /// Filters and the library search field.
+  /// the switch to the list with covers, Filters and the library search
+  /// field.
   List<Widget> _buildSongsTableToolbar(
     BuildContext context, {
     required List<UnifiedLibraryItem> songs,
@@ -670,6 +925,7 @@ class _QueueTabState extends ConsumerState<QueueTab> {
           ),
         ),
       ),
+      _songsViewSwitch(context),
       IconButton(
         tooltip: l10n.libraryFilterTitle,
         icon: Badge(
@@ -684,26 +940,30 @@ class _QueueTabState extends ConsumerState<QueueTab> {
         _toolbarSearchField(
           const ValueKey('songs-toolbar-search'),
           l10n.searchSongs,
+          buttons: 3,
         ),
     ];
   }
 
   /// A computer's short toolbar search, named after its page as the
-  /// reference's toolbar fields.
-  Widget _toolbarSearchField(Key key, String section) => SizedBox(
-    width: 220,
-    child: AppSearchField(
-      key: key,
-      controller: _searchController,
-      focusNode: _searchFocusNode,
-      compact: true,
-      hintText: context.l10n.libraryFindIn(section),
-      clearTooltip: context.l10n.dialogClear,
-      samplesBackdrop: false,
-      onChanged: _onSearchChanged,
-      onClear: _clearSearch,
-    ),
-  );
+  /// reference's toolbar fields, among [buttons] of the page's own.
+  Widget _toolbarSearchField(Key key, String section, {int buttons = 1}) =>
+      Builder(
+        builder: (context) => SizedBox(
+          width: DesktopWindowButtonRoom.searchWidth(context, buttons: buttons),
+          child: AppSearchField(
+            key: key,
+            controller: _searchController,
+            focusNode: _searchFocusNode,
+            compact: true,
+            hintText: context.l10n.libraryFindIn(section),
+            clearTooltip: context.l10n.dialogClear,
+            samplesBackdrop: false,
+            onChanged: _onSearchChanged,
+            onClear: _clearSearch,
+          ),
+        ),
+      );
 
   void _resetLibraryPaging() {
     _pageRefresh++;
@@ -793,16 +1053,57 @@ class _QueueTabState extends ConsumerState<QueueTab> {
   bool _handleLibraryScrollNotification({
     required ScrollNotification notification,
     required String filterMode,
-    required bool hasMoreLibrary,
-    required bool isPageLoading,
   }) {
+    // Asked as it scrolls: the page itself may be older than the last read.
+    final open = _openPage;
     return _pager.handleScrollNotification(
       notification: notification,
       filterMode: filterMode,
-      hasMoreLibrary: hasMoreLibrary,
-      isPageLoading: isPageLoading,
-      setState: setState,
+      hasMoreLibrary: open.mode == filterMode && open.hasMore,
+      isPageLoading: open.loading || _loadingMore.value,
+      setState: (turnPage) => unawaited(_loadNextPage(filterMode, turnPage)),
     );
+  }
+
+  /// Reads the page after the loaded ones, then shows it with [turnPage].
+  /// Until then only the end of the list tells of it, so that a scroll meets
+  /// one rebuild of the tab per page.
+  Future<void> _loadNextPage(String filterMode, VoidCallback turnPage) async {
+    final localLibraryEnabled = ref.read(settingsProvider).localLibraryEnabled;
+    _QueueLibraryPageRequest requestAt(
+      int offset, [
+      QueueLibraryDbCursor? cursor,
+    ]) => _pageRequestAt(
+      filterMode,
+      offset,
+      localLibraryEnabled: localLibraryEnabled,
+      cursor: cursor,
+    );
+    final loaded = _pager.pageOffsetFor(filterMode);
+    final last = requestAt(loaded);
+    final next = _queueLibraryPageProvider(
+      requestAt(
+        loaded + _libraryPageSize,
+        _pager.cachedPageAt(last, loaded)?.nextCursor,
+      ),
+    );
+    final page = ref.listenManual(next, (_, _) {});
+    _loadingMore.value = true;
+    try {
+      await ref.read(next.future);
+      if (!mounted) return;
+      // The list may have started over or changed its order since.
+      if (_pager.pageOffsetFor(filterMode) == loaded &&
+          requestAt(loaded).pageScope == last.pageScope) {
+        setState(turnPage);
+      }
+    } catch (_) {
+      // The next scroll near the end asks again.
+    } finally {
+      if (mounted) _loadingMore.value = false;
+      // The build of this frame takes the page over.
+      WidgetsBinding.instance.addPostFrameCallback((_) => page.close());
+    }
   }
 
   void _onFilterPageChanged(int index) {
@@ -817,29 +1118,50 @@ class _QueueTabState extends ConsumerState<QueueTab> {
   }
 
   void _animateToFilterPage(int index) {
-    if (index >= 0 && index < _filterModes.length) {
-      final filterMode = _modeForPage(index);
-      if (ref.read(settingsProvider).historyFilterMode != filterMode) {
-        if (_isSelectionMode) _exitSelectionMode();
-        if (_isPlaylistSelectionMode) _exitPlaylistSelectionMode();
-        ref.read(settingsProvider.notifier).setHistoryFilterMode(filterMode);
+    if (index < 0 || index >= _filterModes.length) return;
+    final filterMode = _modeForPage(index);
+    final covers = _coverLibrary(context);
+    if (ref.read(settingsProvider).historyFilterMode != filterMode) {
+      if (_isSelectionMode) _exitSelectionMode();
+      if (_isPlaylistSelectionMode) _exitPlaylistSelectionMode();
+      ref.read(settingsProvider.notifier).setHistoryFilterMode(filterMode);
+    } else if (covers) {
+      // The selected pill can be ahead of a swipe or a pending change.
+      final pager = _filterPageController;
+      if (pager != null && pager.hasClients && pager.page == index) return;
+    }
+    if (covers) {
+      void showPage() {
+        final controller = _filterPageController;
+        if (controller?.hasClients ?? false) controller!.jumpToPage(index);
       }
+
+      // Folder rows have no flying covers. Start their fade on first layout.
+      final pile = _restack.currentState;
+      if (filterMode == 'folders' && pile != null) {
+        pile.run(showPage, patience: Duration.zero);
+      } else {
+        _restackCovers(showPage);
+      }
+      return;
     }
     final motion = AppMotion.spatialSlow(
       context,
       const AppMotionSpec(Duration(milliseconds: 300), Curves.easeOutCubic),
     );
-    _filterPageController?.animateToPage(
-      index,
-      duration: motion.duration,
-      curve: motion.curve,
-    );
+    if (_filterPageController case final controller?) {
+      SharedAxisPageSwitch.animateToPage(controller, index, motion: motion);
+    }
   }
 
   void _setAlbumsShowSingles(bool singles) {
     if (_albumsShowSingles == singles) return;
     if (_isSelectionMode) _exitSelectionMode();
     HapticFeedback.selectionClick();
+    _showAlbumsAs(singles: singles);
+  }
+
+  void _showAlbumsAs({required bool singles}) {
     setState(() => _albumsShowSingles = singles);
     ref
         .read(settingsProvider.notifier)
@@ -880,23 +1202,11 @@ class _QueueTabState extends ConsumerState<QueueTab> {
         _onEmbeddedCoverChanged,
       );
 
-  Future<void> _scheduleDownloadedEmbeddedCoverRefreshForPath(
-    String? filePath, {
-    int? beforeModTime,
-    bool force = false,
-  }) async {
-    await DownloadedEmbeddedCoverResolver.scheduleRefreshForPath(
-      filePath,
-      beforeModTime: beforeModTime,
-      force: force,
-      onChanged: _embeddedCoverChangedCallback(filePath),
-    );
-  }
-
   String? _resolveDownloadedEmbeddedCoverPath(String? filePath) {
     return DownloadedEmbeddedCoverResolver.resolve(
       filePath,
       onChanged: _embeddedCoverChangedCallback(filePath),
+      width: listCoverSize,
     );
   }
 
@@ -904,9 +1214,11 @@ class _QueueTabState extends ConsumerState<QueueTab> {
     return _fileExistsCache.listenable(filePath);
   }
 
-  void _refreshCompletionBridgePath(String? filePath) {
-    _fileExistsCache.refreshForPath(filePath);
-    _completionBridgePlayableProbe.refreshForPath(filePath);
+  void _refreshCompletionBridgePaths(Set<String> paths) {
+    for (final path in paths) {
+      _fileExistsCache.refreshForPath(path);
+    }
+    _completionBridgePlayableProbe.refreshForPaths(paths);
   }
 
   int get _activeFilterCount {
@@ -951,6 +1263,7 @@ class _QueueTabState extends ConsumerState<QueueTab> {
         ),
       );
     }
+    final ahead = widget.ahead;
     _initializePageController();
     _applyDefaultLibraryViewOnTabVisible();
     ref.watch(settingsProvider.select((s) => s.historySortMode));
@@ -972,31 +1285,42 @@ class _QueueTabState extends ConsumerState<QueueTab> {
         previous,
         next,
         setState: setState,
-        refreshPath: _refreshCompletionBridgePath,
+        refreshPaths: _refreshCompletionBridgePaths,
       );
     });
-    ref.listen<int>(
-      downloadHistoryProvider.select((state) => state.loadedIndexVersion),
+    // What was removed leaves the list at once, also while a batch runs.
+    void libraryChanged(int before, int now) => _refreshPace.changed(
+      downloading: now >= before && ref.read(_batchRunsProvider),
+    );
+    ref.listen<(int, int)>(
+      downloadHistoryProvider.select(
+        (state) => (state.loadedIndexVersion, state.totalCount),
+      ),
       (previous, next) {
-        if (previous == null || previous == next) return;
-        final historyItems = ref.read(downloadHistoryProvider).items;
-        _completionBridgeTracker.refreshPaths(
-          historyItems,
-          refreshPath: _refreshCompletionBridgePath,
+        if (previous == null || previous.$1 == next.$1) return;
+        _refreshCompletionBridgePaths(
+          _completionBridgeTracker.pathsToRefresh(
+            ref.read(downloadHistoryProvider),
+          ),
         );
         // The family provider already reruns for the new revision. Retain its
         // last successful page while SQLite is loading so metadata backfills
         // and download completions cannot flash the Library as empty.
-        unawaited(_refreshLoadedPages());
+        libraryChanged(previous.$2, next.$2);
       },
     );
+    ref.listen(_batchRunsProvider, (_, runs) {
+      if (!runs) _refreshPace.batchEnded();
+    });
     if (localLibraryEnabled) {
-      ref.listen<int>(
-        localLibraryProvider.select((state) => state.loadedIndexVersion),
+      ref.listen<(int, int)>(
+        localLibraryProvider.select(
+          (state) => (state.loadedIndexVersion, state.totalCount),
+        ),
         (previous, next) {
-          if (previous == null || previous == next) return;
+          if (previous == null || previous.$1 == next.$1) return;
           // Keep stale rows visible until the refreshed query replaces them.
-          unawaited(_refreshLoadedPages());
+          libraryChanged(previous.$2, next.$2);
         },
       );
     }
@@ -1008,12 +1332,30 @@ class _QueueTabState extends ConsumerState<QueueTab> {
       final colors = Theme.of(context).colorScheme;
       // Mosix on a computer keeps the queue's tools in the page toolbar.
       final desktopList = context.isMosix && isDesktopPlatform;
+      final slots = _leavingDownloads.slots(
+        ids,
+        immutable: true,
+        animate: moveListRows(context),
+      );
       return CustomScrollView(
         slivers: [
           AppSliverHeader.page(
             title: context.l10n.libraryDownloads,
             actions: desktopList && ids.isNotEmpty
-                ? _buildDesktopQueueToolbar(context)
+                ? [
+                    Consumer(
+                      builder: (context, ref, _) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 9,
+                        children: _queueActions(
+                          context,
+                          ref,
+                          _watchQueueSummary(ref),
+                          toolbar: true,
+                        ),
+                      ),
+                    ),
+                  ]
                 : null,
           ),
           const SliverToBoxAdapter(child: MinimizedBatchList()),
@@ -1022,31 +1364,67 @@ class _QueueTabState extends ConsumerState<QueueTab> {
           SliverPadding(
             padding: EdgeInsets.symmetric(horizontal: wideListInset(context)),
             sliver: SliverList.builder(
-              itemCount: ids.length,
-              itemBuilder: (context, index) => TrackCardSegment.at(
-                key: ValueKey(ids[index]),
-                index: index,
-                count: ids.length,
-                child: _QueueItemSliverRow(
-                  itemId: ids[index],
-                  colorScheme: colors,
-                  itemBuilder: _buildQueueItem,
-                ),
-              ),
+              itemCount: slots.length,
+              findChildIndexCallback: materialRefreshedLayout(context)
+                  ? (key) => _leavingDownloads.slotOf(slots, key)
+                  : null,
+              itemBuilder: (context, index) {
+                final id = slots[index];
+                final row = TrackCardSegment.at(
+                  key: ValueKey(id),
+                  index: index,
+                  count: slots.length,
+                  child: _QueueItemSliverRow(
+                    itemId: id,
+                    colorScheme: colors,
+                    itemBuilder: _buildQueueItem,
+                  ),
+                );
+                // A finished or removed download closes up where it stood.
+                return !_leavingDownloads.isLeaving(id)
+                    ? LeavingRow.live(_leavingDownloads, id, row, slot: index)
+                    : LeavingRow.gone(
+                        _leavingDownloads,
+                        id,
+                        onGone: () =>
+                            setState(() => _leavingDownloads.gone(id)),
+                      );
+              },
             ),
           ),
-          if (ids.isEmpty)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: Text(
-                  context.l10n.libraryNoActiveDownloads,
-                  style: desktopList
-                      ? TextStyle(fontSize: 13, color: colors.onSurfaceVariant)
-                      : null,
+          // The empty state fades in as the last download closes up, as a
+          // loaded page fades in; rows coming back show at once.
+          ...fadeLoadedState(
+            context,
+            loading: ids.isNotEmpty,
+            key: const ValueKey('downloads-empty'),
+            [
+              if (ids.isEmpty && materialPhoneLayout(context))
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: EmptyState(
+                    icon: Icons.download_done_rounded,
+                    title: context.l10n.libraryNoActiveDownloads,
+                    message: context.l10n.libraryNoActiveDownloadsMessage,
+                  ),
+                )
+              else if (ids.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Text(
+                      context.l10n.libraryNoActiveDownloads,
+                      style: desktopList
+                          ? TextStyle(
+                              fontSize: 13,
+                              color: colors.onSurfaceVariant,
+                            )
+                          : null,
+                    ),
+                  ),
                 ),
-              ),
-            ),
+            ],
+          ),
           const NavBarSliverSpacer(),
         ],
       );
@@ -1055,9 +1433,10 @@ class _QueueTabState extends ConsumerState<QueueTab> {
     final hasQueueItems = ref.watch(
       downloadQueueLookupProvider.select((lookup) => lookup.itemIds.isNotEmpty),
     );
-    // Watch here in build() rather than inside PageView.builder's itemBuilder,
-    // which would leak a Riverpod .select() subscription per page build.
-    final notCompletedItemIds = hasQueueItems
+    // The pager shows pending downloads inline. Section pages keep them on
+    // Downloads, so adding a download can leave Songs and Playlists alone.
+    // Watch once here to avoid a subscription per PageView item build.
+    final notCompletedItemIds = hasQueueItems && widget.librarySection == null
         ? ref.watch(
             downloadQueueLookupProvider.select(
               (lookup) => lookup.notCompletedItemIds,
@@ -1065,8 +1444,9 @@ class _QueueTabState extends ConsumerState<QueueTab> {
           )
         : const <String>[];
     // Rewind replays what the built-in player recorded.
+    final playerUi = ref.watch(playerUiEnabledProvider);
     final listeningStatisticsEnabled =
-        ref.watch(playerUiEnabledProvider) &&
+        playerUi &&
         ref.watch(settingsProvider.select((s) => s.listeningStatisticsEnabled));
     final historyTotalCount = ref.watch(
       downloadHistoryProvider.select((state) => state.totalCount),
@@ -1135,6 +1515,8 @@ class _QueueTabState extends ConsumerState<QueueTab> {
               singleTrackCount: 0,
             ),
           )
+        : ahead != null
+        ? const AsyncLoading<QueueLibraryCounts>()
         : ref.watch(libraryCountsProvider(countsRequest));
     if (!identical(_snapshotHistory, inMemoryHistoryItems)) {
       _snapshotHistory = inMemoryHistoryItems;
@@ -1188,6 +1570,8 @@ class _QueueTabState extends ConsumerState<QueueTab> {
             historyFilterMode == 'genres' ||
             historyFilterMode == 'folders'
         ? const AsyncData(_QueueLibraryPageData())
+        : ahead != null
+        ? const AsyncLoading<_QueueLibraryPageData>()
         : ref.watch(_queueLibraryPageProvider(activePageRequest));
 
     // The in-memory snapshot regroups every history item. It is only needed
@@ -1220,40 +1604,9 @@ class _QueueTabState extends ConsumerState<QueueTab> {
           );
         });
 
-    _FilterContentData getFilterData(String filterMode) {
-      final page = pageData(filterMode);
-      final totalTrackCount = switch (filterMode) {
-        'singles' => queueCounts.singleTrackCount,
-        'albums' || 'playlists' => 0,
-        _ => queueCounts.allTrackCount,
-      };
-      final totalAlbumCount = filterMode == 'albums'
-          ? queueCounts.albumCount
-          : null;
-      final cached = _filterDataByMode[filterMode];
-      if (cached != null &&
-          identical(cached.$1, page) &&
-          cached.$2 == totalTrackCount &&
-          cached.$3 == totalAlbumCount) {
-        return cached.$4;
-      }
-      final data = page.toFilterContentData(
-        totalTrackCount: totalTrackCount,
-        totalAlbumCount: totalAlbumCount,
-      );
-      _filterDataByMode[filterMode] = (
-        page,
-        totalTrackCount,
-        totalAlbumCount,
-        data,
-      );
-      return data;
-    }
-
     final currentPageData = pageData(historyFilterMode);
     final currentLoadedCount = historyFilterMode == 'albums'
-        ? currentPageData.groupedAlbums.length +
-              currentPageData.groupedLocalAlbums.length
+        ? currentPageData.orderedAlbums.length
         : currentPageData.items.length;
     final currentTotalCount = switch (historyFilterMode) {
       'albums' => queueCounts.albumCount,
@@ -1267,6 +1620,11 @@ class _QueueTabState extends ConsumerState<QueueTab> {
         (countsValue.isLoading && currentLoadedCount >= _libraryPageSize);
     final isLibraryPageLoading =
         countsValue.isLoading || activePageValue.isLoading;
+    _openPage = (
+      mode: historyFilterMode,
+      hasMore: hasMoreLibrary,
+      loading: isLibraryPageLoading,
+    );
     final hasAnyLibraryItems =
         queueCounts.allTrackCount > 0 || queueCounts.albumCount > 0;
     final hasLibraryContent =
@@ -1275,24 +1633,26 @@ class _QueueTabState extends ConsumerState<QueueTab> {
         (localLibraryEnabled && localLibraryTotalCount > 0);
     final hasActiveSearch =
         _searchQuery.isNotEmpty || _searchController.text.trim().isNotEmpty;
-    final folderCatalog =
-        (widget.librarySection == null || historyFilterMode == 'playlists') &&
-            localLibraryEnabled
-        ? ref.watch(folderPlaylistsProvider)
-        : const AsyncData(<FolderPlaylist>[]);
-    final folderPlaylists = folderCatalog.value ?? const <FolderPlaylist>[];
-    final hasCollections =
-        folderPlaylists.isNotEmpty ||
-        collectionState.playlistCount > 0 ||
-        collectionState.wishlistCount > 0 ||
-        collectionState.lovedCount > 0 ||
-        collectionState.favoriteArtistCount > 0;
-    final shouldShowLibraryControls =
+    // The pill counts playlists without building a tile entry for each one.
+    final collectionCount =
+        collectionState.playlistCount +
+        _specialCollectionEntries(collectionState).length;
+    // Folder discovery can finish after Songs is on screen. Only an
+    // otherwise empty Library needs its result to reveal the search field.
+    final showSearchField =
+        hasQueueItems ||
         hasLibraryContent ||
         hasAnyLibraryItems ||
-        hasCollections ||
-        hasActiveSearch;
-    final showSearchField = shouldShowLibraryControls || hasQueueItems;
+        hasActiveSearch ||
+        collectionCount > 0 ||
+        (localLibraryEnabled &&
+            (widget.librarySection == null ||
+                historyFilterMode == 'playlists') &&
+            ref.watch(
+              folderPlaylistsProvider.select(
+                (files) => files.value?.isNotEmpty ?? false,
+              ),
+            ));
     final songsTable = _songsTableLayout(context, historyFilterMode);
     // A computer's other section pages keep the search in the toolbar too.
     final toolbarSearch =
@@ -1300,7 +1660,60 @@ class _QueueTabState extends ConsumerState<QueueTab> {
         isDesktopPlatform &&
         widget.librarySection != null &&
         !songsTable;
+    // A Material computer's Library sets that short field in its toolbar in
+    // place of the phone's bar under the title.
+    final rootToolbarSearch =
+        !context.isMosix && isDesktopPlatform && widget.librarySection == null;
     final listInset = wideListInset(context);
+    final covers = _coverLibrary(context);
+    final pagesInToolsRow =
+        covers &&
+        showSearchField &&
+        MediaQuery.widthOf(context) >= _oneRowWidth;
+    if (covers && localLibraryEnabled && ahead == null) {
+      // The pills show no count, but Playlists opens with its files found.
+      ref.listen(folderPlaylistsProvider, (_, _) {});
+    }
+    Widget buildPageTabs(double inset) => Consumer(
+      builder: (context, ref, _) {
+        final folderCount = localLibraryEnabled && !covers
+            ? ref.watch(
+                folderPlaylistsProvider.select(
+                  (files) => files.value?.length ?? 0,
+                ),
+              )
+            : 0;
+        // Pills leave the count of their page to the note by the title.
+        int? count(int items) => covers ? null : items;
+        return _LibraryPageTabs(
+          pills: covers,
+          pager: _filterPageController,
+          pillInset: inset,
+          selectedIndex: _pageIndexFor(historyFilterMode),
+          onSelected: _animateToFilterPage,
+          tabs: [
+            (context.l10n.searchSongs, count(queueCounts.allTrackCount)),
+            (context.l10n.historyFilterAlbums, count(queueCounts.albumCount)),
+            // Artist totals need a full scan; the tab shows none rather than
+            // a guess.
+            (context.l10n.searchArtists, null),
+            (context.l10n.libraryGenres, null),
+            (
+              context.l10n.searchPlaylists,
+              count(collectionCount + folderCount),
+            ),
+            (context.l10n.libraryFolders, null),
+          ],
+        );
+      },
+    );
+    Widget pageTabs(double inset) => _keep('pages', (
+      inset,
+      historyFilterMode,
+      _filterPageController,
+      localLibraryEnabled,
+      covers ? null : (collectionCount, queueCounts),
+    ), () => buildPageTabs(inset));
     if (!searchingLibrary) {
       _scheduleBlankLibraryRepair(
         hasQueueItems: hasQueueItems,
@@ -1310,15 +1723,48 @@ class _QueueTabState extends ConsumerState<QueueTab> {
       );
     }
 
-    final selectionItems = getFilterData(
-      historyFilterMode,
-    ).filteredUnifiedItems;
+    final selectionItems = currentPageData.items;
+    _openSongs = (songs: selectionItems, total: currentTotalCount);
+    Widget coverTools() {
+      final pages = pagesInToolsRow ? pageTabs(4) : null;
+      final hasSongs =
+          hasLibraryContent ||
+          hasAnyLibraryItems ||
+          _activeFilterCount > 0 ||
+          _albumsShowSingles;
+      final shuffles =
+          historyFilterMode == 'all' &&
+          playerUi &&
+          (currentTotalCount > 0 ||
+              // An unfiltered Library that has songs offers it before they
+              // are counted.
+              isLibraryPageLoading && hasSongs && _activeFilterCount == 0);
+      Widget build() => _coverToolsSliver(
+        context,
+        pages: pages,
+        mode: historyFilterMode,
+        hasSongs: hasSongs,
+        viewMode: historyViewMode,
+        shuffles: shuffles,
+      );
+      // The order of the playlists is watched where its tools are built.
+      if (historyFilterMode == 'playlists') return build();
+      return _keep('tools', (
+        pages,
+        historyFilterMode,
+        hasSongs,
+        historyViewMode,
+        shuffles,
+        _sortMode,
+        _activeFilterCount,
+      ), build);
+    }
 
     // The back and search lenses share one backdrop read. The group needs
     // a box around the header slivers. Keep scrolling content out of it, as
     // it can pass behind either button.
     Widget libraryScrollView({
-      required NestedScrollViewHeaderSliversBuilder headerSliverBuilder,
+      required List<Widget> headerSlivers,
       required Widget body,
     }) {
       final groupToolbar =
@@ -1328,25 +1774,32 @@ class _QueueTabState extends ConsumerState<QueueTab> {
       final scroll = NestedScrollView(
         key: _libraryScrollKey,
         controller: _libraryScrollController,
-        headerSliverBuilder: headerSliverBuilder,
+        // Crossing the top changes the inner scroll flag. The header only
+        // changes with the Library, so reuse its search field and tabs.
+        headerSliverBuilder: (_, _) => headerSlivers,
         body: groupToolbar
             ? GlassBackdropGroup(enabled: false, child: body)
             : body,
       );
-      return groupToolbar ? GlassBackdropGroup(child: scroll) : scroll;
+      // Its outer list skips the shared scroll behaviour's backdrop.
+      final snowy = SnowBackdrop(child: scroll);
+      return groupToolbar ? GlassBackdropGroup(child: snowy) : snowy;
     }
 
     final page = PopScope(
       canPop:
           !_isSelectionMode &&
           !_isPlaylistSelectionMode &&
-          _pendingSelectAll == null,
+          _pendingSelectAll == null &&
+          !(covers && _searchOpen),
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop) {
           if (_isPlaylistSelectionMode) {
             _exitPlaylistSelectionMode();
           } else if (_isSelectionMode || _pendingSelectAll != null) {
             _exitSelectionMode();
+          } else if (_searchOpen) {
+            _closeSearch();
           }
         }
       },
@@ -1359,15 +1812,49 @@ class _QueueTabState extends ConsumerState<QueueTab> {
               context,
             ).copyWith(overscroll: false),
             child: libraryScrollView(
-              headerSliverBuilder: (context, innerBoxIsScrolled) => [
+              headerSlivers: [
                 if (widget.librarySection == null)
-                  AppSliverHeader.tabRoot(
-                    title: context.l10n.navLibrary,
-                    alignToContent: true,
-                    actions: [
-                      if (showSearchField) _buildSearchAction(),
-                      const OpenAudioButton(),
-                    ],
+                  _keep(
+                    'header',
+                    (
+                      covers,
+                      historyFilterMode,
+                      searchingLibrary,
+                      queueCounts.allTrackCount,
+                      queueCounts.albumCount,
+                      queueCounts.singleTrackCount,
+                      collectionState,
+                      localLibraryEnabled,
+                      showSearchField,
+                      rootToolbarSearch,
+                      ahead == null,
+                    ),
+                    () => AppSliverHeader.tabRoot(
+                      title: context.l10n.navLibrary,
+                      alignToContent: true,
+                      // A count known as the page shows does not fade in.
+                      headingNote: ahead != null
+                          ? const SizedBox.shrink()
+                          : covers
+                          ? _pageCountNote(
+                              mode: historyFilterMode,
+                              searching: searchingLibrary,
+                              counts: queueCounts,
+                              collections: collectionState,
+                              localLibraryEnabled: localLibraryEnabled,
+                            )
+                          : null,
+                      actions: [
+                        if (showSearchField && rootToolbarSearch)
+                          _toolbarSearchField(
+                            const ValueKey('library-root-toolbar-search'),
+                            context.l10n.navLibrary,
+                          )
+                        else if (showSearchField)
+                          _buildSearchAction(),
+                        const OpenAudioButton(),
+                      ],
+                    ),
                   )
                 else if (songsTable)
                   AppSliverHeader.page(
@@ -1375,9 +1862,7 @@ class _QueueTabState extends ConsumerState<QueueTab> {
                     actions: _buildSongsTableToolbar(
                       context,
                       songs: selectionItems,
-                      totalTrackCount: getFilterData(
-                        historyFilterMode,
-                      ).totalTrackCount,
+                      totalTrackCount: currentTotalCount,
                       showSearchField: showSearchField,
                     ),
                   )
@@ -1390,19 +1875,25 @@ class _QueueTabState extends ConsumerState<QueueTab> {
                       // A computer makes playlists from the toolbar.
                       if (toolbarSearch &&
                           widget.librarySection == 'playlists' &&
-                          !_isPlaylistSelectionMode)
+                          !_isPlaylistSelectionMode) ...[
+                        ..._plainTools(_playlistOrderTools(context)),
                         IconButton(
                           key: const ValueKey('playlists-toolbar-create'),
                           tooltip: context.l10n.collectionCreatePlaylist,
                           icon: const AppIcon.adaptive(Icons.add),
                           onPressed: () => _showCreatePlaylistDialog(context),
                         ),
+                      ],
+                      if (showSearchField &&
+                          _songsTableOffered(context, historyFilterMode))
+                        _songsViewSwitch(context),
                       if (showSearchField && toolbarSearch)
                         _toolbarSearchField(
                           const ValueKey('library-toolbar-search'),
                           widget.librarySection == 'playlists'
                               ? context.l10n.searchPlaylists
                               : context.l10n.searchSongs,
+                          buttons: 2,
                         )
                       else if (showSearchField)
                         _buildSearchAction(),
@@ -1410,71 +1901,52 @@ class _QueueTabState extends ConsumerState<QueueTab> {
                   ),
 
                 const SliverToBoxAdapter(child: MinimizedBatchList()),
-                if (showSearchField && !songsTable && !toolbarSearch)
-                  SliverToBoxAdapter(
-                    key: _searchFieldKey,
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        16 + listInset,
-                        8,
-                        16 + listInset,
-                        0,
-                      ),
-                      child: GestureDetector(
-                        onTap: () {},
-                        child: AppSearchField(
-                          controller: _searchController,
-                          focusNode: _searchFocusNode,
-                          hintText: context.l10n.librarySearchHint,
-                          clearTooltip: context.l10n.dialogClear,
-                          samplesBackdrop: false,
-                          onChanged: _onSearchChanged,
-                          onClear: _clearSearch,
-                        ),
-                      ),
-                    ),
-                  ),
+                if (showSearchField &&
+                    !covers &&
+                    !songsTable &&
+                    !toolbarSearch &&
+                    !rootToolbarSearch)
+                  _scrollingSearch,
 
                 // Playlists can contain online tracks or be empty. Navigation
                 // must stay reachable before any songs are downloaded or scanned.
-                if (!searchingLibrary && widget.librarySection == null)
+                if ((!searchingLibrary || covers) &&
+                    widget.librarySection == null &&
+                    !pagesInToolsRow &&
+                    (ahead ?? QueueTab.aheadParts) > 1)
                   SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        16 + listInset,
-                        12,
-                        16 + listInset,
-                        4,
-                      ),
-                      child: _LibraryPageTabs(
-                        selectedIndex: _pageIndexFor(historyFilterMode),
-                        onSelected: _animateToFilterPage,
-                        tabs: [
-                          (context.l10n.searchSongs, queueCounts.allTrackCount),
-                          (
-                            context.l10n.historyFilterAlbums,
-                            queueCounts.albumCount,
-                          ),
-                          // Artist totals need a full scan; the tab shows
-                          // none rather than a guess.
-                          (context.l10n.searchArtists, null),
-                          (context.l10n.libraryGenres, null),
-                          (
-                            context.l10n.searchPlaylists,
-                            _getVisibleCollectionEntries(
-                                  collectionState,
-                                ).length +
-                                folderPlaylists.length,
-                          ),
-                          (context.l10n.libraryFolders, null),
-                        ],
+                    // An open search takes the pages' place.
+                    child: FoldAway(
+                      shown:
+                          !covers ||
+                          (isDesktopPlatform
+                              ? !searchingLibrary
+                              : !_searchOpen),
+                      child: Padding(
+                        // Material's pills scroll out to the pane's edges.
+                        padding: covers
+                            ? const EdgeInsets.only(top: 8)
+                            : EdgeInsets.fromLTRB(
+                                16 + listInset,
+                                12,
+                                16 + listInset,
+                                4,
+                              ),
+                        child: pageTabs(16 + listInset),
                       ),
                     ),
                   ),
+                if (covers &&
+                    showSearchField &&
+                    (ahead ?? QueueTab.aheadParts) > 2)
+                  coverTools(),
               ],
-              body: searchingLibrary
+              body: ahead != null
+                  ? const SizedBox.shrink()
+                  : searchingLibrary
                   ? CustomScrollView(
                       key: const ValueKey('library-search-results'),
+                      keyboardDismissBehavior: searchedListKeyboard,
                       slivers: [
                         LibrarySearchResults(
                           query: _searchQuery,
@@ -1491,77 +1963,122 @@ class _QueueTabState extends ConsumerState<QueueTab> {
                   : widget.librarySection != null
                   ? _buildFilterContent(
                       context: context,
+                      pageRef: ref,
                       colorScheme: colorScheme,
                       filterMode: historyFilterMode,
                       historyViewMode: 'list',
                       hasQueueItems: false,
-                      filterData: getFilterData(historyFilterMode),
-                      folderPlaylists: folderPlaylists,
+                      page: currentPageData,
+                      counts: queueCounts,
+                      localLibraryEnabled: localLibraryEnabled,
                       collectionState: collectionState,
-                      hasMoreLibrary: hasMoreLibrary,
                       isPageLoading: isLibraryPageLoading,
-                      inMemoryHistoryItems: inMemoryHistoryItems,
                       notCompletedItemIds: notCompletedItemIds,
                       listeningStatisticsEnabled: listeningStatisticsEnabled,
                     )
-                  : NotificationListener<ScrollEndNotification>(
-                      onNotification: (notification) {
-                        final metrics = notification.metrics;
-                        if (notification.depth != 0 ||
-                            metrics is! PageMetrics) {
-                          return false;
-                        }
-                        final page = metrics.page?.round();
-                        if (page != null && page != _restingPage) {
-                          setState(() => _restingPage = page);
-                        }
-                        return false;
-                      },
-                      child: PageView.builder(
-                        controller: _filterPageController!,
-                        // On a page of song rows that swipe to queue, the
-                        // tabs alone change pages, so the two sideways
-                        // swipes never compete.
-                        physics:
-                            queueSwipeEnabled(ref) &&
-                                _pageHasSongRows(_restingPage, historyViewMode)
-                            ? const NeverScrollableScrollPhysics()
-                            : const ClampingScrollPhysics(),
-                        onPageChanged: _onFilterPageChanged,
-                        itemCount: _filterModes.length,
-                        itemBuilder: (context, index) {
-                          if (_filterModes[index] == 'artists') {
-                            return _buildArtistsPage(context, colorScheme);
-                          }
-                          if (_filterModes[index] == 'genres') {
-                            return _buildGenresPage(context, colorScheme);
-                          }
-                          if (_filterModes[index] == 'folders') {
-                            return const LibraryDirectoryView(
-                              showHeader: false,
-                            );
-                          }
-                          final filterMode = _modeForPage(index);
-                          final filterData = getFilterData(filterMode);
-                          return _buildFilterContent(
-                            context: context,
-                            colorScheme: colorScheme,
-                            filterMode: filterMode,
-                            historyViewMode: historyViewMode,
-                            hasQueueItems: hasQueueItems,
-                            notCompletedItemIds: notCompletedItemIds,
-                            listeningStatisticsEnabled:
-                                listeningStatisticsEnabled,
-                            filterData: filterData,
-                            folderPlaylists: folderPlaylists,
-                            collectionState: collectionState,
-                            hasMoreLibrary: filterMode == historyFilterMode
-                                ? hasMoreLibrary
-                                : false,
-                            isPageLoading: isLibraryPageLoading,
-                            inMemoryHistoryItems: inMemoryHistoryItems,
-                          );
-                        },
+                  : QueueSwipePager(
+                      controller: _filterPageController!,
+                      child: CoverRestack(
+                        key: _restack,
+                        child: SharedAxisPageSwitch(
+                          controller: _filterPageController!,
+                          child: PageView.builder(
+                            controller: _filterPageController!,
+                            physics: const ClampingScrollPhysics(),
+                            onPageChanged: _onFilterPageChanged,
+                            itemCount: _filterModes.length,
+                            itemBuilder: (context, index) {
+                              // These two read their own lists.
+                              if (_filterModes[index] == 'artists') {
+                                return _keep(
+                                  'artists',
+                                  colorScheme,
+                                  () => _buildArtistsPage(context, colorScheme),
+                                );
+                              }
+                              if (_filterModes[index] == 'genres') {
+                                return _keep(
+                                  'genres',
+                                  colorScheme,
+                                  () => _buildGenresPage(context, colorScheme),
+                                );
+                              }
+                              if (_filterModes[index] == 'folders') {
+                                return const LibraryDirectoryView(
+                                  showHeader: false,
+                                );
+                              }
+                              final filterMode = _modeForPage(index);
+                              final page = pageData(filterMode);
+                              // Covers already there do not show that a page
+                              // is being read.
+                              final settled =
+                                  covers &&
+                                  !hasQueueItems &&
+                                  _completionBridge.isEmpty &&
+                                  switch (filterMode) {
+                                    'albums' => page.orderedAlbums.isNotEmpty,
+                                    'playlists' =>
+                                      _searchQuery.isEmpty &&
+                                          collectionState.playlistCount > 0,
+                                    'singles' =>
+                                      page.items.isNotEmpty &&
+                                          queueCounts.singleTrackCount > 0,
+                                    _ =>
+                                      page.items.isNotEmpty &&
+                                          queueCounts.allTrackCount > 0,
+                                  };
+                              // A page swiped in for the first time is read
+                              // once it is chosen.
+                              final loading =
+                                  !settled &&
+                                  (isLibraryPageLoading ||
+                                      filterMode != historyFilterMode &&
+                                          page.isEmpty &&
+                                          hasAnyLibraryItems);
+                              // A lazily built page owns its subscriptions. In
+                              // particular, playlist changes stay on Playlists.
+                              Widget content() => Consumer(
+                                builder: (context, pageRef, _) =>
+                                    _buildFilterContent(
+                                      context: context,
+                                      pageRef: pageRef,
+                                      colorScheme: colorScheme,
+                                      filterMode: filterMode,
+                                      historyViewMode: historyViewMode,
+                                      hasQueueItems: hasQueueItems,
+                                      notCompletedItemIds: notCompletedItemIds,
+                                      listeningStatisticsEnabled:
+                                          listeningStatisticsEnabled,
+                                      page: page,
+                                      counts: queueCounts,
+                                      localLibraryEnabled: localLibraryEnabled,
+                                      collectionState: collectionState,
+                                      isPageLoading: loading,
+                                    ),
+                              );
+                              // The page being left keeps its covers while
+                              // the next one is read.
+                              return !settled
+                                  ? content()
+                                  : _keep(filterMode, (
+                                      page,
+                                      colorScheme,
+                                      historyViewMode,
+                                      _sortMode,
+                                      _libraryQualityLabelMode,
+                                      _filterSource,
+                                      listeningStatisticsEnabled,
+                                      queueCounts.allTrackCount,
+                                      queueCounts.albumCount,
+                                      queueCounts.singleTrackCount,
+                                      localLibraryEnabled,
+                                      collectionState,
+                                      DateUtils.dateOnly(DateTime.now()),
+                                    ), content);
+                            },
+                          ),
+                        ),
                       ),
                     ),
             ),
@@ -1572,6 +2089,20 @@ class _QueueTabState extends ConsumerState<QueueTab> {
               child: Padding(
                 padding: EdgeInsets.all(12),
                 child: AppLoadingIndicator(size: 20),
+              ),
+            ),
+          if (ahead == null && _playlistShelf(context))
+            Builder(
+              builder: (context) => Positioned(
+                left: 24,
+                right: 24,
+                bottom: MediaQuery.paddingOf(context).bottom + 12,
+                child: PlaylistShelf<UnifiedLibraryItem>(
+                  carried: _carriedSongs,
+                  onDrop: (item, playlist) =>
+                      _dropOnShelf(item, playlist, selectionItems),
+                  onNew: (item) => _dropOnNewPlaylist(item, selectionItems),
+                ),
               ),
             ),
         ],
@@ -1621,53 +2152,71 @@ class _QueueTabState extends ConsumerState<QueueTab> {
     );
   }
 
-  /// The Mosix desktop Downloads toolbar: Retry all while failed downloads
-  /// wait, Pause or Resume, then Clear All, as round toolbar buttons.
-  List<Widget> _buildDesktopQueueToolbar(BuildContext context) => [
-    Consumer(
-      builder: (context, ref, _) {
-        final l10n = context.l10n;
-        final failedCount = ref.watch(
-          downloadQueueProvider.select((state) => state.failedCount),
-        );
-        final isProcessing = ref.watch(
-          downloadQueueProvider.select((state) => state.isProcessing),
-        );
-        final isPaused = ref.watch(
-          downloadQueueProvider.select((state) => state.isPaused),
-        );
-        final notifier = ref.read(downloadQueueProvider.notifier);
-        final colorScheme = Theme.of(context).colorScheme;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 9,
-          children: [
-            if (failedCount > 0 && !isProcessing)
-              IconButton(
-                key: const ValueKey('downloads-retry-all'),
-                tooltip: l10n.queueRetryAllFailed(failedCount),
-                icon: const Icon(CupertinoIcons.arrow_clockwise),
-                onPressed: notifier.retryAllFailed,
-              ),
-            IconButton(
-              key: const ValueKey('downloads-pause'),
-              tooltip: isPaused ? l10n.actionResume : l10n.actionPause,
-              icon: Icon(
-                isPaused ? CupertinoIcons.play_fill : CupertinoIcons.pause_fill,
-              ),
-              onPressed: notifier.togglePause,
+  /// The same actions sit in the desktop toolbar or beside the heading.
+  List<Widget> _queueActions(
+    BuildContext context,
+    WidgetRef ref,
+    _QueueSummary queue, {
+    bool toolbar = false,
+  }) {
+    final l10n = context.l10n;
+    final colors = Theme.of(context).colorScheme;
+    Widget action(
+      String key,
+      String tooltip,
+      VoidCallback onPressed,
+      IconData desktopIcon,
+      Widget icon,
+      Color color,
+    ) => toolbar
+        ? IconButton(
+            key: ValueKey('downloads-$key'),
+            tooltip: tooltip,
+            icon: Icon(desktopIcon),
+            onPressed: onPressed,
+          )
+        : AppIconButton(
+            tooltip: tooltip,
+            icon: icon,
+            color: color,
+            onPressed: onPressed,
+            visualDensity: VisualDensity.compact,
+          );
+    return [
+      if (queue.retry)
+        action(
+          'retry-all',
+          l10n.queueRetryAllFailed(queue.failed),
+          () => ref.read(downloadQueueProvider.notifier).retryAllFailed(),
+          CupertinoIcons.arrow_clockwise,
+          const Icon(Icons.replay_rounded, size: 20),
+          colors.primary,
+        ),
+      if (queue.active || queue.paused)
+        action(
+          'pause',
+          queue.paused ? l10n.actionResume : l10n.actionPause,
+          () => ref.read(downloadQueueProvider.notifier).togglePause(),
+          queue.paused ? CupertinoIcons.play_fill : CupertinoIcons.pause_fill,
+          GlyphSwap(
+            value: queue.paused,
+            child: Icon(
+              queue.paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+              size: 20,
             ),
-            IconButton(
-              key: const ValueKey('downloads-clear-all'),
-              tooltip: l10n.queueClearAll,
-              icon: const Icon(CupertinoIcons.trash),
-              onPressed: () => _showClearAllDialog(context, ref, colorScheme),
-            ),
-          ],
-        );
-      },
-    ),
-  ];
+          ),
+          colors.onSurfaceVariant,
+        ),
+      action(
+        'clear-all',
+        l10n.queueClearAll,
+        () => _showClearAllDialog(context, ref, colors),
+        CupertinoIcons.trash,
+        const Icon(Icons.clear_all_rounded, size: 20),
+        colors.error,
+      ),
+    ];
+  }
 
   Widget _buildQueueHeaderSliver(
     BuildContext context,
@@ -1675,297 +2224,88 @@ class _QueueTabState extends ConsumerState<QueueTab> {
   ) {
     return Consumer(
       builder: (context, ref, child) {
+        final queue = _watchQueueSummary(ref);
         final queueCount = ref.watch(
           downloadQueueLookupProvider.select(
             (lookup) => lookup.notCompletedItemIds.length,
           ),
         );
-        final failedCount = ref.watch(
-          downloadQueueProvider.select((state) => state.failedCount),
-        );
-        final isProcessing = ref.watch(
-          downloadQueueProvider.select((state) => state.isProcessing),
-        );
-        final isPaused = ref.watch(
-          downloadQueueProvider.select((state) => state.isPaused),
-        );
-        final activeCount = ref.watch(
-          downloadQueueProvider.select((state) => state.queuedCount),
-        );
         // Says what the unfinished items are doing, not always Downloading.
-        final title = activeCount == 0
-            ? failedCount == queueCount
+        final title = !queue.active
+            ? queue.failed == queueCount
                   ? context.l10n.queueFailedCount(queueCount)
                   : context.l10n.queueStoppedCount(queueCount)
-            : isPaused
+            : queue.paused
             ? context.l10n.queuePausedCount(queueCount)
             : context.l10n.queueDownloadingCount(queueCount);
-        // The header opens on the default spatial spring and fades on the
-        // effects spring, both on one switcher clock; it leaves in the
-        // fade's shorter time. Reduced motion switches at once.
-        const still = AppMotionSpec(Duration.zero, Curves.linear);
-        final reveal = AppMotion.spatial(
-          context,
-          still,
-          mosix: MosixMotion.standard,
-        );
-        final fade = AppMotion.effects(
-          context,
-          still,
-          mosix: MosixMotion.effects,
-        );
-        final length = reveal.duration > fade.duration
-            ? reveal.duration
-            : fade.duration;
-        Curve over(AppMotionSpec spec) => length == Duration.zero
-            ? Curves.linear
-            : Interval(
-                0,
-                spec.duration.inMicroseconds / length.inMicroseconds,
-                curve: spec.curve,
-              );
         return SliverToBoxAdapter(
-          child: AnimatedSwitcher(
-            duration: length,
-            reverseDuration: fade.duration,
-            // Played backwards, the entrance springs would hold the leaving
-            // header open and opaque for most of its exit.
-            transitionBuilder: _QueueHeaderTransition.buildTransition,
-            child: _QueueHeaderSlot(
-              key: ValueKey(queueCount == 0 ? 'dl_header_empty' : 'dl_header'),
-              revealCurve: over(reveal),
-              fadeCurve: over(fade),
-              exitCurve: fade.leaving,
-              child: queueCount == 0
-                  ? const SizedBox(width: double.infinity)
-                  : context.isMosix && isDesktopPlatform
-                  // A section heading, as Home's; the tools sit in the toolbar.
-                  ? Padding(
-                      padding: EdgeInsetsDirectional.fromSTEB(
-                        DesktopDownloadLayout.gutter + wideListInset(context),
-                        10,
-                        DesktopDownloadLayout.gutter + wideListInset(context),
-                        6,
+          child: DownloadStateSwitcher.header(
+            state: queueCount == 0 ? 'dl_header_empty' : 'dl_header',
+            child: queueCount == 0
+                ? const SizedBox(width: double.infinity)
+                : context.isMosix && isDesktopPlatform
+                // A section heading, as Home's; the tools sit in the toolbar.
+                ? Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      DesktopDownloadLayout.gutter + wideListInset(context),
+                      10,
+                      DesktopDownloadLayout.gutter + wideListInset(context),
+                      6,
+                    ),
+                    // Full width, so the switcher does not center it.
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          title,
+                          key: const ValueKey('downloads-desktop-heading'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: colorScheme.onSurface,
+                              ),
+                        ),
                       ),
-                      // Full width, so the switcher does not center it.
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: Semantics(
-                          header: true,
-                          child: Text(
+                    ),
+                  )
+                : Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      16 + wideListInset(context),
+                      4,
+                      4 + wideListInset(context),
+                      4,
+                    ),
+                    child: Row(
+                      children: [
+                        AppIcon(
+                          Icons.downloading_rounded,
+                          size: 16,
+                          color: colorScheme.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: RollingCountText(
                             title,
-                            key: const ValueKey('downloads-desktop-heading'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleMedium
+                            style: Theme.of(context).textTheme.labelLarge
                                 ?.copyWith(
-                                  fontSize: 15,
+                                  color: colorScheme.onSurfaceVariant,
                                   fontWeight: FontWeight.w600,
-                                  color: colorScheme.onSurface,
                                 ),
                           ),
                         ),
-                      ),
-                    )
-                  : Padding(
-                      padding: EdgeInsetsDirectional.fromSTEB(
-                        16 + wideListInset(context),
-                        4,
-                        4 + wideListInset(context),
-                        4,
-                      ),
-                      child: Row(
-                        children: [
-                          AppIcon(
-                            Icons.downloading_rounded,
-                            size: 16,
-                            color: colorScheme.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelLarge
-                                  ?.copyWith(
-                                    color: colorScheme.onSurfaceVariant,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                            ),
-                          ),
-                          if (failedCount > 0 && !isProcessing)
-                            AppIconButton(
-                              onPressed: () => ref
-                                  .read(downloadQueueProvider.notifier)
-                                  .retryAllFailed(),
-                              icon: const Icon(Icons.replay_rounded, size: 20),
-                              tooltip: context.l10n.queueRetryAllFailed(
-                                failedCount,
-                              ),
-                              color: colorScheme.primary,
-                              visualDensity: VisualDensity.compact,
-                            ),
-                          AppIconButton(
-                            onPressed: () => ref
-                                .read(downloadQueueProvider.notifier)
-                                .togglePause(),
-                            icon: Icon(
-                              isPaused
-                                  ? Icons.play_arrow_rounded
-                                  : Icons.pause_rounded,
-                              size: 20,
-                            ),
-                            tooltip: isPaused
-                                ? context.l10n.actionResume
-                                : context.l10n.actionPause,
-                            color: colorScheme.onSurfaceVariant,
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          AppIconButton(
-                            onPressed: () =>
-                                _showClearAllDialog(context, ref, colorScheme),
-                            icon: const Icon(Icons.clear_all_rounded, size: 20),
-                            tooltip: context.l10n.queueClearAll,
-                            color: colorScheme.error,
-                            visualDensity: VisualDensity.compact,
-                          ),
-                        ],
-                      ),
+                        ..._queueActions(context, ref, queue),
+                      ],
                     ),
-            ),
+                  ),
           ),
         );
       },
     );
   }
-}
-
-class _QueueHeaderSlot extends StatelessWidget {
-  const _QueueHeaderSlot({
-    super.key,
-    required this.revealCurve,
-    required this.fadeCurve,
-    required this.exitCurve,
-    required this.child,
-  });
-
-  final Curve revealCurve;
-  final Curve fadeCurve;
-  final Curve exitCurve;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => child;
-}
-
-class _QueueHeaderTransition extends StatefulWidget {
-  const _QueueHeaderTransition({
-    super.key,
-    required this.animation,
-    required this.revealCurve,
-    required this.fadeCurve,
-    required this.exitCurve,
-    required this.child,
-  });
-
-  final Animation<double> animation;
-  final Curve revealCurve;
-  final Curve fadeCurve;
-  final Curve exitCurve;
-  final Widget child;
-
-  static Widget buildTransition(Widget child, Animation<double> animation) {
-    final slot = child as _QueueHeaderSlot;
-    return _QueueHeaderTransition(
-      key: ValueKey(slot.key),
-      animation: animation,
-      revealCurve: slot.revealCurve,
-      fadeCurve: slot.fadeCurve,
-      exitCurve: slot.exitCurve,
-      child: slot,
-    );
-  }
-
-  @override
-  State<_QueueHeaderTransition> createState() => _QueueHeaderTransitionState();
-}
-
-class _QueueHeaderTransitionState extends State<_QueueHeaderTransition> {
-  late CurvedAnimation _size;
-  late CurvedAnimation _opacity;
-  late AnimationStatus _status;
-
-  @override
-  void initState() {
-    super.initState();
-    _initAnimations();
-    _status = widget.animation.status;
-    widget.animation.addStatusListener(_onStatus);
-  }
-
-  // A curve keeps the direction it started in, so an exit that cuts the
-  // entrance short starts new curves to leave on the exit curve.
-  void _onStatus(AnimationStatus status) {
-    final cutShort =
-        _status == AnimationStatus.forward && status == AnimationStatus.reverse;
-    _status = status;
-    if (!cutShort) return;
-    setState(() {
-      _disposeAnimations();
-      _initAnimations();
-    });
-  }
-
-  void _initAnimations() {
-    _size = CurvedAnimation(
-      parent: widget.animation,
-      curve: widget.revealCurve,
-      reverseCurve: widget.exitCurve,
-    );
-    _opacity = CurvedAnimation(
-      parent: widget.animation,
-      curve: widget.fadeCurve,
-      reverseCurve: widget.exitCurve,
-    );
-  }
-
-  void _disposeAnimations() {
-    _size.dispose();
-    _opacity.dispose();
-  }
-
-  @override
-  void didUpdateWidget(_QueueHeaderTransition oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.animation != widget.animation) {
-      oldWidget.animation.removeStatusListener(_onStatus);
-      _disposeAnimations();
-      _initAnimations();
-      _status = widget.animation.status;
-      widget.animation.addStatusListener(_onStatus);
-      return;
-    }
-    // Every build makes new but equal curves; set them in place.
-    _size
-      ..curve = widget.revealCurve
-      ..reverseCurve = widget.exitCurve;
-    _opacity
-      ..curve = widget.fadeCurve
-      ..reverseCurve = widget.exitCurve;
-  }
-
-  @override
-  void dispose() {
-    widget.animation.removeStatusListener(_onStatus);
-    _disposeAnimations();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => SizeTransition(
-    sizeFactor: _size,
-    alignment: Alignment.topCenter,
-    child: FadeTransition(opacity: _opacity, child: widget.child),
-  );
 }

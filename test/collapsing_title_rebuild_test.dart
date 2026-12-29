@@ -21,6 +21,7 @@ import 'package:mosix/screens/playlist_screen.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/collection_hero/hero_sliver.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_settings.dart';
@@ -134,16 +135,23 @@ class _Recent extends RecentAccessNotifier {
   }) {}
 }
 
-/// Opacity of every faded title in the pinned toolbars.
-List<double> _titleOpacities(WidgetTester tester) => [
-  for (final fade in tester.widgetList<FadeTransition>(
-    find.descendant(
-      of: find.byType(NavigationToolbar),
-      matching: find.byType(FadeTransition),
-    ),
-  ))
-    fade.opacity.value,
-];
+/// Opacity of every faded title in the pinned toolbars. A Material phone's
+/// title moves into the bar itself, so there it is how far it has come.
+List<double> _titleOpacities(WidgetTester tester) {
+  final hero = find.byType(HeroSliver);
+  if (hero.evaluate().isNotEmpty) {
+    return [tester.widget<HeroSliver>(hero).scroll.along];
+  }
+  return [
+    for (final fade in tester.widgetList<FadeTransition>(
+      find.descendant(
+        of: find.byType(NavigationToolbar),
+        matching: find.byType(FadeTransition),
+      ),
+    ))
+      fade.opacity.value,
+  ];
+}
 
 void main() {
   for (final page in [
@@ -230,8 +238,7 @@ void main() {
             playlistId: 'example-playlist',
           ),
         };
-        // The Mosix folder header always shows its toolbar title.
-        final fades = !(mosix && page == 'library folder');
+
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
@@ -261,6 +268,10 @@ void main() {
         final hidden = _titleOpacities(tester);
         final frames = <List<double>>[];
         Future<void> scrollTo(double offset) async {
+          // Halfway first, as a finger would: a phone's title follows it.
+          position.jumpTo((position.pixels + offset) / 2);
+          await tester.pump();
+          frames.add(_titleOpacities(tester));
           position.jumpTo(offset);
           await tester.pump();
           for (var frame = 0; frame < 20; frame++) {
@@ -277,17 +288,35 @@ void main() {
 
         expect(pageBuilds, 0);
         expect(_titleOpacities(tester), hidden);
-        if (fades) {
-          expect(shown, isNot(equals(hidden)));
-          // The title fades through intermediate frames both ways.
-          expect(
-            frames.where(
-              (opacities) =>
-                  opacities.any((opacity) => opacity > 0 && opacity < 1),
-            ),
-            isNotEmpty,
+        expect(shown, isNot(equals(hidden)));
+        // The title fades through intermediate frames both ways.
+        expect(
+          frames.where(
+            (opacities) =>
+                opacities.any((opacity) => opacity > 0 && opacity < 1),
+          ),
+          isNotEmpty,
+        );
+
+        if (page == 'artist') {
+          final popular = find.byType(PageView).first;
+          final dot = find.byWidgetPredicate(
+            (widget) =>
+                widget is Container &&
+                widget.constraints == BoxConstraints.tight(const Size(8, 8)) &&
+                widget.decoration is BoxDecoration,
           );
+          await tester.ensureVisible(popular);
+          await tester.pump();
+          final first = tester.getCenter(dot).dx;
+          final pages = tester.widget<PageView>(popular).controller!;
+          pages.jumpTo(pages.position.viewportDimension * 0.6);
+          await tester.pump();
+          // The dots follow a swipe past the middle by themselves.
+          expect(tester.getCenter(dot).dx, greaterThan(first));
+          expect(pageBuilds, 0);
         }
+
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       });

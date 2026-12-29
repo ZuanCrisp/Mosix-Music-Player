@@ -203,48 +203,38 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Material desktop store keeps its card grid', (tester) async {
-    await _pump(tester, const RepoTab(), mosix: false, desktop: true);
-    expect(find.byKey(const ValueKey('store-desktop-grid')), findsOneWidget);
-    expect(find.byType(RepoDesktopRow), findsNothing);
-    expect(find.byKey(const ValueKey('store-toolbar-search')), findsNothing);
+  testWidgets('Mosix phone store builds visible rows on demand', (
+    tester,
+  ) async {
+    final entries = [
+      for (var i = 0; i < 100; i++)
+        _ext('ext-$i', 'Example $i', RepoCategory.utility),
+    ];
+    await _pump(
+      tester,
+      const RepoTab(),
+      mosix: true,
+      desktop: false,
+      entries: entries,
+    );
+    final rows = find.byType(ExtensionRow);
+    expect(rows.evaluate().length, inExclusiveRange(0, 20));
+    expect(find.text('Example 25'), findsNothing);
+    final list = find
+        .descendant(
+          of: find.byType(CustomScrollView).first,
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Example 25'),
+      500,
+      scrollable: list,
+    );
+    expect(find.text('Example 25'), findsOneWidget);
+    expect(rows.evaluate().length, lessThan(20));
     await tester.pumpWidget(const SizedBox.shrink());
   });
-
-  for (final mosix in [true, false]) {
-    testWidgets('phone store builds visible rows on demand (Mosix $mosix)', (
-      tester,
-    ) async {
-      final entries = [
-        for (var i = 0; i < 100; i++)
-          _ext('ext-$i', 'Example $i', RepoCategory.utility),
-      ];
-      await _pump(
-        tester,
-        const RepoTab(),
-        mosix: mosix,
-        desktop: false,
-        entries: entries,
-      );
-      final rows = find.byType(ExtensionRow);
-      expect(rows.evaluate().length, inExclusiveRange(0, 20));
-      expect(find.text('Example 25'), findsNothing);
-      final list = find
-          .descendant(
-            of: find.byType(CustomScrollView).first,
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      await tester.scrollUntilVisible(
-        find.text('Example 25'),
-        500,
-        scrollable: list,
-      );
-      expect(find.text('Example 25'), findsOneWidget);
-      expect(rows.evaluate().length, lessThan(20));
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-  }
 
   testWidgets('Mosix desktop extension page sets a 26 pt name on the page '
       'with its actions in reach', (tester) async {

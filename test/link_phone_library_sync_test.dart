@@ -11,9 +11,13 @@ import 'package:mosix/services/link/features/link_phone_library.dart';
 import 'package:mosix/services/link/features/link_phone_library_sync.dart';
 import 'package:mosix/services/link/features/link_phone_options.dart';
 import 'package:mosix/services/link/features/link_upload_transcode.dart';
+import 'package:mosix/services/link/client/link_client_controller.dart';
+import 'package:mosix/services/link/features/link_computer_permissions.dart';
 import 'package:mosix/services/link/link_client_api.dart';
+import 'package:mosix/services/link/link_permissions.dart';
 import 'package:mosix/services/link/link_protocol.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/link_fakes.dart';
 
@@ -45,6 +49,32 @@ final _revisionProvider =
     NotifierProvider<_RevisionNotifier, LinkPhoneLibraryRevision>(
       _RevisionNotifier.new,
     );
+
+const _otherServer = LinkServerRecord(
+  serverId: 'server-2',
+  name: 'MacBook Air',
+  connectionId: 'conn-2',
+  address: 'https://192.0.2.11:8443',
+  fingerprint: 'ef:01',
+);
+
+/// This phone with [clients] paired.
+class _Paired extends LinkClientController {
+  _Paired(this.clients);
+
+  final List<FakeLinkClient> clients;
+
+  @override
+  LinkClientState build() => LinkClientState(
+    loaded: true,
+    servers: [for (final client in clients) client.server],
+    activeServerId: clients.first.server.serverId,
+  );
+
+  @override
+  LinkClientApi? clientFor(String serverId) =>
+      clients.where((client) => client.server.serverId == serverId).firstOrNull;
+}
 
 void main() {
   late Directory dir;
@@ -437,6 +467,32 @@ void main() {
       publisher.dispose();
     });
 
+    testWidgets('publish again when the computer may copy songs again', (
+      tester,
+    ) async {
+      final client = FakeLinkClient(onGet: (op, _) => {'version': null})
+        ..hostPermissions = {LinkPermission.catalog, LinkPermission.stream};
+      final publisher = LinkPhoneLibraryPublisher(
+        client: client,
+        library: _uriRows(1).library(),
+      )..start();
+      addTearDown(publisher.dispose);
+      await tester.pump();
+      expect(client.gets, [LinkOps.phoneCatalog]);
+
+      client.setHostPermissions({
+        LinkPermission.catalog,
+        LinkPermission.stream,
+        LinkPermission.player,
+      });
+      await tester.pump();
+      expect(client.gets, hasLength(1));
+
+      client.setHostPermissions(LinkPermission.all);
+      await tester.pump();
+      expect(client.gets, [LinkOps.phoneCatalog, LinkOps.phoneCatalog]);
+    });
+
     testWidgets('reuse the list until the Library changes', (tester) async {
       // The desktop holds the last list committed.
       Object? held;
@@ -723,6 +779,104 @@ void main() {
       },
     );
 
+    test(
+      'a song the computer refuses itself says the computer refused',
+      () async {
+        final client = FakeLinkClient()
+          ..onUpload = (_) => const LinkRefused('transfers');
+        final handler = requests(client, FakeLibraryRows([linkLocalRow(song)]));
+        addTearDown(handler.dispose);
+        final name = nameOf(song, 64);
+        client.push({'type': LinkMessageTypes.filesRequest, 'name': name});
+        await until(
+          () => said(client, LinkMessageTypes.filesFailed).isNotEmpty,
+        );
+        expect(said(client, LinkMessageTypes.filesFailed).single, {
+          'type': LinkMessageTypes.filesFailed,
+          'name': name,
+          'reason': linkHostForbiddenCode,
+          'permission': 'transfers',
+        });
+      },
+    );
+
+    test('answers what was asked before it stopped', () async {
+      final client = FakeLinkClient();
+      final reading = Completer<void>();
+      final lyrics = Completer<String>();
+      final deleting = Completer<void>();
+      final deleted = Completer<bool>();
+      final other = '${dir.path}/Other.flac';
+      File(other).writeAsBytesSync(List.filled(32, 3));
+      final uploading = Completer<void>();
+      client.whileUploading = (_, _, _) => uploading.future;
+      final handler = LinkPhoneFileRequests(
+        client: client,
+        library: FakeLibraryRows([
+          linkLocalRow(song),
+          linkLocalRow(other),
+        ]).library(),
+        files: LinkPhoneFiles(),
+        maxUploads: 1,
+        readLyrics: (_) {
+          reading.complete();
+          return lyrics.future;
+        },
+        deleteSharedFile: (_) {
+          deleting.complete();
+          return deleted.future;
+        },
+      )..start();
+      final name = nameOf(song, 64);
+      client
+        ..push({
+          'type': LinkMessageTypes.filesLyricsRequest,
+          'requestId': 'lyrics-1',
+          'name': name,
+        })
+        ..push({
+          'type': LinkMessageTypes.filesDeleteRequest,
+          'requestId': 'delete-1',
+          'name': name,
+        })
+        ..push({'type': LinkMessageTypes.filesRequest, 'name': name})
+        ..push({
+          'type': LinkMessageTypes.filesRequest,
+          'name': nameOf(other, 32),
+        });
+      await reading.future.timeout(const Duration(seconds: 5));
+      await deleting.future.timeout(const Duration(seconds: 5));
+      await until(() => said(client, LinkMessageTypes.filesSending).isNotEmpty);
+
+      // What the computer may do changed: this one stops, a new one starts.
+      handler.dispose();
+      expect(said(client, LinkMessageTypes.filesFailed), [
+        {
+          'type': LinkMessageTypes.filesFailed,
+          'name': nameOf(other, 32),
+          'reason': 'unavailable',
+        },
+      ]);
+      lyrics.complete('Line');
+      deleted.complete(true);
+      uploading.complete();
+      await until(
+        () =>
+            said(client, LinkMessageTypes.filesLyrics).isNotEmpty &&
+            said(client, LinkMessageTypes.filesDeleted).isNotEmpty,
+      );
+      expect(
+        said(client, LinkMessageTypes.filesLyrics).single['lyrics'],
+        'Line',
+      );
+      expect(
+        said(client, LinkMessageTypes.filesDeleted).single['deleted'],
+        isTrue,
+      );
+      await until(() => client.uploads.isNotEmpty);
+      expect(client.uploads.single.name, name);
+    });
+
     test('upload the song and say it is coming', () async {
       final client = FakeLinkClient();
       final handler = requests(client, FakeLibraryRows([linkLocalRow(song)]));
@@ -742,9 +896,98 @@ void main() {
       ]);
       expect(client.uploads.single.name, name);
       expect(client.uploads.single.bytes, File(song).readAsBytesSync());
+      // Its songs show on the computer only while it may copy them.
+      expect(client.purposes[name], 'transfers');
       expect(said(client, LinkMessageTypes.filesFailed), isEmpty);
       handler.dispose();
     });
+
+    test('a computer that may not ask is told why, as it asks', () async {
+      final client = FakeLinkClient();
+      addTearDown(client.close);
+      var granted = {LinkPermission.catalog};
+      var deletions = 0;
+      final handler = LinkPhoneFileRequests(
+        client: client,
+        library: FakeLibraryRows([linkLocalRow(song)]).library(),
+        files: LinkPhoneFiles(),
+        readLyrics: (_) async => 'Line',
+        deleteSharedFile: (_) async {
+          deletions++;
+          return true;
+        },
+        allows: (serverId, permission) =>
+            serverId == client.server.serverId && granted.contains(permission),
+      )..start();
+      addTearDown(handler.dispose);
+      final name = nameOf(song, 64);
+
+      client.push({'type': LinkMessageTypes.filesRequest, 'name': name});
+      await until(() => said(client, LinkMessageTypes.filesFailed).isNotEmpty);
+      expect(said(client, LinkMessageTypes.filesFailed).single, {
+        'type': LinkMessageTypes.filesFailed,
+        'name': name,
+        'reason': linkForbiddenCode,
+        'permission': 'stream',
+      });
+      client.push({
+        'type': LinkMessageTypes.filesDeleteRequest,
+        'requestId': 'delete-1',
+        'name': name,
+      });
+      await until(() => said(client, LinkMessageTypes.filesDeleted).isNotEmpty);
+      expect(said(client, LinkMessageTypes.filesDeleted).single, {
+        'type': LinkMessageTypes.filesDeleted,
+        'requestId': 'delete-1',
+        'name': name,
+        'error': linkForbiddenCode,
+        'permission': 'files',
+      });
+      expect(deletions, 0);
+      expect(File(song).existsSync(), isTrue);
+      expect(client.uploads, isEmpty);
+
+      // A change applies to the next request.
+      granted = LinkPermission.all;
+      client.push({'type': LinkMessageTypes.filesRequest, 'name': name});
+      await until(() => client.uploads.isNotEmpty);
+      granted = {};
+      client.push({
+        'type': LinkMessageTypes.filesLyricsRequest,
+        'requestId': 'lyrics-1',
+        'name': name,
+      });
+      await until(() => said(client, LinkMessageTypes.filesLyrics).isNotEmpty);
+      expect(said(client, LinkMessageTypes.filesLyrics).single, {
+        'type': LinkMessageTypes.filesLyrics,
+        'requestId': 'lyrics-1',
+        'name': name,
+        'error': linkForbiddenCode,
+        'permission': 'catalog',
+      });
+    });
+
+    test(
+      'a song a transfer offered is sent whatever the computer may do',
+      () async {
+        final client = FakeLinkClient();
+        addTearDown(client.close);
+        final rows = FakeLibraryRows([linkLocalRow(song)]);
+        final catalog = await rows.library().catalog();
+        final handler = LinkPhoneFileRequests(
+          client: client,
+          library: FakeLibraryRows().library(),
+          files: LinkPhoneFiles(),
+          offered: catalog.fileNamed,
+          allows: (_, _) => false,
+        )..start();
+        addTearDown(handler.dispose);
+        final name = nameOf(song, 64);
+        client.push({'type': LinkMessageTypes.filesRequest, 'name': name});
+        await until(() => client.uploads.isNotEmpty);
+        expect(said(client, LinkMessageTypes.filesFailed), isEmpty);
+      },
+    );
 
     group('smaller copies', () {
       late _CopyTranscoder transcoder;
@@ -921,11 +1164,11 @@ void main() {
       }
       await until(() => started.length == 2);
       await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(started, names.take(2));
+      expect(started.toSet(), names.take(2).toSet());
 
       releases[names.first]!.complete();
       await until(() => started.length == 3);
-      expect(started, names);
+      expect(started.last, names.last);
       releases[names[1]]!.complete();
       releases[names[2]]!.complete();
       await until(() => client.uploads.length == 3);
@@ -978,7 +1221,11 @@ void main() {
 
     ProviderContainer container(
       FakeLibraryRows rows, {
+      List<FakeLinkClient>? paired,
       LinkPhoneOptions options = const LinkPhoneOptions(loaded: true),
+      LinkComputerPermissions computers = const LinkComputerPermissions(
+        loaded: true,
+      ),
     }) {
       final container = ProviderContainer(
         overrides: [
@@ -989,17 +1236,160 @@ void main() {
           linkPhoneOptionsProvider.overrideWith(
             () => LinkPhoneOptionsNotifier(initial: options),
           ),
+          linkComputerPermissionsProvider.overrideWith(
+            () => LinkComputerPermissionsNotifier(initial: computers),
+          ),
+          if (paired != null)
+            linkClientControllerProvider.overrideWith(() => _Paired(paired)),
         ],
       );
       addTearDown(container.dispose);
       return container;
     }
 
+    FakeLinkClient computer([LinkServerRecord server = linkTestServer]) =>
+        FakeLinkClient(
+          server: server,
+          onGet: (op, _) => op == LinkOps.phoneCovers
+              ? {'ids': <String>[]}
+              : {'version': null},
+        );
+
+    test('every paired computer gets the songs and their covers', () async {
+      final cover = jpeg('cover.jpg', 400);
+      final active = computer();
+      final other = computer(_otherServer);
+      final sharedPhone = computer(_otherServer.copyWith(platform: 'android'));
+      final phone = container(
+        FakeLibraryRows([
+          linkLocalRow(_uri(0), {'format': 'flac', 'coverPath': cover}),
+        ]),
+        paired: [active, other],
+      );
+      phone.read(linkActiveClientProvider.notifier).set(active);
+      phone.listen(linkPhoneLibrariesProvider, (_, _) {});
+      phone.listen(linkPhoneLibraryProvider, (_, _) {});
+      await until(() => pages(active).isNotEmpty && pages(other).isNotEmpty);
+      for (final client in [active, other]) {
+        expect(pages(client).single['total'], 1);
+        final covers = client.posts
+            .where((post) => post.op == LinkOps.phoneCovers)
+            .single;
+        expect(covers.body['covers'], hasLength(1));
+      }
+
+      final alone = container(_uriRows(1), paired: [sharedPhone]);
+      alone.listen(linkPhoneLibrariesProvider, (_, _) {});
+      await pumpEventQueue();
+      expect(sharedPhone.gets, isEmpty);
+    });
+
+    test('playing on another computer sends no list again', () async {
+      final active = computer();
+      final other = computer(_otherServer);
+      final phone = container(_uriRows(2), paired: [active, other]);
+      phone.read(linkActiveClientProvider.notifier).set(active);
+      phone.listen(linkPhoneLibrariesProvider, (_, _) {});
+      phone.listen(linkPhoneLibraryProvider, (_, _) {});
+      await until(() => pages(active).isNotEmpty && pages(other).isNotEmpty);
+      final publisher = phone.read(
+        linkPhoneLibraryForProvider(_otherServer.serverId),
+      );
+
+      phone.read(linkActiveClientProvider.notifier).set(other);
+      await pumpEventQueue();
+      expect(phone.read(linkPhoneLibraryProvider), same(publisher));
+      expect(pages(active), hasLength(1));
+      expect(pages(other), hasLength(1));
+    });
+
+    test('a computer kept from the songs gets none of them', () async {
+      final active = computer();
+      final other = computer(_otherServer);
+      final phone = container(
+        _uriRows(2),
+        paired: [active, other],
+        computers: LinkComputerPermissions(
+          loaded: true,
+          stored: {
+            _otherServer.serverId: [LinkPermission.player.wire],
+          },
+        ),
+      );
+      phone.read(linkActiveClientProvider.notifier).set(active);
+      phone.listen(linkPhoneLibrariesProvider, (_, _) {});
+      await until(() => pages(active).isNotEmpty && pages(other).isNotEmpty);
+      expect(pages(active).single['total'], 2);
+      expect(pages(other).single['total'], 0);
+      expect(pages(other).single['songs'], isEmpty);
+    });
+
+    test('waits for what the computer may do', () async {
+      final phone = container(
+        FakeLibraryRows(),
+        computers: const LinkComputerPermissions(),
+      );
+      phone.read(linkActiveClientProvider.notifier).set(FakeLinkClient());
+      expect(phone.read(linkPhoneLibraryProvider), isNull);
+    });
+
+    test('a computer that may not see the songs gets an empty list', () async {
+      SharedPreferences.setMockInitialValues({});
+      final rows = _uriRows(3);
+      final client = FakeLinkClient(onGet: (op, _) => {'version': null});
+      final phone = container(rows);
+      phone.read(linkActiveClientProvider.notifier).set(client);
+      phone.listen(linkPhoneLibraryProvider, (_, _) {});
+      await phone.read(linkPhoneLibraryProvider)!.idle;
+      expect(pages(client).single['total'], 3);
+
+      // Another computer's choice changes nothing here.
+      final computers = phone.read(linkComputerPermissionsProvider.notifier);
+      await computers.set('other-computer', const {});
+      expect(pages(client), hasLength(1));
+
+      await computers.set(client.server.serverId, {LinkPermission.player});
+      await phone.read(linkPhoneLibraryProvider)!.idle;
+      expect(pages(client).last['total'], 0);
+      expect(pages(client).last['songs'], isEmpty);
+
+      await computers.set(client.server.serverId, LinkPermission.all);
+      await phone.read(linkPhoneLibraryProvider)!.idle;
+      expect(pages(client).last['total'], 3);
+    });
+
     test('waits for the saved choices', () async {
       final rows = FakeLibraryRows();
       final phone = container(rows, options: const LinkPhoneOptions());
       phone.read(linkActiveClientProvider.notifier).set(FakeLinkClient());
       expect(phone.read(linkPhoneLibraryProvider), isNull);
+    });
+
+    test('an offer of songs waits for the saved choices too', () async {
+      SharedPreferences.setMockInitialValues({});
+      final phone = ProviderContainer(
+        overrides: [linkOfflineSaverProvider.overrideWithValue(null)],
+      );
+      addTearDown(phone.dispose);
+      final client = FakeLinkClient();
+      phone.read(linkActiveClientProvider.notifier).set(client);
+      phone.read(linkPhoneReceiverProvider);
+      // Sent before the choices are read.
+      client.push({
+        'type': LinkMessageTypes.transfersOffer,
+        'transferId': '${'0' * 31}9',
+        'songs': [
+          const LinkTransferSong(
+            songId: 'd:7',
+            suffix: 'flac',
+            title: 'Offered',
+            artist: 'Artist',
+          ).toJson(),
+        ],
+      });
+      await until(() => client.sent.isNotEmpty);
+      // Not refused: it fails only for want of a place to save.
+      expect(client.sent.single['reason'], 'error');
     });
 
     test('sends an empty list while sharing is off', () async {

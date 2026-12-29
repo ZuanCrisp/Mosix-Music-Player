@@ -7,6 +7,7 @@ import 'package:mosix/services/link/link_transfers.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
+import 'package:mosix/widgets/desktop/desktop_downloads_button.dart';
 import 'package:mosix/widgets/desktop/desktop_link_devices_sheet.dart';
 import 'package:mosix/widgets/link/link_transfer_tile.dart';
 import 'package:mosix/widgets/link/link_transfers_view.dart';
@@ -50,29 +51,32 @@ class DesktopLinkDevicesButton extends ConsumerWidget {
           ? colorScheme.primary
           : null,
       onPressed: () => showDesktopLinkDevicesSheet(context),
-      icon: progress == null
-          ? glyph
-          : SizedBox.square(
-              dimension: size,
-              child: Stack(
-                clipBehavior: Clip.none,
-                alignment: Alignment.center,
-                children: [
-                  Positioned.fill(
-                    left: -outset,
-                    top: -outset,
-                    right: -outset,
-                    bottom: -outset,
-                    child: LinkTransferRing(
-                      key: const ValueKey('desktop-link-transfers-ring'),
-                      value: progress,
-                      strokeWidth: 2,
+      icon: ToolbarGlyphFade(
+        shows: progress == null,
+        child: progress == null
+            ? glyph
+            : SizedBox.square(
+                dimension: size,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  alignment: Alignment.center,
+                  children: [
+                    Positioned.fill(
+                      left: -outset,
+                      top: -outset,
+                      right: -outset,
+                      bottom: -outset,
+                      child: LinkTransferRing(
+                        key: const ValueKey('desktop-link-transfers-ring'),
+                        value: progress,
+                        strokeWidth: 2,
+                      ),
                     ),
-                  ),
-                  glyph,
-                ],
+                    glyph,
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 }

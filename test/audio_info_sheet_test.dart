@@ -16,6 +16,7 @@ import 'package:mosix/services/playback_equalizer.dart';
 import 'package:mosix/services/saf_siblings.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/audio_info_sheet.dart';
+import 'package:mosix/widgets/motion/glyph_swap.dart';
 
 const _route = MethodChannel('com.zuancrisp.mosix/audio_route');
 
@@ -677,6 +678,13 @@ void main() {
       await tester.pump();
       expect(copied, hasLength(1));
       expect(find.text('Audio info copied'), findsOneWidget);
+      // The Material button swaps its glyph for a check on a spring.
+      expect(
+        find.byWidgetPredicate(
+          (widget) => widget is GlyphSwap && widget.value == false,
+        ),
+        mosix ? findsNothing : findsOneWidget,
+      );
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(find.text('Copy report'), findsOneWidget);
@@ -832,5 +840,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('USB audio · Current DAC'), 200);
     expect(find.text('USB audio · Stale DAC'), findsNothing);
+
+    // The same song is read again: its rows wait for the new answer.
+    playbackExclusiveStatus.value = ExclusiveOutputStatus.active;
+    await tester.pump();
+    expect(replies, hasLength(4));
+    expect(find.text('USB audio · Current DAC'), findsOneWidget);
+    replies.last.complete({
+      'mixerSampleRate': 96000,
+      'device': {'type': 'usb', 'name': 'Next DAC'},
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('USB audio · Next DAC'), findsOneWidget);
   });
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show ImageFilter;
 
@@ -7,8 +8,6 @@ import 'package:audio_service/audio_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:material_3_expressive/material_3_expressive.dart'
-    show M3EShapeKind;
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus, XFile;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -17,6 +16,7 @@ import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/page_transitions.dart';
+import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
 import 'package:mosix/utils/lyrics_timeline.dart';
@@ -24,6 +24,7 @@ import 'package:mosix/utils/text_direction.dart';
 import 'package:mosix/utils/widget_capture.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
+import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_shape.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_page_controls.dart';
@@ -32,8 +33,10 @@ import 'package:mosix/widgets/desktop/desktop_plain_row.dart'
 import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart'
     show DesktopSegmentedControl;
+import 'package:mosix/widgets/desktop/desktop_top_row.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart';
 import 'package:mosix/widgets/expressive_button.dart';
+import 'package:mosix/widgets/motion/selected_row_morph.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
@@ -151,6 +154,137 @@ Future<bool> saveShareCardWithSystemDialog(
     ) !=
     null;
 
+/// The stacked editor used by both share cards. A Mosix desktop lays
+/// lyrics beside the same preview instead.
+Widget buildShareCardEditor(
+  BuildContext context, {
+  required String title,
+  required Widget preview,
+  required List<Widget> controls,
+  required Key shareButtonKey,
+  required bool canShare,
+  required VoidCallback? onSave,
+  required VoidCallback? onShare,
+  bool saving = false,
+  bool sharing = false,
+}) {
+  final theme = Theme.of(context);
+  final tokens = context.tokens;
+  final l10n = context.l10n;
+  final style = ButtonStyle(
+    minimumSize: const WidgetStatePropertyAll(Size(64, 56)),
+    textStyle: WidgetStatePropertyAll(theme.textTheme.titleMedium),
+  );
+  const working = AppLoadingIndicator(size: 18, strokeWidth: 2);
+  return Scaffold(
+    appBar: DesktopTopRowBar(
+      bar: AppBar(
+        leading: AppIconButton(
+          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+          icon: const AppIcon(Icons.close),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        title: Text(title),
+      ),
+    ),
+    body: SafeArea(
+      top: false,
+      child: Column(
+        children: [
+          Expanded(
+            flex: 6,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                vertical: tokens.gapSm,
+                horizontal: tokens.gapMd,
+              ),
+              child: preview,
+            ),
+          ),
+          ...controls,
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              tokens.gapMd,
+              tokens.gapSm,
+              tokens.gapMd,
+              tokens.gapMd,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: ExpressiveButton(
+                    tonal: true,
+                    icon: saving
+                        ? working
+                        : const AppIcon(Icons.download_outlined),
+                    style: style,
+                    onPressed: onSave,
+                    child: Text(l10n.lyricsShareSave),
+                  ),
+                ),
+                if (canShare) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ExpressiveButton(
+                      key: shareButtonKey,
+                      icon: sharing ? working : const AppIcon(Icons.ios_share),
+                      style: style,
+                      onPressed: onShare,
+                      child: Text(l10n.lyricsShareAction),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Fit the preview to the available space. Only the full-size card
+/// inside the fitted box is captured, without rounded corners or shadow.
+Widget buildShareCardPreview(
+  BuildContext context, {
+  required GlobalKey cardKey,
+  required LyricsCardShape shape,
+  required String? artwork,
+  required Widget Function(BuildContext context, Color? coverColor) builder,
+}) {
+  final colors = Theme.of(context).colorScheme;
+  final radius = BorderRadius.circular(28);
+  return Center(
+    child: AspectRatio(
+      aspectRatio: shape.size.aspectRatio,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          boxShadow: [
+            BoxShadow(
+              color: colors.shadow.withValues(alpha: 0.22),
+              blurRadius: 24,
+              offset: const Offset(0, 10),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: FittedBox(
+            child: CoverSourceColorBuilder(
+              imageSource: artwork,
+              builder: (context, coverColor) => RepaintBoundary(
+                key: cardKey,
+                child: builder(context, coverColor),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// Reduced motion: the pickers change at once.
 const _still = AppMotionSpec(Duration.zero, Curves.linear);
 
@@ -224,6 +358,8 @@ Future<void> openLyricsShare(
         selected = row;
         break;
       }
+      // The player can show a romanization in the line's place.
+      if (selected < 0 && line.time == initial.time) selected = row;
       row++;
     }
   }
@@ -283,6 +419,9 @@ class _LyricsShareScreenState extends State<LyricsShareScreen> {
   /// The lower pane shows the style choices in place of the lines.
   bool _styling = false;
   bool _sharing = false;
+
+  /// Save, not Share, is the work [_sharing] waits on.
+  bool _saving = false;
 
   /// A one-line row: 56dp tall with a 2dp gap below.
   static const _rowExtent = 58.0;
@@ -363,7 +502,7 @@ class _LyricsShareScreenState extends State<LyricsShareScreen> {
     final name = widget.mediaItem.title
         .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_')
         .trim();
-    setState(() => _sharing = true);
+    setState(() => _sharing = _saving = true);
     try {
       final file = await _capture();
       if (file == null) return;
@@ -379,7 +518,7 @@ class _LyricsShareScreenState extends State<LyricsShareScreen> {
         showAppSnackBar(context, content: Text(l10n.lyricsShareError));
       }
     } finally {
-      if (mounted) setState(() => _sharing = false);
+      if (mounted) setState(() => _sharing = _saving = false);
     }
   }
 
@@ -414,175 +553,98 @@ class _LyricsShareScreenState extends State<LyricsShareScreen> {
   static Rect? _originOf(BuildContext? context) {
     final box = context?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return null;
-    return box.localToGlobal(Offset.zero) & box.size;
+    return AdaptiveUiScale.windowRectOf(context!, box);
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (isDesktopPlatform && context.isMosix) return _desktopPage(context);
-    final theme = Theme.of(context);
-    final tokens = context.tokens;
-    final l10n = context.l10n;
-    return Scaffold(
-      appBar: AppBar(
-        leading: AppIconButton(
-          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-          icon: const AppIcon(Icons.close),
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
-        title: Text(l10n.lyricsShareTitle),
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            Expanded(
-              flex: 6,
-              child: Padding(
-                // The wide card is limited by the width: keep it off the edges.
-                padding: EdgeInsets.symmetric(
-                  vertical: tokens.gapSm,
-                  horizontal: tokens.gapMd,
-                ),
-                child: _card(context),
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                tokens.gapLg,
-                tokens.gapSm,
-                tokens.gapLg,
-                tokens.gapSm,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: SettingsSegmentedChoice<bool>(
-                      options: [
-                        SettingsSegmentOption(
-                          value: false,
-                          label: l10n.lyricsSharePaneLines,
-                          icon: Icons.lyrics_outlined,
-                        ),
-                        SettingsSegmentOption(
-                          value: true,
-                          label: l10n.lyricsSharePaneStyle,
-                          icon: Icons.palette_outlined,
-                        ),
-                      ],
-                      selected: _styling,
-                      onChanged: (styling) =>
-                          setState(() => _styling = styling),
-                    ),
-                  ),
-                  SizedBox(width: tokens.gapMd),
-                  _SelectionCount(count: _selected.length),
-                ],
-              ),
-            ),
-            Expanded(
-              flex: 4,
-              // The list keeps its scroll position while the style shows.
-              child: IndexedStack(
-                index: _styling ? 1 : 0,
-                children: [
-                  _lineList(tokens),
-                  _StylePane(style: _style, onChanged: _restyle),
-                ],
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                tokens.gapMd,
-                tokens.gapSm,
-                tokens.gapMd,
-                tokens.gapMd,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: ExpressiveButton(
-                      tonal: true,
-                      icon: const AppIcon(Icons.download_outlined),
-                      style: _actionStyle(theme),
-                      onPressed: _selected.isEmpty || _sharing ? null : _save,
-                      child: Text(l10n.lyricsShareSave),
-                    ),
-                  ),
-                  if (widget.canShare) ...[
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: ExpressiveButton(
-                        key: _shareButtonKey,
-                        icon: const AppIcon(Icons.ios_share),
-                        style: _actionStyle(theme),
-                        onPressed: _selected.isEmpty || _sharing
-                            ? null
-                            : _share,
-                        child: Text(l10n.lyricsShareAction),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  static ButtonStyle _actionStyle(ThemeData theme) => ButtonStyle(
-    minimumSize: const WidgetStatePropertyAll(Size(64, 56)),
-    textStyle: WidgetStatePropertyAll(theme.textTheme.titleMedium),
+  Widget build(BuildContext context) => DesktopTopRowPage(
+    color: Theme.of(context).scaffoldBackgroundColor,
+    child: isDesktopPlatform && context.isMosix
+        ? _desktopPage(context)
+        : _page(context),
   );
 
-  /// The card as it will be shared, scaled to the room it is given.
-  Widget _card(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Center(
-      child: AspectRatio(
-        aspectRatio: _style.shape.size.aspectRatio,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(28),
-            boxShadow: [
-              BoxShadow(
-                color: colors.shadow.withValues(alpha: 0.22),
-                blurRadius: 24,
-                offset: const Offset(0, 10),
-              ),
-            ],
+  Widget _page(BuildContext context) {
+    final tokens = context.tokens;
+    final l10n = context.l10n;
+    final idle = _selected.isNotEmpty && !_sharing;
+    final busy = materialRefreshedLayout(context) && _sharing;
+    return buildShareCardEditor(
+      context,
+      title: l10n.lyricsShareTitle,
+      preview: _card(context),
+      shareButtonKey: _shareButtonKey,
+      canShare: widget.canShare,
+      onSave: idle ? _save : null,
+      onShare: idle ? _share : null,
+      saving: busy && _saving,
+      sharing: busy && !_saving,
+      controls: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            tokens.gapLg,
+            tokens.gapSm,
+            tokens.gapLg,
+            tokens.gapSm,
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(28),
-            child: FittedBox(
-              child: CoverSourceColorBuilder(
-                imageSource: widget.mediaItem.artUri?.toString(),
-                builder: (context, coverColor) => RepaintBoundary(
-                  key: _cardKey,
-                  child: LyricsShareCard(
-                    title: widget.mediaItem.title,
-                    artist: widget.mediaItem.artist ?? '',
-                    artUri: widget.mediaItem.artUri?.toString(),
-                    lines: _quoted,
-                    background: _style.background,
-                    shape: _style.shape,
-                    textSize: _style.textSize,
-                    align: _style.align,
-                    coverColor: coverColor,
-                    placeholder: context.l10n.lyricsShareSelectHint(
-                      lyricsShareMaxLines,
+          child: Row(
+            children: [
+              Expanded(
+                child: SettingsSegmentedChoice<bool>(
+                  options: [
+                    SettingsSegmentOption(
+                      value: false,
+                      label: l10n.lyricsSharePaneLines,
+                      icon: Icons.lyrics_outlined,
                     ),
-                  ),
+                    SettingsSegmentOption(
+                      value: true,
+                      label: l10n.lyricsSharePaneStyle,
+                      icon: Icons.palette_outlined,
+                    ),
+                  ],
+                  selected: _styling,
+                  onChanged: (styling) => setState(() => _styling = styling),
                 ),
               ),
-            ),
+              SizedBox(width: tokens.gapMd),
+              _SelectionCount(count: _selected.length),
+            ],
           ),
         ),
-      ),
+        Expanded(
+          flex: 4,
+          // The list keeps its scroll position while the style shows.
+          child: IndexedStack(
+            index: _styling ? 1 : 0,
+            children: [
+              _lineList(tokens),
+              _StylePane(style: _style, onChanged: _restyle),
+            ],
+          ),
+        ),
+      ],
     );
   }
+
+  Widget _card(BuildContext context) => buildShareCardPreview(
+    context,
+    cardKey: _cardKey,
+    shape: _style.shape,
+    artwork: widget.mediaItem.artUri?.toString(),
+    builder: (context, coverColor) => LyricsShareCard(
+      title: widget.mediaItem.title,
+      artist: widget.mediaItem.artist ?? '',
+      artUri: widget.mediaItem.artUri?.toString(),
+      lines: _quoted,
+      background: _style.background,
+      shape: _style.shape,
+      textSize: _style.textSize,
+      align: _style.align,
+      coverColor: coverColor,
+      placeholder: context.l10n.lyricsShareSelectHint(lyricsShareMaxLines),
+    ),
+  );
 
   /// A Mosix computer: the card beside one column with the lines, the
   /// style and the two actions, under the window's title bar row.
@@ -765,7 +827,7 @@ class _DesktopShareBar extends StatelessWidget {
               bottom: 0,
               start: desktopTitleBarInContentFor(context) && !fullScreen
                   ? controlsInset
-                  : 20,
+                  : math.max(20, DesktopWindowButtonRoom.leadingOf(context)),
               child: Center(child: button),
             ),
             child: DesktopGlyphButton(
@@ -1309,81 +1371,102 @@ class _LineChoice extends StatelessWidget {
       _still,
       mosix: MosixMotion.fast,
     );
+    Widget content(Color ink) => ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 56),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            AnimatedContainer(
+              duration: check.duration,
+              curve: check.curve,
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                color: selected ? colors.primary : null,
+                borderRadius: BorderRadius.circular(selected ? 8 : 12),
+                border: selected
+                    ? null
+                    : Border.all(color: colors.outline, width: 2),
+              ),
+              child: selected
+                  ? AppIcon(
+                      Icons.check_rounded,
+                      size: 18,
+                      color: colors.onPrimary,
+                    )
+                  : null,
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                line.text,
+                textDirection: strongTextDirection(line.text),
+                style:
+                    (line.background
+                            ? theme.textTheme.bodyMedium
+                            : theme.textTheme.bodyLarge)
+                        ?.copyWith(color: ink),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     return Padding(
       padding: EdgeInsets.only(bottom: last ? 0 : 2),
       child: MergeSemantics(
         child: Semantics(
           checked: selected,
-          // The container clips its own ink, so the press highlight follows
-          // the corners while they animate.
-          child: AnimatedContainer(
-            duration: reshape.duration,
-            curve: reshape.curve,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              color: selected
-                  ? colors.secondaryContainer
-                  : colors.surfaceContainerLow,
-              borderRadius: radius,
-            ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                onTap: onTap,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 56),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
+          child: materialRefreshedLayout(context)
+              // The queue's and lyrics editor's row: it gives under a press
+              // and eases its shape, fill and ink.
+              ? SelectedRowMorph(
+                  selected: selected,
+                  restShape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.vertical(
+                      top: first ? outer : inner,
+                      bottom: last ? outer : inner,
                     ),
-                    child: Row(
-                      children: [
-                        AnimatedContainer(
-                          duration: check.duration,
-                          curve: check.curve,
-                          width: 24,
-                          height: 24,
-                          decoration: BoxDecoration(
-                            color: selected ? colors.primary : null,
-                            borderRadius: BorderRadius.circular(
-                              selected ? 8 : 12,
-                            ),
-                            border: selected
-                                ? null
-                                : Border.all(color: colors.outline, width: 2),
-                          ),
-                          child: selected
-                              ? AppIcon(
-                                  Icons.check_rounded,
-                                  size: 18,
-                                  color: colors.onPrimary,
-                                )
-                              : null,
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Text(
-                            line.text,
-                            textDirection: strongTextDirection(line.text),
-                            style:
-                                (line.background
-                                        ? theme.textTheme.bodyMedium
-                                        : theme.textTheme.bodyLarge)
-                                    ?.copyWith(
-                                      color: selected
-                                          ? colors.onSecondaryContainer
-                                          : colors.onSurface,
-                                    ),
-                          ),
-                        ),
-                      ],
+                  ),
+                  selectedShape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.all(outer),
+                  ),
+                  restColor: colors.surfaceContainerLow,
+                  selectedColor: colors.secondaryContainer,
+                  onTap: onTap,
+                  builder: (context, selection) => content(
+                    Color.lerp(
+                      colors.onSurface,
+                      colors.onSecondaryContainer,
+                      selection,
+                    )!,
+                  ),
+                )
+              // The container clips its own ink, so the press highlight
+              // follows the corners while they animate.
+              : AnimatedContainer(
+                  duration: reshape.duration,
+                  curve: reshape.curve,
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? colors.secondaryContainer
+                        : colors.surfaceContainerLow,
+                    borderRadius: radius,
+                  ),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      onTap: onTap,
+                      child: content(
+                        selected
+                            ? colors.onSecondaryContainer
+                            : colors.onSurface,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          ),
         ),
       ),
     );
@@ -1448,7 +1531,6 @@ class LyricsShareCard extends StatelessWidget {
         Directionality.of(context);
     final song = _song(scheme, foreground, secondary);
     final brand = ShareCardBrand(foreground: foreground, light: light);
-    // Centered lines sit in the middle; others at the side they read from.
     final side = align == LyricsCardAlign.center
         ? Alignment.center
         : AlignmentDirectional.centerStart.resolve(cardDirection);
@@ -1560,7 +1642,7 @@ class LyricsShareCard extends StatelessWidget {
     return Row(
       children: [
         AppShapeClip(
-          kind: M3EShapeKind.cookie4Sided,
+          kind: AppShapes.lyrics,
           fallbackRadius: BorderRadius.circular(10),
           child: SizedBox.square(
             dimension: cover,

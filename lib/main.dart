@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:mosix/services/audio_file_open_service.dart';
 import 'package:audio_service/audio_service.dart' show AudioService;
 import 'package:crypto/crypto.dart';
-import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
@@ -16,32 +15,45 @@ import 'package:mosix/app.dart';
 import 'package:mosix/constants/app_info.dart';
 import 'package:mosix/controllers/extension_auth_launcher.dart';
 import 'package:mosix/l10n/supported_locales.dart';
+import 'package:mosix/models/app_icon_variant.dart';
 import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/theme_settings.dart';
+import 'package:mosix/lock_screen_main.dart';
+import 'package:mosix/providers/app_icon_provider.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
+import 'package:mosix/providers/lock_player_wiring.dart';
 import 'package:mosix/providers/media_kinds_wiring.dart';
+import 'package:mosix/providers/moving_cover_wiring.dart';
+import 'package:mosix/providers/system_search_wiring.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/theme_provider.dart';
+import 'package:mosix/providers/user_profile_provider.dart';
 import 'package:mosix/services/notification_service.dart';
 import 'package:mosix/services/platform_bridge.dart';
+import 'package:mosix/services/runtime_profile.dart';
 import 'package:mosix/services/share_intent_service.dart';
+import 'package:mosix/services/shell_navigation_service.dart';
+import 'package:mosix/services/startup_preferences.dart';
 import 'package:mosix/services/cover_cache_manager.dart';
 import 'package:mosix/services/track_artwork_folder.dart';
 import 'package:mosix/services/app_state_database.dart';
+import 'package:mosix/services/app_actions.dart';
 import 'package:mosix/services/app_navigation_service.dart';
 import 'package:mosix/services/app_orientation.dart';
 import 'package:mosix/services/activity_attachment.dart';
 import 'package:mosix/services/app_crash_service.dart';
+import 'package:mosix/services/app_icon_service.dart';
 import 'package:mosix/services/background_favorites.dart';
 import 'package:mosix/services/desktop_deep_links.dart';
 import 'package:mosix/services/desktop_diagnostics.dart';
 import 'package:mosix/services/desktop_library_watcher.dart';
+import 'package:mosix/services/frame_boost.dart';
 import 'package:mosix/services/media_kit_playback_deck.dart';
 import 'package:mosix/services/link/desktop/link_desktop_host.dart';
 import 'package:mosix/services/link/desktop/link_phone_playback.dart';
@@ -50,25 +62,36 @@ import 'package:mosix/services/link/features/link_remote_playback.dart';
 import 'package:mosix/services/link/link_client_api.dart';
 import 'package:mosix/services/link/link_source_presence.dart';
 import 'package:mosix/services/link/together/link_together_controller.dart';
+import 'package:mosix/services/library_search.dart';
+import 'package:mosix/services/lock_player_service.dart';
+import 'package:mosix/services/media_library_browser.dart';
 import 'package:mosix/services/music_player_service.dart';
 import 'package:mosix/services/playback_notification.dart';
 import 'package:mosix/services/player_widget_service.dart';
+import 'package:mosix/screens/library_hit_page.dart';
+import 'package:mosix/screens/outside_page.dart';
 import 'package:mosix/screens/now_playing_screen.dart';
+import 'package:mosix/theme/material_motion.dart' show MaterialMotionTier;
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/android_tv.dart';
+import 'package:mosix/utils/image_cache_utils.dart' show growDesktopImageCache;
 import 'package:mosix/utils/local_library_scan_prefs.dart';
 import 'package:mosix/utils/logger.dart';
+import 'package:mosix/utils/page_choices.dart';
 import 'package:mosix/utils/raster_snapshots.dart';
 import 'package:mosix/utils/view_display.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart'
     show desktopBindings, restoreDesktopSidebar;
 import 'package:mosix/widgets/desktop/desktop_inspector.dart'
     show bindDesktopFullScreenLyrics;
+import 'package:mosix/widgets/desktop/desktop_player_bar.dart'
+    show desktopMiniPlayerLyrics;
 import 'package:mosix/widgets/desktop/desktop_table_columns.dart'
     show restoreDesktopSongsColumns;
 import 'package:mosix/widgets/desktop/desktop_wheel_smoother.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart'
-    show listenDesktopWindowFullScreen;
+    show listenDesktopWindowFullScreen, loadDesktopWindowFrame;
+import 'package:mosix/widgets/opening/app_opening.dart';
 
 final _log = AppLogger('Main');
 _StartupBenchmark? _startupBenchmark;
@@ -95,6 +118,10 @@ class _DesktopBinding extends WidgetsFlutterBinding {
   }
 }
 
+/// Named by `LockPlayerActivity`, whose engine finds functions in this file only.
+@pragma('vm:entry-point')
+void lockScreenMain() => runLockScreen();
+
 void main() {
   if (const bool.fromEnvironment('CORE_BACKEND_STARTUP_BENCHMARK')) {
     _startupBenchmark = _StartupBenchmark();
@@ -108,7 +135,7 @@ void main() {
           : WidgetsFlutterBinding.ensureInitialized();
       // The preferences plugin answers without an Activity, so on Android
       // the load overlaps the Activity's creation.
-      final preferences = SharedPreferences.getInstance();
+      final preferences = loadStartupPreferences();
       // Desktop: log files and the unclean-exit marker, awaited before the
       // error hooks below start writing to them.
       final desktopDiagnostics = DesktopDiagnostics.initialize();
@@ -124,6 +151,7 @@ void main() {
         }
         await waitForActivityAttachment(binding);
         unawaited(RasterSnapshots.start());
+        startFrameBoost();
         // Overlap the install marker IPC with preferences and orientation.
         installMarker = PlatformBridge.ensureInstallMarker()
             .then<(InstallationState?, Object?)>(
@@ -137,6 +165,11 @@ void main() {
       // Asked after attachment, so an app a media browser started long
       // before it opens still reads the current wallpaper colors.
       final dynamicColors = DynamicColors.request();
+      // Count time spent loading settings and orientation against the
+      // palette's budget. A later answer still reaches the live theme.
+      final launchPalette = dynamicColors.settle(
+        const Duration(milliseconds: 100),
+      );
       // Awaited before runApp, which reports a failure once.
       final orientation = _initializeOrientation()..ignore();
       if (isDesktopPlatform) MediaKitPlaybackDeck.releaseOutputsOnExit();
@@ -171,6 +204,10 @@ void main() {
           'Unihan (Unicode Han Database)',
           'phrase-pinyin-data',
         ], await rootBundle.loadString('assets/licenses/romanization.txt'));
+        yield LicenseEntryWithLineBreaks(const [
+          'ListenBrainz icon',
+          'Simple Icons',
+        ], await rootBundle.loadString('assets/licenses/logos.txt'));
         yield LicenseEntryWithLineBreaks(const [
           'FFmpeg',
         ], await rootBundle.loadString('assets/licenses/ffmpeg.txt'));
@@ -223,7 +260,11 @@ void main() {
       };
 
       final prefs = await preferences;
+<<<<<<< HEAD
       await RepoNotifier.seedDefaultRegistry(prefs);
+=======
+      PageChoices.restore(prefs);
+>>>>>>> theirs
       var bootstrapSettings = loadBootstrapSettings(prefs);
       // The SAF check overlaps the install marker read. An installation
       // reset rewrites the settings, so its result is then replaced.
@@ -235,13 +276,16 @@ void main() {
         bootstrapSettings = loadBootstrapSettings(prefs);
         safValidation = _startSafTreeValidation(bootstrapSettings);
       }
+      final profile = RuntimeProfile.load(prefs);
       musicPlayerRuntime.configure(bootstrapSettings);
       installMediaKindPlayback();
       if (Platform.isAndroid) {
         AudioService.setAndroidBrowserStartHandler(_startBrowserPlayback);
       }
       if (isDesktopPlatform) {
+        unawaited(loadDesktopWindowFrame());
         restoreDesktopSidebar(prefs);
+        desktopMiniPlayerLyrics.value = PageChoices.miniPlayerLyrics;
         desktopBindings.restore(prefs);
         restoreDesktopSongsColumns(prefs);
       }
@@ -249,22 +293,20 @@ void main() {
       final initialSafValidation = safValidation == null
           ? null
           : _detectInitialSafAccessLoss(safValidation);
-      final runtimeProfile = await _resolveRuntimeProfile(prefs);
+      final runtimeProfile = await profile;
       _configureImageCache(runtimeProfile);
       await orientation;
       // Usually answered by now, so the first frame has the final theme. Only
       // a Material theme with dynamic color uses the answer.
       if (bootstrapTheme.style != AppThemeStyle.mosix &&
           bootstrapTheme.useDynamicColor) {
-        await dynamicColors.settle(const Duration(milliseconds: 100));
+        await launchPalette;
       }
-
       runApp(
         ProviderScope(
           overrides: [
-            lowEndDeviceProvider.overrideWithValue(
-              runtimeProfile.disableOverscrollEffects,
-            ),
+            lowEndDeviceProvider.overrideWithValue(runtimeProfile.lowEnd),
+            materialMotionTierProvider.overrideWithValue(runtimeProfile.motion),
             deviceSupportsBackdropBlurProvider.overrideWithValue(
               runtimeProfile.enableBackdropBlur,
             ),
@@ -274,11 +316,18 @@ void main() {
               !Platform.isAndroid || runtimeProfile.enableBackdropBlur,
             ),
             initialSettingsProvider.overrideWithValue(bootstrapSettings),
+            initialProfilePreferencesProvider.overrideWithValue(prefs),
             initialSafValidationProvider.overrideWithValue(
               initialSafValidation,
             ),
             initialThemeSettingsProvider.overrideWithValue(bootstrapTheme),
             initialDynamicColorsProvider.overrideWithValue(dynamicColors),
+            openingIconProvider.overrideWithValue(
+              AppIconVariant.fromId(prefs.getString(kOpeningIconKey)),
+            ),
+            openingShownProvider.overrideWithValue(
+              Platform.isAndroid ? AppIconService.instance.openingShown : null,
+            ),
             // While the paired desktop plays in the phone's place, the
             // player screens show and drive it; on the desktop, the phone
             // it follows.
@@ -286,6 +335,13 @@ void main() {
               (ref) =>
                   ref.watch(linkRemotePlaybackProvider) ??
                   ref.watch(linkFollowedPhonePlaybackProvider),
+            ),
+            // Songs picked on the desktop go to the chosen phone, also
+            // before it plays in the desktop's place.
+            pickRemotePlaybackProvider.overrideWith(
+              (ref) =>
+                  ref.watch(linkRemotePlaybackProvider) ??
+                  ref.watch(linkPickPhonePlaybackProvider),
             ),
             // Playing together, this phone sounds while its screens show
             // the computer: its volume controls stay its own.
@@ -307,8 +363,11 @@ void main() {
             ),
           ],
           child: EagerInitialization(
-            child: MosixApp(
-              disableOverscrollEffects: runtimeProfile.disableOverscrollEffects,
+            child: FrameBoostScrolls(
+              child: MosixApp(
+                disableOverscrollEffects:
+                    runtimeProfile.disableOverscrollEffects,
+              ),
             ),
           ),
         ),
@@ -317,6 +376,40 @@ void main() {
       // Waits until startup settles, then analyzes how songs sound for
       // Autoplay. Media browsers that start without the app shell skip it.
       musicPlayerRuntime.startSongAnalysis();
+      if (Platform.isAndroid) {
+        unawaited(AppActionService.instance.answerAssistant(_playForAssistant));
+      }
+      unawaited(
+        AppActionService.instance.initialize(
+          onAction: _runAppAction,
+          onPlay: (query, extras) async {
+            await restorePersistedPlaybackSession();
+            final handler = await initMusicPlayer();
+            if (await handler.playSpoken(query, extras)) return true;
+            if (Platform.isAndroid) {
+              query.trim().isEmpty
+                  ? ShellNavigationService.requestTab(ShellTab.library)
+                  : _openSearch(query: query);
+            }
+            return false;
+          },
+          onContinue: (title, artist, position) async {
+            await restorePersistedPlaybackSession();
+            final handler = await initMusicPlayer();
+            if (await handler.continueSong(title, artist, position)) return;
+            ShellNavigationService.requestSearch(
+              query: '$title $artist',
+              atLaunch: true,
+            );
+          },
+          onSearch: (query) => _openSearch(query: query),
+          onOpen: _openSearchResult,
+          onPage: openNotificationLink,
+          onNotice: NotificationService().receiveTap,
+        ),
+      );
+      NotificationService().onOpen = (link) =>
+          unawaited(openNotificationLink(link));
       if (Platform.isAndroid || Platform.isIOS) {
         unawaited(
           PlayerWidgetService.instance.initialize((command) async {
@@ -345,6 +438,53 @@ void main() {
       unawaited(AppCrashService.recordRuntimeError(error, stack));
     },
   );
+}
+
+void _openSearch({String? query, bool identify = false}) {
+  // Now Playing or another page over the shell would cover Search.
+  AppNavigationService.rootNavigatorKey.currentState?.popUntil(
+    (route) => route.isFirst,
+  );
+  ShellNavigationService.requestSearch(
+    query: query,
+    identify: identify,
+    atLaunch: true,
+  );
+}
+
+/// Plays the song, or shows the album, artist or playlist, a result of the
+/// system's search names. One gone from the Library is searched for instead.
+Future<bool> _openSearchResult(String id) async {
+  final hit = MediaLibraryBrowser.parseSearchId(id);
+  if (hit == null) return false;
+  if (hit.kind == LibrarySearchKind.songs) {
+    await restorePersistedPlaybackSession();
+    final handler = await initMusicPlayer();
+    if (await handler.playBrowserItem(id)) return true;
+  } else {
+    final found = await musicPlayerRuntime.browser.found(id);
+    if (found != null) return openLibraryHit(found);
+  }
+  _openSearch(query: hit.title);
+  return true;
+}
+
+Future<bool> _runAppAction(AppAction action) async {
+  switch (action) {
+    case AppAction.search || AppAction.recognize:
+      _openSearch(identify: action == AppAction.recognize);
+      return true;
+    case AppAction.shuffle || AppAction.loved:
+      await restorePersistedPlaybackSession();
+      final handler = await initMusicPlayer();
+      final played = await handler.playBrowserItem(
+        action == AppAction.shuffle
+            ? MediaLibraryBrowser.shuffleId
+            : MediaLibraryBrowser.playLovedId,
+      );
+      if (!played) ShellNavigationService.requestTab(ShellTab.library);
+      return played;
+  }
 }
 
 // Opt-in release measurement. The ordinary startup path owns initialization;
@@ -455,10 +595,24 @@ Future<void> _startBackgroundPlayback() async {
     );
     installMediaKindPlayback();
     AudioService.setAndroidBrowserStartHandler(_startBrowserPlayback);
+    unawaited(AppActionService.instance.answerAssistant(_playForAssistant));
     await _startBrowserPlayback();
   } catch (error, stack) {
     _log.e('Failed to start playback without the app open', error, stack);
   }
+}
+
+/// Plays what an assistant asks for from the Library, with or without the app
+/// open. Unlike a spoken request it never opens Search.
+Future<({String title, String artist})?> _playForAssistant(
+  String query,
+  Map<String, dynamic> extras,
+) async {
+  await restorePersistedPlaybackSession();
+  final handler = await initMusicPlayer();
+  if (!await handler.playSpoken(query, extras)) return null;
+  final song = handler.mediaItem.value;
+  return (title: song?.title ?? '', artist: song?.artist ?? '');
 }
 
 Future<void> _startBrowserPlayback() async {
@@ -477,8 +631,6 @@ Future<void> _initializeOrientation() async {
   if (Platform.isAndroid && !isAndroidTv) return;
   await setAppOrientation();
 }
-
-const _runtimeProfileTierKey = 'runtime_profile_tier_v1';
 
 /// Returns whether a restored-installation reset started, which may have
 /// rewritten the stored settings.
@@ -511,7 +663,7 @@ Future<bool> _prepareAndroidInstallationState(
       'installation-bound settings',
     );
     await resetRestoredInstallationSettings(prefs);
-    await prefs.remove(_runtimeProfileTierKey);
+    await RuntimeProfile.clearForRestore(prefs);
     await prefs.remove(localLibraryLastScannedAtKey);
     await AppStateDatabase.instance.clearPendingQueueAfterInstallationRestore();
   } catch (e) {
@@ -554,95 +706,24 @@ Future<bool?> _detectInitialSafAccessLoss(
   return !accessible;
 }
 
-Future<_RuntimeProfile> _resolveRuntimeProfile(SharedPreferences prefs) async {
-  final cachedTier = prefs.getString(_runtimeProfileTierKey);
-  if (cachedTier != null) {
-    final cached = _RuntimeProfile.fromTier(cachedTier);
-    if (cached != null) return cached;
-  }
-
-  const defaults = _RuntimeProfile.standard();
-
-  if (!Platform.isAndroid) {
-    await prefs.setString(_runtimeProfileTierKey, defaults.tier);
-    return defaults;
-  }
-
-  try {
-    final androidInfo = await DeviceInfoPlugin().androidInfo;
-    final isArm32Only = androidInfo.supported64BitAbis.isEmpty;
-    final isLowRamDevice =
-        androidInfo.isLowRamDevice || androidInfo.physicalRamSize <= 2500;
-
-    final profile = (isArm32Only || isLowRamDevice)
-        ? const _RuntimeProfile.low()
-        : androidInfo.physicalRamSize >= 6000
-        ? const _RuntimeProfile.high()
-        : defaults;
-    await prefs.setString(_runtimeProfileTierKey, profile.tier);
-    return profile;
-  } catch (e) {
-    debugPrint('Failed to resolve runtime profile: $e');
-    return defaults;
-  }
-}
-
-void _configureImageCache(_RuntimeProfile runtimeProfile) {
+void _configureImageCache(RuntimeProfile runtimeProfile) {
   final imageCache = PaintingBinding.instance.imageCache;
   // Keep memory cache bounded so cover-heavy pages don't retain too many
   // full-resolution images simultaneously.
   imageCache.maximumSize = runtimeProfile.imageCacheMaximumSize;
   imageCache.maximumSizeBytes = runtimeProfile.imageCacheMaximumSizeBytes;
+  _fitImageCacheToWindow();
 }
 
-class _RuntimeProfile {
-  final String tier;
-  final int imageCacheMaximumSize;
-  final int imageCacheMaximumSizeBytes;
-  final bool disableOverscrollEffects;
-  final bool enableBackdropBlur;
-
-  const _RuntimeProfile._({
-    required this.tier,
-    required this.imageCacheMaximumSize,
-    required this.imageCacheMaximumSizeBytes,
-    required this.disableOverscrollEffects,
-    required this.enableBackdropBlur,
-  });
-
-  const _RuntimeProfile.low()
-    : this._(
-        tier: 'low',
-        imageCacheMaximumSize: 120,
-        imageCacheMaximumSizeBytes: 24 << 20,
-        disableOverscrollEffects: true,
-        enableBackdropBlur: false,
-      );
-
-  const _RuntimeProfile.standard()
-    : this._(
-        tier: 'standard',
-        imageCacheMaximumSize: 240,
-        imageCacheMaximumSizeBytes: 60 << 20,
-        disableOverscrollEffects: false,
-        enableBackdropBlur: false,
-      );
-
-  const _RuntimeProfile.high()
-    : this._(
-        tier: 'high',
-        imageCacheMaximumSize: 320,
-        imageCacheMaximumSizeBytes: 80 << 20,
-        disableOverscrollEffects: false,
-        enableBackdropBlur: true,
-      );
-
-  static _RuntimeProfile? fromTier(String tier) => switch (tier) {
-    'low' => const _RuntimeProfile.low(),
-    'standard' => const _RuntimeProfile.standard(),
-    'high' => const _RuntimeProfile.high(),
-    _ => null,
-  };
+/// On a computer the window's size sets how many covers show at once.
+void _fitImageCacheToWindow() {
+  if (!isDesktopPlatform) return;
+  final window = WidgetsBinding.instance.platformDispatcher.implicitView;
+  if (window == null) return;
+  growDesktopImageCache(
+    PaintingBinding.instance.imageCache,
+    window.physicalSize,
+  );
 }
 
 class EagerInitialization extends ConsumerStatefulWidget {
@@ -663,12 +744,15 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
   bool _autoScanTriggeredOnLaunch = false;
   StreamSubscription<void>? _verificationNotificationSubscription;
   StreamSubscription<void>? _extensionAuthCallbackSubscription;
-  DesktopDeepLinks? _desktopDeepLinks;
+  DesktopDeepLinks? _deepLinks;
   DesktopLibraryWatcher? _desktopLibraryWatcher;
   ProviderSubscription<bool>? _desktopLibraryWatchSub;
   ProviderSubscription<List<LocalLibrarySource>>? _desktopLibrarySourcesSub;
   ProviderSubscription<Object?>? _stationMovesSub;
   void Function()? _browserStartsUndo;
+  ProviderSubscription<Object?>? _movingCoverSub;
+  List<ProviderSubscription<Object?>> _lockPlayerSubs = const [];
+  SystemSearchSync? _systemSearch;
 
   @override
   void initState() {
@@ -687,8 +771,9 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
             (_) => unawaited(_completeExtensionCallback()),
           );
       // After the callback subscription, so a launch URL is not missed.
+      _deepLinks = DesktopDeepLinks(handleCallbacks: isDesktopPlatform)
+        ..start();
       if (isDesktopPlatform) {
-        _desktopDeepLinks = DesktopDeepLinks()..start();
         listenDesktopWindowFullScreen();
         bindDesktopFullScreenLyrics();
         // Starts the Mosix Link server when the owner turned it on.
@@ -702,6 +787,18 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
       installAppPodcastChapters(ref);
       _stationMovesSub = watchStationMoves(ref);
       _browserStartsUndo = noteBrowserStarts(ref);
+      if (Platform.isAndroid) {
+        LockPlayerService.instance.calm =
+            ref.read(materialMotionTierProvider) == MaterialMotionTier.low;
+        _lockPlayerSubs = watchLockPlayer(ref);
+      }
+      if (Platform.isIOS) {
+        _movingCoverSub = watchMovingCover(ref);
+        _systemSearch = SystemSearchSync(
+          ref,
+          strings: () => appLocalizationsFor(ref.read(settingsProvider).locale),
+        );
+      }
     });
   }
 
@@ -714,10 +811,15 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
     _localLibraryWarmupTimer?.cancel();
     _verificationNotificationSubscription?.cancel();
     _extensionAuthCallbackSubscription?.cancel();
-    unawaited(_desktopDeepLinks?.dispose());
+    unawaited(_deepLinks?.dispose());
     _desktopLibraryWatchSub?.close();
     _stationMovesSub?.close();
     _browserStartsUndo?.call();
+    _movingCoverSub?.close();
+    for (final subscription in _lockPlayerSubs) {
+      subscription.close();
+    }
+    _systemSearch?.dispose();
     _stopDesktopLibraryWatcher();
     NotificationService().verificationNotifications.setHandler(null);
     super.dispose();
@@ -725,6 +827,7 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
 
   @override
   void didChangeMetrics() {
+    _fitImageCacheToWindow();
     _logRefreshRate();
     refreshAppOrientationForDisplay();
   }
@@ -793,9 +896,9 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
   void didHaveMemoryPressure() {
     // OS memory pressure: drop decoded bitmaps (disk caches stay intact) and
     // ask the native backend to release disposable runtimes and caches.
-    final imageCache = PaintingBinding.instance.imageCache;
-    imageCache.clear();
-    imageCache.clearLiveImages();
+    // Forgetting the live ones frees nothing: a shown cover keeps its pixels
+    // and the next request would decode a second copy.
+    PaintingBinding.instance.imageCache.clear();
     if (CoverCacheManager.isInitialized) {
       CoverCacheManager.instance.store.emptyMemoryCache();
     }
@@ -830,7 +933,6 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
     }
   }
 
-  /// Desktop watches library folders unless automatic scans are off.
   static bool _desktopLibraryWatchEnabled(AppSettings settings) =>
       settings.localLibraryEnabled && settings.localLibraryAutoScan != 'off';
 
@@ -900,6 +1002,16 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
     if (!settings.localLibraryEnabled) return;
     if (settings.localLibraryAutoScan == 'off') return;
 
+    if (isDesktopPlatform) {
+      // The desktop backend only answers a scan once this has set it up.
+      try {
+        await ref.read(extensionProvider.notifier).ensureInitialized();
+      } catch (_) {
+        // Reported by _initializeExtensions; the scan shows its own error.
+      }
+      if (!mounted) return;
+    }
+
     final libraryState = ref.read(localLibraryProvider);
     if (libraryState.isScanning) return;
 
@@ -936,6 +1048,12 @@ class _EagerInitializationState extends ConsumerState<EagerInitialization>
     }
 
     await ref.read(localLibraryProvider.notifier).scanAllSources(notify: false);
+    if (!mounted || ref.read(localLibraryProvider).scanWasCancelled) return;
+    try {
+      await ref.read(downloadHistoryProvider.notifier).removeConfirmedOrphans();
+    } catch (e) {
+      debugPrint('Failed to check the download history: $e');
+    }
   }
 
   Future<void> _initializeAppServices() async {

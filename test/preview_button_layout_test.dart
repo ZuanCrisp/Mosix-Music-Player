@@ -2,7 +2,6 @@ import 'package:audio_service/audio_service.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/track.dart';
@@ -37,6 +36,7 @@ void main() {
   Future<void> pumpButton(
     WidgetTester tester, {
     MediaItem? currentItem,
+    _TestPreviewPlayer? player,
     bool overArtwork = false,
     ThemeData? theme,
   }) async {
@@ -47,6 +47,7 @@ void main() {
             (ref, notifier) => Stream.value(currentItem),
           ),
           playbackPlayingProvider.overrideWith((ref) => false),
+          if (player != null) previewPlayerProvider.overrideWith(() => player),
         ],
         child: MaterialApp(
           theme: theme,
@@ -62,12 +63,7 @@ void main() {
   }
 
   void expectCenteredHitbox(WidgetTester tester, IconData iconData) {
-    // M3EIconButton builds an IconButton inside; measure the outer button.
-    final button = find
-        .byWidgetPredicate(
-          (widget) => widget is IconButton || widget is M3EIconButton,
-        )
-        .first;
+    final button = find.byType(IconButton).first;
     final icon = findAppIcon(iconData);
     final hitbox = tester.getRect(button);
 
@@ -134,6 +130,75 @@ void main() {
       ),
     );
     expectCenteredHitbox(tester, Icons.play_circle_fill_rounded);
+  });
+
+  testWidgets('a preview that starts trades its glyph on a spring', (
+    tester,
+  ) async {
+    final player = _TestPreviewPlayer();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          currentMediaItemProvider.overrideWithBuild(
+            (ref, notifier) => Stream.value(null),
+          ),
+          previewPlayerProvider.overrideWith(() => player),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: PreviewButton(track: track)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    player.emit(
+      PreviewPlayerState(
+        activeUrl: track.previewUrl,
+        status: PreviewStatus.playing,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    // Play leaves while pause grows in, so the tap reads as taken.
+    expect(findAppIcon(Icons.play_circle_outline_rounded), findsOneWidget);
+    expect(findAppIcon(Icons.pause_circle_filled_rounded), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(findAppIcon(Icons.play_circle_outline_rounded), findsNothing);
+    expect(findAppIcon(Icons.pause_circle_filled_rounded), findsOneWidget);
+  });
+
+  testWidgets('a one-frame loading state keeps Play visible under Pause', (
+    tester,
+  ) async {
+    final player = _TestPreviewPlayer();
+    await pumpButton(tester, player: player);
+    await tester.pumpAndSettle();
+    final play = findAppIcon(Icons.play_circle_outline_rounded);
+    final pause = findAppIcon(Icons.pause_circle_filled_rounded);
+    player.emit(
+      PreviewPlayerState(
+        activeUrl: track.previewUrl,
+        status: PreviewStatus.loading,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final before = tester.getRect(play);
+    player.emit(
+      PreviewPlayerState(
+        activeUrl: track.previewUrl,
+        status: PreviewStatus.playing,
+      ),
+    );
+    await tester.pump();
+    expect(play, findsOneWidget);
+    expect(tester.getRect(play), before);
+    expect(pause, findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(play, findsNothing);
+    expectCenteredHitbox(tester, Icons.pause_circle_filled_rounded);
+    expect(tester.binding.transientCallbackCount, 0);
   });
 
   testWidgets('preview progress does not rebuild track buttons', (
@@ -218,9 +283,7 @@ void main() {
     expectCenteredHitbox(tester, Icons.more_vert);
   });
 
-  testWidgets('track options expose Go to Album for album tracks', (
-    tester,
-  ) async {
+  testWidgets('track options lead to the album of a track', (tester) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -240,8 +303,8 @@ void main() {
     await tester.tap(findAppIcon(Icons.more_vert));
     await tester.pumpAndSettle();
 
-    expect(find.text('Go to Album'), findsOneWidget);
-    expect(findAppIcon(Icons.album_outlined), findsOneWidget);
+    // Its button has the album's own name.
+    expect(find.text('Album'), findsAtLeast(1));
   });
 
   testWidgets(

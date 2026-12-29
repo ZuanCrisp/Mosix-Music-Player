@@ -93,8 +93,11 @@ extension _DownloadQueueProgress on DownloadQueueNotifier {
       }
     }
 
+    final checked = queue.withSessionChecks(allProgress['checking_sessions']);
     if (replacements != null) {
-      state = queue.withItemReplacements(replacements);
+      state = checked.withItemReplacements(replacements);
+    } else if (!identical(checked, queue)) {
+      state = checked;
     }
 
     if (hasFinalizingItem && finalizingTrackName != null) {
@@ -115,6 +118,8 @@ extension _DownloadQueueProgress on DownloadQueueNotifier {
         _notificationService.showDownloadFinalizing(
           trackName: finalizingTrackName,
           artistName: safeArtistName,
+          run: _run,
+          songs: _iosRunSongs,
         );
       }
       return;
@@ -134,12 +139,13 @@ extension _DownloadQueueProgress on DownloadQueueNotifier {
             (selectedProgress['bytes_total'] as num?)?.toInt() ?? 0;
         final backendStatus =
             selectedProgress['status'] as String? ?? 'downloading';
+        // Several at once are named by their count, and have no one artist.
         final trackName = downloadingCount == 1
             ? firstDownloading.track.name
-            : '$downloadingCount downloads';
+            : _notificationService.downloadingCountLabel(downloadingCount);
         final artistName = downloadingCount == 1
             ? firstDownloading.track.artistName
-            : 'Downloading...';
+            : '';
 
         int notifProgress = bytesReceived;
         int notifTotal = bytesTotal;
@@ -167,11 +173,19 @@ extension _DownloadQueueProgress on DownloadQueueNotifier {
               queueCount: queuedCount,
             )) {
           final safeNotifTotal = notifTotal > 0 ? notifTotal : 1;
+          final pace = downloadPace(state.items);
           _notificationService.showDownloadProgress(
             trackName: trackName,
             artistName: artistName,
             progress: notifProgress,
             total: safeNotifTotal,
+            run: _run,
+            downloads: downloadingCount,
+            firstTrack: firstDownloading.track.name,
+            speedMBps: pace.speedMBps,
+            timeLeft: pace.left,
+            coverUrl: firstDownloading.track.coverUrl ?? '',
+            songs: _iosRunSongs,
           );
         }
 
@@ -188,6 +202,15 @@ extension _DownloadQueueProgress on DownloadQueueNotifier {
       }
     }
   }
+
+  DownloadRun get _run => downloadRun(
+    finished: _completedInSession + _failedInSession,
+    items: state.items,
+  );
+
+  List<RunSong>? get _iosRunSongs => Platform.isIOS
+      ? _runSongs.changed(state.items, limit: NotificationService.iosRunSongs)
+      : null;
 
   void _maybeUpdateAndroidDownloadService({
     required String trackName,
@@ -216,11 +239,16 @@ extension _DownloadQueueProgress on DownloadQueueNotifier {
       total: total,
       queueCount: queueCount,
       status: status,
+      run: _run,
+      songs: _runSongs.changed(state.items, limit: 18),
     ).catchError((_) {});
   }
 
   void _stopProgressPolling() {
     _progressPoller.stop();
     _progressTracker.reset();
+    if (ref.mounted && state.checkingSessions.isNotEmpty) {
+      state = state.withSessionChecks(null);
+    }
   }
 }

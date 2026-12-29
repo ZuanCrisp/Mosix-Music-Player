@@ -1,28 +1,72 @@
 part of 'setup_screen.dart';
 
+/// The pages of setup on Android TV.
 extension _SetupScreenSteps on _SetupScreenState {
-  /// Expressive FABs keep their icon leading and show loading in its place.
-  Widget _buildExpressiveFab(ColorScheme colorScheme) {
-    final isLastStep = _currentStep >= _totalSteps - 1;
-    return MaterialExpressiveScope(
-      child: isLastStep
-          ? M3EExtendedFab(
-              label: context.l10n.setupGetStarted,
-              icon: _isLoading
-                  ? AppLoadingIndicator(size: 24, color: colorScheme.onPrimary)
-                  : const AppIcon(Icons.check),
-              color: M3EFabColor.primaryFilled,
-              onPressed: _isLoading || _selectedDirectory == null
-                  ? null
-                  : _completeSetup,
-            )
-          : M3EExtendedFab(
-              label: context.l10n.setupNext,
-              icon: const AppIcon(Icons.arrow_forward),
-              onPressed: !_isLoading && _isStepCompleted(_currentStep)
-                  ? _nextPage
-                  : null,
+  /// The step count in a ring that fills on a spring as setup goes on.
+  Widget _buildStepRing(ColorScheme colorScheme) {
+    final progress = (_currentStep + 1) / _totalSteps;
+    final stepMotion = AppMotion.spatial(
+      context,
+      const AppMotionSpec(Duration.zero, Curves.linear),
+    );
+    return SizedBox(
+      width: 48,
+      height: 48,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Expressive steps fill on a spring around a wavy
+          // ring; the fallback jumps straight to the step.
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: progress),
+            duration: stepMotion.duration,
+            curve: stepMotion.curve,
+            builder: (context, value, _) => AppProgressIndicator.circular(
+              wavy: false,
+              value: value,
+              strokeWidth: 4,
+              trackColor: colorScheme.surfaceContainerHighest,
+              color: colorScheme.primary,
+              strokeCap: StrokeCap.round,
             ),
+          ),
+          Center(
+            child: Text(
+              '${_currentStep + 1}/$_totalSteps',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Back and the step ring above the steps.
+  Widget _buildStepHeader(ColorScheme colorScheme) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      child: Row(
+        children: [
+          if (_currentStep > 0)
+            AppIconButton.filledTonal(
+              onPressed: _prevPage,
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+              icon: const Icon(Icons.arrow_back),
+              style: IconButton.styleFrom(
+                backgroundColor: colorScheme.surfaceContainerHighest,
+                foregroundColor: colorScheme.onSurfaceVariant,
+              ),
+            )
+          else
+            const SizedBox(width: 48),
+          const Spacer(),
+          _buildStepRing(colorScheme),
+        ],
+      ),
     );
   }
 
@@ -36,6 +80,8 @@ extension _SetupScreenSteps on _SetupScreenState {
         final logoSize = (shortestSide * 0.24).clamp(80.0, 104.0);
         final titleGap = (shortestSide * 0.06).clamp(16.0, 32.0);
         final subtitleGap = (shortestSide * 0.04).clamp(8.0, 16.0);
+        // The bottom padding balances the header, so the content sits at the
+        // screen's centre.
         const totalPadding = 48.0 + _headerHeight;
         final minContentHeight = constraints.maxHeight > totalPadding
             ? constraints.maxHeight - totalPadding
@@ -110,8 +156,6 @@ extension _SetupScreenSteps on _SetupScreenState {
         final titleGap = (shortestSide * 0.06).clamp(16.0, 32.0);
         final descriptionGap = (shortestSide * 0.04).clamp(8.0, 16.0);
         final actionGap = (shortestSide * 0.09).clamp(20.0, 48.0);
-        // Desktop already centers setup in a narrow column, so the inset
-        // follows this step's width rather than the window's.
         final inset = wideInsetForWidth(
           constraints.maxWidth,
           contentMaxWidth: 560,
@@ -179,6 +223,7 @@ extension _SetupScreenSteps on _SetupScreenState {
   ) {
     return ListView.builder(
       controller: _languageScrollController,
+      // The end keeps the last language clear of the floating Next button.
       padding: EdgeInsets.fromLTRB(24 + inset, 0, 24 + inset, 80),
       itemCount: languages.length,
       itemBuilder: (context, index) {
@@ -269,102 +314,6 @@ extension _SetupScreenSteps on _SetupScreenState {
     );
   }
 
-  Widget _buildStorageStep(ColorScheme colorScheme) {
-    return _StepLayout(
-      title: context.l10n.setupStorageRequired,
-      description: context.l10n.setupStorageDescription,
-      icon: Icons.folder,
-      child: _storagePermissionGranted
-          ? _SuccessCard(
-              text: context.l10n.setupStorageGranted,
-              colorScheme: colorScheme,
-            )
-          : ExpressiveButton(
-              tonal: true,
-              onPressed: _requestStoragePermission,
-              icon: const Icon(Icons.folder_open),
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 16,
-                ),
-              ),
-              child: Text(context.l10n.setupGrantPermission),
-            ),
-    );
-  }
-
-  Widget _buildNotificationStep(ColorScheme colorScheme) {
-    return _StepLayout(
-      title: context.l10n.setupNotificationEnable,
-      description: context.l10n.setupNotificationBackgroundDescription,
-      icon: Icons.notifications,
-      child: _notificationPermissionGranted
-          ? _SuccessCard(
-              text: context.l10n.setupNotificationGranted,
-              colorScheme: colorScheme,
-            )
-          : _notificationPermissionSkipped
-          ? _SuccessCard(
-              text: context.l10n.setupNotificationSkipped,
-              colorScheme: colorScheme,
-              icon: Icons.notifications_off_outlined,
-              neutral: true,
-            )
-          : Column(
-              children: [
-                ExpressiveButton(
-                  tonal: true,
-                  onPressed: _requestNotificationPermission,
-                  icon: const Icon(Icons.notifications_active),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 16,
-                    ),
-                  ),
-                  child: Text(context.l10n.setupEnableNotifications),
-                ),
-                ExpressiveButton(
-                  text: true,
-                  onPressed: () async {
-                    _setState(() => _notificationPermissionSkipped = true);
-                    await _saveProgress();
-                  },
-                  child: Text(context.l10n.setupSkipForNow),
-                ),
-              ],
-            ),
-    );
-  }
-
-  Widget _buildNearbyStep(ColorScheme colorScheme) {
-    return _StepLayout(
-      title: context.l10n.setupNearbyEnable,
-      description: context.l10n.setupNearbyDescription,
-      icon: Icons.devices,
-      // No Skip: Android 17 blocks Link and network storage without it.
-      // A refusal still enables Next, so nobody is stuck here.
-      child: _nearbyGranted
-          ? _SuccessCard(
-              text: context.l10n.setupNearbyGranted,
-              colorScheme: colorScheme,
-            )
-          : ExpressiveButton(
-              tonal: true,
-              onPressed: _requestNearbyDevices,
-              icon: const Icon(Icons.wifi_find),
-              style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 16,
-                ),
-              ),
-              child: Text(context.l10n.setupNearbyEnable),
-            ),
-    );
-  }
-
   Widget _buildDirectoryStep(ColorScheme colorScheme) {
     return _StepLayout(
       title: context.l10n.setupFolderChoose,
@@ -388,6 +337,13 @@ extension _SetupScreenSteps on _SetupScreenState {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
+                // Says what else choosing this folder does, once it does.
+                subtitle: _folderIsOwnChoice
+                    ? Text(
+                        context.l10n.setupFolderLibraryNote,
+                        style: TextStyle(color: colorScheme.onSurfaceVariant),
+                      )
+                    : null,
                 trailing: AppIconButton(
                   tooltip: context.l10n.setupChangeFolderTooltip,
                   icon: const Icon(Icons.edit),
@@ -408,7 +364,6 @@ extension _SetupScreenSteps on _SetupScreenState {
               ),
               child: Text(context.l10n.setupSelectFolder),
             ),
-          const ExtensionStorageSetting(),
         ],
       ),
     );
@@ -419,6 +374,8 @@ class _StepLayout extends StatelessWidget {
   final String title;
   final String description;
   final IconData icon;
+
+  /// The step's action or what it has settled.
   final Widget child;
 
   const _StepLayout({
@@ -439,8 +396,8 @@ class _StepLayout extends StatelessWidget {
         final titleGap = (shortestSide * 0.06).clamp(16.0, 32.0);
         final descriptionGap = (shortestSide * 0.04).clamp(8.0, 16.0);
         final actionGap = (shortestSide * 0.09).clamp(20.0, 48.0);
-        // Extra bottom padding offsets the 80dp header above the PageView so
-        // the content sits at the optical center of the full screen.
+        // The bottom padding balances the header, so the content sits at the
+        // screen's centre.
         const totalPadding = 48.0 + _headerHeight;
         final minContentHeight = constraints.maxHeight > totalPadding
             ? constraints.maxHeight - totalPadding
@@ -495,57 +452,6 @@ class _StepLayout extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-}
-
-class _SuccessCard extends StatelessWidget {
-  final String text;
-  final ColorScheme colorScheme;
-
-  final IconData icon;
-
-  /// A plain card for a step that was skipped rather than granted.
-  final bool neutral;
-
-  const _SuccessCard({
-    required this.text,
-    required this.colorScheme,
-    this.icon = Icons.check_circle,
-    this.neutral = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final foreground = neutral
-        ? colorScheme.onSurfaceVariant
-        : colorScheme.onPrimaryContainer;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: neutral
-            ? colorScheme.surfaceContainerHighest
-            : colorScheme.primaryContainer,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: foreground),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontWeight: neutral ? FontWeight.w500 : FontWeight.bold,
-                color: foreground,
-              ),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

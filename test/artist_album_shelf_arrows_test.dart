@@ -1,4 +1,6 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -101,6 +103,15 @@ void main() {
     required List<ArtistAlbum> albums,
     required bool mosix,
     Size size = const Size(430, 900),
+    List<Track> topTracks = const [
+      Track(
+        id: 'example-song',
+        name: 'Example Song',
+        artistName: 'Example Artist',
+        albumName: 'Example Album',
+        duration: 180,
+      ),
+    ],
   }) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = size;
@@ -121,15 +132,7 @@ void main() {
             artistId: 'example-artist',
             artistName: 'Example Artist',
             albums: albums,
-            topTracks: const [
-              Track(
-                id: 'example-song',
-                name: 'Example Song',
-                artistName: 'Example Artist',
-                albumName: 'Example Album',
-                duration: 180,
-              ),
-            ],
+            topTracks: topTracks,
           ),
         ),
       ),
@@ -138,6 +141,41 @@ void main() {
   }
 
   for (final mosix in [false, true]) {
+    testWidgets('a title of two lines shows whole (Mosix: $mosix)', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      const name = 'An Example Album With a Rather Long Name (Edit) - Single';
+      // The albums themselves have no shelf in the Material style.
+      final shelf = ValueKey(mosix ? 'artist-albums' : 'artist-singles');
+      await open(
+        tester,
+        mosix: mosix,
+        size: mosix ? const Size(430, 900) : const Size(800, 1280),
+        albums: [
+          ArtistAlbum(
+            id: 'long',
+            name: name,
+            releaseDate: '2020-01-01',
+            totalTracks: 10,
+            albumType: mosix ? 'album' : 'single',
+            artists: 'Example Artist',
+          ),
+        ],
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(shelf),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final title = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.byKey(shelf), matching: find.text(name)),
+      );
+      expect(title.didExceedMaxLines, isTrue);
+      expect(title.size.height, title.getMaxIntrinsicHeight(title.size.width));
+    });
+
     testWidgets('a long shelf opens every album in a grid (Mosix: $mosix)', (
       tester,
     ) async {
@@ -149,15 +187,16 @@ void main() {
           album(0, 'single'),
         ],
       );
-      final albums = find.byKey(const ValueKey('artist-albums'));
+      final albums = find.byKey(
+        ValueKey(mosix ? 'artist-albums' : 'artist-album-carousel'),
+      );
       await tester.scrollUntilVisible(
         albums,
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      final showAll = mosix
-          ? find.bySemanticsLabel('Show all Albums')
-          : find.text('Show all');
+      // A chevron after the heading on a phone in both styles.
+      final showAll = find.bySemanticsLabel('Show all Albums');
       expect(showAll, findsWidgets);
       await tester.ensureVisible(showAll.first);
       await tester.pump(const Duration(seconds: 1));
@@ -191,12 +230,156 @@ void main() {
       albums: [for (var i = 0; i < 2; i++) album(i, 'album')],
     );
     await tester.scrollUntilVisible(
-      find.byKey(const ValueKey('artist-albums')),
+      find.byKey(const ValueKey('artist-album-carousel')),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Show all'), findsNothing);
+    expect(find.bySemanticsLabel('Show all Albums'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 1));
   });
+
+  List<Track> songs(int count) => [
+    for (var i = 0; i < count; i++)
+      Track(
+        id: 'song-$i',
+        name: 'Song $i',
+        artistName: 'Example Artist',
+        albumName: 'Example Album',
+        duration: 180,
+      ),
+  ];
+
+  for (final mosix in [false, true]) {
+    testWidgets('distant artist shelves reserve their space before building '
+        'covers and keep their position (Mosix: $mosix)', (tester) async {
+      debugDesktopPlatformOverride = false;
+      await open(
+        tester,
+        mosix: mosix,
+        size: const Size(390, 740),
+        albums: [
+          for (final type in ['album', 'single', 'compilation'])
+            for (var i = 0; i < 12; i++) album(i, type),
+        ],
+        topTracks: songs(12),
+      );
+      final page = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      final end = page.maxScrollExtent;
+      final lastShelf = find.byKey(
+        const ValueKey('artist-compilations'),
+        skipOffstage: false,
+      );
+      final row = find.descendant(
+        of: lastShelf,
+        matching: find.byType(Scrollable, skipOffstage: false),
+        skipOffstage: false,
+      );
+      final covers = find.byWidgetPredicate(
+        (widget) => switch (widget.key) {
+          ValueKey<String>(:final value) => value.startsWith('compilation-'),
+          _ => false,
+        },
+        skipOffstage: false,
+      );
+      expect(covers, findsNothing);
+      expect(row, findsNothing);
+      page.jumpTo(end);
+      await tester.pump();
+      expect(row, findsOneWidget);
+      expect(covers, findsWidgets);
+      expect(page.maxScrollExtent, end);
+      final horizontal = tester.state<ScrollableState>(row).position;
+      horizontal.jumpTo(200);
+      await tester.pump();
+      page.jumpTo(0);
+      await tester.pump();
+      page.jumpTo(end);
+      await tester.pump();
+      expect(tester.state<ScrollableState>(row).position.pixels, 200);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
+
+  Finder pagerButton(String tooltip) => find.byWidgetPredicate(
+    (widget) => widget is IconButton && widget.tooltip == tooltip,
+  );
+
+  bool enabled(WidgetTester tester, Finder button) =>
+      tester.widget<IconButton>(button).onPressed != null;
+
+  for (final (look, desktop, mosix) in [
+    ('Material computer', true, false),
+    ('Material tablet', false, false),
+    ('Mosix computer', true, true),
+  ]) {
+    testWidgets('Popular past one page steps with arrows by its heading '
+        '($look)', (tester) async {
+      debugDesktopPlatformOverride = desktop;
+      await open(
+        tester,
+        mosix: mosix,
+        size: const Size(1280, 1600),
+        albums: [album(0, 'album')],
+        topTracks: songs(24),
+      );
+      final back = pagerButton('Scroll back');
+      final forward = pagerButton('Scroll forward');
+      if (!desktop || mosix) {
+        expect(forward, findsNothing);
+        expect(back, findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 1));
+        return;
+      }
+      // Beside the heading, clear of the rows below it.
+      final heading = tester.getRect(find.text('Popular'));
+      expect(tester.getCenter(forward).dy, closeTo(heading.center.dy, 1));
+      expect(
+        tester.getRect(forward).bottom,
+        lessThan(tester.getRect(find.text('Song 0')).top),
+      );
+      expect(enabled(tester, back), isFalse);
+      expect(enabled(tester, forward), isTrue);
+      expect(find.text('Song 5'), findsNothing);
+
+      Future<void> click(Finder button) async {
+        await tester.tap(button, kind: PointerDeviceKind.mouse);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
+
+      await click(forward);
+      expect(find.text('Song 5'), findsOneWidget);
+      expect(find.text('Song 0'), findsNothing);
+      expect(enabled(tester, back), isTrue);
+
+      for (final first in [10, 15, 20]) {
+        await click(forward);
+        expect(find.text('Song $first'), findsOneWidget);
+      }
+      expect(enabled(tester, forward), isFalse);
+
+      await click(back);
+      expect(find.text('Song 15'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Five songs fill one page beside the portrait and need no arrows.
+      await tester.pumpWidget(const SizedBox());
+      await open(
+        tester,
+        mosix: false,
+        size: const Size(1280, 1600),
+        albums: [album(0, 'album')],
+        topTracks: songs(5),
+      );
+      expect(forward, findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    });
+  }
 }

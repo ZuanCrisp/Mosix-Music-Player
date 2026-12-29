@@ -15,6 +15,7 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/animation_utils.dart';
+import 'package:mosix/widgets/collection_hero/album_row.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/error_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -198,7 +199,8 @@ void main() {
             }
             // Cover placeholders belong to the real desktop header, so a
             // phone-sized duplicate must not push the rows down while loading.
-            expect(placeholder.top, lessThan(60));
+            // A Material group box adds its 4dp inset above the first row.
+            expect(placeholder.top, lessThan(64));
             expect(tester.takeException(), isNull);
             await tester.pumpWidget(const SizedBox.shrink());
           },
@@ -216,7 +218,10 @@ void main() {
           child: const ArtistScreenSkeleton(showCoverHeader: false),
         );
         final context = tester.element(find.byType(ArtistScreenSkeleton));
-        final side = artistAlbumTileSize(context);
+        // Material opens with the row whose album in turn is the largest.
+        final side = mosix
+            ? artistAlbumTileSize(context)
+            : AlbumRow.sideFor(width - 2 * PageColumn.marginOf(context));
         final covers = find.byWidgetPredicate(
           (widget) =>
               widget is SkeletonBox &&
@@ -303,7 +308,7 @@ void main() {
       pending.complete();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('No tracks found'), findsOneWidget);
+      expect(find.text('No songs found'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
       // A Mosix computer says it in a gray line, not a red card.
       expect(find.byType(ErrorCard), mosix ? findsNothing : findsOneWidget);

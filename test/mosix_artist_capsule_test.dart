@@ -2,6 +2,8 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassBackdropGroup;
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
@@ -64,6 +66,56 @@ void main() {
       ),
     );
   }
+
+  testWidgets('the glass over an artist reads the page once', (tester) async {
+    debugDesktopPlatformOverride = false;
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: MosixTheme.build(Brightness.dark),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: MosixArtistSurface(
+              imageSource: null,
+              child: CustomScrollView(
+                slivers: [
+                  MosixArtistHeader(
+                    name: 'Artist',
+                    showTitle: false,
+                    artwork: const ColoredBox(color: Colors.grey),
+                    actions: const [Text('Shuffle')],
+                    toolbarActions: [
+                      HeaderCircleButton(
+                        icon: CupertinoIcons.square_arrow_up,
+                        tooltip: 'Share',
+                        onPressed: () {},
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    BackdropKey? keyOf(Finder glass) =>
+        BackdropGroup.of(tester.element(glass))?.backdropKey;
+    Object? groupOf(Finder glass) => tester
+        .element(glass)
+        .findAncestorWidgetOfExactType<GlassBackdropGroup>();
+    final back = findByTooltip('Back');
+    final share = find.byType(MosixActionCapsule);
+    expect(keyOf(back), isNotNull);
+    expect(keyOf(back), same(keyOf(share)));
+    expect(groupOf(back), isNotNull);
+    expect(groupOf(back), same(groupOf(share)));
+    // The toolbar scrolls over these and must see them.
+    final action = find.text('Shuffle');
+    expect(keyOf(action), isNot(same(keyOf(back))));
+    expect(groupOf(action), isNot(same(groupOf(back))));
+  });
 
   for (final desktop in [true, false]) {
     final platform = desktop ? 'desktop' : 'mobile';

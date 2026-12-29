@@ -1,22 +1,19 @@
-import 'dart:math' show Random;
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/home_pin.dart';
-import 'package:mosix/models/track.dart';
-import 'package:mosix/providers/collection_track_sort_provider.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
-import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
+import 'package:mosix/widgets/collection_queue_actions.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
+import 'package:mosix/widgets/desktop/hover_play_button.dart';
 import 'package:mosix/widgets/home_pin_action.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
 
-/// Opens the menu of [playlist] in the Mosix sidebar at [position]: play
-/// and shuffle, then open, rename and pin, then delete. [onDeleted] runs
+/// Opens the menu of [playlist] in the sidebar at [position]: play,
+/// shuffle and queue, then open, rename and pin, then delete. [onDeleted] runs
 /// once the playlist is gone.
 void showSidebarPlaylistMenu(
   BuildContext context,
@@ -28,44 +25,53 @@ void showSidebarPlaylistMenu(
 }) {
   final l10n = context.l10n;
   final root = Navigator.of(context, rootNavigator: true).context;
+  // The sidebar row can disappear while the dialog is open.
   final collections = ref.read(libraryCollectionsProvider.notifier);
+  showDesktopPlaylistMenu(
+    context,
+    ref,
+    playlist,
+    position,
+    pinContext: root,
+    onOpen: onOpen,
+    onRename: (name) => collections.renamePlaylist(playlist.id, name),
+    onDelete: () async {
+      final confirmed = await showAppConfirmDialog(
+        root,
+        title: l10n.collectionDeletePlaylist,
+        message: l10n.collectionDeletePlaylistsMessage(1),
+        confirmLabel: l10n.dialogDelete,
+        destructive: true,
+        cancelIsDefault: true,
+        errorConfirm: true,
+      );
+      if (!confirmed) return;
+      await collections.deletePlaylists([playlist.id]);
+      onDeleted();
+      if (!root.mounted) return;
+      showAppSnackBar(root, content: Text(l10n.collectionPlaylistsDeleted(1)));
+    },
+  );
+}
 
-  /// The playlist's songs in the order its page lists them.
-  Future<List<Track>> songs() async {
-    await collections.ensurePlaylistLoaded(playlist.id);
-    final entries =
-        ref
-            .read(libraryCollectionsProvider)
-            .playlistById(playlist.id)
-            ?.tracks ??
-        const <CollectionTrackEntry>[];
-    final sort =
-        ref.read(collectionTrackSortsProvider)[playlistTrackSortKey(
-          playlist.id,
-        )] ??
-        CollectionTrackSort.custom;
-    return [
-      for (final entry in sortCollectionEntries(entries, sort)) entry.track,
-    ];
-  }
+/// Shared by the sidebar and Library. Each owns its selection and confirms
+/// deletion of the appropriate playlists.
+void showDesktopPlaylistMenu(
+  BuildContext context,
+  WidgetRef ref,
+  UserPlaylistCollection playlist,
+  Offset position, {
+  BuildContext? pinContext,
+  required VoidCallback onOpen,
+  required Future<void> Function(String name) onRename,
+  required VoidCallback onDelete,
+}) {
+  final l10n = context.l10n;
+  final root = Navigator.of(context, rootNavigator: true).context;
 
   Future<void> play({required bool shuffle}) async {
     try {
-      final tracks = await songs();
-      if (tracks.isEmpty) return;
-      final player = ref.read(musicPlayerControllerProvider);
-      final playback = ref.read(playbackProvider.notifier);
-      if (shuffle) {
-        // Shuffle turns on after a song starts, as on the playlist's page.
-        await playback.playTrackList(
-          tracks,
-          startIndex: Random().nextInt(tracks.length),
-        );
-        await player.setShuffle(true);
-      } else {
-        await player.setShuffle(false);
-        await playback.playTrackList(tracks);
-      }
+      await playSavedPlaylist(ref, playlist.id, shuffle: shuffle);
     } catch (error) {
       if (root.mounted) showCannotOpenFileSnackBar(root, error);
     }
@@ -74,19 +80,32 @@ void showSidebarPlaylistMenu(
   showContextMenu(
     context,
     position: position,
+    subject: MenuSubject(
+      title: playlist.name,
+      subtitle: l10n.tracksCount(playlist.trackCount),
+      art: playlist.coverImagePath ?? playlist.firstSongCover,
+      icon: Icons.queue_music,
+    ),
     groups: [
       [
         ContextMenuAction(
           icon: Icons.play_arrow_rounded,
           label: l10n.tooltipPlay,
+          kind: MenuKind.play,
           onSelected: () => play(shuffle: false),
         ),
         if (ref.read(playerUiEnabledProvider))
           ContextMenuAction(
             icon: Icons.shuffle,
             label: l10n.actionShuffle,
+            kind: MenuKind.shuffle,
             onSelected: () => play(shuffle: true),
           ),
+        ...trackListQueueActions(
+          root,
+          ref,
+          () => savedPlaylistTracks(ref, playlist.id),
+        ),
       ],
       [
         ContextMenuAction(
@@ -97,6 +116,8 @@ void showSidebarPlaylistMenu(
         ContextMenuAction(
           icon: Icons.edit_outlined,
           label: l10n.collectionRenamePlaylist,
+          kind: MenuKind.rename,
+          hosted: true,
           onSelected: () async {
             final name = await promptPlaylistName(
               root,
@@ -104,13 +125,11 @@ void showSidebarPlaylistMenu(
               confirmLabel: l10n.dialogSave,
               initialName: playlist.name,
             );
-            final trimmed = name?.trim() ?? '';
-            if (trimmed.isEmpty) return;
-            await collections.renamePlaylist(playlist.id, trimmed);
+            if (name != null) await onRename(name);
           },
         ),
         homePinMenuAction(
-          root,
+          pinContext ?? context,
           ref,
           HomePin.playlist(id: playlist.id, name: playlist.name),
         ),
@@ -119,26 +138,9 @@ void showSidebarPlaylistMenu(
         ContextMenuAction(
           icon: Icons.delete_outline,
           label: l10n.collectionDeletePlaylist,
+          kind: MenuKind.asks,
           destructive: true,
-          onSelected: () async {
-            final confirmed = await showAppConfirmDialog(
-              root,
-              title: l10n.collectionDeletePlaylist,
-              message: l10n.collectionDeletePlaylistsMessage(1),
-              confirmLabel: l10n.dialogDelete,
-              destructive: true,
-              cancelIsDefault: true,
-              errorConfirm: true,
-            );
-            if (!confirmed) return;
-            await collections.deletePlaylists([playlist.id]);
-            onDeleted();
-            if (!root.mounted) return;
-            showAppSnackBar(
-              root,
-              content: Text(l10n.collectionPlaylistsDeleted(1)),
-            );
-          },
+          onSelected: onDelete,
         ),
       ],
     ],

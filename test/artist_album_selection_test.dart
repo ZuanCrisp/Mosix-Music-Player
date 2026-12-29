@@ -11,6 +11,7 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/animation_utils.dart';
+import 'package:mosix/widgets/collection_hero/album_row.dart';
 import 'package:mosix/widgets/desktop/desktop_scroll_arrows.dart';
 import 'package:mosix/widgets/selection_bottom_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -84,6 +85,20 @@ Future<void> _click(
     buttons: secondary ? kSecondaryButton : kPrimaryButton,
   );
   await gesture.up();
+  await tester.pumpAndSettle();
+}
+
+/// A hold selects on a Mosix shelf; in the Material row it opens the album's
+/// menu, as on a phone.
+Future<void> _holdToSelect(
+  WidgetTester tester,
+  int index, {
+  required bool mosix,
+}) async {
+  await tester.longPress(_card(index));
+  await tester.pumpAndSettle();
+  if (mosix) return;
+  await tester.tap(find.text('Select Albums...'));
   await tester.pumpAndSettle();
 }
 
@@ -208,6 +223,24 @@ void main() {
       // Mosix's highlights row scrolls too; the albums are the last shelf.
       final shelf = find.byType(DesktopScrollArrows).last;
       final list = find.descendant(of: shelf, matching: find.byType(ListView));
+      if (!mosix) {
+        // The row of covers gives way to a shelf, which opens at the album
+        // picked: the third of 24.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await _click(tester, 2);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        expect(
+          tester.widget<ListView>(list).controller!.offset,
+          greaterThan(0),
+        );
+        expect(_card(2).hitTestable(), findsOneWidget);
+        expect(_card(1).hitTestable(), findsOneWidget);
+        await _click(tester, 2);
+        expect(find.byType(SelectionBottomBar), findsNothing);
+        expect(find.byType(ArtistAlbumStrip), findsOneWidget);
+        await _disposeArtist(tester);
+        return;
+      }
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       await mouse.addPointer(location: Offset.zero);
@@ -248,8 +281,7 @@ void main() {
     ) async {
       debugDesktopPlatformOverride = false;
       await _pumpArtist(tester, mosix: mosix);
-      await tester.longPress(_card(2));
-      await tester.pumpAndSettle();
+      await _holdToSelect(tester, 2, mosix: mosix);
       _expectSelection(tester, {2});
       await tester.tap(_card(3));
       await tester.pumpAndSettle();
@@ -262,8 +294,7 @@ void main() {
     ) async {
       debugDesktopPlatformOverride = false;
       await _pumpArtist(tester, mosix: mosix);
-      await tester.longPress(_card(2));
-      await tester.pumpAndSettle();
+      await _holdToSelect(tester, 2, mosix: mosix);
       SelectionBottomBar bar() =>
           tester.widget<SelectionBottomBar>(find.byType(SelectionBottomBar));
       expect(bar().allSelected, isFalse);

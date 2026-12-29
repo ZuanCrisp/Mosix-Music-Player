@@ -4,25 +4,37 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/radio_provider.dart';
+import 'package:mosix/services/radio/radio_genres.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/cover_caption.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
-import 'package:mosix/widgets/desktop/desktop_row_grid.dart';
 import 'package:mosix/widgets/desktop/desktop_scroll_arrows.dart';
+import 'package:mosix/widgets/desktop/hover_play_button.dart'
+    show DesktopCoverHover;
+import 'package:mosix/widgets/expressive_pressable.dart';
+import 'package:mosix/widgets/motion/glyph_swap.dart';
 import 'package:mosix/widgets/now_playing_indicator.dart';
+import 'package:mosix/widgets/radio/media_wall.dart' show mediaMarkShade;
 import 'package:mosix/widgets/radio/radio_common.dart';
 import 'package:mosix/widgets/radio/radio_services.dart';
+import 'package:mosix/widgets/radio/radio_station_logo.dart';
 import 'package:mosix/widgets/radio/radio_station_tile.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/shelf_tile_ink.dart';
 import 'package:mosix/widgets/sliver_layout_info_builder.dart';
+import 'package:mosix/widgets/track_card.dart' show materialTileCoverRadius;
 
 const _presetGap = 8.0;
 const _presetArt = 44.0;
 const _presetMinWidth = 168.0;
+
+/// Narrower than this, a preset's name breaks inside a word, so a row too
+/// tight for two takes one.
+const _presetNarrowWidth = 150.0;
 
 double _presetHeight(BuildContext context) =>
     math.max(_presetArt, MediaQuery.textScalerOf(context).scale(40)) + 16;
@@ -36,9 +48,11 @@ Color _presetFill(BuildContext context) => context.isMosix
 
 SliverGridDelegate _presetDelegate(BuildContext context, double width) =>
     SliverGridDelegateWithFixedCrossAxisCount(
-      crossAxisCount: ((width + _presetGap) / (_presetMinWidth + _presetGap))
-          .floor()
-          .clamp(2, 6),
+      crossAxisCount: width < 2 * _presetNarrowWidth + _presetGap
+          ? 1
+          : ((width + _presetGap) / (_presetMinWidth + _presetGap))
+                .floor()
+                .clamp(2, 6),
       mainAxisSpacing: _presetGap,
       crossAxisSpacing: _presetGap,
       mainAxisExtent: _presetHeight(context),
@@ -105,55 +119,102 @@ class RadioPresetTile extends ConsumerWidget {
         : colors.onSecondaryContainer;
     void menu(Offset position) =>
         showRadioStationMenu(context, ref, station, position: position);
+    void tap() => playOrToggleRadioStation(
+      context,
+      ref,
+      station,
+      among: among,
+      current: current,
+    );
+    void hold() => menu(contextMenuOriginOf(context) ?? Offset.zero);
+    // The preset's animated foreground changes every frame, its logo stays.
+    final artwork = RadioStationArtwork(station: station, size: _presetArt);
+    Widget content(Color foreground) => Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 12, 8),
+      child: Row(
+        children: [
+          artwork,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              station.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: foreground,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (current) ...[
+            const SizedBox(width: 8),
+            NowPlayingIndicator(playing: playback.isPlaying, color: foreground),
+          ],
+        ],
+      ),
+    );
     return Semantics(
       button: true,
       selected: current,
       label: station.name,
       excludeSemantics: true,
-      child: _StationMenuRegion(
+      child: RadioStationMenuRegion(
         menu: menu,
-        child: Material(
-          color: fill,
-          borderRadius: _presetRadius(context),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => playOrToggleRadioStation(
-              context,
-              ref,
-              station,
-              among: among,
-              current: current,
-            ),
-            onLongPress: () =>
-                menu(contextMenuOriginOf(context) ?? Offset.zero),
-            child: Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 12, 8),
-              child: Row(
-                children: [
-                  RadioStationArtwork(station: station, size: _presetArt),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      station.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: foreground,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  if (current) ...[
-                    const SizedBox(width: 8),
-                    NowPlayingIndicator(
-                      playing: playback.isPlaying,
-                      color: foreground,
-                    ),
-                  ],
-                ],
+        child: materialRefreshedLayout(context)
+            ? _PresetSurface(
+                current: current,
+                onTap: tap,
+                onLongPress: hold,
+                builder: content,
+              )
+            : Material(
+                color: fill,
+                borderRadius: _presetRadius(context),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: tap,
+                  onLongPress: hold,
+                  child: content(foreground),
+                ),
               ),
-            ),
-          ),
+      ),
+    );
+  }
+}
+
+/// A preset in the refreshed Material look: it gives under a press as the
+/// shelf tiles do, and eases into and out of its on-air fill.
+class _PresetSurface extends StatelessWidget {
+  const _PresetSurface({
+    required this.current,
+    required this.onTap,
+    required this.onLongPress,
+    required this.builder,
+  });
+
+  final bool current;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+  final Widget Function(Color foreground) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final ease = AppMotion.effects(
+      context,
+      const AppMotionSpec(Duration.zero, Curves.linear),
+    );
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: current ? 1 : 0),
+      duration: ease.duration,
+      curve: ease.curve,
+      builder: (context, lit, _) => ExpressivePressable(
+        color: Color.lerp(_presetFill(context), colors.secondaryContainer, lit),
+        shape: RoundedRectangleBorder(borderRadius: _presetRadius(context)),
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: builder(
+          Color.lerp(colors.onSurface, colors.onSecondaryContainer, lit)!,
         ),
       ),
     );
@@ -199,10 +260,15 @@ class _PresetSkeleton extends StatelessWidget {
 }
 
 /// The side of a station card in a shelf. A Mosix computer takes the
-/// reference app's 204pt station tiles, 20 apart.
+/// reference app's 204pt station tiles, 20 apart; Material Home's 148 on a
+/// phone or a tablet and 168 on a computer.
 double radioCardSize(BuildContext context) => isDesktopPlatform
     ? (context.isMosix ? 204 : 168)
-    : (context.isMosix ? 160 : 128);
+    : context.isMosix
+    ? 160
+    : materialRefreshedLayout(context)
+    ? 148
+    : 128;
 
 double _cardGap(BuildContext context) => !context.isMosix
     ? 12
@@ -211,7 +277,9 @@ double _cardGap(BuildContext context) => !context.isMosix
     : 16;
 
 BorderRadius _cardRadius(BuildContext context) => BorderRadius.circular(
-  !context.isMosix
+  materialRefreshedLayout(context)
+      ? materialTileCoverRadius
+      : !context.isMosix
       ? context.tokens.radiusCover
       : isDesktopPlatform
       ? 6
@@ -281,12 +349,27 @@ class RadioStationShelf extends StatelessWidget {
 }
 
 /// One station of a shelf: its icon, its name and where it broadcasts from.
-class RadioStationCard extends ConsumerWidget {
+class RadioStationCard extends _StationTile {
   const RadioStationCard({
+    super.key,
+    required super.station,
+    required super.among,
+    required super.size,
+    super.inRecents,
+  }) : super(caption: _Caption.details);
+}
+
+enum _Caption { details, name, none }
+
+/// A station's shelf card and logo tiles use the same playback and menu
+/// gestures. Keep the picture outside the press builder.
+abstract class _StationTile extends ConsumerWidget {
+  const _StationTile({
     super.key,
     required this.station,
     required this.among,
     required this.size,
+    required this.caption,
     this.inRecents = false,
   });
 
@@ -294,6 +377,14 @@ class RadioStationCard extends ConsumerWidget {
   final List<RadioStation> among;
   final double size;
   final bool inRecents;
+  final _Caption caption;
+
+  String _place(BuildContext context) {
+    final about = station.country.isNotEmpty
+        ? station.country
+        : radioTagLabel(radioStationGenres(station).firstOrNull ?? '');
+    return about.isEmpty ? context.l10n.libraryLiveRadio : about;
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -301,12 +392,20 @@ class RadioStationCard extends ConsumerWidget {
     final colors = theme.colorScheme;
     final playback = ref.watch(radioStationPlaybackProvider(station.id));
     final current = playback.isCurrent;
-    // Where it broadcasts from, else what it plays.
-    final about = station.country.isNotEmpty
-        ? station.country
-        : radioTagLabel(station.tags.firstOrNull ?? '');
-    final subtitle = about.isEmpty ? context.l10n.libraryLiveRadio : about;
-    final radius = _cardRadius(context);
+    final details = caption == _Caption.details;
+    final subtitle = details
+        ? _place(context)
+        : radioStationDetails(context, station);
+    final radius = details
+        ? _cardRadius(context)
+        : radioLogoRadius(context, size);
+    void play() => playOrToggleRadioStation(
+      context,
+      ref,
+      station,
+      among: among,
+      current: current,
+    );
     void menu(Offset position) => showRadioStationMenu(
       context,
       ref,
@@ -314,88 +413,123 @@ class RadioStationCard extends ConsumerWidget {
       position: position,
       inRecents: inRecents,
     );
+    final logo = Stack(
+      children: [
+        RadioStationArtwork(station: station, size: size, borderRadius: radius),
+        // A Material computer's pointer finds Play over the
+        // cover, as on Home's shelves.
+        if (details && materialWideLayout(context) && !current)
+          DesktopCoverHover(
+            borderRadius: radius,
+            playTooltip: context.l10n.tooltipPlay,
+            onPlay: play,
+          ),
+        PositionedDirectional(
+          start: details ? 8 : 6,
+          bottom: details ? 8 : 6,
+          child: GlyphSwap(
+            value: current,
+            child: !current
+                ? const SizedBox.shrink()
+                : !details
+                ? RadioOnAirMark(playing: playback.isPlaying)
+                : DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.surface.withValues(alpha: 0.9),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: NowPlayingIndicator(
+                        playing: playback.isPlaying,
+                        color: colors.primary,
+                      ),
+                    ),
+                  ),
+          ),
+        ),
+      ],
+    );
+    final titleColor = current ? colors.primary : colors.onSurface;
+    final child = caption == _Caption.none
+        ? logo
+        : SizedBox(
+            width: size,
+            child: Column(
+              crossAxisAlignment: details
+                  ? CrossAxisAlignment.start
+                  : CrossAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                logo,
+                if (details) ...[
+                  SizedBox(height: coverCaptionGap(context)),
+                  Text(
+                    station.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: coverCaptionStyle(
+                      context,
+                      materialRefreshedLayout(context)
+                          // Home's phone caption.
+                          ? theme.textTheme.bodyMedium?.copyWith(
+                              color: titleColor,
+                              fontWeight: FontWeight.w600,
+                            )
+                          : theme.textTheme.labelLarge?.copyWith(
+                              color: titleColor,
+                              // Small regular type under a cover in Mosix, as
+                              // on Home.
+                              fontSize: context.isMosix ? 13 : null,
+                              fontWeight: current
+                                  ? FontWeight.w600
+                                  : context.isMosix
+                                  ? FontWeight.w400
+                                  : null,
+                            ),
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: coverCaptionStyle(
+                      context,
+                      theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ] else ...[
+                  const SizedBox(height: RadioLogoTile._nameGap),
+                  Text(
+                    station.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: RadioLogoTile._nameStyle(
+                      context,
+                    )?.copyWith(color: titleColor),
+                  ),
+                ],
+              ],
+            ),
+          );
     return Semantics(
       button: true,
       selected: current,
       label: '${station.name}, $subtitle',
       excludeSemantics: true,
-      child: _StationMenuRegion(
+      child: RadioStationMenuRegion(
         menu: menu,
-        child: ShelfTileInk(
-          borderRadius: radius,
-          onTap: () => playOrToggleRadioStation(
-            context,
-            ref,
-            station,
-            among: among,
-            current: current,
-          ),
-          onLongPress: () => menu(contextMenuOriginOf(context) ?? Offset.zero),
-          child: SizedBox(
-            width: size,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Stack(
-                  children: [
-                    RadioStationArtwork(
-                      station: station,
-                      size: size,
-                      borderRadius: radius,
-                    ),
-                    if (current)
-                      PositionedDirectional(
-                        start: 8,
-                        bottom: 8,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: colors.surface.withValues(alpha: 0.9),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: NowPlayingIndicator(
-                              playing: playback.isPlaying,
-                              color: colors.primary,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                SizedBox(height: coverCaptionGap(context)),
-                Text(
-                  station.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: coverCaptionStyle(
-                    context,
-                    theme.textTheme.labelLarge?.copyWith(
-                      color: current ? colors.primary : colors.onSurface,
-                      // Small regular type under a cover in Mosix, as on Home.
-                      fontSize: context.isMosix ? 13 : null,
-                      fontWeight: current
-                          ? FontWeight.w600
-                          : context.isMosix
-                          ? FontWeight.w400
-                          : null,
-                    ),
-                  ),
-                ),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: coverCaptionStyle(
-                    context,
-                    theme.textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+        child: PhonePressable(
+          builder: (_, pressed) => ShelfTileInk(
+            onHighlightChanged: pressed,
+            borderRadius: radius,
+            onTap: play,
+            onLongPress: () =>
+                menu(contextMenuOriginOf(context) ?? Offset.zero),
+            child: child,
           ),
         ),
       ),
@@ -403,100 +537,139 @@ class RadioStationCard extends ConsumerWidget {
   }
 }
 
-/// Stations in three rows that scroll sideways, as the reference app sets
-/// its episode lists on a desktop. A null [stations] draws them loading.
-class RadioStationGrid extends StatelessWidget {
-  const RadioStationGrid({
+/// A row of small logos without names: the stations the listener knows by
+/// sight. A null [stations] draws it loading.
+class RadioLogoRow extends StatelessWidget {
+  const RadioLogoRow({
     super.key,
     required this.storageId,
     required this.stations,
     required this.inset,
+    this.inRecents = false,
   });
 
-  /// Names the grid's saved scroll offset, apart from the page's own.
+  /// Names the row's saved scroll offset, apart from the page's own.
   final String storageId;
   final List<RadioStation>? stations;
   final double inset;
+  final bool inRecents;
+
+  static const double size = 68;
+  static const double _gap = 10;
 
   @override
   Widget build(BuildContext context) {
     final stations = this.stations;
-    return DesktopRowGrid(
-      storageId: 'radio:$storageId',
-      inset: inset,
-      itemCount: stations?.length,
-      itemBuilder: (context, index) => RadioStationGridCell(
-        key: ValueKey(stations![index].id),
-        station: stations[index],
-        among: stations,
+    final padding = EdgeInsets.symmetric(horizontal: inset);
+    if (stations == null) {
+      return SizedBox(
+        height: size,
+        child: ShimmerLoading(
+          child: ListView.separated(
+            physics: const NeverScrollableScrollPhysics(),
+            scrollDirection: Axis.horizontal,
+            padding: padding,
+            itemCount: 6,
+            separatorBuilder: (_, _) => const SizedBox(width: _gap),
+            itemBuilder: (context, _) => SkeletonBox(
+              width: size,
+              height: size,
+              borderRadius: radioLogoRadius(context, size).topLeft.x,
+            ),
+          ),
+        ),
+      );
+    }
+    return SizedBox(
+      height: size,
+      child: ListView.separated(
+        key: PageStorageKey('radio-row:$storageId'),
+        scrollDirection: Axis.horizontal,
+        padding: padding,
+        itemCount: stations.length,
+        separatorBuilder: (_, _) => const SizedBox(width: _gap),
+        itemBuilder: (context, index) => RadioLogoTile(
+          key: ValueKey(stations[index].id),
+          station: stations[index],
+          among: stations,
+          size: size,
+          inRecents: inRecents,
+        ),
       ),
     );
   }
 }
 
-/// One station of a [RadioStationGrid]: its icon, its genres over its name,
-/// where it is from and how it streams, and a More button for its menu.
-class RadioStationGridCell extends ConsumerWidget {
-  const RadioStationGridCell({
-    super.key,
-    required this.station,
-    required this.among,
-  });
+/// The corners of a station logo [size] wide on the Radio page.
+BorderRadius radioLogoRadius(BuildContext context, double size) =>
+    BorderRadius.circular(
+      context.isMosix
+          ? (size * 0.1).clamp(8.0, 14.0)
+          : (size * 0.29).clamp(12.0, 26.0),
+    );
 
-  final RadioStation station;
-  final List<RadioStation> among;
+/// A station as its logo, with the name under it when [named]. A tap tunes
+/// in with [among] as the queue.
+class RadioLogoTile extends _StationTile {
+  const RadioLogoTile({
+    super.key,
+    required super.station,
+    required super.among,
+    required super.size,
+    bool named = false,
+    super.inRecents,
+  }) : super(caption: named ? _Caption.name : _Caption.none);
+
+  bool get named => caption == _Caption.name;
+
+  static const double _nameGap = 6;
+
+  static TextStyle? _nameStyle(BuildContext context) => coverCaptionStyle(
+    context,
+    Theme.of(context).textTheme.bodySmall?.copyWith(
+      fontSize: 13,
+      height: 1.3,
+      fontWeight: context.isMosix ? FontWeight.w400 : FontWeight.w500,
+    ),
+  );
+
+  /// The height of a named tile [size] wide.
+  static double heightOf(BuildContext context, double size) =>
+      size + _nameGap + MediaQuery.textScalerOf(context).scale(13) * 1.3 + 2;
+}
+
+/// The moving bars on the logo of the station in the player.
+class RadioOnAirMark extends StatelessWidget {
+  const RadioOnAirMark({super.key, required this.playing});
+
+  final bool playing;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final playback = ref.watch(radioStationPlaybackProvider(station.id));
-    final current = playback.isCurrent;
-    final genres = station.tags.take(2).map(radioTagLabel).join(', ');
-    final country = station.country.isNotEmpty
-        ? station.country
-        : station.countryCode;
-    final caption = genres.isNotEmpty ? genres : country;
-    final quality = [
-      if (station.codec.isNotEmpty) station.codec,
-      if (station.bitrate > 0) context.l10n.radioBitrate(station.bitrate),
-    ].join(' ');
-    final rest = [
-      if (genres.isNotEmpty && country.isNotEmpty) country,
-      if (quality.isNotEmpty) quality,
-    ];
-    final details = rest.isNotEmpty
-        ? rest.join(' · ')
-        : caption.isEmpty
-        ? RadioStation.streamUri(station.streamUrl)?.host ?? ''
-        : '';
-    return DesktopRowGridCell(
-      art: RadioStationArtwork(
-        station: station,
-        size: DesktopRowGrid.art,
-        borderRadius: BorderRadius.circular(6),
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: mediaMarkShade,
+      borderRadius: BorderRadius.circular(context.isMosix ? 6 : 10),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(6),
+      child: NowPlayingIndicator(
+        playing: playing,
+        color: Colors.white,
+        size: 13,
       ),
-      caption: caption,
-      title: station.name,
-      details: details,
-      current: current,
-      playing: playback.isPlaying,
-      onTap: () => playOrToggleRadioStation(
-        context,
-        ref,
-        station,
-        among: among,
-        current: current,
-      ),
-      onMenu: (position) =>
-          showRadioStationMenu(context, ref, station, position: position),
-    );
-  }
+    ),
+  );
 }
 
 /// Opens a station's menu on a right-click: on a computer through the shared
 /// region, so Mosix opens it on the press and the menu key works, elsewhere
 /// on the click's release.
-class _StationMenuRegion extends StatelessWidget {
-  const _StationMenuRegion({required this.menu, required this.child});
+class RadioStationMenuRegion extends StatelessWidget {
+  const RadioStationMenuRegion({
+    super.key,
+    required this.menu,
+    required this.child,
+  });
 
   final ValueChanged<Offset> menu;
   final Widget child;

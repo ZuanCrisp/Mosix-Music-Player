@@ -3,6 +3,7 @@ import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/swipe_commit_haptic.dart';
+import 'package:mosix/widgets/swipe_glyph.dart';
 import 'package:mosix/widgets/track_card.dart';
 
 /// End-to-start swipe that removes a track row over a delete background.
@@ -68,8 +69,9 @@ class _SwipeDeleteDismissibleState extends State<SwipeDeleteDismissible> {
         // The row slides toward the start, uncovering its end.
         alignment: AlignmentDirectional.centerEnd,
         padding: const EdgeInsetsDirectional.only(end: 20),
-        child: Transform.scale(
+        child: SwipeGlyph(
           scale: expressive ? scale : 1,
+          armed: reached,
           child: AppIcon(
             Icons.delete_outline,
             color: reached ? colorScheme.onError : colorScheme.onErrorContainer,

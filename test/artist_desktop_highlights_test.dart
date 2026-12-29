@@ -58,12 +58,20 @@ void main() {
     WidgetTester tester, {
     required bool desktop,
     bool mosix = true,
+    int songCount = 7,
     List<Override> overrides = const [],
+    Size? size,
   }) async {
     debugDesktopPlatformOverride = desktop;
     SharedPreferences.setMockInitialValues({});
-    await tester.binding.setSurfaceSize(Size(desktop ? 1000 : 430, 1200));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    if (size == null) {
+      await tester.binding.setSurfaceSize(Size(desktop ? 1000 : 430, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+    } else {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
     const channel = MethodChannel('com.zuancrisp.mosix/backend');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -91,7 +99,7 @@ void main() {
                 ),
             ],
             topTracks: [
-              for (var i = 0; i < 7; i++)
+              for (var i = 0; i < songCount; i++)
                 Track(
                   id: 'song-$i',
                   name: 'Song $i',
@@ -185,6 +193,44 @@ void main() {
     );
   }
 
+  for (final desktop in [false, true]) {
+    testWidgets(
+      'long popular lists load history near the page (desktop=$desktop)',
+      (tester) async {
+        final batches = <int>[];
+        await pumpArtist(
+          tester,
+          desktop: desktop,
+          songCount: 512,
+          overrides: [
+            downloadHistoryBatchExistsProvider.overrideWith((
+              ref,
+              request,
+            ) async {
+              batches.add(request.tracks.length);
+              return const <String>{};
+            }),
+          ],
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Song 0'), findsOneWidget);
+        expect(batches, [64]);
+        final shelf = desktop
+            ? find.byKey(const ValueKey('artist-highlights'))
+            : find.byType(PageView).first;
+        final scroll = tester.state<ScrollableState>(
+          find.descendant(of: shelf, matching: find.byType(Scrollable)).first,
+        );
+        scroll.position.jumpTo(scroll.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(find.text('Song 511'), findsOneWidget);
+        expect(batches, [64, 64]);
+        expect(tester.takeException(), isNull);
+        await dispose(tester);
+      },
+    );
+  }
+
   testWidgets('Latest Release sits beside the top songs and moves with them', (
     tester,
   ) async {
@@ -264,10 +310,33 @@ void main() {
     await dispose(tester);
   });
 
-  testWidgets('Material joins a page of popular songs into one list', (
+  testWidgets('a Material tablet joins popular songs without a rank', (
     tester,
   ) async {
-    await pumpArtist(tester, desktop: false, mosix: false);
+    await pumpArtist(
+      tester,
+      desktop: false,
+      mosix: false,
+      size: const Size(800, 1280),
+    );
+    final fill = settingsGroupColor(tester.element(find.text('Popular')));
+    final filled = find.ancestor(
+      of: find.text('Song 0'),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Material && widget.color == fill,
+      ),
+    );
+    expect(filled, findsOneWidget);
+    // No rank column: the cover starts inside the box on the page margin.
+    expect(find.text('1'), findsNothing);
+    expect(tester.getRect(find.text('Song 0')).left, 28 + 12 + 48 + 12);
+    expect(tester.takeException(), isNull);
+    await dispose(tester);
+  });
+
+  testWidgets('the Material desktop joins a page of popular songs into one '
+      'list', (tester) async {
+    await pumpArtist(tester, desktop: true, mosix: false);
     Finder row(int song) => find
         .ancestor(of: find.text('Song $song'), matching: find.byType(Material))
         .first;
@@ -287,7 +356,6 @@ void main() {
       tester.getRect(row(1)).top - tester.getRect(row(0)).bottom,
       closeTo(2, 0.01),
     );
-    expect(tester.getRect(row(0)).left, 16);
     expect(tester.takeException(), isNull);
     await dispose(tester);
   });

@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+<<<<<<< HEAD
     <color name="ic_launcher_background">#000000</color>
+=======
+    <color name="ic_launcher_background">#1E4E4F</color>
+    <color name="shortcut_background">#D3ECEC</color>
+    <color name="shortcut_mark">#1E4E4F</color>
+>>>>>>> theirs
     <!-- Material 3 baseline roles for launcher widgets without dynamic color. -->
     <color name="widgetBackground">#F7F2FA</color>
     <color name="widgetTextPrimary">#1D1B20</color>
@@ -10,4 +16,11 @@
     <color name="widgetAccentContainer">#EADDFF</color>
     <color name="widgetOnAccentContainer">#21005D</color>
     <color name="widgetTrack">#E8DEF8</color>
+<<<<<<< HEAD
 </resources>
+=======
+    <!-- The app's own colour, for the launcher's list of widgets. -->
+    <color name="widgetPreviewCard">#1A3A3D</color>
+    <color name="widgetPreviewText">#EEF6F6</color>
+</resources>
+>>>>>>> theirs

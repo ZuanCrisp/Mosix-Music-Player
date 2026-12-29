@@ -164,6 +164,21 @@ class UsbAudioStatus {
   final int? sourceBitDepth;
   final int? channels;
 
+  /// Whether the output took no part in the song, which played the ordinary
+  /// way instead. A missing DAC is not among them: it may be back by now.
+  bool get isRefused => !const {
+    'idle',
+    'ready',
+    'preparing',
+    'active',
+    'cancelled',
+    'no_usb',
+    'dsd_unsupported',
+    'volume_unavailable',
+    'route_changed',
+    'decode_failed',
+  }.contains(reason);
+
   /// The rate sent to the DAC when it refused the song's own [sampleRate]
   /// and the song is converted: the chain is not bit-perfect. Null otherwise.
   final int? outputSampleRate;
@@ -279,7 +294,7 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
                (isDesktopPlatform && Platform.isMacOS)),
        _nativeAvailable = nativeAvailable ?? Platform.isAndroid {
     playbackEqualizer.addListener(_equalizerChanged);
-    playbackOutputVolume.addListener(_outputVolumeChanged);
+    playbackMixGainChanges.addListener(_outputVolumeChanged);
     playbackSpatialAudio.addListener(_spatialAudioChanged);
     playbackSpeed.addListener(_speedChanged);
     playbackPitch.addListener(_pitchChanged);
@@ -295,6 +310,17 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
               _durations.add(event.duration!);
             case AudioEventType.complete:
               _completions.add(null);
+            case AudioEventType.log:
+              // The Android fork can only attach its effect once playback
+              // has a route. A delayed rejection must not fail the song.
+              final message = event.logMessage;
+              if (message == 'mosix.equalizerFailed:$_equalizerRevision') {
+                final revision = _equalizerRevision;
+                _equalizerWrite = _equalizerWrite.then((_) async {
+                  if (_direct || revision != _equalizerRevision) return;
+                  await _equalizerUnavailable();
+                });
+              }
             default:
               break;
           }
@@ -371,12 +397,20 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
   static Stream<dynamic>? _nativeEvents;
   static int _nextToken = 0;
   final AudioPlayer _ordinary;
+
+  /// The native player this deck owns, also used by the macOS route picker.
+  String get playerId => _ordinary.playerId;
+
   final bool _equalizerAvailable;
   final bool _platformChainsPlayers;
   bool get _chainsPlayers => debugChainsPlayers ?? _platformChainsPlayers;
   bool _equalizerDisposed = false;
+
+  // Effects use getDuration() to wait for native player creation without
+  // changing playback.
   static const _effects = MethodChannel('xyz.luan/audioplayers');
   bool _equalizerSent = false;
+  int _equalizerRevision = 0;
   bool get appliesEqualizer => !_direct && equalizerApplied(_ordinary.playerId);
   Timer? _equalizerTimer;
   Future<void> _equalizerWrite = Future.value();
@@ -414,13 +448,13 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
     final asked = _boostWanted;
     _boostAsked = asked;
     final boosted = boostEqualizer(own, asked);
+    final revision = ++_equalizerRevision;
     if (!boosted.settings.enabled && !_equalizerSent) {
       reportEqualizerError(_ordinary.playerId, null);
       await _setBoost(0);
       return;
     }
     try {
-      // Public API waits for native player creation without changing playback.
       if (!_equalizerSent) await _ordinary.getDuration();
       if (_disposed || _equalizerDisposed) return;
       // A higher raise lowers the player first and a lower one waits for the
@@ -429,25 +463,43 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
       await _effects
           .invokeMethod<void>('setEqualizer', {
             'playerId': _ordinary.playerId,
-            'configuration': boosted.settings.toNative(),
+            // Android's own equalizer has bands alone.
+            'configuration': {
+              ...boosted.settings.toNative(
+                bandsOnly: defaultTargetPlatform == TargetPlatform.android,
+              ),
+              if (defaultTargetPlatform == TargetPlatform.android)
+                'revision': revision,
+            },
           })
           .timeout(const Duration(seconds: 3));
-      if (_disposed || _equalizerDisposed) return;
+      if (_disposed || _equalizerDisposed || revision != _equalizerRevision) {
+        return;
+      }
       _equalizerSent = true;
       reportAppliedEqualizer(_ordinary.playerId, own.enabled ? settings : null);
       reportEqualizerError(_ordinary.playerId, null);
       await _setBoost(boosted.boostDb);
     } catch (error) {
-      if (_disposed || _equalizerDisposed) return;
-      // Without the effect (before Android 9) the song stays at full volume.
-      if (boosted.boostDb > 0 && !own.enabled) _boostRefused = true;
+      if (revision == _equalizerRevision) await _equalizerUnavailable(error);
+    }
+  }
+
+  Future<void> _equalizerUnavailable([Object? error]) async {
+    if (_disposed || _equalizerDisposed) return;
+    final enabled = playbackEqualizer.value.enabled;
+    if (_boostAsked > 0 && !enabled) _boostRefused = true;
+    reportAppliedEqualizer(_ordinary.playerId, null);
+    if (enabled) {
+      reportEqualizerError(
+        _ordinary.playerId,
+        'Equalizer is unavailable on this output${error == null ? '.' : ': $error'}',
+      );
+    }
+    try {
       await _setBoost(0);
-      if (settings.enabled) {
-        reportEqualizerError(
-          _ordinary.playerId,
-          'Equalizer is unavailable on this output: $error',
-        );
-      }
+    } catch (error) {
+      _log.w('Output volume: $error');
     }
   }
 
@@ -461,6 +513,7 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
   double _boostAsked = 0;
   double _boostDb = 0;
   double get maximumAppliedGain => math.pow(10, _boostDb / 20).toDouble();
+  bool get canRaiseVolume => _equalizerAvailable && !_boostRefused;
   bool _boostRefused = false;
 
   Future<void> _setBoost(double db) async {
@@ -471,8 +524,7 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
 
   /// The player's own volume: what [setVolume] asks for below the raise.
   double get _playerVolume =>
-      (_gain / math.pow(10, _boostDb / 20)).clamp(0.0, 1.0) *
-      playbackOutputVolume.value;
+      (_gain / math.pow(10, _boostDb / 20)).clamp(0.0, 1.0) * playbackMixGain;
 
   final bool _spatialAudioAvailable;
 
@@ -493,7 +545,6 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
     if (enabled == _spatialAudioSent) return;
     _spatialAudioSent = enabled;
     try {
-      // Public API waits for native player creation without changing playback.
       await _ordinary.getDuration();
       if (_disposed) return;
       await _effects
@@ -530,7 +581,6 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
     if (pitch == _pitchSent) return;
     _pitchSent = pitch;
     try {
-      // Public API waits for native player creation without changing playback.
       await _ordinary.getDuration();
       if (_disposed) return;
       await _effects
@@ -762,6 +812,7 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
               'requiresDsd': requiresDsd,
               'maxSampleRate': usbMaxSampleRate,
               'ditherHighPass': usbDitherHighPass,
+              'tuning': playbackOutputTuning.value.toJson(),
             });
         if (_disposed || preparingToken != _token) {
           _log.i('Native output preparation cancelled');
@@ -857,6 +908,7 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
   }
 
   Future<void> _setOrdinarySource(Source source) async {
+    ++_equalizerRevision;
     // stop mode retains the native source. Android can reuse the same
     // /proc/self/fd number for a different SAF file, so URL equality must not
     // reuse the previous MediaPlayer or its pending preparation callbacks.
@@ -880,7 +932,8 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
     if (abandoned.isCompleted) return;
     // A refused raise is tried again once per song.
     _boostRefused = false;
-    await _syncEqualizer();
+    _equalizerWrite = _equalizerWrite.then((_) => _syncEqualizer());
+    await _equalizerWrite;
     // Sent again for each source with a shift: the fork answers whether
     // this one takes it (Darwin cannot shift protected audio or HLS).
     if (_pitchFailed || playbackPitch.value != PlaybackPitch.none) {
@@ -951,10 +1004,11 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
               : const UsbAudioStatus(reason: 'route_changed'),
         );
       case 'dropouts':
-        // Short gaps the output played through, for the same log.
+        // A late refill can leave the bus empty even if every packet arrived.
+        final drains = event['queueDrains'];
         _log.w(
-          'Native output: ${event['count']} USB transfers lost so far, '
-          'each a short gap',
+          'Native output: ${event['count'] ?? 0} USB transfers lost so far'
+          '${drains is int ? ', USB queue drains=$drains' : ''}',
         );
       case 'complete':
         _timer?.cancel();
@@ -1084,7 +1138,7 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
       usbAudioStatus.value = const UsbAudioStatus(reason: 'unsupported');
       if (source == null || _disposed) return;
       _gain = 1;
-      await _ordinary.setVolume(playbackOutputVolume.value);
+      await _ordinary.setVolume(playbackMixGain);
       await _setOrdinarySource(source);
       if (position > Duration.zero) await _ordinary.seek(position);
       return _ordinary.resume();
@@ -1204,7 +1258,7 @@ class AudioplayersPlaybackDeck implements PlaybackDeck {
     _equalizerDisposed = true;
     reportAppliedEqualizer(_ordinary.playerId, null);
     playbackEqualizer.removeListener(_equalizerChanged);
-    playbackOutputVolume.removeListener(_outputVolumeChanged);
+    playbackMixGainChanges.removeListener(_outputVolumeChanged);
     playbackSpatialAudio.removeListener(_spatialAudioChanged);
     playbackSpeed.removeListener(_speedChanged);
     playbackPitch.removeListener(_pitchChanged);

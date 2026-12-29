@@ -13,11 +13,16 @@ import 'package:mosix/screens/weekly_releases_screen.dart';
 import 'package:mosix/services/listening_statistics.dart';
 import 'package:mosix/services/weekly_releases.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/animation_utils.dart' show SkeletonBox;
 import 'package:mosix/widgets/desktop/desktop_album_grid.dart';
 import 'package:mosix/widgets/error_card.dart';
+import 'package:mosix/widgets/app_loading_indicator.dart';
+import 'package:mosix/widgets/app_refresh_indicator.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/radio/radio_common.dart';
+import 'package:mosix/widgets/track_card.dart';
 
 import 'support/fixed_settings.dart';
 
@@ -29,9 +34,17 @@ void main() {
       supportedLocales: AppLocalizations.supportedLocales,
       home: page,
     );
+    // In Material only a TV still has this page.
+    void onTv() {
+      if (mosix) return;
+      debugAndroidTvOverride = true;
+      addTearDown(() => debugAndroidTvOverride = null);
+    }
+
     testWidgets(
       'listening recap shows totals and supports annual view ($mosix)',
       (tester) async {
+        onTv();
         final requested = <({int days, int year})>[];
         await tester.pumpWidget(
           ProviderScope(
@@ -57,7 +70,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('1 play · 1 track · 1 active day'), findsOneWidget);
+        expect(find.text('1 play · 1 song · 1 active day'), findsOneWidget);
         // The expressive segmented group also lays out a measuring copy.
         await tester.tap(find.text('${DateTime.now().year}').first);
         await tester.pumpAndSettle();
@@ -69,7 +82,12 @@ void main() {
               widget.title is Text &&
               (widget.title! as Text).data == 'Artist',
         );
-        await tester.scrollUntilVisible(artistTile, 150);
+        // The page's own list, past a wide pane's period pills.
+        await tester.scrollUntilVisible(
+          artistTile,
+          150,
+          scrollable: find.byType(Scrollable).first,
+        );
         await tester.pumpAndSettle();
         final artistArtwork = find.descendant(
           of: artistTile,
@@ -87,6 +105,7 @@ void main() {
     testWidgets(
       'a period with no listening shows no empty top lists ($mosix)',
       (tester) async {
+        onTv();
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
@@ -104,7 +123,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Top artists'), findsNothing);
-        expect(find.text('Top tracks'), findsNothing);
+        expect(find.text('Top songs'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
@@ -112,6 +131,7 @@ void main() {
     testWidgets(
       'a period with no listening says when recording is off ($mosix)',
       (tester) async {
+        onTv();
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
@@ -140,6 +160,7 @@ void main() {
     testWidgets(
       'listening recap shows network covers and none for broken ones ($mosix)',
       (tester) async {
+        onTv();
         const cover = 'network://nas/Album/cover.jpg';
         Map<String, Object?> row(String key, String artwork, int minutes) => {
           'day': '2026-10-01',
@@ -183,7 +204,11 @@ void main() {
           ('Old', false, null),
         ]) {
           final row = tile(title, artist: artist);
-          await tester.scrollUntilVisible(row, 150);
+          await tester.scrollUntilVisible(
+            row,
+            150,
+            scrollable: find.byType(Scrollable).first,
+          );
           await tester.pumpAndSettle();
           if (artist && expected == null) {
             expect(artwork(row), findsNothing);
@@ -254,6 +279,66 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('new releases stay on the page through a refresh ($mosix)', (
+      tester,
+    ) async {
+      var fail = false;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            weeklyReleasesProvider.overrideWith((ref, refresh) async {
+              await Future<void>.delayed(const Duration(milliseconds: 100));
+              if (refresh && fail) throw StateError('offline');
+              return WeeklyReleaseFeed([
+                WeeklyRelease(
+                  id: 'one',
+                  name: 'Example Release',
+                  artist: 'Example Artist',
+                  providerId: 'provider-a',
+                  date: DateTime.now(),
+                ),
+              ]);
+            }),
+          ],
+          child: app(const WeeklyReleasesScreen()),
+        ),
+      );
+      await tester.pump();
+      // A load this short shows no mark in the Material style.
+      if (!mosix) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(
+          tester
+              .widget<SliverFadeTransition>(
+                find
+                    .ancestor(
+                      of: find.byType(AppLoadingIndicator),
+                      matching: find.byType(SliverFadeTransition),
+                    )
+                    .first,
+              )
+              .opacity
+              .value,
+          0,
+        );
+      }
+      await tester.pumpAndSettle();
+      final release = find.text('Example Release');
+      expect(release, findsOneWidget);
+      for (fail in [false, true]) {
+        final done = tester
+            .widget<AppRefreshIndicator>(find.byType(AppRefreshIndicator))
+            .onRefresh();
+        for (var frame = 0; frame < 30; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(release, findsOneWidget);
+          expect(find.byType(AppLoadingIndicator), findsNothing);
+        }
+        await done;
+      }
+      expect(tester.takeException(), isNull);
+    });
   }
 
   testWidgets('a failed check on desktop asks for Retry, not a pull', (
@@ -276,9 +361,113 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Could not check new releases.'), findsOneWidget);
+    // Said as the failure row's plain title.
+    expect(find.text('Could not check new releases'), findsOneWidget);
     expect(find.textContaining('Pull to refresh'), findsNothing);
     expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets('a Mosix phone starts the loading headings where the figures '
+      'put them', (tester) async {
+    tester.view.physicalSize = const Size(393, 851);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final summary = Completer<ListeningSummary>();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(FixedSettingsNotifier.new),
+          listeningSummaryProvider.overrideWith(
+            (ref, period) => summary.future,
+          ),
+        ],
+        child: MaterialApp(
+          theme: MosixTheme.build(Brightness.light),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const ListeningStatisticsScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    // Short enough to show where it sits in a phone's width.
+    final heading = find.text('Top artists');
+    expect(find.byType(SkeletonBox), findsWidgets);
+    final loading = tester.getTopLeft(heading).dx;
+    summary.complete(
+      ListeningSummary.fromRows([
+        {
+          'day': '2026-10-01',
+          'track_key': 'one',
+          'title': 'One',
+          'artist': 'Artist',
+          'album': 'Album',
+          'milliseconds': 120000,
+          'plays': 1,
+        },
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SkeletonBox), findsNothing);
+    await tester.scrollUntilVisible(
+      heading,
+      300,
+      scrollable: find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          )
+          .first,
+    );
+    expect(loading, tester.getTopLeft(heading).dx);
+    expect(loading, 32);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a Material tablet keeps the failure row on the switch '
+      'group\'s edges', (tester) async {
+    tester.view.physicalSize = const Size(800, 1280);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(FixedSettingsNotifier.new),
+          listeningChartProvider.overrideWith(
+            (ref, window) async => throw StateError('offline'),
+          ),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const ListeningStatisticsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // The tonal row has no margin of its own, so it lines up with the
+    // group below it; a margin on it would pull it inside.
+    final group = tester.getRect(
+      find
+          .ancestor(
+            of: find.text('Record listening'),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+    final row = tester.getRect(
+      find
+          .descendant(
+            of: find.byType(ErrorCard),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
+    );
+    expect(row.bottom, lessThan(group.top));
+    expect((row.left, row.right), (group.left, group.right));
+    expect(tester.takeException(), isNull);
   });
 
   _desktopReleaseTests();
@@ -375,6 +564,47 @@ void _desktopReleaseTests() {
     await pump(tester, mosix: false, feed: feed);
     expect(find.byType(DesktopAlbumTile), findsNothing);
     expect(find.byType(ListTile), findsWidgets);
+  });
+
+  testWidgets('a Material phone boxes releases with the artist and date on '
+      'one line', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final date = DateTime.now().subtract(const Duration(days: 1));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          weeklyReleasesProvider.overrideWith(
+            (ref, refresh) async => WeeklyReleaseFeed([
+              for (final n in [1, 2])
+                WeeklyRelease(
+                  id: '$n',
+                  name: 'Release $n',
+                  artist: 'Artist',
+                  providerId: 'provider-a',
+                  date: date,
+                ),
+            ]),
+          ),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const WeeklyReleasesScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ListTile), findsNothing);
+    final rows = tester.widgetList<TrackCard>(find.byType(TrackCard));
+    expect(rows, hasLength(2));
+    expect(rows.map((row) => row.style), everyElement(TrackCardStyle.filled));
+    expect(find.textContaining('Artist · '), findsNWidgets(2));
+    // The note sits under the title's 24.
+    expect(tester.getTopLeft(find.textContaining('Recent albums')).dx, 24);
+    expect(tester.takeException(), isNull);
   });
 }
 

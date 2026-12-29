@@ -7,15 +7,20 @@ import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/settings/lyrics_settings_page.dart';
+import 'package:mosix/screens/settings/places/settings_place.dart';
 import 'package:mosix/screens/settings/playback_settings_page.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/settings_search_catalog.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/settings_part_page.dart';
+
 const _external = AppSettings(playerMode: 'external');
+const _reading = SettingsPartPage(SettingsPart.reading);
 
 Future<void> _pump(
   WidgetTester tester,
@@ -185,16 +190,28 @@ void main() {
     testWidgets('another app keeps what is saved with a download', (
       tester,
     ) async {
-      await _pump(tester, const LyricsSettingsPage(), settings: _external);
+      await _pump(
+        tester,
+        const SettingsPartPage(SettingsPart.language),
+        settings: _external,
+      );
       final l10n = AppLocalizations.of(
         tester.element(find.byType(LyricsSettingsPage)),
       );
+      expect(find.text(l10n.lyricsAiTranslation), findsOneWidget);
+      expect(find.text(l10n.lyricsRomanize), findsNothing);
 
+      await _pump(tester, _reading, settings: _external);
       expect(find.text(l10n.lyricsKeepScreenOn), findsNothing);
+      expect(find.text(l10n.lyricsLockScreen), findsNothing);
       expect(find.text(l10n.lyricsLockScreenPreference), findsNothing);
       expect(find.text(l10n.lyricsPlayerPreview), findsNothing);
-      expect(find.text(l10n.lyricsRomanize), findsNothing);
-      expect(find.text(l10n.lyricsAiTranslation), findsOneWidget);
+
+      await _pump(
+        tester,
+        const SettingsPartPage(SettingsPart.sources),
+        settings: _external,
+      );
       expect(find.text(l10n.optionsEmbedLyrics), findsOneWidget);
     });
 
@@ -202,21 +219,45 @@ void main() {
       testWidgets(
         'preferred lyrics follow the lock screen switch (Mosix: $mosix)',
         (tester) async {
-          const page = LyricsSettingsPage();
           await _pump(
             tester,
-            page,
+            // Mosix shows every row on one page.
+            mosix ? const LyricsSettingsPage() : _reading,
             settings: const AppSettings(),
             mosix: mosix,
           );
-          final l10n = tester.element(find.byWidget(page)).l10n;
-          final master = find.text(l10n.lyricsLockScreen);
+          final l10n = tester.element(find.byType(LyricsSettingsPage)).l10n;
+          // Material's group has the same title as its switch.
+          final master = find.descendant(
+            of: find.byType(SettingsSwitchItem),
+            matching: find.text(l10n.lyricsLockScreen),
+          );
           final row = find.text(l10n.lyricsLockScreenPreference);
           final item = find.ancestor(
             of: row,
             matching: find.byType(SettingsItem),
           );
           final keep = find.text(l10n.lyricsLockScreenKeepTitle);
+          final notification = find.text(l10n.lyricsLockScreenNotification);
+          if (mosix) {
+            expect(
+              tester.getTopLeft(master).dy,
+              lessThan(tester.getTopLeft(row).dy),
+            );
+            expect(tester.widget<SettingsItem>(item).onTap, isNull);
+            expect(
+              tester.widget<SettingsItem>(item).subtitle,
+              contains(l10n.lyricsSettingNeedsSwitch(l10n.lyricsLockScreen)),
+            );
+            expect(notification, findsNothing);
+          } else {
+            // A phone shows the options once the switch is on.
+            expect(row, findsNothing);
+            expect(keep, findsNothing);
+            expect(notification, findsNothing);
+          }
+          await tester.tap(master);
+          await tester.pumpAndSettle();
           expect(
             tester.getTopLeft(master).dy,
             lessThan(tester.getTopLeft(row).dy),
@@ -225,17 +266,7 @@ void main() {
             tester.getTopLeft(row).dy,
             lessThan(tester.getTopLeft(keep).dy),
           );
-          expect(tester.widget<SettingsItem>(item).onTap, isNull);
-          expect(
-            tester.widget<SettingsItem>(item).subtitle,
-            contains(l10n.lyricsSettingNeedsSwitch(l10n.lyricsLockScreen)),
-          );
-          expect(
-            find.text(l10n.lyricsLockScreenNotification),
-            mosix ? findsNothing : findsOneWidget,
-          );
-          await tester.tap(master);
-          await tester.pumpAndSettle();
+          expect(notification, mosix ? findsNothing : findsOneWidget);
           expect(
             tester.widget<SettingsItem>(item).subtitle,
             l10n.lyricsOriginal,
@@ -263,11 +294,15 @@ void main() {
           );
           await tester.tap(master);
           await tester.pumpAndSettle();
-          expect(tester.widget<SettingsItem>(item).onTap, isNull);
-          expect(
-            tester.widget<SettingsItem>(item).subtitle,
-            contains(l10n.lyricsRomanization),
-          );
+          if (mosix) {
+            expect(tester.widget<SettingsItem>(item).onTap, isNull);
+            expect(
+              tester.widget<SettingsItem>(item).subtitle,
+              contains(l10n.lyricsRomanization),
+            );
+          } else {
+            expect(row, findsNothing);
+          }
         },
         variant: TargetPlatformVariant.only(
           mosix ? TargetPlatform.iOS : TargetPlatform.android,
@@ -275,28 +310,30 @@ void main() {
       );
     }
 
-    testWidgets('desktop hides lock screen lyrics', (tester) async {
+    testWidgets('desktop hides the phone and lock screen lines', (
+      tester,
+    ) async {
+      debugDesktopPlatformOverride = true;
+      addTearDown(() => debugDesktopPlatformOverride = null);
       await _pump(
         tester,
-        const LyricsSettingsPage(),
-        settings: const AppSettings(),
+        _reading,
+        settings: const AppSettings(lockScreenLyrics: true),
       );
       final l10n = tester.element(find.byType(LyricsSettingsPage)).l10n;
+      expect(find.text(l10n.lyricsKeepScreenOn), findsOneWidget);
+      expect(find.text(l10n.lyricsPlayerPreview), findsNothing);
+      expect(find.text(l10n.lyricsLockScreen), findsNothing);
       expect(find.text(l10n.lyricsLockScreenPreference), findsNothing);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
     testWidgets('the built-in player keeps its lyrics view settings', (
       tester,
     ) async {
-      await _pump(
-        tester,
-        const LyricsSettingsPage(),
-        settings: const AppSettings(),
-      );
+      await _pump(tester, _reading, settings: const AppSettings());
       final l10n = AppLocalizations.of(
         tester.element(find.byType(LyricsSettingsPage)),
       );
-
       expect(find.text(l10n.lyricsKeepScreenOn), findsOneWidget);
       expect(find.text(l10n.lyricsPlayerPreview), findsOneWidget);
     });

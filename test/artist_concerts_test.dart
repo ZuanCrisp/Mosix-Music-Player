@@ -8,9 +8,11 @@ import 'package:mosix/screens/artist_concerts_screen.dart';
 import 'package:mosix/screens/concert_detail_screen.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_shape.dart' show AppShapeClip;
 import 'package:mosix/widgets/artist_concerts_button.dart';
 import 'package:mosix/widgets/desktop/artist_album_sections.dart';
 import 'package:mosix/widgets/mosix_artist_header.dart';
+import 'package:mosix/widgets/top_bar_frost.dart' show FrostedBarSpace;
 
 import 'support/tooltip_finder.dart';
 
@@ -300,4 +302,87 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a Material phone starts the dates at the page margin and '
+      'fills a missing photo', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        ArtistConcertsScreen(
+          artistName: 'Example Artist',
+          concerts: ArtistConcert.parseList([event()]),
+        ),
+        mosix: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    // The heading keeps the title's 24; the boxed run starts at 16.
+    expect(tester.getTopLeft(find.text('All Upcoming Concerts')).dx, 24);
+    final row = find.ancestor(
+      of: find.text('Example City, Region'),
+      matching: find.byType(Material),
+    );
+    expect(tester.getTopLeft(row.first).dx, 16);
+    expect(
+      find.descendant(
+        of: find.byType(AppShapeClip),
+        matching: find.byType(ColoredBox),
+      ),
+      findsWidgets,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (label, size, computer) in [
+    ('tablet', const Size(1000, 900), false),
+    ('computer', const Size(1200, 900), true),
+  ]) {
+    testWidgets('a wide Material $label frosts the bar and reads the dates '
+        'down two columns', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      debugDesktopPlatformOverride = computer ? true : null;
+      addTearDown(() {
+        debugDesktopPlatformOverride = null;
+        tester.view.reset();
+      });
+      final cities = ['North', 'East', 'South', 'West'];
+      await tester.pumpWidget(
+        app(
+          ArtistConcertsScreen(
+            artistName: 'Example Artist',
+            concerts: ArtistConcert.parseList([
+              for (final (index, city) in cities.indexed)
+                {
+                  ...event(
+                    id: 'event-$index',
+                    date: '2026-10-0${index + 1}T01:00:00Z',
+                  ),
+                  'location': city,
+                },
+            ]),
+          ),
+          mosix: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(FrostedBarSpace), findsOneWidget);
+      final half = size.width / 2;
+      Rect row(String city) => tester.getRect(
+        find
+            .ancestor(of: find.text(city), matching: find.byType(Material))
+            .first,
+      );
+      // The first two dates fill the first column, the rest the second.
+      expect(row('North').left, 16);
+      expect(row('East').left, 16);
+      expect(row('East').top, greaterThan(row('North').top));
+      expect(row('South').top, row('North').top);
+      expect(row('South').left, greaterThan(half));
+      expect(row('North').right, lessThan(half));
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

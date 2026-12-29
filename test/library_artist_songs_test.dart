@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mosix/models/library_artist_grouping.dart';
+import 'package:mosix/models/settings.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart'
     show databaseFactoryFfi, sqfliteFfiInit;
@@ -142,6 +144,120 @@ void main() {
       await root.delete(recursive: true);
     });
     await _seed();
+  });
+
+  test('artist grouping defaults to album and persists across reloads', () {
+    final old = AppSettings.fromJson({});
+    expect(old.libraryArtistGrouping, LibraryArtistGrouping.album);
+    for (final grouping in LibraryArtistGrouping.values) {
+      final saved = old.copyWith(libraryArtistGrouping: grouping).toJson();
+      expect(AppSettings.fromJson(saved).libraryArtistGrouping, grouping);
+    }
+  });
+
+  test(
+    'compilations stay together and switching credits needs no rescan',
+    () async {
+      const owner = 'Various Artists';
+      await HistoryDatabase.instance.upsertBatch([
+        for (final name in ['Dean Martin', 'Frank Sinatra', 'Mariah Carey'])
+          _download(name, name, albumArtist: owner)
+            ..['albumName'] = 'Best Christmas Hits',
+        _download('collab', 'Duo', albumArtist: 'A & B'),
+      ]);
+      final library = LibraryDatabase.instance;
+      Future<Map<String, int>> counts(LibraryArtistGrouping grouping) async {
+        final rows = await library.getQueueArtistPage(
+          QueueLibraryDbQuery(artistGrouping: grouping),
+        );
+        return {
+          for (final row in rows)
+            row['artist_key'] as String: row['track_count'] as int,
+        };
+      }
+
+      final albums = await counts(LibraryArtistGrouping.album);
+      expect(albums['various artists'], 4);
+      expect(albums['a'], 1);
+      expect(albums['b'], 1);
+      expect(albums, isNot(contains('a & b')));
+      expect(albums['ana'], 4);
+      expect(albums, isNot(contains('dean martin')));
+      expect(albums, isNot(contains('dan')));
+      final tracks = await counts(LibraryArtistGrouping.track);
+      expect(tracks['dean martin'], 1);
+      expect(tracks['dan'], 1);
+      expect(tracks, isNot(contains('various artists')));
+      final all = await counts(LibraryArtistGrouping.all);
+      expect(all['various artists'], 4);
+      expect(all['dean martin'], 1);
+      expect(all['a'], 1);
+      expect(await counts(LibraryArtistGrouping.album), albums);
+
+      for (final grouping in LibraryArtistGrouping.values) {
+        final isAlbum = grouping == LibraryArtistGrouping.album;
+        final rows = await library.getQueueAlbumPage(
+          QueueLibraryDbQuery(
+            artistGrouping: grouping,
+            albumArtist: isAlbum ? owner : 'Dean Martin',
+            includeSingleTrackAlbums: true,
+            combineAlbumSources: true,
+          ),
+        );
+        expect(rows, hasLength(isAlbum ? 2 : 1));
+        expect(
+          rows.singleWhere(
+            (row) => row['album_name'] == 'Best Christmas Hits',
+          )['track_count'],
+          3,
+        );
+      }
+    },
+  );
+
+  test('a shared album is under each of its artists, never under a joined '
+      'name', () async {
+    await HistoryDatabase.instance.upsertBatch([
+      _download('solo', 'Eve Stone'),
+      // One album credited to two, and singles without an album artist.
+      _download('joint', 'Eve Stone', albumArtist: 'Eve Stone, Max Reed'),
+      _download('single', 'eve stone, Jo-Lin'),
+      _download('guest', 'Eve Stone feat. Guest', albumArtist: 'Eve Stone'),
+      _download('duo', 'Simon & Garfunkel'),
+    ]);
+    final library = LibraryDatabase.instance;
+    final rows = await library.getQueueArtistPage(
+      const QueueLibraryDbQuery(artistGrouping: LibraryArtistGrouping.album),
+    );
+    final counts = {
+      for (final row in rows) row['artist_name']: row['track_count'],
+    };
+    expect(counts['Eve Stone'], 4);
+    expect(counts['Max Reed'], 1);
+    expect(counts['Jo-Lin'], 1);
+    expect(counts['Simon & Garfunkel'], 1);
+    expect(counts, isNot(contains('Guest')));
+    expect(counts.keys.where((name) => '$name'.contains(',')), isEmpty);
+
+    Future<Set<Object?>> albumsOf(String artist) async => {
+      for (final row in await library.getQueueAlbumPage(
+        QueueLibraryDbQuery(
+          artistGrouping: LibraryArtistGrouping.album,
+          albumArtist: artist,
+          includeSingleTrackAlbums: true,
+          combineAlbumSources: true,
+        ),
+      ))
+        row['album_name'],
+    };
+    expect(await albumsOf('Eve Stone'), {
+      'Album solo',
+      'Album joint',
+      'Album single',
+      'Album guest',
+    });
+    expect(await albumsOf('Max Reed'), {'Album joint'});
+    expect(await albumsOf('Jo-Lin'), {'Album single'});
   });
 
   test('an artist has the songs of their albums and the songs that credit '

@@ -3,10 +3,12 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
+import 'package:mosix/widgets/playback_gain_sheet.dart';
+import 'package:mosix/widgets/player_collection_actions.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
 import 'package:mosix/services/network_offline_saver.dart';
 
@@ -133,6 +135,18 @@ class MosixPlayerActionsSheet extends ConsumerWidget {
   /// Whether the song is the paired desktop's, which can be saved here.
   final bool saveToPhone;
 
+  MosixMenuAction _gainAction(BuildContext context, WidgetRef ref) => _action(
+    context,
+    'gain',
+    context.l10n.playbackGainTitle,
+    CupertinoIcons.arrow_up_right,
+    subtitle: playbackGainSummary(
+      context.l10n,
+      ref.watch(settingsProvider),
+      own: ref.watch(playerOwnGainProvider),
+    ),
+  );
+
   /// The menu of a station, episode or audiobook file: its own actions and
   /// the playback ones that apply, none of a song's.
   Widget _kindMenu(BuildContext context, WidgetRef ref, MediaKind kind) {
@@ -152,19 +166,21 @@ class MosixPlayerActionsSheet extends ConsumerWidget {
           CupertinoIcons.gauge,
           subtitle: tempoSubtitle,
         ),
+      _gainAction(context, ref),
       _action(
         context,
         'volume',
         volumeShown ? l10n.nowPlayingHideVolume : l10n.nowPlayingShowVolume,
         volumeShown ? CupertinoIcons.speaker_slash : CupertinoIcons.speaker_2,
       ),
-      _action(
-        context,
-        'sleepTimer',
-        l10n.nowPlayingSleepTimer,
-        CupertinoIcons.moon_zzz,
-        subtitle: sleepTimerSubtitle,
-      ),
+      if (ref.watch(sleepTimerAvailableProvider))
+        _action(
+          context,
+          'sleepTimer',
+          l10n.nowPlayingSleepTimer,
+          CupertinoIcons.moon_zzz,
+          subtitle: sleepTimerSubtitle,
+        ),
     ];
     return _MosixPlayerMenuSurface(
       child: MosixContextMenu(
@@ -183,12 +199,7 @@ class MosixPlayerActionsSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final kind = mediaKindOf(mediaItem);
     if (!kind.isSong) return _kindMenu(context, ref, kind);
-    final track = ref.watch(playerCollectionTrackProvider(mediaItem)).value;
-    final loved = ref.watch(
-      libraryCollectionsProvider.select(
-        (state) => track != null && state.isLoved(track),
-      ),
-    );
+    final loved = watchPlayerItemLoved(ref, mediaItem);
     return _MosixPlayerMenuSurface(
       child: MosixContextMenu(
         inheritSurface: true,
@@ -295,6 +306,7 @@ class MosixPlayerActionsSheet extends ConsumerWidget {
               CupertinoIcons.gauge,
               subtitle: tempoSubtitle,
             ),
+            _gainAction(context, ref),
             _action(
               context,
               'volume',
@@ -305,13 +317,14 @@ class MosixPlayerActionsSheet extends ConsumerWidget {
                   ? CupertinoIcons.speaker_slash
                   : CupertinoIcons.speaker_2,
             ),
-            _action(
-              context,
-              'sleepTimer',
-              context.l10n.nowPlayingSleepTimer,
-              CupertinoIcons.moon_zzz,
-              subtitle: sleepTimerSubtitle,
-            ),
+            if (ref.watch(sleepTimerAvailableProvider))
+              _action(
+                context,
+                'sleepTimer',
+                context.l10n.nowPlayingSleepTimer,
+                CupertinoIcons.moon_zzz,
+                subtitle: sleepTimerSubtitle,
+              ),
             _action(
               context,
               'external',

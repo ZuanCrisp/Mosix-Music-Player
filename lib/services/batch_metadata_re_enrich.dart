@@ -1,5 +1,6 @@
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/services/library_database.dart';
+import 'package:mosix/utils/int_utils.dart';
 import 'package:mosix/utils/string_utils.dart';
 
 /// Field group keys understood by the native re-enrich backend.
@@ -22,6 +23,10 @@ class ReEnrichFields {
 }
 
 enum ReEnrichBatchMode { isrcOnly, missingOnly, selectedFields, manualValues }
+
+/// What a selection asks of the tag tools: the dialog with every mode, only
+/// its common values, or lyrics for the songs that have none.
+enum ReEnrichTask { reEnrich, editDetails, findLyrics }
 
 /// Tags where applying one shared value to multiple tracks is normally safe.
 /// Per-track identifiers, titles, and track/disc numbers are deliberately
@@ -100,6 +105,38 @@ bool _missingText(String? value) {
       normalized == 'unknown album';
 }
 
+/// The [manualBatchMetadataFields] values all of [items] share, and the
+/// fields in which they differ. A field no song has is in neither.
+({Map<String, String> shared, Set<String> mixed}) commonManualValues(
+  List<LocalLibraryItem> items,
+) {
+  final shared = <String, String>{};
+  final mixed = <String>{};
+  for (final field in manualBatchMetadataFields) {
+    final values = {
+      for (final item in items) _manualValueOf(item, field)?.trim() ?? '',
+    }.map((value) => _missingText(value) ? '' : value).toSet();
+    if (values.length > 1) {
+      mixed.add(field);
+    } else if (values.firstOrNull case final value? when value.isNotEmpty) {
+      shared[field] = value;
+    }
+  }
+  return (shared: shared, mixed: mixed);
+}
+
+String? _manualValueOf(LocalLibraryItem item, String field) => switch (field) {
+  'artist_name' => item.artistName,
+  'album_name' => item.albumName,
+  'album_artist' => item.albumArtist,
+  'release_date' => item.releaseDate,
+  'genre' => item.genre,
+  'composer' => item.composer,
+  'label' => item.label,
+  'copyright' => item.copyright,
+  _ => null,
+};
+
 /// Returns granular tag keys, preventing a missing value from causing its
 /// already-populated neighbors in the same backend group to be overwritten.
 List<String> missingReEnrichFields(LocalLibraryItem item) {
@@ -137,8 +174,6 @@ enum ReEnrichMatch {
 
   /// Anything else a provider returned for the search.
   other,
-
-  /// Nothing was found.
   none;
 
   static ReEnrichMatch fromWire(Object? value) => switch (value) {
@@ -241,6 +276,74 @@ class ReEnrichMetadataChange {
     required this.oldValue,
     required this.newValue,
   });
+}
+
+/// An incomplete read can return empty strings and zeroes. Keep the pre-write
+/// row for those fields unless the editor explicitly saved a new value or
+/// cleared one. Re-enrich never requests deletion.
+Map<String, dynamic> partialMetadataReadback(
+  Map<String, dynamic> readback, {
+  required Map<String, dynamic> stored,
+  Map<String, dynamic>? previousTags,
+  Map<String, String> edits = const {},
+}) {
+  final tags = {...readback};
+  const fields = {
+    'title': 'trackName',
+    'artist': 'artistName',
+    'album': 'albumName',
+    ...optionalTagFields,
+  };
+  const indexes = {
+    'track_number',
+    'disc_number',
+    'total_tracks',
+    'total_discs',
+  };
+  for (final MapEntry(key: tag, value: field) in fields.entries) {
+    if (indexes.contains(tag)) {
+      final old = readPositiveInt(previousTags?[tag]) ?? stored[field];
+      if (old != null && readPositiveInt(tags[tag]) == null) tags[tag] = old;
+    } else if ((tags[tag]?.toString().trim() ?? '').isEmpty) {
+      final previous = previousTags?[tag]?.toString() ?? '';
+      final old = previous.trim().isEmpty ? stored[field] : previous;
+      if (old != null) tags[tag] = old;
+    }
+  }
+  for (final key in const ['upc', 'album_type', 'comment', 'lyrics']) {
+    final old = previousTags?[key];
+    if (old != null && (tags[key]?.toString().trim() ?? '').isEmpty) {
+      tags[key] = old;
+    }
+  }
+  if (stored['explicit'] == true ||
+      parseExplicitFlag(previousTags?['explicit']) == true) {
+    tags['explicit'] = true;
+  }
+  if (stored['hasLyrics'] == true) tags['hasLyrics'] = true;
+  for (final MapEntry(:key, :value) in edits.entries) {
+    final tag = switch (key) {
+      'track_total' => 'total_tracks',
+      'disc_total' => 'total_discs',
+      _ => key,
+    };
+    if (tag == 'explicit') {
+      tags[tag] = parseExplicitFlag(value);
+    } else if (indexes.contains(tag)) {
+      tags[tag] = readPositiveInt(value) ?? 0;
+    } else if (value.trim().isEmpty ||
+        (readback[tag]?.toString().trim() ?? '').isEmpty) {
+      tags[tag] = value;
+    }
+    if (tag == 'lyrics') tags['hasLyrics'] = value.trim().isNotEmpty;
+  }
+  if (edits.containsKey('track_number') && tags['track_number'] == 0) {
+    tags['total_tracks'] = 0;
+  }
+  if (edits.containsKey('disc_number') && tags['disc_number'] == 0) {
+    tags['total_discs'] = 0;
+  }
+  return tags;
 }
 
 /// The current value of a lyrics change when the song already has lyrics.

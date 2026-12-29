@@ -12,6 +12,7 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/player_lyrics.dart';
@@ -21,10 +22,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/empty_lyrics_sidecar.dart';
 
 class _NoLyrics extends PlayerMetadataController {
+  _NoLyrics({this.search = true});
+
+  final bool search;
   int searches = 0;
+  bool _reading = false;
 
   @override
-  bool get canSearchOnline => true;
+  bool get loading => _reading;
+
+  void changeSong() {
+    _reading = true;
+    notifyListeners();
+  }
+
+  @override
+  bool get canSearchOnline => search;
 
   @override
   Future<void> searchOnline() async => searches++;
@@ -34,8 +47,9 @@ Future<_NoLyrics> _pump(
   WidgetTester tester, {
   required double height,
   required double covered,
+  bool search = true,
 }) async {
-  final metadata = _NoLyrics();
+  final metadata = _NoLyrics(search: search);
   final preview = PlaybackSeekPreview();
   addTearDown(metadata.dispose);
   addTearDown(preview.dispose);
@@ -70,6 +84,85 @@ Future<_NoLyrics> _pump(
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  for (final mosix in [false, true]) {
+    testWidgets('one song\'s lyrics fade into the next one\'s (Mosix=$mosix)', (
+      tester,
+    ) async {
+      final reads = <String, Completer<Map<String, dynamic>>>{};
+      final metadata = PlayerMetadataController(
+        sidecar: const EmptyLyricsSidecar(),
+        lrcFile: const EmptyLyricsSidecar(),
+        readMetadata: (path) => (reads[path] = Completer()).future,
+        parseLyrics: (raw) async => LyricsParser.parse(raw),
+      );
+      final preview = PlaybackSeekPreview();
+      addTearDown(metadata.dispose);
+      addTearDown(preview.dispose);
+      Future<void> load(String song) async {
+        unawaited(
+          metadata.load(
+            MediaItem(
+              id: song,
+              title: song,
+              extras: {'source': '/music/$song.flac'},
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      void answer(String song) =>
+          reads['/music/$song.flac']!.complete({'lyrics': 'Words of $song'});
+
+      double shown(Finder finder) => tester
+          .widgetList<FadeTransition>(
+            find.ancestor(of: finder, matching: find.byType(FadeTransition)),
+          )
+          .fold(1, (shown, fade) => shown * fade.opacity.value);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: PlayerLyricsSection(
+                metadata: metadata,
+                seekPreview: preview,
+                colorScheme: const ColorScheme.dark(),
+                isActive: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await load('one');
+      answer('one');
+      await tester.pumpAndSettle();
+      expect(find.text('Words of one'), findsOneWidget);
+
+      await load('two');
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(shown(find.text('Words of one')), inExclusiveRange(0, 1));
+      // A short wait needs no spinner.
+      final wait = tester.widget<Opacity>(
+        find.ancestor(
+          of: find.byType(AppLoadingIndicator),
+          matching: find.byType(Opacity),
+        ),
+      );
+      expect(wait.opacity, 0);
+      answer('two');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(shown(find.text('Words of two')), inExclusiveRange(0, 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Words of one'), findsNothing);
+      expect(shown(find.text('Words of two')), 1);
+    });
+  }
 
   final search = find.widgetWithText(ExpressiveButton, 'Search online');
 
@@ -140,6 +233,55 @@ void main() {
     }
   }
 
+  testWidgets("a Mosix phone writes lyrics in the player's text colour", (
+    tester,
+  ) async {
+    const scheme = ColorScheme.dark(onSurface: Color(0xFFFAFAFA));
+    final metadata = PlayerMetadataController(
+      sidecar: const EmptyLyricsSidecar(),
+      lrcFile: const EmptyLyricsSidecar(),
+      readMetadata: (_) async => const {},
+      parseLyrics: (raw) async => LyricsParser.parse(raw),
+    );
+    final preview = PlaybackSeekPreview();
+    addTearDown(metadata.dispose);
+    addTearDown(preview.dispose);
+    await metadata.load(
+      const MediaItem(
+        id: 'song',
+        title: 'Song',
+        extras: {'source': '/music/song.flac'},
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: MosixTheme.build(Brightness.dark),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: PlayerLyricsSection(
+              metadata: metadata,
+              seekPreview: preview,
+              colorScheme: scheme,
+              isActive: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final label = find.descendant(
+      of: find.byKey(const ValueKey('lyrics-write')),
+      matching: find.byType(RichText),
+    );
+    expect(label, findsWidgets);
+    for (final text in tester.widgetList<RichText>(label)) {
+      expect(text.text.style?.color, scheme.onSurface);
+    }
+  });
+
   testWidgets('a Mosix computer says no lyrics in a gray line and capsules', (
     tester,
   ) async {
@@ -192,6 +334,30 @@ void main() {
     // Centered in the visible 300 px, not the whole 600 px area.
     final message = tester.getCenter(find.text('No lyrics in this file'));
     expect(message.dy, closeTo(150, 40));
+  });
+
+  // The lyrics pane of a 360 dp phone at the largest Interface size.
+  for (final (height, icon) in [(72.0, false), (160.0, true)]) {
+    testWidgets('a Material pane $height tall shows the words '
+        '${icon ? 'under the icon' : 'without the icon'}', (tester) async {
+      await _pump(tester, height: height, covered: 0, search: false);
+      expect(find.byType(AppIcon), icon ? findsOneWidget : findsNothing);
+      final words = tester.getRect(find.text('No lyrics in this file'));
+      expect(words.top, greaterThanOrEqualTo(0));
+      expect(words.bottom, lessThanOrEqualTo(height));
+    });
+  }
+
+  testWidgets('a held lyrics search is retired with the song', (tester) async {
+    final metadata = await _pump(tester, height: 580, covered: 0);
+    final finger = await tester.startGesture(tester.getCenter(search));
+    metadata.changeSong();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    await finger.up();
+    await tester.pump();
+    expect(metadata.searches, 0);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a short visible area scrolls to the search button', (

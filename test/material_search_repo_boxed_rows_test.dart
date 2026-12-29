@@ -1,0 +1,483 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/models/settings.dart';
+import 'package:mosix/providers/download_queue_provider.dart';
+import 'package:mosix/providers/explore_provider.dart';
+import 'package:mosix/providers/extension_provider.dart';
+import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/recent_access_provider.dart';
+import 'package:mosix/providers/repo_provider.dart';
+import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/providers/track_provider.dart';
+import 'package:mosix/screens/home_tab.dart';
+import 'package:mosix/screens/repo_tab.dart';
+import 'package:mosix/theme/app_theme.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/animation_utils.dart' show SkeletonBox;
+import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_icon_button.dart';
+import 'package:mosix/widgets/extension_row.dart';
+import 'package:mosix/widgets/settings_group.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/fixed_settings.dart';
+import 'support/search_results_fixture.dart';
+
+/// Songs with a preview and a quality, so a row could show every control.
+class _PreviewResults extends SearchFixtureResults {
+  @override
+  Future<void> customSearch(
+    String extensionId,
+    String query, {
+    Map<String, dynamic>? options,
+    String? selectedFilter,
+    bool allowVerificationRetry = true,
+  }) async {
+    await super.customSearch(
+      extensionId,
+      query,
+      options: options,
+      selectedFilter: selectedFilter,
+      allowVerificationRetry: allowVerificationRetry,
+    );
+    state = state.copyWith(
+      tracks: [
+        for (final track in state.tracks)
+          track.isCollection
+              ? track
+              : track.copyWith(
+                  previewUrl: 'https://example.com/preview.mp3',
+                  audioQuality: '24-bit/96kHz',
+                ),
+      ],
+    );
+  }
+}
+
+RepoExtension _ext(String id, String name, {bool installed = false}) =>
+    RepoExtension(
+      id: id,
+      name: id,
+      displayName: name,
+      version: '1.0.0',
+      description: 'An example extension',
+      category: RepoCategory.utility,
+      updatedAt: '',
+      isInstalled: installed,
+      installedVersion: installed ? '1.0.0' : null,
+      registryUrl: 'https://example.com/registry.json',
+      registryName: 'Example Repository',
+    );
+
+class _Repo extends RepoNotifier {
+  _Repo({this.loading = false});
+
+  /// Still fetching the catalog, with nothing listed yet.
+  final bool loading;
+
+  @override
+  RepoState build() => RepoState(
+    isInitialized: true,
+    isLoading: loading,
+    registryUrls: const ['https://example.com/registry.json'],
+    extensions: loading
+        ? const []
+        : [
+            _ext('ext-a', 'Example metadata'),
+            _ext('ext-b', 'Example lyrics', installed: true),
+          ],
+  );
+
+  @override
+  Future<void> initialize(String cacheDir) async {}
+
+  @override
+  Future<void> refresh({bool forceRefresh = false}) async {}
+}
+
+class _Extensions extends ExtensionNotifier {
+  @override
+  ExtensionState build() => const ExtensionState(isInitialized: true);
+}
+
+Future<void> _pumpRepo(
+  WidgetTester tester, {
+  required bool mosix,
+  Size size = const Size(393, 852),
+  bool loading = false,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  const paths = MethodChannel('plugins.flutter.io/path_provider');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(paths, (_) async => '/tmp/mosix-test');
+  addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        repoProvider.overrideWith(() => _Repo(loading: loading)),
+        extensionProvider.overrideWith(_Extensions.new),
+      ],
+      child: MaterialApp(
+        theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const RepoTab(),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 800));
+}
+
+class _NoFeed extends ExploreNotifier {
+  @override
+  ExploreState build() => const ExploreState();
+
+  @override
+  Future<void> fetchHomeFeed({bool forceRefresh = false}) async {}
+}
+
+class _History extends DownloadHistoryNotifier {
+  @override
+  DownloadHistoryState build() => DownloadHistoryState();
+}
+
+class _Recents extends RecentAccessNotifier {
+  @override
+  RecentAccessState build() => RecentAccessState(
+    isLoaded: true,
+    items: [
+      for (var i = 0; i < 3; i++)
+        RecentAccessItem(
+          id: 'recent-$i',
+          name: 'Recent $i',
+          type: RecentAccessType.artist,
+          accessedAt: DateTime(2026, 1, 20 - i),
+          providerId: 'example',
+        ),
+    ],
+  );
+}
+
+/// Search on a Material phone with nothing typed, no feed and three
+/// recents.
+Future<void> _pumpRecents(
+  WidgetTester tester, {
+  Size size = const Size(393, 852),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  SharedPreferences.setMockInitialValues({});
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        settingsProvider.overrideWith(
+          () => FixedSettingsNotifier(
+            const AppSettings(
+              searchProvider: 'example',
+              hasSearchedBefore: true,
+            ),
+          ),
+        ),
+        extensionProvider.overrideWith(() => SearchFixtureExtensions()),
+        exploreProvider.overrideWith(_NoFeed.new),
+        downloadHistoryProvider.overrideWith(_History.new),
+        downloadHistoryBatchExistsProvider.overrideWith(
+          (ref, request) async => <String>{},
+        ),
+        downloadQueueLookupProvider.overrideWith(
+          (ref) => DownloadQueueState().lookup,
+        ),
+        currentMediaItemProvider.overrideWithBuild(
+          (ref, notifier) => Stream.value(null),
+        ),
+        recentAccessProvider.overrideWith(_Recents.new),
+        trackProvider.overrideWith(SearchFixtureResults.new),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.dark(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const Scaffold(body: HomeTab(mode: HomeTabMode.search)),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// The row that holds [title]: the nearest [InkWell] above it.
+Finder _rowOf(String title) =>
+    find.ancestor(of: find.text(title), matching: find.byType(InkWell)).first;
+
+/// The box of a connected run around the row holding [title]: a filled
+/// [Material] with rounded corners.
+Material _boxOf(WidgetTester tester, String title) => tester.widget<Material>(
+  find
+      .ancestor(
+        of: find.text(title),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Material &&
+              w.color != null &&
+              (w.shape is RoundedRectangleBorder || w.borderRadius != null),
+        ),
+      )
+      .first,
+);
+
+/// Expects the row holding [title] boxed in the quiet group fill, with the
+/// corners of its place in the run.
+void _expectBoxed(
+  WidgetTester tester,
+  String title, {
+  required bool first,
+  required bool last,
+}) {
+  final context = tester.element(find.text(title));
+  final box = _boxOf(tester, title);
+  final shape = box.shape;
+  expect(box.color, settingsGroupColor(context));
+  expect(
+    shape is RoundedRectangleBorder ? shape.borderRadius : box.borderRadius,
+    connectedRowRadius(context, first: first, last: last),
+  );
+}
+
+void main() {
+  testWidgets('Material phone search results are boxed connected runs', (
+    tester,
+  ) async {
+    await pumpSearchFixture(
+      tester,
+      size: const Size(393, 852),
+      mosix: false,
+      results: _PreviewResults(),
+    );
+    // Each section is one run: large corners at its ends, small between.
+    _expectBoxed(tester, 'Found artist 0', first: true, last: false);
+    _expectBoxed(tester, 'Found artist 1', first: false, last: true);
+    final gap =
+        tester.getTopLeft(_rowOf('Found artist 1')).dy -
+        tester.getBottomLeft(_rowOf('Found artist 0')).dy;
+    expect(gap, 2);
+    // Navigation rows keep their quiet arrow.
+    expect(
+      find.descendant(
+        of: _rowOf('Found album 0'),
+        matching: find.byWidgetPredicate(
+          (w) => w is AppIcon && w.icon == Icons.chevron_right,
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a Material phone song result keeps one trailing control', (
+    tester,
+  ) async {
+    await pumpSearchFixture(
+      tester,
+      size: const Size(393, 852),
+      mosix: false,
+      results: _PreviewResults(),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Found track 0'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final row = _rowOf('Found track 0');
+    final titleLeft = tester.getTopLeft(find.text('Found track 0')).dx;
+    final trailing = find
+        .descendant(of: row, matching: find.byType(IconButton))
+        .evaluate()
+        .where(
+          (e) => tester.getTopLeft(find.byWidget(e.widget)).dx > titleLeft,
+        );
+    expect(trailing, hasLength(1));
+    // The preview sits on the cover, before the title.
+    expect(
+      find.descendant(of: row, matching: find.byTooltip('Play preview')),
+      findsOneWidget,
+    );
+    // Quality is plain text in the one supporting line.
+    expect(
+      find.descendant(of: row, matching: find.textContaining('24-bit/96kHz')),
+      findsOneWidget,
+    );
+    _expectBoxed(tester, 'Found track 0', first: true, last: false);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a Material tablet takes the phone boxed runs', (tester) async {
+    await pumpSearchFixture(
+      tester,
+      size: const Size(800, 1280),
+      mosix: false,
+      results: _PreviewResults(),
+    );
+    _expectBoxed(tester, 'Found album 0', first: true, last: false);
+    expect(
+      find.descendant(
+        of: _rowOf('Found album 0'),
+        matching: find.byWidgetPredicate(
+          (w) => w is AppIcon && w.icon == Icons.chevron_right,
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (name, size, mosix) in [
+    ('Mosix phone', const Size(393, 852), true),
+  ]) {
+    testWidgets('$name search results keep their grouped rows', (tester) async {
+      await pumpSearchFixture(
+        tester,
+        size: size,
+        mosix: mosix,
+        results: _PreviewResults(),
+      );
+      if (!mosix) {
+        expect(find.byIcon(Icons.chevron_right), findsWidgets);
+      }
+      final groupFill = find.byWidgetPredicate(
+        (w) =>
+            (w is Container && w.decoration is BoxDecoration) ||
+            (w is Material && w.color != null && w.color!.a > 0),
+      );
+      expect(
+        find.ancestor(of: _rowOf('Found album 0'), matching: groupFill),
+        findsWidgets,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('Material phone recent searches are one boxed run', (
+    tester,
+  ) async {
+    await _pumpRecents(tester);
+    _expectBoxed(tester, 'Recent 0', first: true, last: false);
+    _expectBoxed(tester, 'Recent 1', first: false, last: false);
+    _expectBoxed(tester, 'Recent 2', first: false, last: true);
+    // Dismiss stays the row's one control.
+    final row = find.ancestor(
+      of: find.text('Recent 0'),
+      matching: find.byType(ConnectedGroupRow),
+    );
+    expect(
+      find.descendant(of: row, matching: find.byType(AppIconButton)),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<AppIconButton>(
+            find.descendant(of: row, matching: find.byType(AppIconButton)),
+          )
+          .tooltip,
+      'Dismiss',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('scrolling keeps the recent search rows until columns change', (
+    tester,
+  ) async {
+    debugDesktopPlatformOverride = true;
+    addTearDown(() => debugDesktopPlatformOverride = null);
+    await _pumpRecents(tester, size: const Size(1000, 300));
+    final list = tester.state<ScrollableState>(find.byType(Scrollable).first);
+    final first = find.text('Recent 0');
+    final second = find.text('Recent 1');
+    expect(tester.getTopLeft(first).dy, tester.getTopLeft(second).dy);
+    final initial = tester.getTopLeft(first);
+    var builds = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      previous?.call(element, builtOnce);
+      if (element.widget is ConnectedGroupRow) builds++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    for (var frame = 1; frame <= 10; frame++) {
+      list.position.jumpTo(frame * 2);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(tester.getTopLeft(first).dy, lessThan(initial.dy));
+    expect(builds, 0);
+    tester.view.physicalSize = const Size(800, 300);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(second).dy,
+      greaterThan(tester.getTopLeft(first).dy),
+    );
+  });
+
+  for (final desktop in [true, false]) {
+    testWidgets('recent searches run side by side, read across, on a wide '
+        'computer pane, not a tablet (desktop: $desktop)', (tester) async {
+      debugDesktopPlatformOverride = desktop;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      await _pumpRecents(tester, size: const Size(1000, 800));
+      Rect box(String title) => tester.getRect(
+        find
+            .ancestor(
+              of: find.text(title),
+              matching: find.byType(ConnectedGroupRow),
+            )
+            .first,
+      );
+      Rect fill(String title) => tester.getRect(
+        find
+            .ancestor(of: find.text(title), matching: find.byType(Material))
+            .first,
+      );
+      if (desktop) {
+        // Two runs 16 apart: Recent 1 beside Recent 0, Recent 2 under it.
+        expect(box('Recent 1').top, box('Recent 0').top);
+        expect(fill('Recent 1').left - fill('Recent 0').right, 16);
+        expect(box('Recent 2').left, box('Recent 0').left);
+        expect(box('Recent 2').top, greaterThan(box('Recent 0').top));
+        _expectBoxed(tester, 'Recent 0', first: true, last: false);
+        _expectBoxed(tester, 'Recent 1', first: true, last: true);
+        _expectBoxed(tester, 'Recent 2', first: false, last: true);
+      } else {
+        expect(box('Recent 1').left, box('Recent 0').left);
+        expect(box('Recent 1').top, greaterThan(box('Recent 0').top));
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets("a Mosix phone Repo loads with the loaded rows' action", (
+    tester,
+  ) async {
+    await _pumpRepo(tester, mosix: true, loading: true);
+    Finder box(double width, double height) => find.byWidgetPredicate(
+      (w) => w is SkeletonBox && w.width == width && w.height == height,
+    );
+    // No full-size button block: the row's small capsule.
+    expect(box(108, 48), findsNothing);
+    expect(box(72, 30), findsNWidgets(6));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a Mosix phone Repo keeps its rows on the page', (tester) async {
+    await _pumpRepo(tester, mosix: true);
+    expect(find.byType(ExtensionRow), findsNWidgets(2));
+    expect(find.byType(SliverSettingsGroup), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

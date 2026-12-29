@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/models/lock_player_look.dart';
+import 'package:mosix/services/app_icon_service.dart';
+import 'package:mosix/services/desktop_holiday_icon.dart';
 import 'package:mosix/services/spatial_audio.dart';
 import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/utils/desktop_platform.dart';
@@ -11,7 +14,7 @@ import 'package:mosix/utils/exclusive_output_labels.dart';
 /// The catalog contains only presentation metadata. The owning settings page
 /// remains responsible for reading and changing the actual setting value.
 class SettingsSearchEntry {
-  const SettingsSearchEntry({
+  SettingsSearchEntry({
     required this.icon,
     required this.title,
     this.subtitle,
@@ -28,8 +31,14 @@ class SettingsSearchEntry {
   /// hidden or toolbar-only action may point at its nearest visible section.
   final String targetLabel;
 
-  bool matches(SettingsSearchQuery query) =>
-      query.matches([title, ?subtitle, ...keywords]);
+  // The same localized entry is searched once per keystroke.
+  late final _searchText = SettingsSearchQuery.normalize([
+    title,
+    ?subtitle,
+    ...keywords,
+  ]);
+
+  bool matches(SettingsSearchQuery query) => query.matches(_searchText);
 }
 
 /// Normalizes the query once per keystroke, rather than once for every entry.
@@ -46,22 +55,28 @@ class SettingsSearchQuery {
 
   bool get isEmpty => terms.isEmpty;
 
-  bool matches(Iterable<String> values) {
-    if (isEmpty) return true;
-    final haystack = values.join(' ').toLowerCase();
-    return terms.every(haystack.contains);
-  }
+  static String normalize(Iterable<String> values) =>
+      values.join(' ').toLowerCase();
+
+  bool matches(String normalizedText) => terms.every(normalizedText.contains);
 }
 
 /// Localized index of controls found inside every first-level settings page.
 class SettingsSearchCatalog {
   /// Without [builtInPlayer] (another app plays the music) the entries that
   /// only shape the built-in player are left out, as their pages hide them.
+  /// [mosix] false leaves out the rows only the Mosix style shows, true
+  /// those only Material shows; null keeps both. [holidaySeason] lists the
+  /// holiday snow's switch, [performanceMode] the one for phones that take
+  /// hints about their processor.
   SettingsSearchCatalog(
     AppLocalizations l10n, {
     bool androidAudio = false,
     bool builtInPlayer = true,
     bool showsRadioTab = false,
+    bool holidaySeason = false,
+    bool performanceMode = false,
+    bool? mosix,
   }) : extensions = [
          SettingsSearchEntry(
            icon: Icons.low_priority,
@@ -104,28 +119,43 @@ class SettingsSearchCatalog {
          {l10n.homeContinueListening},
          [
            SettingsSearchEntry(
-             icon: Icons.rounded_corner,
-             title: l10n.appearanceGlassOutlines,
-             subtitle: l10n.appearanceGlassOutlinesSubtitle,
-             keywords: const [
-               'mosix',
-               'liquid glass',
-               'border',
-               'rim',
-               'outline',
-             ],
+             icon: Icons.palette_outlined,
+             title: l10n.appearanceStyle,
+             subtitle: 'Material, Mosix',
+             keywords: const ['style', 'look', 'design'],
            ),
-           SettingsSearchEntry(
-             icon: Icons.wallpaper,
-             title: l10n.appearanceDynamicColor,
-             subtitle: l10n.appearanceDynamicColorSubtitle,
-             keywords: const ['material you', 'system color'],
-           ),
+           if (mosix != false)
+             SettingsSearchEntry(
+               icon: Icons.rounded_corner,
+               title: l10n.appearanceGlassOutlines,
+               subtitle: l10n.appearanceGlassOutlinesSubtitle,
+               keywords: const [
+                 'mosix',
+                 'liquid glass',
+                 'border',
+                 'rim',
+                 'outline',
+               ],
+             ),
+           if (mosix != true)
+             SettingsSearchEntry(
+               icon: Icons.wallpaper,
+               title: l10n.appearanceDynamicColor,
+               subtitle: l10n.appearanceDynamicColorSubtitle,
+               keywords: const ['material you', 'system color'],
+             ),
            SettingsSearchEntry(
              icon: Icons.color_lens_outlined,
              title: l10n.sectionColor,
              keywords: const ['palette', 'seed color', 'accent'],
            ),
+           if (AppIconService.platformOffers)
+             SettingsSearchEntry(
+               icon: Icons.apps_outlined,
+               title: l10n.appIconTitle,
+               subtitle: l10n.appIconMatchColor,
+               keywords: const ['launcher', 'logo', 'home screen'],
+             ),
            SettingsSearchEntry(
              icon: Icons.contrast,
              title: l10n.sectionTheme,
@@ -134,23 +164,32 @@ class SettingsSearchCatalog {
                  '${l10n.appearanceThemeDark}',
              keywords: const ['light mode', 'dark mode'],
            ),
-           SettingsSearchEntry(
-             icon: Icons.brightness_2,
-             title: l10n.appearanceAmoledDark,
-             subtitle: l10n.appearanceAmoledDarkSubtitle,
-             keywords: const ['black theme', 'oled'],
-           ),
+           if (mosix != true)
+             SettingsSearchEntry(
+               icon: Icons.light_mode_outlined,
+               title: l10n.appearanceSoftLightBackground,
+               subtitle: l10n.appearanceSoftLightBackgroundSubtitle,
+               keywords: const ['light mode', 'off-white', 'dim', 'material'],
+             ),
+           // A Mosix phone is black in the dark already.
+           if (mosix != true || isDesktopPlatform)
+             SettingsSearchEntry(
+               icon: Icons.brightness_2,
+               title: l10n.appearanceAmoledDark,
+               subtitle: l10n.appearanceAmoledDarkSubtitle,
+               keywords: const ['black theme', 'oled'],
+             ),
            SettingsSearchEntry(
              icon: Icons.font_download_outlined,
              title: l10n.appearanceUseSystemFont,
              subtitle: l10n.appearanceUseSystemFontSubtitle,
-             keywords: const [
-               'font',
-               'typeface',
-               'typography',
-               'system font',
-               'huruf',
-             ],
+             keywords: const ['font', 'typeface', 'typography', 'system font'],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.text_fields,
+             title: l10n.appearanceCustomFont,
+             subtitle: l10n.appearanceCustomFontSubtitle,
+             keywords: const ['font', 'typeface', 'ttf', 'otf'],
            ),
            SettingsSearchEntry(
              icon: Icons.animation,
@@ -158,6 +197,32 @@ class SettingsSearchCatalog {
              subtitle: l10n.appearanceHeroAnimationsSubtitle,
              keywords: const ['transition', 'motion'],
            ),
+           SettingsSearchEntry(
+             icon: Icons.speed,
+             title: l10n.appearanceAnimationSpeed,
+             subtitle: l10n.appearanceAnimationSpeedDescription,
+             keywords: const [
+               'animation',
+               'motion',
+               'transition',
+               'faster',
+               'slower',
+             ],
+           ),
+           if (performanceMode)
+             SettingsSearchEntry(
+               icon: Icons.bolt_outlined,
+               title: l10n.appearancePerformanceMode,
+               subtitle: l10n.appearancePerformanceModeSubtitle,
+               keywords: const [
+                 'smooth',
+                 'lag',
+                 'fps',
+                 '120 hz',
+                 'boost',
+                 'battery saver',
+               ],
+             ),
            SettingsSearchEntry(
              icon: Icons.blur_on,
              title: l10n.appearanceForceBlur,
@@ -168,8 +233,96 @@ class SettingsSearchCatalog {
              icon: Icons.format_size,
              title: l10n.appearanceInterfaceSize,
              subtitle: l10n.appearanceInterfaceSizeDescription,
-             keywords: const ['scale', 'zoom', 'ui size', 'density', 'skala'],
+             keywords: const ['scale', 'zoom', 'ui size', 'density'],
            ),
+           if (isDesktopPlatform) ...[
+             SettingsSearchEntry(
+               icon: Icons.desktop_windows_outlined,
+               title: l10n.desktopWindowMode,
+               subtitle:
+                   '${l10n.desktopWindowed}, ${l10n.desktopWindowFullscreen}, '
+                   '${l10n.desktopWindowBorderless}',
+               keywords: const ['fullscreen', 'borderless', 'F11'],
+             ),
+             SettingsSearchEntry(
+               icon: Icons.close_fullscreen,
+               title: l10n.desktopCloseBehavior,
+               subtitle: l10n.desktopCloseHint,
+               keywords: [
+                 l10n.desktopCloseWhileActive,
+                 l10n.desktopCloseAlways,
+                 l10n.updateQuitApp,
+                 'system tray',
+                 'background',
+                 'minimize',
+                 'menu bar',
+               ],
+             ),
+             SettingsSearchEntry(
+               icon: Icons.vertical_align_top,
+               title: l10n.desktopTitleBarAutoHide,
+               subtitle: l10n.desktopTitleBarAutoHideHint,
+               keywords: [
+                 l10n.desktopWindowBorderless,
+                 l10n.nowPlayingTitle,
+                 'borderless',
+                 'title bar',
+                 'auto hide',
+                 'window controls',
+               ],
+             ),
+             // The Mosix capsule always has its full width.
+             if (mosix != true && builtInPlayer)
+               SettingsSearchEntry(
+                 icon: Icons.width_full_outlined,
+                 title: l10n.desktopPlayerExpanded,
+                 subtitle: l10n.desktopPlayerExpandedHint,
+                 keywords: const [
+                   'player bar',
+                   'always open',
+                   'collapse',
+                   'shrink',
+                   'controls',
+                 ],
+               ),
+           ],
+           if (!isDesktopPlatform)
+             SettingsSearchEntry(
+               icon: Icons.fullscreen,
+               title: l10n.appearanceHideStatusBar,
+               subtitle: l10n.appearanceHideStatusBarSubtitle,
+               keywords: const [
+                 'status bar',
+                 'fullscreen',
+                 'immersive',
+                 'clock',
+                 'notifications',
+               ],
+             ),
+           if (holidaySeason && desktopHolidayIconOffered)
+             SettingsSearchEntry(
+               icon: Icons.ac_unit,
+               title: l10n.appearanceHolidayIcon,
+               subtitle: l10n.appearanceHolidayIconSubtitle,
+               keywords: const ['christmas', 'holiday', 'dock', 'taskbar'],
+             ),
+           // Only Material on a phone or a tablet lets it snow.
+           if (holidaySeason &&
+               mosix != true &&
+               !isAndroidTv &&
+               !isDesktopPlatform)
+             SettingsSearchEntry(
+               icon: Icons.ac_unit,
+               title: l10n.appearanceSeasonalDecoration,
+               subtitle: l10n.appearanceSeasonalDecorationSubtitle,
+               keywords: const [
+                 'christmas',
+                 'holiday',
+                 'snow',
+                 'snowfall',
+                 'winter',
+               ],
+             ),
            SettingsSearchEntry(
              icon: Icons.play_circle_outline,
              title: l10n.homeContinueListening,
@@ -180,7 +333,7 @@ class SettingsSearchCatalog {
              icon: Icons.auto_awesome_outlined,
              title: l10n.homeRecommendedForYou,
              subtitle: l10n.appearanceRecommendationsSubtitle,
-             keywords: const ['home', 'suggestions', 'discover', 'rekomendasi'],
+             keywords: const ['home', 'suggestions', 'discover'],
            ),
            SettingsSearchEntry(
              icon: Icons.tune,
@@ -188,16 +341,29 @@ class SettingsSearchCatalog {
              subtitle: l10n.homeEditSubtitle,
              keywords: const [
                'home',
-               'beranda',
                'layout',
                'reorder',
                'order',
                'hide',
                'sections',
                'customize',
-               'urutan',
              ],
            ),
+           // Mosix and TV keep the Search they had.
+           if (mosix != true && !isAndroidTv)
+             SettingsSearchEntry(
+               icon: Icons.manage_search,
+               title: l10n.appearanceCoverSearch,
+               subtitle: l10n.appearanceCoverSearchHint,
+               keywords: [
+                 l10n.mosixSearch,
+                 'search',
+                 'sleeves',
+                 'results',
+                 'covers',
+                 'stack',
+               ],
+             ),
            SettingsSearchEntry(
              icon: Icons.language,
              title: l10n.appearanceLanguage,
@@ -211,6 +377,22 @@ class SettingsSearchCatalog {
                  '${l10n.appearanceHistoryViewGrid}',
              keywords: const ['layout', 'list', 'grid'],
            ),
+           // The Material selection bar's buttons; Mosix shows them all.
+           if (mosix != true && !isAndroidTv)
+             SettingsSearchEntry(
+               icon: Icons.tune,
+               title: l10n.selectionButtonsTitle,
+               subtitle: l10n.selectionButtonsSubtitle,
+               keywords: const [
+                 'selection',
+                 'select',
+                 'bar',
+                 'actions',
+                 'buttons',
+                 'more',
+                 'customize',
+               ],
+             ),
          ],
        ),
        library = _forPlayer(
@@ -287,6 +469,17 @@ class SettingsSearchCatalog {
              keywords: const ['duplicate badge'],
            ),
            SettingsSearchEntry(
+             icon: Icons.groups_outlined,
+             title: l10n.libraryArtistGrouping,
+             keywords: [
+               l10n.trackAlbumArtist,
+               l10n.libraryTrackArtist,
+               l10n.libraryAllArtistCredits,
+               'various artists',
+               'compilation',
+             ],
+           ),
+           SettingsSearchEntry(
              icon: Icons.account_circle_outlined,
              title: l10n.libraryArtistPictures,
              subtitle: l10n.libraryArtistPicturesDescription,
@@ -297,8 +490,6 @@ class SettingsSearchCatalog {
                'image',
                'portrait',
                'avatar',
-               'gambar',
-               'foto',
              ],
            ),
            SettingsSearchEntry(
@@ -420,6 +611,10 @@ class SettingsSearchCatalog {
                'preamp',
                'compressor',
                'limiter',
+               'per output',
+               'autoeq',
+               'headphones',
+               'earbuds',
              ],
            ),
            SettingsSearchEntry(
@@ -534,7 +729,7 @@ class SettingsSearchCatalog {
              subtitle: l10n.trackArtworkFolderHint,
              keywords: const ['custom cover', 'artwork', 'gif', 'webp'],
            ),
-           if (!isDesktopPlatform)
+           if (!isDesktopPlatform && mosix != false)
              SettingsSearchEntry(
                icon: Icons.fullscreen,
                title: l10n.motionArtworkFullScreen,
@@ -544,7 +739,6 @@ class SettingsSearchCatalog {
                  'immersive',
                  'animated cover',
                  'status bar',
-                 'layar penuh',
                ],
              ),
            SettingsSearchEntry(
@@ -558,6 +752,19 @@ class SettingsSearchCatalog {
              title: l10n.libraryBuiltInPreviewPlayer,
              subtitle: l10n.libraryBuiltInPreviewPlayerSubtitle,
              keywords: const ['internal player'],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.trending_up,
+             title: l10n.playbackGainTitle,
+             subtitle: l10n.playbackGainDescription,
+             keywords: const [
+               'gain',
+               'volume boost',
+               'preamp',
+               'amplify',
+               'louder',
+               'quiet',
+             ],
            ),
            SettingsSearchEntry(
              icon: Icons.graphic_eq,
@@ -593,57 +800,72 @@ class SettingsSearchCatalog {
                'warning',
              ],
            ),
-           SettingsSearchEntry(
-             icon: Icons.fullscreen,
-             title: l10n.playerCoverStyle,
-             subtitle: l10n.playerCoverStyleFullScreenDescription,
-             keywords: const ['artwork', 'cover', 'full screen', 'immersive'],
-           ),
-           SettingsSearchEntry(
-             icon: Icons.blur_linear,
-             title: l10n.playerCoverFade,
-             subtitle: l10n.playerCoverFadeDescription,
-             keywords: const ['artwork', 'cover', 'blur', 'fade', 'gradient'],
-           ),
-           SettingsSearchEntry(
-             icon: Icons.photo_size_select_large_outlined,
-             title: l10n.playerCoverSize,
-             subtitle: l10n.playerCoverSizeDescription,
-             keywords: const ['artwork', 'cover', 'size', 'smaller', 'sampul'],
-           ),
-           SettingsSearchEntry(
-             icon: Icons.fit_screen_outlined,
-             title: l10n.playerCoverWhole,
-             subtitle: l10n.playerCoverWholeDescription,
-             keywords: const [
-               'artwork',
-               'cover',
-               'crop',
-               'cut',
-               'fit',
-               'square',
-             ],
-           ),
+           if (androidAudio || defaultTargetPlatform == TargetPlatform.iOS)
+             SettingsSearchEntry(
+               icon: Icons.tune_rounded,
+               title: l10n.precisePlayerVolume,
+               subtitle: l10n.precisePlayerVolumeHint,
+               keywords: const [
+                 'volume',
+                 'fine',
+                 'precise',
+                 'steps',
+                 '1%',
+                 'percent',
+               ],
+             ),
+           // A computer's Now Playing keeps one cover and lyrics layout.
+           if (!isDesktopPlatform) ...[
+             SettingsSearchEntry(
+               icon: Icons.fullscreen,
+               title: l10n.playerCoverStyle,
+               subtitle: l10n.playerCoverStyleFullScreenDescription,
+               keywords: const ['artwork', 'cover', 'full screen', 'immersive'],
+             ),
+             SettingsSearchEntry(
+               icon: Icons.blur_linear,
+               title: l10n.playerCoverFade,
+               subtitle: l10n.playerCoverFadeDescription,
+               keywords: const ['artwork', 'cover', 'blur', 'fade', 'gradient'],
+             ),
+             SettingsSearchEntry(
+               icon: Icons.photo_size_select_large_outlined,
+               title: l10n.playerCoverSize,
+               subtitle: l10n.playerCoverSizeDescription,
+               keywords: const ['artwork', 'cover', 'size', 'smaller'],
+             ),
+             SettingsSearchEntry(
+               icon: Icons.fit_screen_outlined,
+               title: l10n.playerCoverWhole,
+               subtitle: l10n.playerCoverWholeDescription,
+               keywords: const [
+                 'artwork',
+                 'cover',
+                 'crop',
+                 'cut',
+                 'fit',
+                 'square',
+               ],
+             ),
+           ],
            SettingsSearchEntry(
              icon: Icons.blur_on,
              title: l10n.playerMovingBackground,
              subtitle: l10n.playerMovingBackgroundDescription,
              keywords: const [
-               'mosix',
                'animated background',
                'fluid',
                'blur',
                'cover colours',
-               'latar',
              ],
            ),
-           SettingsSearchEntry(
-             icon: Icons.splitscreen_outlined,
-             title: l10n.landscapeLyricsArtwork,
-             subtitle: l10n.landscapeLyricsArtworkDescription,
-             keywords: const ['landscape', 'lyrics', 'album art', 'details'],
-           ),
-           if (!isDesktopPlatform)
+           if (!isDesktopPlatform) ...[
+             SettingsSearchEntry(
+               icon: Icons.splitscreen_outlined,
+               title: l10n.landscapeLyricsArtwork,
+               subtitle: l10n.landscapeLyricsArtworkDescription,
+               keywords: const ['landscape', 'lyrics', 'album art', 'details'],
+             ),
              SettingsSearchEntry(
                icon: Icons.fullscreen,
                title: l10n.autoHideLyricsControls,
@@ -656,37 +878,32 @@ class SettingsSearchCatalog {
                  'idle',
                ],
              ),
-           SettingsSearchEntry(
-             icon: Icons.short_text,
-             title: l10n.compactPlayer,
-             subtitle: l10n.compactPlayerDescription,
-             keywords: const [
-               'lyrics',
-               'compact',
-               'controls',
-               'mini',
-               'larger',
-             ],
-           ),
-           SettingsSearchEntry(
-             icon: Icons.vibration,
-             title: l10n.musicHaptics,
-             subtitle: l10n.musicHapticsDescription,
-             keywords: const [
-               'haptic',
-               'vibrate',
-               'vibration',
-               'beat',
-               'getar',
-             ],
-           ),
-           SettingsSearchEntry(
-             icon: Icons.volume_off_outlined,
-             title: l10n.playbackPauseOnMute,
-             subtitle: l10n.playbackPauseOnMuteDescription,
-             keywords: const ['mute', 'volume', 'pause', 'resume'],
-           ),
-           if (!isDesktopPlatform)
+             SettingsSearchEntry(
+               icon: Icons.short_text,
+               title: l10n.compactPlayer,
+               subtitle: l10n.compactPlayerDescription,
+               keywords: const [
+                 'lyrics',
+                 'compact',
+                 'controls',
+                 'mini',
+                 'larger',
+               ],
+             ),
+           ],
+           if (!isDesktopPlatform) ...[
+             SettingsSearchEntry(
+               icon: Icons.vibration,
+               title: l10n.musicHaptics,
+               subtitle: l10n.musicHapticsDescription,
+               keywords: const ['haptic', 'vibrate', 'vibration', 'beat'],
+             ),
+             SettingsSearchEntry(
+               icon: Icons.volume_off_outlined,
+               title: l10n.playbackPauseOnMute,
+               subtitle: l10n.playbackPauseOnMuteDescription,
+               keywords: const ['mute', 'volume', 'pause', 'resume'],
+             ),
              SettingsSearchEntry(
                icon: Icons.headphones_outlined,
                title: l10n.playbackOnHeadphonesConnected,
@@ -703,6 +920,7 @@ class SettingsSearchCatalog {
                  'car',
                ],
              ),
+           ],
            SettingsSearchEntry(
              icon: Icons.shuffle,
              title: l10n.playbackShuffleWhenEmpty,
@@ -715,7 +933,6 @@ class SettingsSearchCatalog {
                'car',
                'bluetooth',
                'headphone',
-               'acak',
              ],
            ),
            if (defaultTargetPlatform == TargetPlatform.android)
@@ -731,7 +948,6 @@ class SettingsSearchCatalog {
                  'background',
                  'kill',
                  'exit',
-                 'tutup',
                ],
              ),
            SettingsSearchEntry(
@@ -767,13 +983,18 @@ class SettingsSearchCatalog {
                icon: Icons.play_circle_outline,
                title: l10n.newPlaybackEngine,
                subtitle: l10n.newPlaybackEngineDescription,
-               keywords: const [
+               keywords: [
                  'engine',
                  'beta',
                  'crackle',
                  'static',
                  'distortion',
                  'media player',
+                 'audiotrack',
+                 if (mosix != true && !isAndroidTv) ...[
+                   l10n.outputSampleFormat,
+                   l10n.outputBuffer,
+                 ],
                ],
              ),
              if (!isAndroidTv)
@@ -781,21 +1002,85 @@ class SettingsSearchCatalog {
                  icon: Icons.fast_forward_outlined,
                  title: l10n.skipSilence,
                  subtitle: l10n.skipSilenceDescription,
-                 keywords: const ['silence', 'quiet', 'gap', 'skip', 'hening'],
+                 keywords: const ['silence', 'quiet', 'gap', 'skip'],
                ),
-             SettingsSearchEntry(
-               icon: Icons.usb,
-               title: l10n.usbBitPerfect,
-               subtitle: l10n.usbBitPerfectDescription,
-               keywords: const ['usb', 'dac', 'dsd', 'dop', 'hardware volume'],
-             ),
-             SettingsSearchEntry(
-               icon: Icons.headphones,
-               title: l10n.dapExclusive,
-               subtitle: l10n.dapExclusiveDescription,
-               keywords: const ['oboe', 'aaudio', 'exclusive', 'hi-res'],
-               targetLabel: l10n.usbBitPerfect,
-             ),
+             // Material has one choice of output; what is set by hand for a
+             // way stands on the page only while it is the chosen one.
+             if (mosix != true && !isAndroidTv) ...[
+               SettingsSearchEntry(
+                 icon: Icons.usb,
+                 title: l10n.outputUsbDac,
+                 subtitle: l10n.outputUsbDacHint,
+                 keywords: [
+                   'usb',
+                   'dac',
+                   'bit-perfect',
+                   'hi-res',
+                   l10n.usbBitPerfect,
+                   l10n.audioInfoBitDepth,
+                   l10n.outputBuffer,
+                 ],
+               ),
+               SettingsSearchEntry(
+                 icon: Icons.cable,
+                 title: l10n.outputUsbDirect,
+                 subtitle: l10n.outputUsbDirectHint,
+                 keywords: [
+                   'usb',
+                   'dac',
+                   'driver',
+                   'dsd',
+                   'dop',
+                   'bit-perfect',
+                   l10n.usbHardwareVolume,
+                   l10n.usbMaxSampleRate,
+                   l10n.usbDsdOverPcm,
+                   l10n.usbDitherType,
+                   l10n.usbFixedVolume,
+                   l10n.outputFilter,
+                   l10n.outputUsbTransfers,
+                   l10n.outputBuffer,
+                 ],
+               ),
+               SettingsSearchEntry(
+                 icon: Icons.headphones_outlined,
+                 title: l10n.outputHiResPlayer,
+                 subtitle: l10n.outputHiResPlayerHint,
+                 keywords: [
+                   'oboe',
+                   'aaudio',
+                   'exclusive',
+                   'mmap',
+                   'hi-res',
+                   'dap',
+                   l10n.outputSharing,
+                   l10n.outputPerformance,
+                   l10n.outputSampleFormat,
+                   l10n.outputBursts,
+                 ],
+               ),
+             ],
+             if (mosix != false || isAndroidTv) ...[
+               SettingsSearchEntry(
+                 icon: Icons.usb,
+                 title: l10n.usbBitPerfect,
+                 subtitle: l10n.usbBitPerfectDescription,
+                 keywords: const [
+                   'usb',
+                   'dac',
+                   'dsd',
+                   'dop',
+                   'hardware volume',
+                 ],
+               ),
+               SettingsSearchEntry(
+                 icon: Icons.headphones,
+                 title: l10n.dapExclusive,
+                 subtitle: l10n.dapExclusiveDescription,
+                 keywords: const ['oboe', 'aaudio', 'exclusive', 'hi-res'],
+                 targetLabel: l10n.usbBitPerfect,
+               ),
+             ],
            ],
            // Windows and Linux leave spatial audio to the system; Android TV
            // output is HDMI or a soundbar.
@@ -812,7 +1097,6 @@ class SettingsSearchCatalog {
                  'head tracking',
                  'dolby atmos',
                  '3d',
-                 'spasial',
                ],
              ),
            if (isDesktopPlatform &&
@@ -832,7 +1116,30 @@ class SettingsSearchCatalog {
                  'surround',
                ],
              ),
-           if (isDesktopPlatform)
+           if (isDesktopPlatform && mosix != true)
+             SettingsSearchEntry(
+               icon: Icons.lock_outline,
+               title: l10n.outputExclusive,
+               subtitle: exclusiveOutputLabels(l10n).description,
+               keywords: [
+                 'wasapi',
+                 'hog mode',
+                 'alsa',
+                 'core audio',
+                 'bit-perfect',
+                 'mixer',
+                 exclusiveOutputLabels(l10n).title,
+                 l10n.audioInfoSampleRate,
+                 l10n.outputSampleFormat,
+                 l10n.outputBuffer,
+                 l10n.outputFilterLength,
+                 if (defaultTargetPlatform != TargetPlatform.macOS)
+                   l10n.outputDeviceBuffer,
+                 if (defaultTargetPlatform == TargetPlatform.linux)
+                   l10n.audioInfoDevice,
+               ],
+             ),
+           if (isDesktopPlatform && mosix != false)
              SettingsSearchEntry(
                icon: Icons.speaker_outlined,
                title: exclusiveOutputLabels(l10n).title,
@@ -916,6 +1223,120 @@ class SettingsSearchCatalog {
            keywords: const ['different quality', 'multiple versions'],
          ),
        ],
+       outside = _forPlayer(
+         builtInPlayer,
+         {l10n.settingsPodcastNotice, l10n.appearancePlayerWidget},
+         [
+           SettingsSearchEntry(
+             icon: Icons.interests_outlined,
+             title: l10n.outsideShape,
+             keywords: const ['notification', 'widget', 'circle', 'square'],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.palette_outlined,
+             title: l10n.outsideCoverColors,
+             subtitle: l10n.outsideCoverColorsSubtitle,
+             keywords: const ['notification', 'progress', 'color'],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.photo_library_outlined,
+             title: l10n.outsidePictures,
+             subtitle: l10n.outsidePicturesSubtitle,
+             keywords: const ['notification', 'picture', 'artwork'],
+           ),
+           if (!isDesktopPlatform)
+             SettingsSearchEntry(
+               icon: Icons.timelapse_outlined,
+               title: l10n.outsideCount,
+               subtitle: defaultTargetPlatform == TargetPlatform.android
+                   ? l10n.outsideCountStatusBar
+                   : l10n.outsideCountIsland,
+               keywords: const ['live update', 'live activity', 'percent'],
+             ),
+           SettingsSearchEntry(
+             icon: Icons.download_done_outlined,
+             title: l10n.outsideNoticeDownloads,
+             keywords: const ['notification', 'alert', 'download'],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.library_music_outlined,
+             title: l10n.outsideNoticeLibrary,
+             keywords: const ['notification', 'alert', 'scan'],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.podcasts,
+             title: l10n.settingsPodcastNotice,
+             subtitle: l10n.settingsPodcastNoticeSubtitle,
+             keywords: const ['podcast', 'notification', 'alert'],
+           ),
+           if (defaultTargetPlatform != TargetPlatform.iOS)
+             SettingsSearchEntry(
+               icon: Icons.new_releases_outlined,
+               title: l10n.outsideNoticeVersions,
+               keywords: const ['notification', 'alert', 'update'],
+             ),
+           if (defaultTargetPlatform == TargetPlatform.android &&
+               !isAndroidTv) ...[
+             SettingsSearchEntry(
+               icon: Icons.widgets_outlined,
+               title: l10n.appearancePlayerWidget,
+               subtitle: l10n.appearancePlayerWidgetSubtitle,
+               keywords: const ['widget', 'launcher', 'home screen', 'opacity'],
+             ),
+             SettingsSearchEntry(
+               icon: Icons.downloading_outlined,
+               title: l10n.outsideDownloadsWidget,
+               subtitle: l10n.outsideDownloadsWidgetSubtitle,
+               keywords: const ['widget', 'launcher', 'home screen', 'queue'],
+             ),
+           ],
+         ],
+       ),
+       lockPlayer = [
+         if (builtInPlayer && hasLockPlayer) ...[
+           SettingsSearchEntry(
+             icon: isDesktopPlatform
+                 ? Icons.computer
+                 : Icons.screen_lock_portrait_outlined,
+             title: isDesktopPlatform
+                 ? l10n.lockPlayerIdleShow
+                 : l10n.lockPlayerShow,
+             subtitle: isDesktopPlatform
+                 ? l10n.lockPlayerIdleShowSubtitle
+                 : l10n.lockPlayerShowSubtitle,
+             keywords: const ['lock screen', 'always on', 'screensaver'],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.palette_outlined,
+             title: l10n.lockPlayerLook,
+             keywords: const ['lock screen', 'theme', 'clock', 'lyrics'],
+           ),
+           if (isDesktopPlatform)
+             SettingsSearchEntry(
+               icon: Icons.timer_outlined,
+               title: l10n.lockPlayerIdleAfter,
+               keywords: const ['idle', 'minutes', 'screensaver'],
+             ),
+           SettingsSearchEntry(
+             icon: Icons.motion_photos_on_outlined,
+             title: l10n.lockPlayerMovingCovers,
+             subtitle: l10n.lockPlayerMovingCoversSubtitle,
+             keywords: const ['lock screen', 'animated cover', 'motion'],
+           ),
+           if (!isDesktopPlatform) ...[
+             SettingsSearchEntry(
+               icon: Icons.pause_circle_outline,
+               title: l10n.lockPlayerWhilePaused,
+               keywords: const ['lock screen', 'pause'],
+             ),
+             SettingsSearchEntry(
+               icon: Icons.swap_horiz,
+               title: l10n.lockPlayerSwipe,
+               keywords: const ['lock screen', 'gesture', 'next'],
+             ),
+           ],
+         ],
+       ],
        // The page is listed only with the built-in player.
        spoken = [
          SettingsSearchEntry(
@@ -929,12 +1350,6 @@ class SettingsSearchCatalog {
            title: l10n.settingsPodcastAutoRefresh,
            subtitle: l10n.settingsPodcastAutoRefreshSubtitle,
            keywords: const ['podcast', 'refresh', 'feed', 'update'],
-         ),
-         SettingsSearchEntry(
-           icon: Icons.notifications_outlined,
-           title: l10n.settingsPodcastNotice,
-           subtitle: l10n.settingsPodcastNoticeSubtitle,
-           keywords: const ['podcast', 'notification', 'alert'],
          ),
          SettingsSearchEntry(
            icon: Icons.download_outlined,
@@ -970,6 +1385,8 @@ class SettingsSearchCatalog {
        lyrics = _forPlayer(
          builtInPlayer,
          {
+           l10n.lyricsTextSize,
+           l10n.lyricsOffset,
            l10n.lyricsKeepScreenOn,
            l10n.lyricsLockScreen,
            l10n.lyricsLockScreenPreference,
@@ -977,15 +1394,35 @@ class SettingsSearchCatalog {
            l10n.lyricsLockScreenNotification,
            l10n.lyricsLockScreenWidget,
            l10n.lyricsPlayerPreview,
+           l10n.lyricsPlayerPreviewTranslation,
            l10n.lyricsRomanize,
            l10n.lyricsRomanizedMainLine,
          },
          [
            SettingsSearchEntry(
+             icon: Icons.format_size_rounded,
+             title: l10n.lyricsTextSize,
+             keywords: const ['font', 'bigger', 'smaller', 'zoom', 'large'],
+           ),
+           SettingsSearchEntry(
+             icon: Icons.timer_outlined,
+             title: l10n.lyricsOffset,
+             subtitle: l10n.lyricsOffsetSubtitle,
+             keywords: [
+               l10n.lyricsOffsetOutputs,
+               'offset',
+               'delay',
+               'sync',
+               'latency',
+               'bluetooth',
+               'car',
+             ],
+           ),
+           SettingsSearchEntry(
              icon: Icons.light_mode_outlined,
              title: l10n.lyricsKeepScreenOn,
              subtitle: l10n.lyricsKeepScreenOnSubtitle,
-             keywords: const ['screen timeout', 'awake', 'sleep', 'layar'],
+             keywords: const ['screen timeout', 'awake', 'sleep'],
            ),
            if (!isDesktopPlatform)
              SettingsSearchEntry(
@@ -1029,17 +1466,26 @@ class SettingsSearchCatalog {
                subtitle: l10n.lyricsLockScreenWidgetSubtitle,
                keywords: const ['lockscreen', 'lyrics', 'home screen'],
              ),
-           SettingsSearchEntry(
-             icon: Icons.lyrics_outlined,
-             title: l10n.lyricsPlayerPreview,
-             subtitle: l10n.lyricsPlayerPreviewSubtitle,
-             keywords: const [
-               'lyric preview',
-               'snippet',
-               'now playing',
-               'karaoke',
-             ],
-           ),
+           // The line sits under the phone player's cover only.
+           if (!isDesktopPlatform) ...[
+             SettingsSearchEntry(
+               icon: Icons.lyrics_outlined,
+               title: l10n.lyricsPlayerPreview,
+               subtitle: l10n.lyricsPlayerPreviewSubtitle,
+               keywords: const [
+                 'lyric preview',
+                 'snippet',
+                 'now playing',
+                 'karaoke',
+               ],
+             ),
+             SettingsSearchEntry(
+               icon: Icons.translate_rounded,
+               title: l10n.lyricsPlayerPreviewTranslation,
+               subtitle: l10n.lyricsPlayerPreviewTranslationSubtitle,
+               keywords: const ['snippet', 'now playing', 'translated'],
+             ),
+           ],
            SettingsSearchEntry(
              icon: Icons.record_voice_over_outlined,
              title: l10n.lyricsRomanize,
@@ -1100,16 +1546,6 @@ class SettingsSearchCatalog {
              ],
            ),
            SettingsSearchEntry(
-             icon: Icons.translate_outlined,
-             title: l10n.downloadNeteaseIncludeTranslation,
-             keywords: const ['translated lyrics'],
-           ),
-           SettingsSearchEntry(
-             icon: Icons.text_fields_outlined,
-             title: l10n.downloadNeteaseIncludeRomanization,
-             keywords: const ['romanized lyrics', 'latin'],
-           ),
-           SettingsSearchEntry(
              icon: Icons.record_voice_over_outlined,
              title: l10n.downloadAppleQqMultiPerson,
              keywords: const ['duet', 'multi singer'],
@@ -1118,11 +1554,6 @@ class SettingsSearchCatalog {
              icon: Icons.graphic_eq_outlined,
              title: l10n.downloadAppleElrcWordSync,
              keywords: const ['word synced', 'elrc'],
-           ),
-           SettingsSearchEntry(
-             icon: Icons.language_outlined,
-             title: l10n.downloadMusixmatchLanguage,
-             keywords: const ['lyrics locale'],
            ),
          ],
        ),
@@ -1160,6 +1591,39 @@ class SettingsSearchCatalog {
            ],
          ),
          SettingsSearchEntry(
+           icon: Icons.audio_file_outlined,
+           title: l10n.downloadAutoConvertFormat,
+           subtitle: l10n.downloadAutoConvertOutputSubtitle,
+           keywords: const ['convert to', 'flac', 'mp3', 'opus'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.high_quality_outlined,
+           title: l10n.downloadAutoConvertMaxBitDepth,
+           keywords: const ['16-bit', '24-bit', 'flac limit'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.graphic_eq,
+           title: l10n.downloadAutoConvertMaxSampleRate,
+           keywords: const ['44.1 khz', '48 khz', 'resample'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.auto_fix_high_outlined,
+           title: l10n.downloadAutoConvertSmartDither,
+           subtitle: l10n.trackConvertDitherSmartDescription,
+           keywords: const ['dither', 'tpdf', 'noise shaping'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.waves_outlined,
+           title: l10n.trackConvertDitherSmartType,
+           keywords: const ['tpdf hp', 'high-pass dither'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.speed_outlined,
+           title: l10n.downloadAutoConvertBitrate,
+           subtitle: l10n.downloadAutoConvertBitrateSubtitle,
+           keywords: const ['bitrate', 'kbps', 'lossy quality'],
+         ),
+         SettingsSearchEntry(
            icon: Icons.wifi,
            title: l10n.settingsDownloadNetwork,
            subtitle: l10n.settingsDownloadNetworkSubtitle,
@@ -1171,12 +1635,13 @@ class SettingsSearchCatalog {
            subtitle: l10n.settingsConcurrentDownloadsSubtitle,
            keywords: const ['parallel downloads', 'simultaneous'],
          ),
-         SettingsSearchEntry(
-           icon: Icons.downloading_outlined,
-           title: l10n.downloadNativeWorker,
-           subtitle: l10n.downloadNativeWorkerSubtitle,
-           keywords: const ['background worker', 'android worker'],
-         ),
+         if (defaultTargetPlatform == TargetPlatform.android)
+           SettingsSearchEntry(
+             icon: Icons.downloading_outlined,
+             title: l10n.downloadNativeWorker,
+             subtitle: l10n.downloadNativeWorkerSubtitle,
+             keywords: const ['background worker', 'android worker'],
+           ),
          SettingsSearchEntry(
            icon: Icons.security_outlined,
            title: l10n.downloadNetworkCompatibilityMode,
@@ -1230,6 +1695,11 @@ class SettingsSearchCatalog {
            keywords: const ['download folder', 'saf', 'storage path'],
          ),
          SettingsSearchEntry(
+           icon: Icons.dns_outlined,
+           title: l10n.networkDownloadDestination,
+           keywords: const ['nas', 'smb', 'network share', 'server folder'],
+         ),
+         SettingsSearchEntry(
            icon: Icons.text_fields,
            title: l10n.downloadFilenameFormat,
            keywords: const ['file naming', 'template'],
@@ -1244,6 +1714,14 @@ class SettingsSearchCatalog {
            title: l10n.downloadSaveFolderCover,
            subtitle: l10n.downloadSaveFolderCoverSubtitle,
            keywords: const ['folder.jpg', 'cover file', 'album art', 'artwork'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.photo_size_select_large_outlined,
+           title: l10n.downloadFolderCoverSize,
+           subtitle: l10n.downloadFolderCoverSizeDescription,
+           keywords: const ['cover resolution', 'folder.jpg size', 'resize'],
+           // Shown only while covers are saved, so land on that switch.
+           targetLabel: l10n.downloadSaveFolderCover,
          ),
          SettingsSearchEntry(
            icon: Icons.motion_photos_on_outlined,
@@ -1324,12 +1802,13 @@ class SettingsSearchCatalog {
              'clean up',
            ],
          ),
-         SettingsSearchEntry(
-           icon: Icons.folder_special_outlined,
-           title: l10n.allFilesAccess,
-           subtitle: l10n.allFilesAccessDescription,
-           keywords: const ['storage permission', 'manage files'],
-         ),
+         if (defaultTargetPlatform == TargetPlatform.android)
+           SettingsSearchEntry(
+             icon: Icons.folder_special_outlined,
+             title: l10n.allFilesAccess,
+             subtitle: l10n.allFilesAccessDescription,
+             keywords: const ['storage permission', 'manage files'],
+           ),
        ],
        app = [
          SettingsSearchEntry(
@@ -1344,6 +1823,16 @@ class SettingsSearchCatalog {
              if (showsRadioTab) l10n.navRadio,
            ],
          ),
+         if (builtInPlayer &&
+             mosix != true &&
+             !isAndroidTv &&
+             !isDesktopPlatform)
+           SettingsSearchEntry(
+             icon: Icons.settings_outlined,
+             title: l10n.optionsSettingsTab,
+             subtitle: l10n.optionsSettingsTabSubtitle,
+             keywords: const ['bottom bar', 'navbar', 'tab bar', 'buttons'],
+           ),
          SettingsSearchEntry(
            icon: Icons.extension,
            title: l10n.optionsExtensionStore,
@@ -1428,6 +1917,12 @@ class SettingsSearchCatalog {
            keywords: const ['spectrogram cache'],
          ),
          SettingsSearchEntry(
+           icon: Icons.video_library_outlined,
+           title: l10n.cacheMotionArtwork,
+           subtitle: l10n.cacheMotionArtworkDesc,
+           keywords: const ['animated covers', 'offline video covers'],
+         ),
+         SettingsSearchEntry(
            icon: Icons.explore_outlined,
            title: l10n.cacheExploreFeed,
            subtitle: l10n.cacheExploreFeedDesc,
@@ -1438,6 +1933,12 @@ class SettingsSearchCatalog {
            title: l10n.cacheTrackLookup,
            subtitle: l10n.cacheTrackLookupDesc,
            keywords: const ['search cache'],
+         ),
+         SettingsSearchEntry(
+           icon: Icons.image_search_outlined,
+           title: l10n.cacheRepairArtwork,
+           subtitle: l10n.cacheRepairArtworkDesc,
+           keywords: const ['artwork', 'album cover', 'csv', 'playlist'],
          ),
          SettingsSearchEntry(
            icon: Icons.cleaning_services_outlined,
@@ -1581,6 +2082,12 @@ class SettingsSearchCatalog {
   final List<SettingsSearchEntry> playback;
   final List<SettingsSearchEntry> metadata;
   final List<SettingsSearchEntry> lyrics;
+
+  /// The notifications and widgets.
+  final List<SettingsSearchEntry> outside;
+
+  /// The player over the lock screen, or a computer's idle page.
+  final List<SettingsSearchEntry> lockPlayer;
 
   /// The Podcasts and audiobooks page.
   final List<SettingsSearchEntry> spoken;

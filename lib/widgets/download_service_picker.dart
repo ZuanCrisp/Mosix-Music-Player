@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,14 +12,18 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/utils/string_utils.dart' show normalizeRemoteHttpUrl;
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/desktop/desktop_page_controls.dart';
 import 'package:mosix/widgets/desktop/desktop_plain_row.dart';
 import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart';
+import 'package:mosix/widgets/download_from/download_from_sheet.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/mosix_squircle_border.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/sheet_pages.dart' show SheetFlow;
+import 'package:mosix/widgets/tv_navigation.dart';
 
 class DownloadServicePicker extends ConsumerStatefulWidget {
   final String? trackName;
@@ -40,17 +45,39 @@ class DownloadServicePicker extends ConsumerStatefulWidget {
   ConsumerState<DownloadServicePicker> createState() =>
       _DownloadServicePickerState();
 
-  static void show(
+  /// Asks for one song, whose [coverUrl] comes out of its row, or for
+  /// several, of whose [covers] the Material sheet shows the first ones. It is
+  /// the next page of [flow] or of the menu it is chosen in, and true once
+  /// [onSelect] ran.
+  static Future<bool> show(
     BuildContext context, {
+    SheetFlow? flow,
     String? trackName,
     String? artistName,
     String? coverUrl,
+    Iterable<String?>? covers,
     String? recommendedService,
     required void Function(String quality, String service) onSelect,
-  }) {
+  }) async {
+    if (materialRefreshedLayout(context)) {
+      return DownloadFromSheet.show(
+        context,
+        flow: flow,
+        title: trackName ?? context.l10n.downloadFrom,
+        artist: artistName,
+        covers: {
+          for (final cover in covers ?? [coverUrl])
+            if (cover != null && cover.isNotEmpty) cover,
+        }.take(3).toList(),
+        recommended: recommendedService,
+        lifts: covers == null,
+        onSelect: onSelect,
+      );
+    }
     final mosix = context.isMosix;
+    var picked = false;
 
-    showAppModalBottomSheet<void>(
+    await showAppModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
@@ -67,8 +94,12 @@ class DownloadServicePicker extends ConsumerStatefulWidget {
         final picker = DownloadServicePicker(
           trackName: trackName,
           artistName: artistName,
-          coverUrl: coverUrl,
-          onSelect: onSelect,
+          // It loads its cover over http only.
+          coverUrl: normalizeRemoteHttpUrl(coverUrl),
+          onSelect: (quality, service) {
+            picked = true;
+            onSelect(quality, service);
+          },
           recommendedService: recommendedService,
         );
         if (!context.isMosix) return picker;
@@ -87,6 +118,7 @@ class DownloadServicePicker extends ConsumerStatefulWidget {
         );
       },
     );
+    return picked;
   }
 }
 
@@ -400,10 +432,12 @@ class _DownloadServicePickerState extends ConsumerState<DownloadServicePicker> {
                   children: [
                     if (widget.recommendedService == ext.id)
                       Tooltip(
-                        message: '${ext.displayName} (Recommended)',
+                        message:
+                            '${ext.displayName} (${l10n.choiceRecommended})',
                         excludeFromSemantics: true,
                         child: Icon(
                           CupertinoIcons.star_fill,
+                          semanticLabel: l10n.choiceRecommended,
                           size: 10,
                           color: colorScheme.onSurfaceVariant,
                         ),
@@ -676,7 +710,8 @@ class _ServiceChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final accessibleLabel = isRecommended ? '$label (Recommended)' : label;
+    final recommended = context.l10n.choiceRecommended;
+    final accessibleLabel = isRecommended ? '$label ($recommended)' : label;
     Widget serviceIcon(Widget fallback) {
       final cacheSize = (18 * MediaQuery.devicePixelRatioOf(context)).ceil();
       return ClipRRect(
@@ -700,7 +735,7 @@ class _ServiceChip extends StatelessWidget {
       return Semantics(
         button: true,
         selected: isSelected,
-        hint: isRecommended ? 'Recommended' : null,
+        hint: isRecommended ? recommended : null,
         child: CupertinoButton(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           borderRadius: BorderRadius.circular(24),
@@ -807,7 +842,7 @@ class _ServiceChip extends StatelessWidget {
         ],
       ),
     );
-    return GestureDetector(
+    return TvTapTarget(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: ConstrainedBox(

@@ -5,8 +5,12 @@ import 'package:mosix/utils/desktop_platform.dart';
 
 enum ShellTab { home, library, radio, repository, settings, search }
 
-/// Whether Settings is a destination. Desktop and TV always list it, Material
-/// phones while Radio leaves the bar room, Mosix phones never.
+/// Whether a window of [size] has the phone layout.
+bool shellPhoneLayout(Size size) => size.shortestSide < 600;
+
+/// Whether Settings is a destination. Desktop and TV always list it, a
+/// Material phone or tablet while Radio leaves the bar room. Elsewhere Home's
+/// profile button opens it.
 bool shellSettingsIsTab({required bool mosix, required bool showRadio}) =>
     isDesktopPlatform || isAndroidTv || (!mosix && !showRadio);
 
@@ -51,6 +55,7 @@ class ShellNavigationService {
   static Object? _chromeOwner;
   static bool _chromeUpdateScheduled = false;
   static int _searchGeneration = 0;
+  static ({String? query, bool identify})? _launchSearch;
 
   static void setChromeBrightness({
     required Object owner,
@@ -111,11 +116,25 @@ class ShellNavigationService {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  /// Opens Search at its field. A [query] fills the field and runs it there.
-  static void requestSearch({String? query}) {
-    if (!requestTab(ShellTab.search)) return;
+  /// Opens Search at its field. A [query] fills the field and runs it there;
+  /// [identify] listens for a song nearby instead. One made [atLaunch], from
+  /// outside the app, waits for the shell.
+  static void requestSearch({
+    String? query,
+    bool identify = false,
+    bool atLaunch = false,
+  }) {
+    // app_links can replay the launch URL before setup or startup finishes.
+    if (!requestTab(ShellTab.search)) {
+      if (atLaunch || (query != null && query.trim().isNotEmpty)) {
+        _launchSearch = (query: query, identify: identify);
+      }
+      return;
+    }
+    _launchSearch = null;
+    _pendingIdentify = false;
     final generation = ++_searchGeneration;
-    _pendingSearchQuery = query?.trim();
+    _pendingSearchQuery = null;
     final owner = _tabSelectionOwner;
     // PageView creates Search lazily. Deliver the request after its navigator
     // and focus listener mount, rather than losing the first tap on another tab.
@@ -126,6 +145,10 @@ class ShellNavigationService {
         return;
       }
       searchTabNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+      // An empty query still asks for focus. Keep it pending until the
+      // field mounts or becomes visible after a page transition.
+      _pendingSearchQuery = query?.trim() ?? '';
+      _pendingIdentify = identify;
       searchRequests.value++;
       // Search scrolls to its field and requests focus after layout.
       // Scheduling that frame avoids waiting for another tap to wake it up.
@@ -135,6 +158,17 @@ class ShellNavigationService {
   }
 
   static String? _pendingSearchQuery;
+  static bool _pendingIdentify = false;
+
+  static bool get hasPendingSearchQuery =>
+      _pendingSearchQuery != null || _pendingIdentify;
+
+  /// Whether the last [requestSearch] asked to identify a song, told once.
+  static bool takePendingIdentify() {
+    final identify = _pendingIdentify;
+    _pendingIdentify = false;
+    return identify;
+  }
 
   /// The query of the last [requestSearch], given to Search once.
   static String? takePendingSearchQuery() {
@@ -174,10 +208,21 @@ class ShellNavigationService {
     _tabSelectionOwner = owner;
     _tabSelectionHandler = handler;
     _libraryLinkHandler = libraryLinkHandler;
+    if (_launchSearch != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final search = _launchSearch;
+        if (search != null && identical(owner, _tabSelectionOwner)) {
+          requestSearch(query: search.query, identify: search.identify);
+        }
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
   }
 
   static void unregisterTabSelectionHandler(Object owner) {
     if (!identical(_tabSelectionOwner, owner)) return;
+    _pendingSearchQuery = null;
+    _pendingIdentify = false;
     _tabSelectionOwner = null;
     _tabSelectionHandler = null;
     _libraryLinkHandler = null;
@@ -209,6 +254,10 @@ class ShellNavigationService {
     _currentTab ??= _tabAtCurrentIndex();
     _currentTabIndex = currentTabIndex;
     _tabs = List.unmodifiable(tabs);
+    if (_tabAtCurrentIndex() != ShellTab.search) {
+      _pendingSearchQuery = null;
+      _pendingIdentify = false;
+    }
     // Every destination change reaches the shell here, whether it came from
     // the sidebar, a shortcut or a link, so history records it here too.
     recordTabVisit(_tabAtCurrentIndex());
@@ -244,8 +293,37 @@ class ShellNavigationService {
     _settingsDetailNavigator = null;
   }
 
+  static Object? _pageSearchOwner;
+  static ValueGetter<bool>? _pageSearch;
+
+  /// Lets [owner], a page with a search of its own, answer the Search
+  /// command. [open] returns whether that search came up.
+  static void registerPageSearch({
+    required Object owner,
+    required ValueGetter<bool> open,
+  }) {
+    _pageSearchOwner = owner;
+    _pageSearch = open;
+  }
+
+  static void unregisterPageSearch(Object owner) {
+    if (!identical(_pageSearchOwner, owner)) return;
+    _pageSearchOwner = null;
+    _pageSearch = null;
+  }
+
+  /// Opens the search of the page in front, if it has one.
+  static bool openPageSearch() => _pageSearch?.call() ?? false;
+
   static NavigatorState? activeTabNavigator() =>
       _activeTabNavigatorKey()?.currentState;
+
+  /// A snapshot for asynchronous openers. Looking up the modal route on
+  /// the whole tab would subscribe it to every push and pop.
+  static Route<dynamic>? visibleTabPage(NavigatorState navigator) {
+    final key = navigator.widget.key;
+    return key is GlobalKey<NavigatorState> ? _visiblePages[key] : null;
+  }
 
   /// The navigator whose pages Back closes in the active destination.
   /// Settings has no tab navigator; on desktop its detail pane stands in.

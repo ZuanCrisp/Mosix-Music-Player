@@ -74,8 +74,7 @@ class PlayerLyricsControlsCollapse extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The slow spatial spring is critically damped: the fold never
-    // overshoots into a gap below the controls.
+    // Clamp height and opacity together as the spring passes its target.
     final motion = AppMotion.spatialSlow(
       context,
       AppMotionSpec(
@@ -94,6 +93,9 @@ class PlayerLyricsControlsCollapse extends StatelessWidget {
           duration: motion.duration,
           curve: motion.curve,
           builder: (context, shown, child) => ClipRect(
+            // Only while it folds: an opening player moves the controls
+            // through this box's edges.
+            clipBehavior: shown < 1 ? Clip.hardEdge : Clip.none,
             child: Align(
               alignment: Alignment.topCenter,
               heightFactor: shown.clamp(0, 1),

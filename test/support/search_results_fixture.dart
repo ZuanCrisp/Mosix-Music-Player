@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
@@ -76,8 +76,20 @@ class _History extends DownloadHistoryNotifier {
 }
 
 class _Recent extends RecentAccessNotifier {
+  _Recent(this.items);
+
+  final List<RecentAccessItem> items;
+
   @override
-  RecentAccessState build() => const RecentAccessState(isLoaded: true);
+  RecentAccessState build() => RecentAccessState(items: items, isLoaded: true);
+
+  @override
+  void removeItem(RecentAccessItem item) => state = state.copyWith(
+    items: [
+      for (final other in state.items)
+        if (other.id != item.id) other,
+    ],
+  );
 }
 
 /// A result named `Found $kind $index`. Collections carry no source, so
@@ -172,6 +184,10 @@ Future<void> pumpSearchFixture(
   TextDirection textDirection = TextDirection.ltr,
   DownloadHistoryNotifier Function()? history,
   Set<String> downloadedIds = const {},
+  ExtensionNotifier Function()? extensions,
+  List<RecentAccessItem> recent = const [],
+  DownloadQueueLookup Function(Ref ref)? queue,
+  bool search = true,
   List<Override> overrides = const [],
 }) async {
   SharedPreferences.setMockInitialValues({});
@@ -186,7 +202,9 @@ Future<void> pumpSearchFixture(
     ProviderScope(
       overrides: [
         settingsProvider.overrideWith(() => FixedSettingsNotifier(settings)),
-        extensionProvider.overrideWith(() => SearchFixtureExtensions(filters)),
+        extensionProvider.overrideWith(
+          extensions ?? () => SearchFixtureExtensions(filters),
+        ),
         exploreProvider.overrideWith(_Explore.new),
         downloadHistoryProvider.overrideWith(history ?? _History.new),
         downloadHistoryBatchExistsProvider.overrideWith(
@@ -196,12 +214,12 @@ Future<void> pumpSearchFixture(
           },
         ),
         downloadQueueLookupProvider.overrideWith(
-          (ref) => DownloadQueueState().lookup,
+          queue ?? (ref) => DownloadQueueState().lookup,
         ),
         currentMediaItemProvider.overrideWithBuild(
           (ref, notifier) => Stream.value(null),
         ),
-        recentAccessProvider.overrideWith(_Recent.new),
+        recentAccessProvider.overrideWith(() => _Recent(recent)),
         trackProvider.overrideWith(() => results ?? SearchFixtureResults()),
         ...overrides,
       ],
@@ -211,7 +229,7 @@ Future<void> pumpSearchFixture(
             : (brightness == Brightness.dark
                   ? AppTheme.dark()
                   : AppTheme.light()),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         builder: (context, child) =>
             Directionality(textDirection: textDirection, child: child!),
@@ -220,6 +238,7 @@ Future<void> pumpSearchFixture(
     ),
   );
   await tester.pumpAndSettle();
+  if (!search) return;
   await tester.enterText(find.byType(TextField), 'Example');
   await tester.testTextInput.receiveAction(TextInputAction.search);
   if (results?.holdLoading ?? false) {

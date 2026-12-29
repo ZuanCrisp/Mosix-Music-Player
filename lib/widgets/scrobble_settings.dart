@@ -8,11 +8,13 @@ import 'package:mosix/services/listenbrainz/listenbrainz_api.dart';
 import 'package:mosix/services/listenbrainz/listenbrainz_service.dart';
 import 'package:mosix/services/scrobbling/scrobbler.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/account_logo.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_text_field.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/settings_reveal_group.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// The words a scrobbling service's settings use. Last.fm keeps its own
@@ -74,6 +76,50 @@ class ScrobbleSettingsLabels {
   final String unavailable;
   final String rejected;
 }
+
+/// Where an account's rows sit in a run of accounts drawn as one connected
+/// group: the run's [first] and [last] rows keep the card corners.
+typedef AccountRun = ({bool first, bool last});
+
+/// An account's [rows] as its own group, or as its part of a [run].
+Widget accountRows(List<Widget> rows, {AccountRun? run}) => SettingsLeadSlot(
+  width: AccountLogoTile.size,
+  child: _accountRows(rows, run),
+);
+
+Widget _accountRows(List<Widget> rows, AccountRun? run) {
+  if (run == null) return SettingsMovingGroup(children: rows);
+  return SettingsMovingRows(
+    rows: rows,
+    builder: (_, rows) => _accountRun(rows, run),
+  );
+}
+
+Widget _accountRun(List<Widget> rows, AccountRun run) {
+  // A row stands before and after this account unless it starts or ends
+  // the run, so only the run's ends round.
+  final before = run.first ? 0 : 1;
+  final count = before + rows.length + (run.last ? 0 : 1);
+  return Padding(
+    padding: EdgeInsets.only(bottom: run.last ? 4 : 0),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (index, row) in rows.indexed)
+          ConnectedGroupRow(index: before + index, count: count, child: row),
+      ],
+    ),
+  );
+}
+
+/// The check at the end of the row of an account that is connected.
+Widget? accountCheck(BuildContext context, Scrobbler service) =>
+    service.connected && !context.isMosix
+    ? AppIcon(
+        Icons.check_circle_outline,
+        color: Theme.of(context).colorScheme.primary,
+      )
+    : null;
 
 /// The rows below a service's account row: its switches, waiting listens,
 /// the latest problem and sign-out. The last row has no divider.
@@ -152,10 +198,14 @@ class ListenBrainzSettings extends StatefulWidget {
     super.key,
     required this.service,
     this.openBrowser,
+    this.run,
   });
 
   final ListenBrainzService service;
   final Future<bool> Function(Uri url)? openBrowser;
+
+  /// Its place in a run of accounts drawn as one group; null for its own.
+  final AccountRun? run;
 
   @override
   State<ListenBrainzSettings> createState() => _ListenBrainzSettingsState();
@@ -208,26 +258,25 @@ class _ListenBrainzSettingsState extends State<ListenBrainzSettings> {
       builder: (context, _) {
         final rows = scrobbleAccountRows(context, service, labels);
         final server = service.server;
-        return SettingsGroup(
-          children: [
-            SettingsItem(
-              icon: service.connected ? Icons.check_circle_outline : Icons.link,
-              title: service.connected
-                  ? service.username!
-                  : service.busy
-                  ? labels.connecting
-                  : labels.connect,
-              subtitle: server != null && server != listenBrainzDefaultServer
-                  ? l10n.listenBrainzServerSubtitle(server)
-                  : labels.description,
-              onTap: service.busy || service.connected
-                  ? null
-                  : () => unawaited(_connect()),
-              showDivider: rows.isNotEmpty,
-            ),
-            ...rows,
-          ],
-        );
+        return accountRows(run: widget.run, [
+          SettingsItem(
+            leading: const AccountLogoTile(AccountLogo.listenBrainz),
+            trailing: accountCheck(context, service),
+            title: service.connected
+                ? service.username!
+                : service.busy
+                ? labels.connecting
+                : labels.connect,
+            subtitle: server != null && server != listenBrainzDefaultServer
+                ? l10n.listenBrainzServerSubtitle(server)
+                : labels.description,
+            onTap: service.busy || service.connected
+                ? null
+                : () => unawaited(_connect()),
+            showDivider: rows.isNotEmpty,
+          ),
+          ...rows,
+        ]);
       },
     );
   }
@@ -419,28 +468,25 @@ class _ListenBrainzConnectSheetState extends State<_ListenBrainzConnectSheet> {
             ),
             const SizedBox(height: 8),
           ],
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              AppDialogAction(
+          ListenableBuilder(
+            listenable: _token,
+            builder: (context, _) => AppSheetActions(
+              helper: AppDialogAction(
                 onPressed: () => unawaited(_openSettings()),
                 child: Text(l10n.listenBrainzOpenSettings),
               ),
-              AppDialogAction(
-                onPressed: () => Navigator.pop(context),
-                child: Text(l10n.dialogCancel),
-              ),
-              ListenableBuilder(
-                listenable: _token,
-                builder: (context, _) => AppDialogAction(
+              actions: [
+                AppDialogAction(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(l10n.dialogCancel),
+                ),
+                AppDialogAction(
                   filled: true,
                   onPressed: _token.text.trim().isEmpty ? null : _submit,
                   child: Text(l10n.scrobbleServiceConnect(_listenBrainzName)),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),

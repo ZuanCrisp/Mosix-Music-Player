@@ -359,6 +359,27 @@ void main() {
       ]);
     });
 
+    test('drops the lyrics sources that are gone from a saved order', () {
+      List<String> restore(List<String> saved) =>
+          AppSettings.fromJson({'lyricsProviders': saved}).lyricsProviders;
+      expect(
+        restore([
+          'spotify',
+          'lrclib',
+          'netease',
+          'extension:example',
+          'musixmatch',
+          'apple_music',
+          'deezer',
+          'youtube',
+        ]),
+        ['lrclib', 'extension:example', 'apple_music'],
+      );
+      // Someone who kept only a source that is gone gets the defaults.
+      expect(restore(['musixmatch']), const AppSettings().lyricsProviders);
+      expect(restore([]), isEmpty);
+    });
+
     test('copyWith updates values and can clear nullable provider fields', () {
       const settings = AppSettings(
         downloadFallbackExtensionIds: ['fallback.ext'],
@@ -411,7 +432,6 @@ void main() {
         localLibraryEnabled: true,
         localLibraryPath: '/music',
         hasCompletedTutorial: true,
-        musixmatchLanguage: 'id',
         lyricsAppleElrcWordSync: true,
         lastSeenVersion: '4.5.0',
         deduplicateDownloads: false,
@@ -442,7 +462,6 @@ void main() {
       expect(decoded.localLibraryEnabled, isTrue);
       expect(decoded.localLibraryPath, '/music');
       expect(decoded.hasCompletedTutorial, isTrue);
-      expect(decoded.musixmatchLanguage, 'id');
       expect(decoded.lyricsAppleElrcWordSync, isTrue);
       expect(decoded.lastSeenVersion, '4.5.0');
       expect(
@@ -475,6 +494,7 @@ void main() {
         useDynamicColor: false,
         seedColorValue: 0xff123456,
         useAmoled: true,
+        softLightBackground: true,
         style: AppThemeStyle.mosix,
         mosixAccent: MosixAccent.blue,
         useSystemFont: true,
@@ -488,6 +508,9 @@ void main() {
       expect(decoded.seedColor, const Color(0xff123456));
       expect(copied.themeMode, ThemeMode.light);
       expect(copied.useAmoled, isTrue);
+      expect(copied.softLightBackground, isTrue);
+      expect(decoded.copyWith(softLightBackground: false), isNot(decoded));
+      expect(ThemeSettings.fromJson({}).softLightBackground, isFalse);
       expect(decoded.style, AppThemeStyle.mosix);
       expect(decoded.mosixAccent, MosixAccent.blue);
       expect(copied.mosixAccent, MosixAccent.blue);

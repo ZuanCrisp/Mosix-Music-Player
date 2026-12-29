@@ -20,6 +20,7 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/selection_bottom_bar.dart';
 
 import 'support/re_enrich_settings.dart';
+import 'support/selection_actions.dart';
 
 class _History extends DownloadHistoryNotifier {
   final _updates = <String, String?>{};
@@ -308,7 +309,7 @@ void main() {
         );
 
         Future<void> openReEnrich() async {
-          await tester.tap(find.text('${l10n.trackReEnrich} (1)'));
+          await tapSelectionAction(tester, '${l10n.trackReEnrich} (1)');
           await tester.pumpAndSettle();
           expect(find.byType(SelectionBottomBar), findsNothing);
           expect(find.text('Review changes'), findsOneWidget);

@@ -7,11 +7,11 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/podcast_provider.dart';
 import 'package:mosix/services/playable_media.dart';
-import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/editorial_notes.dart' show editorialNotesLine;
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/expressive_pressable.dart' show PhonePressGive;
 import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
@@ -19,10 +19,15 @@ import 'package:mosix/widgets/desktop/desktop_media_row.dart';
 import 'package:mosix/widgets/desktop/desktop_page_controls.dart';
 import 'package:mosix/widgets/desktop/desktop_row_grid.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
+import 'package:mosix/widgets/desktop/hover_play_button.dart'
+    show DesktopCoverHover;
 import 'package:mosix/widgets/desktop/reveal_action.dart';
+import 'package:mosix/widgets/download_state_switcher.dart';
 import 'package:mosix/widgets/podcasts/podcast_common.dart';
 import 'package:mosix/widgets/podcasts/podcast_episode_details.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
+import 'package:mosix/widgets/radio/radio_common.dart'
+    show mediaRowCoverRadius, mediaRowCoverSize, mediaRowStyle;
 import 'package:mosix/widgets/track_card.dart';
 import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
 
@@ -109,76 +114,68 @@ class PodcastEpisodeRow extends ConsumerWidget {
       );
     }
 
+    void menu(Offset position) => showPodcastEpisodeMenu(
+      context,
+      ref,
+      view,
+      position: position,
+      canDownload: canDownload,
+      onSelect: selecting ? null : selection?.onStart,
+    );
+    final hold = selecting
+        ? selection!.onHold
+        : () => menu(contextMenuOriginOf(context) ?? Offset.zero);
     if (context.isMosix && isDesktopPlatform) {
-      return Builder(
-        builder: (rowContext) => _desktopRow(
-          rowContext,
-          ref,
-          isCurrent: isCurrent,
-          isPlaying: isPlaying,
-          selected: selecting && selection!.selected,
-          onTap: tap,
-          onLongPress: selecting
-              ? selection!.onHold
-              : () => showPodcastEpisodeMenu(
-                  rowContext,
-                  ref,
-                  view,
-                  position: contextMenuOriginOf(rowContext) ?? Offset.zero,
-                  canDownload: canDownload,
-                  onSelect: selection?.onStart,
-                ),
-          onMenu: (position) => showPodcastEpisodeMenu(
-            rowContext,
-            ref,
-            view,
-            position: position,
-            canDownload: canDownload,
-            onSelect: selecting ? null : selection?.onStart,
-          ),
-        ),
-      );
-    }
-    return Builder(
-      builder: (rowContext) => TrackCard(
-        style: collectionTrackCardStyle(context),
+      return _desktopRow(
+        context,
+        ref,
         isCurrent: isCurrent,
         isPlaying: isPlaying,
-        isSelectionMode: selecting,
-        isSelected: selecting && selection!.selected,
-        leadingArtwork: true,
-        leading: PodcastArtwork(
-          url: view.episode.imageUrl ?? view.show.imageUrl,
-          size: context.tokens.coverList,
-        ),
-        title: view.episode.title,
-        subtitle: PodcastEpisodeSubtitle(
-          view: view,
-          isNew: isNew ?? view.isNew,
-          showShowTitle: showShowTitle,
-        ),
-        trailing: PodcastDownloadControl(view: view, canDownload: canDownload),
-        queueSwipe: mediaQueueSwipe(ref, () async => [_playable(view)]),
+        selected: selecting && selection!.selected,
         onTap: tap,
-        onLongPress: selecting
-            ? selection!.onHold
-            : () => showPodcastEpisodeMenu(
-                rowContext,
-                ref,
-                view,
-                position: contextMenuOriginOf(rowContext) ?? Offset.zero,
-                canDownload: canDownload,
-                onSelect: selection?.onStart,
-              ),
-        onContextMenu: (position) => showPodcastEpisodeMenu(
-          rowContext,
-          ref,
-          view,
-          position: position,
-          canDownload: canDownload,
-          onSelect: selecting ? null : selection?.onStart,
-        ),
+        onLongPress: hold,
+        onMenu: menu,
+      );
+    }
+    final radius = mediaRowCoverRadius(context);
+    final artwork = PodcastArtwork(
+      url: view.episode.imageUrl ?? view.show.imageUrl,
+      size: mediaRowCoverSize(context),
+      borderRadius: radius,
+    );
+    return TrackCard(
+      style: mediaRowStyle(context),
+      isCurrent: isCurrent,
+      isPlaying: isPlaying,
+      isSelectionMode: selecting,
+      isSelected: selecting && selection!.selected,
+      leadingArtwork: true,
+      leadingRadius: radius,
+      // A Material computer's pointer finds Play over the cover, as on
+      // the song rows.
+      leading: materialWideLayout(context) && isDesktopPlatform && !selecting
+          ? Stack(
+              children: [
+                artwork,
+                DesktopCoverHover(
+                  borderRadius: radius,
+                  playTooltip: context.l10n.tooltipPlay,
+                  onPlay: isCurrent ? null : play,
+                ),
+              ],
+            )
+          : artwork,
+      title: view.episode.title,
+      subtitle: PodcastEpisodeSubtitle(
+        view: view,
+        isNew: isNew ?? view.isNew,
+        showShowTitle: showShowTitle,
       ),
+      trailing: PodcastDownloadControl(view: view, canDownload: canDownload),
+      queueSwipe: mediaQueueSwipe(ref, () async => [_playable(view)]),
+      onTap: tap,
+      onLongPress: hold,
+      onContextMenu: menu,
     );
   }
 
@@ -263,7 +260,7 @@ class PodcastEpisodeRow extends ConsumerWidget {
           ? Text(podcastLengthLabel(context, length))
           : null,
       actions: (hovered) => [
-        PodcastDesktopDownloadGlyph(
+        PodcastDownloadControl._desktop(
           view: view,
           canDownload: canDownload,
           revealed: hovered,
@@ -479,142 +476,98 @@ class PodcastDownloadControl extends ConsumerWidget {
     super.key,
     required this.view,
     this.canDownload = true,
+  }) : revealed = null,
+       color = null;
+
+  const PodcastDownloadControl._desktop({
+    required this.view,
+    required this.canDownload,
+    required this.revealed,
+    required this.color,
   });
 
   final PodcastEpisodeView view;
   final bool canDownload;
 
+  /// Mosix desktop reserves a slot even when its download glyph is hidden.
+  final bool? revealed;
+  final Color? color;
+
+  static const _blank = SizedBox.square(dimension: DesktopMediaRowLayout.glyph);
+
+  // Each state's button gives under the finger, as the row's play does,
+  // and a new state comes in as on the download queue's rows.
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final state = canDownload
+        ? ref.watch(podcastDownloadStateProvider(view.id))
+        : null;
+    final control = _control(context, ref, state);
+    if (revealed != null || !materialRefreshedLayout(context)) return control;
+    final shown = switch (state?.phase) {
+      null => 'off',
+      PodcastDownloadPhase.none when view.isDownloaded => 'done',
+      PodcastDownloadPhase.queued || PodcastDownloadPhase.running => 'active',
+      final phase => phase.name,
+    };
+    return PhonePressGive(
+      enabled: canDownload,
+      child: DownloadStateSwitcher(state: shown, child: control),
+    );
+  }
+
+  Widget _control(
+    BuildContext context,
+    WidgetRef ref,
+    PodcastDownloadState? state,
+  ) {
     final l10n = context.l10n;
-    final colorScheme = Theme.of(context).colorScheme;
-    if (!canDownload) {
+    final scheme = Theme.of(context).colorScheme;
+    final desktop = revealed != null;
+    if (state == null) {
+      if (desktop) return _blank;
       return IconButton(
         tooltip: l10n.podcastDownloadNeedsFollow,
         onPressed: null,
         icon: AppIcon.adaptive(Icons.download_outlined),
       );
     }
-    final state = ref.watch(podcastDownloadStateProvider(view.id));
-    final actions = ref.read(podcastActionsProvider);
-    final downloaded =
-        state.phase == PodcastDownloadPhase.done ||
-        (state.phase == PodcastDownloadPhase.none && view.isDownloaded);
-    if (downloaded) {
-      return IconButton(
-        tooltip: l10n.podcastDownloaded,
-        onPressed: () => confirmRemovePodcastDownload(context, ref, view),
-        icon: AppIcon.adaptive(
-          Icons.download_done_rounded,
-          color: colorScheme.primary,
-        ),
-      );
-    }
-    switch (state.phase) {
-      case PodcastDownloadPhase.queued || PodcastDownloadPhase.running:
-        final running = state.phase == PodcastDownloadPhase.running;
-        final fraction = running ? state.fraction : null;
-        final tooltip = state.waitingForWifi
-            ? l10n.podcastDownloadWaitingWifi
-            : running && fraction != null
-            ? l10n.podcastDownloadProgress((fraction * 100).round())
-            : running
-            ? l10n.podcastDownloadCancel
-            : l10n.podcastDownloadQueued;
-        return IconButton(
-          tooltip: tooltip,
-          onPressed: () => ignorePodcastFuture(actions.cancel(view.id)),
-          icon: SizedBox.square(
-            dimension: 26,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Positioned.fill(
-                  child: AppProgressIndicator.circular(
-                    value: fraction,
-                    strokeWidth: 2.5,
-                    wavy: false,
-                    color: colorScheme.primary,
-                  ),
-                ),
-                AppIcon.adaptive(Icons.close, size: 14),
-              ],
-            ),
-          ),
-        );
-      case PodcastDownloadPhase.failed:
-        return IconButton(
-          tooltip:
-              '${l10n.podcastDownloadFailed}. '
-              '${podcastDownloadErrorText(context, state.failure)} '
-              '${l10n.podcastTryAgain}',
-          onPressed: () => ignorePodcastFuture(actions.download(view.episode)),
-          icon: AppIcon.adaptive(Icons.error_outline, color: colorScheme.error),
-        );
-      case PodcastDownloadPhase.none || PodcastDownloadPhase.done:
-        return IconButton(
-          tooltip: l10n.podcastDownloadEpisode,
-          onPressed: () => ignorePodcastFuture(actions.download(view.episode)),
-          icon: AppIcon.adaptive(Icons.download_outlined),
-        );
-    }
-  }
-}
-
-/// The download slot of a Mosix desktop episode row: a gray glyph for a
-/// saved file, a small ring while it downloads, a red mark after a failure,
-/// and Download only while [revealed]. A blank slot keeps rows aligned.
-class PodcastDesktopDownloadGlyph extends ConsumerWidget {
-  const PodcastDesktopDownloadGlyph({
-    super.key,
-    required this.view,
-    required this.canDownload,
-    required this.revealed,
-    this.color,
-  });
-
-  final PodcastEpisodeView view;
-  final bool canDownload;
-  final bool revealed;
-
-  /// White on a selected row.
-  final Color? color;
-
-  static const _blank = SizedBox.square(dimension: DesktopMediaRowLayout.glyph);
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (!canDownload) return _blank;
-    final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    final state = ref.watch(podcastDownloadStateProvider(view.id));
     final actions = ref.read(podcastActionsProvider);
     Widget glyph(
       IconData icon,
       String tooltip,
       VoidCallback onPressed, {
       Color? tint,
-    }) => Tooltip(
-      message: tooltip,
-      excludeFromSemantics: true,
-      child: DesktopGlyphButton(
-        icon: icon,
-        label: tooltip,
-        size: DesktopMediaRowLayout.glyph,
-        glyphSize: 16,
-        color: color ?? tint,
-        onPressed: onPressed,
-      ),
-    );
+    }) => !desktop
+        ? IconButton(
+            tooltip: tooltip,
+            onPressed: onPressed,
+            icon: AppIcon.adaptive(icon, color: tint),
+          )
+        : Tooltip(
+            message: tooltip,
+            excludeFromSemantics: true,
+            child: DesktopGlyphButton(
+              icon: icon,
+              label: tooltip,
+              size: DesktopMediaRowLayout.glyph,
+              glyphSize: 16,
+              color: color ?? tint,
+              onPressed: onPressed,
+            ),
+          );
     final downloaded =
         state.phase == PodcastDownloadPhase.done ||
         (state.phase == PodcastDownloadPhase.none && view.isDownloaded);
     if (downloaded) {
       // A filled arrow, so it does not read as the played check.
       return glyph(
-        CupertinoIcons.arrow_down_circle_fill,
+        desktop
+            ? CupertinoIcons.arrow_down_circle_fill
+            : Icons.download_done_rounded,
         l10n.podcastDownloaded,
         () => confirmRemovePodcastDownload(context, ref, view),
+        tint: desktop ? null : scheme.primary,
       );
     }
     switch (state.phase) {
@@ -628,6 +581,30 @@ class PodcastDesktopDownloadGlyph extends ConsumerWidget {
             : running
             ? l10n.podcastDownloadCancel
             : l10n.podcastDownloadQueued;
+        void cancel() => ignorePodcastFuture(actions.cancel(view.id));
+        if (!desktop) {
+          return IconButton(
+            tooltip: tooltip,
+            onPressed: cancel,
+            icon: SizedBox.square(
+              dimension: 26,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Positioned.fill(
+                    child: AppProgressIndicator.circular(
+                      value: fraction,
+                      strokeWidth: 2.5,
+                      wavy: false,
+                      color: scheme.primary,
+                    ),
+                  ),
+                  AppIcon.adaptive(Icons.close, size: 14),
+                ],
+              ),
+            ),
+          );
+        }
         final ring = SizedBox.square(
           dimension: 15,
           child: Stack(
@@ -669,7 +646,7 @@ class PodcastDesktopDownloadGlyph extends ConsumerWidget {
             excludeSemantics: true,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => ignorePodcastFuture(actions.cancel(view.id)),
+              onTap: cancel,
               child: SizedBox.square(
                 dimension: DesktopMediaRowLayout.glyph,
                 child: Center(child: ring),
@@ -687,7 +664,7 @@ class PodcastDesktopDownloadGlyph extends ConsumerWidget {
           tint: scheme.error,
         );
       case PodcastDownloadPhase.none || PodcastDownloadPhase.done:
-        if (!revealed) return _blank;
+        if (revealed == false) return _blank;
         return glyph(
           Icons.download_outlined,
           l10n.podcastDownloadEpisode,
@@ -765,23 +742,34 @@ Future<void> showPodcastEpisodeMenu(
     context,
     position: position,
     origin: contextMenuOriginOf(context),
+    title: view.episode.title,
+    subtitle: view.show.title,
+    subject: MenuSubject(
+      title: view.episode.title,
+      subtitle: view.show.title,
+      art: view.episode.imageUrl ?? view.show.imageUrl,
+      icon: Icons.podcasts,
+    ),
     groups: [
       if (playerUi)
         [
           ContextMenuAction(
             icon: Icons.playlist_play,
             label: l10n.trackPlayNext,
+            kind: MenuKind.playNext,
             onSelected: () => queue(playNext: true),
           ),
           ContextMenuAction(
             icon: Icons.queue_music,
             label: l10n.trackAddToQueue,
+            kind: MenuKind.addToQueue,
             onSelected: () => queue(playNext: false),
           ),
         ],
       [
         ContextMenuAction(
           icon: view.isPlayed ? Icons.remove_done : Icons.done_all,
+          kind: MenuKind.markPlayed,
           label: view.isPlayed
               ? l10n.podcastMarkUnplayed
               : l10n.podcastMarkPlayed,
@@ -790,6 +778,7 @@ Future<void> showPodcastEpisodeMenu(
           ),
         ),
         if (!canDownload)
+          // A row of the list: a button has no room for the reason.
           ContextMenuAction(
             icon: Icons.download_outlined,
             label: l10n.podcastDownloadNeedsFollow,
@@ -800,20 +789,26 @@ Future<void> showPodcastEpisodeMenu(
           ContextMenuAction(
             icon: Icons.delete_outline,
             label: l10n.podcastRemoveDownload,
+            kind: MenuKind.asks,
             destructive: true,
-            onSelected: () =>
-                ignorePodcastFuture(actions.removeDownload(view.episode)),
+            onSelected: () => confirmRemovePodcastDownload(
+              context,
+              ref,
+              view,
+            ).catchError((Object _) {}),
           ),
         ] else if (active)
           ContextMenuAction(
             icon: Icons.close,
             label: l10n.podcastDownloadCancel,
+            kind: MenuKind.downloadEpisode,
             onSelected: () => ignorePodcastFuture(actions.cancel(view.id)),
           )
         else
           ContextMenuAction(
             icon: Icons.download_outlined,
             label: l10n.podcastDownloadEpisode,
+            kind: MenuKind.downloadEpisode,
             onSelected: () =>
                 ignorePodcastFuture(actions.download(view.episode)),
           ),
@@ -828,6 +823,7 @@ Future<void> showPodcastEpisodeMenu(
         ContextMenuAction(
           icon: Icons.ios_share,
           label: l10n.podcastShareEpisode,
+          kind: MenuKind.share,
           onSelected: () => ignorePodcastFuture(
             SharePlus.instance
                 .share(ShareParams(text: '${view.episode.title}\n$link'))
@@ -837,6 +833,7 @@ Future<void> showPodcastEpisodeMenu(
         ContextMenuAction(
           icon: Icons.info_outline,
           label: l10n.podcastEpisodeDetails,
+          kind: MenuKind.hostedTool,
           onSelected: () => showPodcastEpisodeDetails(context, view),
         ),
       ],

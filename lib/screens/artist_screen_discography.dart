@@ -2,7 +2,30 @@
 part of 'artist_screen.dart';
 
 extension _ArtistScreenDiscography on _ArtistScreenState {
-  void _showDiscographyOptions(
+  /// Which albums, then where from and how good, then the search for their
+  /// songs, in one sheet. Back leads to the page before.
+  Future<void> _showDiscographyOptions(
+    BuildContext context,
+    ColorScheme colorScheme,
+    List<ArtistAlbum> albums,
+  ) => SheetFlow.run(context, (flow) async {
+    final options = flow.step<List<ArtistAlbum>>(
+      (_) => Builder(
+        builder: (page) => _discographySheet(page, colorScheme, albums),
+      ),
+      otherwise: () => _openDiscographySheet(context, colorScheme, albums),
+    );
+    while (true) {
+      final chosen = await options.ask();
+      if (chosen == null || !context.mounted) return;
+      if (chosen.isEmpty) return enterSelectionMode(albums.first.id);
+      final done = await _downloadAlbums(context, chosen, flow: flow);
+      if (done || !flow.isOpen) return;
+    }
+  });
+
+  /// Answers with the albums to download, and with none to select some.
+  Widget _discographySheet(
     BuildContext context,
     ColorScheme colorScheme,
     List<ArtistAlbum> albums,
@@ -18,19 +41,21 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
       (sum, a) => sum + a.totalTracks,
     );
     final singleTracks = singles.fold<int>(0, (sum, a) => sum + a.totalTracks);
-    final pageContext = context;
-    // A computer's panel takes the window's theme and the shared title.
-    final desktopPanel = context.isMosix && isDesktopPlatform;
+    // A computer's panel takes the window's theme and the shared title, and a
+    // menu's page the header with the way back.
+    final titled =
+        context.isMosix && isDesktopPlatform ||
+        SheetPageScope.innerOf(context) != null;
 
-    Widget buildSheet(BuildContext context) => AppBottomSheet(
+    return AppBottomSheet(
       maxHeightFactor: 0.85,
-      title: desktopPanel ? context.l10n.discographyDownload : null,
+      title: titled ? context.l10n.discographyDownload : null,
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!desktopPanel)
+            if (!titled)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
                 child: Row(
@@ -53,56 +78,50 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
                 ),
               ),
             // Material sheets separate the header by space; dividers are Mosix's.
-            if (context.isMosix && !desktopPanel) const Divider(height: 1),
+            if (context.isMosix && !titled) const Divider(height: 1),
             ..._discographyOptions(context, [
               if (albums.isNotEmpty)
                 _DiscographyOptionTile(
                   icon: Icons.library_music,
                   title: context.l10n.discographyDownloadAll,
-                  subtitle: context.l10n.discographyDownloadAllSubtitle(
-                    totalTracks,
-                    albums.length,
-                  ),
-                  onTap: () {
-                    Navigator.pop(context);
-                    _downloadAlbums(pageContext, albums);
-                  },
+                  subtitle: totalTracks == 0
+                      ? null
+                      : context.l10n.discographyDownloadAllSubtitle(
+                          totalTracks,
+                          albums.length,
+                        ),
+                  onTap: () => SheetFlow.answer(context, albums),
                 ),
               if (albumsOnly.isNotEmpty)
                 _DiscographyOptionTile(
                   icon: Icons.album,
                   title: context.l10n.discographyAlbumsOnly,
-                  subtitle: context.l10n.discographyAlbumsOnlySubtitle(
-                    albumTracks,
-                    albumsOnly.length,
-                  ),
-                  onTap: () {
-                    Navigator.pop(context);
-                    _downloadAlbums(pageContext, albumsOnly);
-                  },
+                  subtitle: albumTracks == 0
+                      ? null
+                      : context.l10n.discographyAlbumsOnlySubtitle(
+                          albumTracks,
+                          albumsOnly.length,
+                        ),
+                  onTap: () => SheetFlow.answer(context, albumsOnly),
                 ),
               if (singles.isNotEmpty)
                 _DiscographyOptionTile(
                   icon: Icons.music_note,
                   title: context.l10n.discographySinglesOnly,
-                  subtitle: context.l10n.discographySinglesOnlySubtitle(
-                    singleTracks,
-                    singles.length,
-                  ),
-                  onTap: () {
-                    Navigator.pop(context);
-                    _downloadAlbums(pageContext, singles);
-                  },
+                  subtitle: singleTracks == 0
+                      ? null
+                      : context.l10n.discographySinglesOnlySubtitle(
+                          singleTracks,
+                          singles.length,
+                        ),
+                  onTap: () => SheetFlow.answer(context, singles),
                 ),
               _DiscographyOptionTile(
                 icon: Icons.checklist,
                 title: context.l10n.discographySelectAlbums,
                 subtitle: context.l10n.discographySelectAlbumsSubtitle,
                 showDivider: false,
-                onTap: () {
-                  Navigator.pop(context);
-                  enterSelectionMode(albums.first.id);
-                },
+                onTap: () => SheetFlow.answer(context, <ArtistAlbum>[]),
               ),
             ]),
             const SizedBox(height: 8),
@@ -110,8 +129,17 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
         ),
       ),
     );
+  }
 
-    showAppModalBottomSheet<void>(
+  Future<List<ArtistAlbum>?> _openDiscographySheet(
+    BuildContext context,
+    ColorScheme colorScheme,
+    List<ArtistAlbum> albums,
+  ) {
+    final desktopPanel = context.isMosix && isDesktopPlatform;
+    Widget buildSheet(BuildContext context) =>
+        _discographySheet(context, colorScheme, albums);
+    return showAppModalBottomSheet<List<ArtistAlbum>>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
@@ -134,19 +162,34 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
     );
   }
 
-  Future<void> _downloadAlbums(
+  /// False when the person left the picker, whose page before is then shown.
+  Future<bool> _downloadAlbums(
     BuildContext context,
-    List<ArtistAlbum> albums,
-  ) async {
+    List<ArtistAlbum> albums, {
+    SheetFlow? flow,
+  }) async {
     final settings = ref.read(settingsProvider);
     if (settings.askQualityBeforeDownload || settings.allowQualityVariants) {
-      DownloadServicePicker.show(
+      final songs = albums.fold(0, (sum, album) => sum + album.totalTracks);
+      final single = albums.length == 1;
+      Future<void>? fetching;
+      await DownloadServicePicker.show(
         context,
+        flow: flow,
+        trackName: single ? albums.first.name : widget.artistName,
+        artistName: single
+            ? widget.artistName
+            : songs == 0
+            ? null
+            : context.l10n.discographyDownloadAllSubtitle(songs, albums.length),
+        covers: albums.map((album) => album.coverUrl),
         recommendedService: _recommendedDownloadService(),
         onSelect: (quality, service) {
-          _fetchAndQueueAlbums(albums, service, quality);
+          fetching = _fetchAndQueueAlbums(albums, service, quality, flow: flow);
         },
       );
+      if (fetching == null) return false;
+      await fetching;
     } else {
       // With no service chosen in Settings the first one installed takes
       // the songs, as it does for a single song or album.
@@ -155,14 +198,16 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
         ref.read(extensionProvider),
       );
       if (service.isEmpty) {
+        flow?.close();
         showAppSnackBar(
           context,
           content: Text(context.l10n.extensionsNoDownloadProvider),
         );
-        return;
+        return true;
       }
-      _fetchAndQueueAlbums(albums, service, null);
+      await _fetchAndQueueAlbums(albums, service, null, flow: flow);
     }
+    return true;
   }
 
   Future<void> _downloadSelectedAlbums(
@@ -178,35 +223,59 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
     String service,
     String? qualityOverride, {
     bool addToPlaylist = false,
+    SheetFlow? flow,
   }) async {
     if (!mounted || _isFetchingDiscography) return;
 
     final generation = ++_discographyFetchGeneration;
     setState(() => _isFetchingDiscography = true);
 
+    void stopped() {
+      if (mounted &&
+          generation == _discographyFetchGeneration &&
+          _isFetchingDiscography) {
+        _discographyFetchGeneration++;
+        setState(() => _isFetchingDiscography = false);
+      }
+    }
+
     final progressDialogKey = GlobalKey<_FetchingProgressDialogState>();
-    unawaited(
-      showAppDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (ctx) => DiscographyFetchingDialog(
-          key: progressDialogKey,
-          totalAlbums: albums.length,
-          onCancel: () {
-            _discographyFetchGeneration++;
-            setState(() => _isFetchingDiscography = false);
-            Navigator.pop(ctx);
-          },
-        ),
-      ).whenComplete(() {
-        if (mounted &&
-            generation == _discographyFetchGeneration &&
-            _isFetchingDiscography) {
-          _discographyFetchGeneration++;
-          setState(() => _isFetchingDiscography = false);
-        }
-      }),
-    );
+    final fetched = ValueNotifier(0);
+    final ended = Completer<bool>();
+    final pages = flow != null && flow.hasPages ? flow : null;
+    if (pages != null) {
+      final title = context.l10n.discographyFetchingTracks;
+      unawaited(
+        pages
+            .wait<bool>(
+              ended.future,
+              title: title,
+              label: title,
+              page: (_) => _FetchingPage(
+                fetched: fetched,
+                total: albums.length,
+                onCancel: pages.close,
+              ),
+            )
+            .then((found) => found == null ? stopped() : null),
+      );
+    } else {
+      unawaited(
+        showAppDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => DiscographyFetchingDialog(
+            key: progressDialogKey,
+            totalAlbums: albums.length,
+            onCancel: () {
+              _discographyFetchGeneration++;
+              setState(() => _isFetchingDiscography = false);
+              Navigator.pop(ctx);
+            },
+          ),
+        ).whenComplete(stopped),
+      );
+    }
 
     final allTracks = <Track>[];
     int fetchedCount = 0;
@@ -230,6 +299,7 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
 
       fetchedCount++;
 
+      fetched.value = fetchedCount;
       if (mounted) {
         progressDialogKey.currentState?.updateProgress(
           fetchedCount,
@@ -243,7 +313,10 @@ extension _ArtistScreenDiscography on _ArtistScreenState {
     setState(() => _isFetchingDiscography = false);
     if (cancelled) return;
 
-    if (mounted) {
+    if (pages != null) {
+      ended.complete(true);
+      pages.close();
+    } else {
       Navigator.of(context, rootNavigator: true).pop();
     }
 
@@ -417,7 +490,9 @@ List<Widget> _discographyOptions(BuildContext context, List<Widget> rows) =>
 class _DiscographyOptionTile extends StatelessWidget {
   final IconData icon;
   final String title;
-  final String subtitle;
+
+  /// Null when the source lists its albums without a track count.
+  final String? subtitle;
   final VoidCallback onTap;
   final bool showDivider;
 
@@ -432,12 +507,13 @@ class _DiscographyOptionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final subtitle = this.subtitle;
     if (context.isMosix && isDesktopPlatform) {
       // A computer's panel row: gray glyph, title and a gray note.
       return AppSheetOption(
         leading: Icon(icon),
         title: Text(title),
-        subtitle: Text(subtitle),
+        subtitle: subtitle == null ? null : Text(subtitle),
         onTap: onTap,
       );
     }
@@ -458,15 +534,17 @@ class _DiscographyOptionTile extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(title, style: textTheme.bodyLarge),
-                        const SizedBox(height: 4),
-                        Text(
-                          subtitle,
-                          style: textTheme.bodyMedium?.copyWith(
-                            color: colorScheme.onSurface.withValues(
-                              alpha: 0.72,
+                        if (subtitle != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            subtitle,
+                            style: textTheme.bodyMedium?.copyWith(
+                              color: colorScheme.onSurface.withValues(
+                                alpha: 0.72,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -490,6 +568,40 @@ class _DiscographyOptionTile extends StatelessWidget {
       title: title,
       subtitle: subtitle,
       onTap: onTap,
+    );
+  }
+}
+
+/// [DiscographyFetchingDialog] as the last page of the sheet it follows.
+class _FetchingPage extends StatelessWidget {
+  const _FetchingPage({
+    required this.fetched,
+    required this.total,
+    required this.onCancel,
+  });
+
+  final ValueListenable<int> fetched;
+  final int total;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return PromptSheet(
+      icon: Icons.library_music,
+      title: l10n.discographyFetchingTracks,
+      goesBack: false,
+      footer: ValueListenableBuilder(
+        valueListenable: fetched,
+        builder: (_, done, _) => PromptProgress(
+          value: done > 0 ? done / total : null,
+          label: l10n.discographyFetchingAlbum(done, total),
+          semanticsLabel: l10n.discographyFetchingTracks,
+        ),
+      ),
+      actions: [
+        AppDialogAction(onPressed: onCancel, child: Text(l10n.dialogCancel)),
+      ],
     );
   }
 }
@@ -559,6 +671,29 @@ class _FetchingProgressDialogState extends State<DiscographyFetchingDialog> {
               ),
             ),
           ],
+        ),
+        actions: [
+          AppDialogAction(
+            onPressed: widget.onCancel,
+            child: Text(context.l10n.dialogCancel),
+          ),
+        ],
+      );
+    }
+
+    if (materialRefreshedLayout(context)) {
+      // The app's progress prompt, as a batch download: the badge, the
+      // title and one flat bar with the count and percent.
+      return AppAlertDialog(
+        icon: const AppIcon(Icons.library_music),
+        title: Text(context.l10n.discographyFetchingTracks),
+        content: Padding(
+          padding: EdgeInsets.only(top: context.tokens.gapSm),
+          child: PromptProgress(
+            value: progress > 0 ? progress : null,
+            label: context.l10n.discographyFetchingAlbum(_current, _total),
+            semanticsLabel: context.l10n.discographyFetchingTracks,
+          ),
         ),
         actions: [
           AppDialogAction(

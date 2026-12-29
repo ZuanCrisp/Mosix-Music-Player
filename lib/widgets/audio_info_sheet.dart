@@ -5,10 +5,12 @@ import 'dart:math' as math;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoButton;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/equalizer_settings.dart';
 import 'package:mosix/models/settings.dart';
+import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/services/audio_route_info.dart';
 import 'package:mosix/services/link/link_source_names.dart';
 import 'package:mosix/services/music_playback_deck.dart';
@@ -16,6 +18,7 @@ import 'package:mosix/services/playback_deck.dart';
 import 'package:mosix/services/music_player_service.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/services/playback_equalizer.dart';
+import 'package:mosix/services/usb_output.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
@@ -29,15 +32,20 @@ import 'package:mosix/widgets/desktop/desktop_page_controls.dart';
 import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/hires_check_card.dart';
+import 'package:mosix/widgets/motion/glyph_swap.dart';
+import 'package:mosix/widgets/playback_source_label.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
 /// Technical details of the playing track, from the file through the
 /// processing chain to the output device. [linkSources] names the Mosix
 /// Link devices behind network sources (`linkSourceNamesProvider`).
+/// [showsSource] adds the playing song's [PlaybackSourceLabel] line under
+/// the quality, for a player that leaves it off its face.
 Future<void> showAudioInfoSheet(
   BuildContext context, {
   required PlayerMetadataController metadata,
   Map<String, String> linkSources = const {},
+  bool showsSource = false,
 }) {
   unawaited(metadata.ensureFileMetadata());
   return showAppModalBottomSheet<void>(
@@ -47,11 +55,30 @@ Future<void> showAudioInfoSheet(
     builder: (context) => AppScrollableSheet(
       builder: (context, controller) => ListenableBuilder(
         listenable: metadata,
-        builder: (context, child) => AppBottomSheet(
-          title: context.l10n.audioInfoTitle,
-          subtitle: metadata.qualityLabel,
-          child: child!,
-        ),
+        builder: (context, child) => showsSource
+            ? Consumer(
+                builder: (context, ref, _) {
+                  // Not while a computer plays in this phone's place.
+                  final item = ref.watch(activeRemotePlaybackProvider) == null
+                      ? ref.watch(currentMediaItemProvider).value
+                      : null;
+                  final lines = [
+                    ?metadata.qualityLabel,
+                    if (item != null)
+                      ?PlaybackSourceLabel.describe(context, ref, item),
+                  ];
+                  return AppBottomSheet(
+                    title: context.l10n.audioInfoTitle,
+                    subtitle: lines.isEmpty ? null : lines.join('\n'),
+                    child: child!,
+                  );
+                },
+              )
+            : AppBottomSheet(
+                title: context.l10n.audioInfoTitle,
+                subtitle: metadata.qualityLabel,
+                child: child!,
+              ),
         child: _AudioInfoSheet(
           metadata: metadata,
           controller: controller,
@@ -87,7 +114,8 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
   int _loadGeneration = 0;
   bool _loading = false;
   Timer? _statusTimer;
-  (bool?, double?, double?, bool?, bool?, String?)? _processingSnapshot;
+  (bool?, double?, double?, double?, bool?, bool?, String?)?
+  _processingSnapshot;
 
   /// Shows the copy confirmation on the button, as a page snackbar would be
   /// painted behind this sheet.
@@ -132,6 +160,7 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
     final snapshot = (
       processing?.direct,
       processing?.normalizationGain,
+      processing?.gain,
       processing?.autoMixRate,
       processing?.equalizerActive,
       processing?.normalizationBypassed,
@@ -172,11 +201,14 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
     final path = widget.metadata.filePath;
     if (!force && path == _loadedPath && (_loading || _route != null)) return;
     final generation = ++_loadGeneration;
+    // Reading the same song again keeps its rows until the new answer.
+    if (path != _loadedPath) {
+      _route = null;
+      _stream = null;
+      _fileSize = null;
+    }
     _loadedPath = path;
     _loading = true;
-    _route = null;
-    _stream = null;
-    _fileSize = null;
     final results = await Future.wait<Object?>([
       readAudioRouteInfo(path: path),
       _sizeOf(path),
@@ -212,7 +244,7 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
     playbackEqualizer,
     playbackExclusiveStatus,
     playbackExclusiveOutput,
-    playbackOutputVolume,
+    playbackMixGainChanges,
     playbackSoftwareOutputGain,
     playbackOutputDeviceName,
   ]);
@@ -246,8 +278,7 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
         exclusiveStatus: playbackExclusiveStatus.value,
         // The deck applies the Windows volume itself in exclusive mode.
         softwareVolume:
-            playbackOutputVolume.value *
-            (playbackSoftwareOutputGain.value ?? 1),
+            playbackMixGain * (playbackSoftwareOutputGain.value ?? 1),
         linkDevice: linkSourceName(
           widget.linkSources,
           widget.metadata.filePath,
@@ -333,8 +364,12 @@ class _AudioInfoSheetState extends State<_AudioInfoSheet>
                 Center(
                   child: ExpressiveButton(
                     tonal: true,
-                    icon: AppIcon(
-                      _copiedTimer == null ? Icons.copy_rounded : Icons.check,
+                    // The check pops in as the copy lands.
+                    icon: GlyphSwap(
+                      value: _copiedTimer == null,
+                      child: AppIcon(
+                        _copiedTimer == null ? Icons.copy_rounded : Icons.check,
+                      ),
                     ),
                     onPressed: () => _copy(context, sections),
                     child: Text(copyLabel),
@@ -393,11 +428,12 @@ class _SectionHeader extends StatelessWidget {
         child: DesktopSheetHeading(title),
       );
     }
+    // On the row text: the group's inset plus its rows' 16.
     return Padding(
       padding: EdgeInsets.symmetric(
-        horizontal: _groupInset(context) - context.tokens.gapLg,
+        horizontal: _groupInset(context) + context.tokens.gapLg,
       ),
-      child: SettingsSectionHeader(title: title),
+      child: SettingsSectionHeader(title: title, horizontalInset: false),
     );
   }
 }
@@ -690,6 +726,9 @@ class _AudioFacts {
       _losslessFormats.contains(codec.toLowerCase());
   late final bool direct =
       (processing?.direct ?? false) && usb.reason == 'active';
+
+  /// An AAudio stream that still goes through Android's mixer.
+  late final bool sharedStream = direct && usb.driver == 'aaudio_shared';
   late final bool exclusive = exclusiveStatus == ExclusiveOutputStatus.active;
 
   List<_Section> sections() => [
@@ -794,7 +833,7 @@ class _AudioFacts {
     if (!settings.playbackNormalization) {
       normalization = l10n.audioInfoOff;
     } else if (direct ||
-        settings.usbBitPerfect ||
+        songsLeaveUnchanged(settings, usbOutput.value) ||
         processing?.normalizationBypassed == true) {
       normalization = l10n.audioInfoBypassed;
     } else if (gain > 0 && gain != 1) {
@@ -814,6 +853,12 @@ class _AudioFacts {
         ),
       ...facts,
       _Fact(l10n.libraryPlaybackNormalization, normalization),
+      if (processing?.gain case final gain?
+          when gain > 0 && (gain - 1).abs() > 0.000001)
+        _Fact(
+          l10n.playbackGainTitle,
+          l10n.audioInfoApplied(_db(20 * math.log(gain) / math.ln10)),
+        ),
     ];
   }
 
@@ -865,7 +910,7 @@ class _AudioFacts {
         'AutoMix',
         !cast &&
                 settings.autoMix &&
-                !settings.usbBitPerfect &&
+                !songsLeaveUnchanged(settings, usbOutput.value) &&
                 !playbackExclusiveOutput.value
             ? l10n.audioInfoOn
             : l10n.audioInfoOff,
@@ -903,9 +948,10 @@ class _AudioFacts {
 
   // EQ settings alone do not confirm which filters the engine applied.
   AudioBitPerfectStatus get _bitPerfect => audioBitPerfectStatus(
-    directActive: direct,
+    directActive: direct && !sharedStream,
     exclusiveActive: exclusive,
-    normalizationGain: processing?.normalizationGain ?? 1,
+    normalizationGain:
+        (processing?.normalizationGain ?? 1) * (processing?.gain ?? 1),
     tempo: processing?.autoMixRate ?? 1,
     softwareVolume: softwareVolume,
     lossySource: usb.lossy,
@@ -915,10 +961,11 @@ class _AudioFacts {
   bool get _bluetoothFormatUnreported =>
       !direct && route?.bluetoothFormatUnreported == true;
 
-  bool get _androidOutputUnreported => !direct && route?.platform == 'android';
+  bool get _androidOutputUnreported =>
+      (!direct || sharedStream) && route?.platform == 'android';
 
   int? get _outputRate {
-    if (direct) return usb.outputSampleRate ?? usb.sampleRate;
+    if (direct && !sharedStream) return usb.outputSampleRate ?? usb.sampleRate;
     // Shared mixer properties cannot describe an exclusive engine's output.
     if (exclusive || _androidOutputUnreported) return null;
     return route?.device?.mixerSampleRate ?? route?.mixerSampleRate;

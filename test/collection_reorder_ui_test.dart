@@ -14,6 +14,7 @@ import 'package:mosix/services/link/desktop/link_desktop_host.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/collection_reorder_sliver.dart';
 import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/expressive_button.dart';
@@ -41,6 +42,10 @@ final _entries = [
 class _Collections extends LibraryCollectionsNotifier {
   int _writes = 0;
   bool _failSave = false;
+
+  List<String> get _playlistOrder => [
+    for (final entry in state.playlistById('mix')!.tracks) entry.key,
+  ];
 
   @override
   LibraryCollectionsState build() => LibraryCollectionsState(
@@ -200,6 +205,64 @@ void main() {
     );
   }
 
+  testWidgets('a phone joins the rows to reorder as the playlist page does', (
+    tester,
+  ) async {
+    await open(tester, mode: LibraryTracksFolderMode.playlist);
+    final sliver = find.byType(CollectionReorderSliver);
+    final segments = tester.widgetList<TrackCardSegment>(
+      find.descendant(of: sliver, matching: find.byType(TrackCardSegment)),
+    );
+    expect(
+      [for (final s in segments) (s.first, s.last)],
+      [(true, false), (false, false), (false, true)],
+    );
+    final cards = find.descendant(of: sliver, matching: find.byType(TrackCard));
+    expect(cards, findsNWidgets(3));
+    for (final card in tester.widgetList<TrackCard>(cards)) {
+      expect(card.style, TrackCardStyle.filled);
+    }
+  });
+
+  for (final mosix in [false, true]) {
+    testWidgets('dragging a handle reorders and saves (Mosix: $mosix)', (
+      tester,
+    ) async {
+      final collections = await open(
+        tester,
+        mosix: mosix,
+        mode: LibraryTracksFolderMode.playlist,
+      );
+      final save = find.byKey(const ValueKey('collection-order-save'));
+      expect(tester.widget<ExpressiveButton>(save).onPressed, isNull);
+      final handles = find.byWidgetPredicate(
+        (widget) => widget is AppIcon && widget.icon == Icons.drag_handle,
+      );
+      expect(handles, findsNWidgets(3));
+      final rowHeight =
+          tester.getTopLeft(handles.at(1)).dy -
+          tester.getTopLeft(handles.at(0)).dy;
+      final gesture = await tester.startGesture(
+        tester.getCenter(handles.at(2)),
+      );
+      await tester.pump();
+      for (var step = 0; step < 10; step++) {
+        await gesture.moveBy(Offset(0, -rowHeight * 0.25));
+        await tester.pump();
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(collections._writes, 0);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(collections._writes, 1);
+      expect(collections._playlistOrder, ['c', 'a', 'b']);
+      expect(find.text('Song order saved'), findsOneWidget);
+      expect(find.byType(CollectionReorderSliver), findsNothing);
+      expect(find.byType(LibraryTracksFolderScreen), findsOneWidget);
+    });
+  }
+
   for (final desktop in [false, true]) {
     for (final mosix in [false, true]) {
       for (final mode in LibraryTracksFolderMode.values) {
@@ -224,7 +287,7 @@ void main() {
               expect(collections._writes, 0);
               // A computer has no touch to hold.
               expect(
-                find.text('Drag a track by its handle to move it.'),
+                find.text('Drag a song by its handle to move it.'),
                 desktop && mosix ? findsOneWidget : findsNothing,
               );
               // A Mosix computer saves from a capsule push button.
@@ -277,7 +340,8 @@ void main() {
       await tester.tap(more);
       await tester.pumpAndSettle();
       for (final label in [
-        'Export as M3U8',
+        // Material keeps it on the page of ways to send.
+        if (mosix) 'Export as M3U8' else 'Send and share',
         'Edit order',
         'Rename playlist',
         'Change cover image',
@@ -294,6 +358,11 @@ void main() {
       }
       // Nothing to remove without a cover of the listener's own.
       expect(find.text('Remove cover image'), findsNothing);
+      if (!mosix) {
+        await tester.tap(find.text('Send and share'));
+        await tester.pumpAndSettle();
+        expect(find.text('Export as M3U8').hitTestable(), findsOneWidget);
+      }
     });
   }
 
@@ -338,13 +407,42 @@ void main() {
       expect(tester.getSize(handle), const Size.square(28));
       expect(
         tester
-            .widget<Text>(find.text('Drag a track by its handle to move it.'))
+            .widget<Text>(find.text('Drag a song by its handle to move it.'))
             .style
             ?.fontSize,
         12,
       );
     });
   }
+
+  testWidgets('a Material computer lines the order rows up with the table '
+      'they stand in for', (tester) async {
+    await open(
+      tester,
+      desktop: true,
+      mode: LibraryTracksFolderMode.playlist,
+      editOrder: false,
+    );
+    // Where the table's rows start.
+    final table = tester.getRect(find.byKey(const ValueKey('a')).first).left;
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit order'));
+    await tester.pumpAndSettle();
+    final card = find
+        .descendant(
+          of: find.byType(CollectionReorderSliver),
+          matching: find.byType(TrackCard),
+        )
+        .first;
+    final margin = TrackCardSegment.marginOf(
+      tester.element(find.text('Song a')),
+    );
+    expect(
+      tester.getRect(card).left + margin!.left,
+      moreOrLessEquals(table, epsilon: 0.5),
+    );
+  });
 
   testWidgets('discard keeps the original order', (tester) async {
     final collections = await open(tester);

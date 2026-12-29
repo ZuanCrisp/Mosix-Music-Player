@@ -1,6 +1,8 @@
 part of 'appearance_settings_page.dart';
 
 class _ThemePreviewCard extends StatelessWidget {
+  const _ThemePreviewCard();
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -31,7 +33,7 @@ class _ThemePreviewCard extends StatelessWidget {
                 Row(
                   children: [
                     AppIcon(
-                      Icons.library_music_outlined,
+                      CupertinoIcons.music_note,
                       color: colorScheme.primary,
                     ),
                     const SizedBox(width: 16),
@@ -45,16 +47,16 @@ class _ThemePreviewCard extends StatelessWidget {
                 MosixTabBar(
                   destinations: [
                     NavigationDestination(
-                      icon: const AppIcon(Icons.home_outlined),
+                      icon: const AppIcon(CupertinoIcons.house_fill),
                       label: context.l10n.navHome,
                     ),
                     NavigationDestination(
-                      icon: const AppIcon(Icons.library_music_outlined),
+                      icon: const AppIcon(CupertinoIcons.square_stack_fill),
                       label: context.l10n.navLibrary,
                     ),
                     // The Mosix bar ends in Search; Settings is not a tab.
                     NavigationDestination(
-                      icon: const AppIcon(Icons.search),
+                      icon: const AppIcon(CupertinoIcons.search),
                       label: context.l10n.mosixSearch,
                     ),
                   ],
@@ -175,26 +177,33 @@ class _ThemePreviewCard extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(height: 24),
-                              Row(
-                                children: [
-                                  AppIcon(
-                                    Icons.skip_previous,
-                                    size: 24,
-                                    color: colorScheme.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: 12),
-                                  AppIcon(
-                                    Icons.play_circle_fill,
-                                    size: 32,
-                                    color: colorScheme.primary,
-                                  ),
-                                  const SizedBox(width: 12),
-                                  AppIcon(
-                                    Icons.skip_next,
-                                    size: 24,
-                                    color: colorScheme.onSurfaceVariant,
-                                  ),
-                                ],
+                              // A narrow card, as at a large Interface size,
+                              // shrinks the controls rather than cut them.
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: AlignmentDirectional.centerStart,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    AppIcon(
+                                      Icons.skip_previous,
+                                      size: 24,
+                                      color: colorScheme.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    AppIcon(
+                                      Icons.play_circle_fill,
+                                      size: 32,
+                                      color: colorScheme.primary,
+                                    ),
+                                    const SizedBox(width: 12),
+                                    AppIcon(
+                                      Icons.skip_next,
+                                      size: 24,
+                                      color: colorScheme.onSurfaceVariant,
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
@@ -234,6 +243,43 @@ class _ThemePreviewCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _AnimationSpeedRow extends ConsumerWidget {
+  const _AnimationSpeedRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final speed = ref.watch(
+      settingsProvider.select((settings) => settings.animationSpeed),
+    );
+    return SettingsPercentSlider(
+      sliderKey: const ValueKey('animation-speed-slider'),
+      title: l10n.appearanceAnimationSpeed,
+      description: l10n.appearanceAnimationSpeedShort,
+      lowLabel: l10n.appearanceAnimationSpeedSlower,
+      highLabel: l10n.appearanceAnimationSpeedFaster,
+      min: minAnimationSpeed,
+      max: maxAnimationSpeed,
+      divisions: 6,
+      saved: speed,
+      onCommitted: ref.read(settingsProvider.notifier).setAnimationSpeed,
+    );
+  }
+}
+
+class _PerformanceModeSetting extends ConsumerWidget {
+  const _PerformanceModeSetting();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => SettingsSwitchItem(
+    icon: Icons.bolt_outlined,
+    title: context.l10n.appearancePerformanceMode,
+    subtitle: context.l10n.appearancePerformanceModeSubtitle,
+    value: ref.watch(settingsProvider.select((s) => s.performanceMode)),
+    onChanged: ref.read(settingsProvider.notifier).setPerformanceMode,
+  );
 }
 
 /// The theme card and the glass sample draw their own backgrounds. Move
@@ -486,7 +532,6 @@ class _MosixAccentPicker extends StatelessWidget {
           assert(MosixAccent.values.length == count);
           final width = constraints.maxWidth;
           if (MosixSettingsTheme.desktopList(context)) {
-            // A computer sets small swatches from the row's leading edge.
             return Align(
               alignment: AlignmentDirectional.centerStart,
               child: Wrap(
@@ -636,9 +681,15 @@ class _ColorPalettePicker extends StatelessWidget {
               button: true,
               selected: isSelected,
               label: context.l10n.appearanceSelectAccentColor(colorHex),
-              child: GestureDetector(
-                onTap: () => onColorSelected(color),
-                child: _ColorPaletteItem(color: color, isSelected: isSelected),
+              // A swatch gives under the finger, as the icon tiles do.
+              child: PhonePressGive(
+                child: TvTapTarget(
+                  onTap: () => onColorSelected(color),
+                  child: _ColorPaletteItem(
+                    color: color,
+                    isSelected: isSelected,
+                  ),
+                ),
               ),
             ),
           );
@@ -763,10 +814,82 @@ class _ThemeModeSelector extends StatelessWidget {
   }
 }
 
+class _BorderlessTitleBarSetting extends ConsumerWidget {
+  const _BorderlessTitleBarSetting();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    return SettingsChoiceItem<BorderlessTitleBarAutoHide>(
+      icon: Icons.vertical_align_top,
+      title: l10n.desktopTitleBarAutoHide,
+      description: l10n.desktopTitleBarAutoHideHint,
+      selected: ref.watch(
+        settingsProvider.select((s) => s.borderlessTitleBarAutoHide),
+      ),
+      choices: [
+        AppChoice(
+          BorderlessTitleBarAutoHide.never,
+          Icons.visibility_outlined,
+          l10n.desktopTitleBarNever,
+        ),
+        AppChoice(
+          BorderlessTitleBarAutoHide.nowPlaying,
+          Icons.music_note_outlined,
+          l10n.desktopTitleBarNowPlaying,
+        ),
+        AppChoice(
+          BorderlessTitleBarAutoHide.always,
+          Icons.visibility_off_outlined,
+          l10n.desktopTitleBarAlways,
+        ),
+      ],
+      onSelected: ref
+          .read(settingsProvider.notifier)
+          .setBorderlessTitleBarAutoHide,
+    );
+  }
+}
+
+class _DesktopCloseSetting extends ConsumerWidget {
+  const _DesktopCloseSetting();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    return SettingsChoiceItem<DesktopCloseBehavior>(
+      icon: Icons.close_fullscreen,
+      title: l10n.desktopCloseBehavior,
+      description: l10n.desktopCloseHint,
+      selected: ref.watch(
+        settingsProvider.select((s) => s.desktopCloseBehavior),
+      ),
+      choices: [
+        AppChoice(DesktopCloseBehavior.quit, Icons.close, l10n.updateQuitApp),
+        AppChoice(
+          DesktopCloseBehavior.whileActive,
+          Icons.play_circle_outline,
+          l10n.desktopCloseWhileActive,
+        ),
+        AppChoice(
+          DesktopCloseBehavior.always,
+          Icons.minimize,
+          l10n.desktopCloseAlways,
+        ),
+      ],
+      onSelected: ref.read(settingsProvider.notifier).setDesktopCloseBehavior,
+      showDivider: false,
+    );
+  }
+}
+
 /// Scales the whole app. The size applies when the slider is released, so
 /// the slider does not move under the pointer while it is dragged.
 class _InterfaceSizeSlider extends ConsumerWidget {
-  const _InterfaceSizeSlider();
+  const _InterfaceSizeSlider({this.short = false});
+
+  /// One short line under the slider, as phones have it.
+  final bool short;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -774,7 +897,9 @@ class _InterfaceSizeSlider extends ConsumerWidget {
     return SettingsPercentSlider(
       sliderKey: const ValueKey('interface-size-slider'),
       title: l10n.appearanceInterfaceSize,
-      description: l10n.appearanceInterfaceSizeDescription,
+      description: short
+          ? l10n.appearanceInterfaceSizeShort
+          : l10n.appearanceInterfaceSizeDescription,
       lowLabel: l10n.appearanceInterfaceSizeSmaller,
       highLabel: l10n.appearanceInterfaceSizeLarger,
       min: minInterfaceScale,

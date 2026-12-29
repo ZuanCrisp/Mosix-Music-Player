@@ -299,17 +299,45 @@
   "exclusiveOutputWindows": "WASAPI 独占模式",
   "exclusiveOutputMacos": "独占访问 (hog 模式)",
   "exclusiveOutputLinux": "ALSA 直接输出",
-  "exclusiveOutputDescriptionWindows": "Bypass the Windows mixer so the output follows each track's sample rate and bit depth. Other apps cannot play sound while Mosix holds the device. AutoMix and previews are off in this mode. For bit-perfect output, keep the volume at 100% with the equalizer and normalization off.",
+  "exclusiveOutputDescriptionWindows": "绕过 Windows 混音器，使输出跟随每首曲目的采样率和位深。Mosix 占用设备期间，其他应用无法播放声音。Windows 音量仍然有效：原本由混音器设置的地方，改由 Mosix 设置。此模式下 AutoMix 和预览会关闭。如需位完美输出，请将 Mosix 和 Windows 的音量都保持在 100%，并关闭均衡器和音量标准化。",
   "exclusiveOutputDescriptionMacos": "让 Mosix 独占输出设备，并将其切换到每首曲目的采样率和位深，以免 Core Audio 重新采样。Mosix 占用设备期间，其他应用无法播放声音。此模式下 AutoMix 和预览已关闭。如需位完美输出，请将音量保持在 100%，并关闭均衡器和音量标准化。",
   "exclusiveOutputDescriptionLinux": "直接播放到 ALSA 硬件设备，绕过 PipeWire 或 PulseAudio，使输出跟随每首曲目的采样率和位深。设备必须空闲：声音服务器会在几秒后释放空闲声卡，或将其配置文件设置为“关闭”。此模式下 AutoMix 和预览已关闭。",
   "exclusiveOutputPending": "曲目播放时占用设备。",
   "exclusiveOutputActive": "正在以独占模式播放。",
-  "exclusiveOutputUnavailableWindows": "The device refused exclusive access, so this track plays through the Windows mixer. Close other apps using the device, or allow exclusive control in the device's Windows sound properties.",
+  "exclusiveOutputUnavailableWindows": "此设备拒绝了独占访问，或在独占模式下没有声音，因此歌曲会通过 Windows 混音器在该设备上播放。切换到其他输出设备时，Mosix 会再次尝试。蓝牙耳机可能会拒绝独占；其他设备请关闭正在使用该设备的应用、在其 Windows 声音属性中允许独占控制，或关闭其空间音频。",
   "exclusiveOutputUnavailableMacos": "另一应用占用了输出设备，因此此曲目通过系统混音器播放。",
   "exclusiveOutputUnavailableLinux": "ALSA 设备正忙，通常被声音服务器占用，因此此曲目通过它播放。请在声音设置中将声卡的配置文件设置为“关闭”，或选择其他设备。",
   "exclusiveOutputDevice": "输出设备",
   "exclusiveOutputDeviceFirst": "第一张声卡",
   "exclusiveOutputNoDevices": "未找到 ALSA 播放设备",
+  "windowsDolbyLoudness": "Dolby 响度",
+  "@windowsDolbyLoudness": {
+    "description": "Title of the Windows choice of how loud the Dolby decoders play Dolby songs"
+  },
+  "windowsDolbyLoudnessMatch": "与我的音乐一致",
+  "@windowsDolbyLoudnessMatch": {
+    "description": "Dolby loudness option: Dolby songs play about as loud as most music (near -14 LUFS)"
+  },
+  "windowsDolbyLoudnessHomeTheater": "家庭影院",
+  "@windowsDolbyLoudnessHomeTheater": {
+    "description": "Dolby loudness option: Dolby songs play at Dolby's quieter home theater reference level"
+  },
+  "windowsDolbyLoudnessMatchDescription": "Dolby 歌曲的播放响度与大多数音乐大致相同。解码器会将其音量调高，其中 AC-4 调高得最多，否则其声音会小得多。",
+  "@windowsDolbyLoudnessMatchDescription": {
+    "description": "Description of the Dolby loudness choice while Like my music is selected"
+  },
+  "windowsDolbyLoudnessHomeTheaterDescription": "Dolby 歌曲以 Dolby 的家庭影院电平播放：比大多数音乐安静得多，并保留完整的动态范围。请调高音量以匹配。",
+  "@windowsDolbyLoudnessHomeTheaterDescription": {
+    "description": "Description of the Dolby loudness choice while Home theater is selected"
+  },
+  "windowsDolbyLoudnessNormalized": "开启音量标准化后，Mosix 会在 Windows 播放每首 Dolby 歌曲时测量一次，并将其调低至标准化目标，就像带有 ReplayGain 标签的歌曲一样。",
+  "@windowsDolbyLoudnessNormalized": {
+    "description": "Added to the Dolby loudness description while volume normalization is on and Like my music is selected"
+  },
+  "windowsDolbyLoudnessNormalizedHomeTheater": "音量标准化无法调高 Dolby 歌曲，因此在此电平下，它们会低于其目标。",
+  "@windowsDolbyLoudnessNormalizedHomeTheater": {
+    "description": "Added to the Dolby loudness description while volume normalization is on and Home theater is selected"
+  },
   "usbDirect": "直接USB驱动",
   "usbDirectDescription": "对FLAC/WAV、DSF/DFF和WavPack DSD使用独占USB音频，需要Android USB权限。原生DSD需要识别的兼容DAC。其他PCM格式使用普通播放。从下一曲目生效。",
   "usbDsdOverPcm": "DSD over PCM（DoP）",
@@ -336,6 +364,8 @@
   "appearanceAccentPurple": "紫色",
   "appearanceAccentPink": "粉色",
   "appearanceGlassClarity": "毛玻璃清晰度",
+  "appearanceFullLiquidGlass": "完整液态玻璃",
+  "appearanceFullLiquidGlassSubtitle": "在支持的渲染器上，折射导航栏和迷你播放器后方的背景。",
   "appearanceGlassOutlines": "玻璃描边",
   "appearanceGlassOutlinesSubtitle": "在Mosix玻璃周围显示装饰边缘。关闭后保留模糊和折射效果。",
   "appearanceGlassClaritySubtitle": "调整Mosix菜单和导航的透明度。文字对比度保持不变。",
@@ -435,6 +465,96 @@
   "libraryFolders": "文件夹",
   "@libraryFolders": {
     "description": "Library view that browses downloaded and scanned songs by the folders their files are in"
+  },
+  "backupHistoryModeTitle": "恢复下载历史",
+  "@backupHistoryModeTitle": {
+    "description": "Title of the sheet, shown after confirming a restore, that asks whether to merge or replace the current download history"
+  },
+  "backupHistoryMerge": "与当前历史合并",
+  "@backupHistoryMerge": {
+    "description": "Restore: the default choice, which adds the backup's download history to the current one"
+  },
+  "backupHistoryReplace": "替换当前历史",
+  "@backupHistoryReplace": {
+    "description": "Restore: choice that clears the current download history and puts the backup's in its place"
+  },
+  "backupHistoryMergeDescription": "你的下载将保留。备份中也存在的条目将采用备份中的详细信息。",
+  "@backupHistoryMergeDescription": {
+    "description": "Restore: explanation under Merge with current history"
+  },
+  "backupHistoryReplaceDescription": "你的下载历史将被清除，并由备份中的历史取而代之。",
+  "@backupHistoryReplaceDescription": {
+    "description": "Restore: explanation under Replace current history"
+  },
+  "backupAutoSectionTitle": "自动备份",
+  "@backupAutoSectionTitle": {
+    "description": "Backup page: section title for automatic backups saved to a folder"
+  },
+  "backupAuto": "自动备份",
+  "@backupAuto": {
+    "description": "Backup page: switch that saves a backup to a chosen folder when one is due"
+  },
+  "backupAutoDescription": "将备份保存到你选择的文件夹中。应用外部文件夹中的备份在应用被删除或重新安装后仍会保留。",
+  "@backupAutoDescription": {
+    "description": "Explanation under the automatic backup switch"
+  },
+  "backupAutoFolder": "备份文件夹",
+  "@backupAutoFolder": {
+    "description": "Backup page: row that chooses the folder automatic backups are saved in; also the folder picker's title"
+  },
+  "backupAutoFolderNotChosen": "未选择",
+  "@backupAutoFolderNotChosen": {
+    "description": "Backup page: shown under Backup folder while no folder is chosen"
+  },
+  "backupAutoFrequency": "备份频率",
+  "@backupAutoFrequency": {
+    "description": "Backup page: title of the Daily and Weekly choice for automatic backups"
+  },
+  "backupAutoFrequencyDescription": "保留最新的 3 份自动备份，较旧的将被删除。文件夹中的其他文件绝不会被触碰。",
+  "@backupAutoFrequencyDescription": {
+    "description": "Backup page: explanation under the Daily and Weekly choice"
+  },
+  "backupAutoDaily": "每天",
+  "@backupAutoDaily": {
+    "description": "Backup page: automatic backup once a day"
+  },
+  "backupAutoWeekly": "每周",
+  "@backupAutoWeekly": {
+    "description": "Backup page: automatic backup once a week"
+  },
+  "backupAutoStatus": "上次自动备份",
+  "@backupAutoStatus": {
+    "description": "Backup page: row showing when the last automatic backup was saved, or why it failed"
+  },
+  "backupAutoNever": "尚无备份。打开应用且备份到期时，将保存一份备份。",
+  "@backupAutoNever": {
+    "description": "Backup page: shown under Last automatic backup before the first one"
+  },
+  "backupAutoRunning": "正在保存备份",
+  "@backupAutoRunning": {
+    "description": "Backup page: shown under Last automatic backup while one is being saved"
+  },
+  "backupAutoFailed": "上次尝试失败：{reason}",
+  "@backupAutoFailed": {
+    "description": "Backup page: shown under Last automatic backup when the last try failed",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "backupAutoFolderUnavailable": "上次尝试失败：无法访问备份文件夹。请重新选择。",
+  "@backupAutoFolderUnavailable": {
+    "description": "Backup page: shown under Last automatic backup when the folder was moved, deleted or its access lost"
+  },
+  "backupAutoPreviousSuccess": "上次备份：{time}",
+  "@backupAutoPreviousSuccess": {
+    "description": "Backup page: second line under a failed try, with the date and time of the last saved automatic backup",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
   },
   "libraryFolderCount": "{count, plural, =1{1 个文件夹} other{{count} 个文件夹}}",
   "@libraryFolderCount": {
@@ -553,7 +673,7 @@
   "@appearanceDynamicColorSubtitle": {
     "description": "Subtitle for dynamic color"
   },
-  "appearanceHistoryView": "历史记录",
+  "appearanceHistoryView": "乐库视图",
   "@appearanceHistoryView": {
     "description": "Layout style for history"
   },
@@ -618,7 +738,7 @@
   "@optionsReplayGainSubtitleOff": {
     "description": "Subtitle when ReplayGain is disabled"
   },
-  "trackReplayGain": "重新扫描ReplayGain ",
+  "trackReplayGain": "重新扫描ReplayGain",
   "@trackReplayGain": {
     "description": "Three-dot menu option to scan loudness and write ReplayGain tags"
   },
@@ -1109,6 +1229,8 @@
   "@setupFolderDescription": {
     "description": "Explanation for folder selection"
   },
+  "setupRestoreBackup": "恢复备份",
+  "setupBackupRestored": "备份已恢复。接下来的步骤将设置此设备。",
   "setupSelectFolder": "选择文件夹",
   "@setupSelectFolder": {
     "description": "Button to select folder"
@@ -1129,7 +1251,7 @@
   "@setupNearbyEnable": {
     "description": "Setup step title and button for the Android Nearby devices permission; Nearby devices is the Android permission name"
   },
-  "setupNearbyDescription": "Mosix Link uses it to find your computer on the same network, and network storage needs it to reach a server at home.",
+  "setupNearbyDescription": "Mosix Link 用它在同一网络中查找你的其他设备，网络存储也需要它来连接家中的服务器。",
   "@setupNearbyDescription": {
     "description": "Setup step explaining why Android's Nearby devices permission is needed"
   },
@@ -1376,6 +1498,30 @@
   "duplicatesTitle": "重复曲目",
   "@duplicatesTitle": {
     "description": "Title of the duplicate review sheet"
+  },
+  "duplicatesKeep": "保留",
+  "@duplicatesKeep": {
+    "description": "Label above the file paths the duplicate review will keep"
+  },
+  "duplicatesVerificationNote": "删除是永久性的。如果 Mosix 无法确认匹配，也无法播放剩余文件中的音频，它会跳过该副本。",
+  "@duplicatesVerificationNote": {
+    "description": "Safety notice above the list of files to keep and delete"
+  },
+  "duplicatesVerificationFailed": "有些文件被保留在原处，因为 Mosix 无法验证匹配或读取剩余音频。请检查文件夹访问权限，并尝试“查找已移动的下载”。",
+  "@duplicatesVerificationFailed": {
+    "description": "Shown when the duplicate check cannot establish a safe remaining copy"
+  },
+  "duplicatesChecking": "正在检查第 {current} / {total} 首曲目的音频…",
+  "@duplicatesChecking": {
+    "description": "Progress while verifying duplicate tracks",
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
   },
   "duplicatesEmpty": "未找到重复曲目。",
   "@duplicatesEmpty": {
@@ -2130,6 +2276,13 @@
   "@trackArtist": {
     "description": "Metadata label - artist name"
   },
+  "libraryArtistGrouping": "艺术家分组",
+  "libraryTrackArtist": "曲目艺术家",
+  "libraryAllArtistCredits": "所有艺术家",
+  "albumQualityUpTo": "最高 {quality}",
+  "albumMixedFormats": "多种格式",
+  "albumMixedQuality": "多种音质",
+  "albumUnknownQuality": "未知音质",
   "trackAlbumArtist": "专辑艺术家",
   "@trackAlbumArtist": {
     "description": "Metadata label - album artist"
@@ -2694,10 +2847,12 @@
   "@appearanceHeroAnimations": {
     "description": "Toggle for shared-element (Hero) transitions"
   },
-  "appearanceHeroAnimationsSubtitle": "打开播放器等页面时，封面会\"嗖\"一下飞过去。",
+  "appearanceHeroAnimationsSubtitle": "打开播放器等页面时，封面会\"嗖\"一下飞过去",
   "@appearanceHeroAnimationsSubtitle": {
     "description": "Subtitle for the Hero animations toggle"
   },
+  "appearancePerformanceMode": "性能模式",
+  "appearancePerformanceModeSubtitle": "画面移动时让设备提高运行速度。省电模式下会暂停。",
   "appearanceForceBlur": "始终使用模糊效果",
   "@appearanceForceBlur": {
     "description": "Toggle that forces backdrop blur on even when the device profile disabled it"
@@ -3160,7 +3315,7 @@
   "@libraryAutoScan": {
     "description": "Setting for automatic library scanning"
   },
-  "libraryAutoScanSubtitle": "每次打开应用自动扫描，不用你手动点。",
+  "libraryAutoScanSubtitle": "添加新歌曲，并移除文件已不存在的歌曲",
   "@libraryAutoScanSubtitle": {
     "description": "Subtitle for auto scan setting"
   },
@@ -3224,7 +3379,7 @@
   "@libraryAbout": {
     "description": "Section header for about info"
   },
-  "libraryAboutDescription": "Scans your existing music collection to detect duplicates when downloading. Supports FLAC, M4A, MP3, Opus, and OGG formats. Metadata is read from file tags when available.",
+  "libraryAboutDescription": "扫描你现有的音乐收藏，以便在下载时检测重复曲目。支持 FLAC、ALAC、M4A、MP3、Opus、OGG、WAV、AIFF 和 APE 格式。有文件标签时，会从标签中读取元数据。",
   "@libraryAboutDescription": {
     "description": "Description of local library feature"
   },
@@ -3359,6 +3514,36 @@
   "libraryFilterSource": "来源",
   "@libraryFilterSource": {
     "description": "Filter section - source type"
+  },
+  "librarySourceAll": "所有来源",
+  "@librarySourceAll": {
+    "description": "Library source choice that shows downloads and every Library folder"
+  },
+  "librarySourceUnavailable": "{name}（不可用）",
+  "@librarySourceUnavailable": {
+    "description": "A Library folder in the source choices that cannot be reached right now, such as a disconnected network folder",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "librarySourceNotAvailable": "目前不可用",
+  "@librarySourceNotAvailable": {
+    "description": "Line under a Library folder in the source choices that cannot be reached right now and so cannot be chosen"
+  },
+  "librarySourceShowing": "正在显示：{source}",
+  "@librarySourceShowing": {
+    "description": "Note above a Library list or search that is narrowed to one source, such as 'Showing: On this phone'",
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "librarySourceShowAll": "显示全部",
+  "@librarySourceShowAll": {
+    "description": "Button beside the source note that goes back to every source"
   },
   "libraryFilterQuality": "质量",
   "@libraryFilterQuality": {
@@ -4277,6 +4462,12 @@
   "@collectionWishlist": {
     "description": "Custom folder for saved tracks to download later"
   },
+  "songMenuLove": "收藏",
+  "songMenuLoved": "已收藏",
+  "songMenuTools": "编辑和转换",
+  "songMenuSend": "发送和分享",
+  "convertSizeNow": "当前",
+  "convertSizeAbout": "约 {size}",
   "collectionLoved": "收藏",
   "@collectionLoved": {
     "description": "Custom folder for favorite tracks"
@@ -4297,6 +4488,15 @@
   "@collectionCreatePlaylist": {
     "description": "Action to create a new playlist"
   },
+  "playlistPocketNew": "新建播放列表",
+  "playlistPocketFind": "查找播放列表",
+  "playlistPocketFindOrName": "查找或命名播放列表",
+  "playlistPocketHeld": "已有 {held}/{total} 首",
+  "playlistSourceEmpty": "空白",
+  "playlistSourceRules": "按规则",
+  "playlistSourceFolder": "文件夹",
+  "playlistSourceFile": "文件",
+  "playlistSourceMoreFolders": "更多文件夹",
   "collectionNoPlaylistsYet": "暂无播放列表",
   "@collectionNoPlaylistsYet": {
     "description": "Empty state title when user has no playlists"
@@ -4304,6 +4504,15 @@
   "collectionPlaylistTracks": "{count, plural, =1{1首曲目} other{{count} 首曲目}}",
   "@collectionPlaylistTracks": {
     "description": "Track count label for custom playlists",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryGenreCount": "{count, plural, =1{1 个流派} other{{count} 个流派}}",
+  "@libraryGenreCount": {
+    "description": "How many genres the Library has",
     "placeholders": {
       "count": {
         "type": "int"
@@ -4617,23 +4826,15 @@
   "@lyricsProviderLrclibDesc": {
     "description": "Description for LRCLIB provider"
   },
-  "lyricsProviderNeteaseDesc": "网易云音乐（亚洲歌曲表现好）",
-  "@lyricsProviderNeteaseDesc": {
-    "description": "Description for Netease provider"
-  },
-  "lyricsProviderMusixmatchDesc": "最大的歌词数据库（多语言）",
-  "@lyricsProviderMusixmatchDesc": {
-    "description": "Description for Musixmatch provider"
-  },
-  "lyricsProviderAppleMusicDesc": "逐字同步歌词（通过代理）",
-  "@lyricsProviderAppleMusicDesc": {
-    "description": "Description for Apple Music provider"
+  "lyricsProviderPaxsenixDesc": "来自Paxsenix的逐字Apple Music歌词",
+  "@lyricsProviderPaxsenixDesc": {
+    "description": "Description for the Paxsenix provider, which sends Apple Music lyrics"
   },
   "lyricsProviderQqMusicDesc": "QQ音乐（中文歌友好，直连 API）",
   "@lyricsProviderQqMusicDesc": {
     "description": "Description for QQ Music provider"
   },
-  "lyricsProviderLyricsPlusDesc": "逐字卡拉OK歌词（Apple/Musixmatch/Spotify/QQ，走代理）",
+  "lyricsProviderLyricsPlusDesc": "逐字卡拉OK歌词（Apple/Musixmatch/Spotify/QQ）",
   "@lyricsProviderLyricsPlusDesc": {
     "description": "Description for LyricsPlus provider"
   },
@@ -5016,30 +5217,6 @@
   "@downloadEmbedLyricsDisabled": {
     "description": "Subtitle when lyrics embedding is blocked by metadata toggle"
   },
-  "downloadNeteaseIncludeTranslation": "网易云：包含翻译",
-  "@downloadNeteaseIncludeTranslation": {
-    "description": "Setting to include translated lyrics from Netease"
-  },
-  "downloadNeteaseIncludeTranslationEnabled": "包含中文翻译行",
-  "@downloadNeteaseIncludeTranslationEnabled": {
-    "description": "Subtitle when Netease translation is on"
-  },
-  "downloadNeteaseIncludeTranslationDisabled": "仅原始歌词",
-  "@downloadNeteaseIncludeTranslationDisabled": {
-    "description": "Subtitle when Netease translation is off"
-  },
-  "downloadNeteaseIncludeRomanization": "网易云：包含罗马音",
-  "@downloadNeteaseIncludeRomanization": {
-    "description": "Setting to include romanized lyrics from Netease"
-  },
-  "downloadNeteaseIncludeRomanizationEnabled": "包含罗马音行",
-  "@downloadNeteaseIncludeRomanizationEnabled": {
-    "description": "Subtitle when Netease romanization is on"
-  },
-  "downloadNeteaseIncludeRomanizationDisabled": "无罗马音",
-  "@downloadNeteaseIncludeRomanizationDisabled": {
-    "description": "Subtitle when Netease romanization is off"
-  },
   "downloadAppleQqMultiPerson": "Apple / QQ：多人歌词",
   "@downloadAppleQqMultiPerson": {
     "description": "Setting for word-by-word multi-person lyrics from Apple Music and QQ Music"
@@ -5064,14 +5241,6 @@
   "@downloadAppleElrcWordSyncDisabled": {
     "description": "Subtitle when Apple Music eLRC word sync is disabled"
   },
-  "downloadMusixmatchLanguage": "Musixmatch语言",
-  "@downloadMusixmatchLanguage": {
-    "description": "Setting for Musixmatch lyrics translation language"
-  },
-  "downloadMusixmatchLanguageAuto": "自动（原始语言）",
-  "@downloadMusixmatchLanguageAuto": {
-    "description": "Subtitle when no language is set"
-  },
   "downloadFilterContributing": "过滤参与艺术家",
   "@downloadFilterContributing": {
     "description": "Setting to strip contributing artists from Album Artist folder name"
@@ -5087,22 +5256,6 @@
   "downloadProvidersNoneEnabled": "未启用任何提供商",
   "@downloadProvidersNoneEnabled": {
     "description": "Shown when no lyrics providers are active"
-  },
-  "downloadMusixmatchLanguageCode": "语言代码",
-  "@downloadMusixmatchLanguageCode": {
-    "description": "Label for Musixmatch language input field"
-  },
-  "downloadMusixmatchLanguageHint": "如en、de、ja",
-  "@downloadMusixmatchLanguageHint": {
-    "description": "Placeholder for Musixmatch language input"
-  },
-  "downloadMusixmatchLanguageDesc": "输入BCP-47语言代码（如en、de、ja）以从Musixmatch请求翻译歌词。",
-  "@downloadMusixmatchLanguageDesc": {
-    "description": "Description in Musixmatch language picker"
-  },
-  "downloadMusixmatchAuto": "自动",
-  "@downloadMusixmatchAuto": {
-    "description": "Button to clear Musixmatch language (use auto)"
   },
   "downloadNetworkAnySubtitle": "使用WiFi或移动数据",
   "@downloadNetworkAnySubtitle": {
@@ -5985,7 +6138,7 @@
   "@searchTracks": {
     "description": "Search filter label - tracks"
   },
-  "homeSearchHintDefault": "Paste supported URL or search...",
+  "homeSearchHintDefault": "搜索或粘贴支持的链接…",
   "@homeSearchHintDefault": {
     "description": "Default placeholder for the main search field on Home"
   },
@@ -6458,7 +6611,7 @@
   "@editMetadataFieldAlbumTypeHint": {
     "description": "Hint for the release type metadata field"
   },
-  "editMetadataFieldExplicit": " explicit",
+  "editMetadataFieldExplicit": "explicit",
   "@editMetadataFieldExplicit": {
     "description": "Label for the explicit content metadata field"
   },
@@ -6934,7 +7087,7 @@
   "@libraryExternalPlayer": {
     "description": "Setting option to use an external music player"
   },
-  "libraryExternalPlayerSubtitle": "Recommended for listening, best quality, gapless playback, EQ, and wider format support",
+  "libraryExternalPlayerSubtitle": "在设备上的其他音乐应用中打开曲目",
   "@libraryExternalPlayerSubtitle": {
     "description": "Subtitle for external player option"
   },
@@ -7054,6 +7207,27 @@
   "@nowPlayingTabPlayer": {
     "description": "Tab label for the player view"
   },
+  "nowPlayingTranscript": "文字稿",
+  "transcriptImport": "导入字幕",
+  "transcriptEmpty": "打开 SRT、VTT 或 LRC 文件，或在此设备上创建文字稿。",
+  "transcriptFailed": "无法读取文字稿。请检查文件或重试。",
+  "transcriptOptions": "文字稿选项",
+  "transcriptDownloading": "正在下载 Whisper Base，{percent}%",
+  "transcriptTranscribing": "正在转写，{percent}%",
+  "transcriptTranslating": "正在翻译，{percent}%",
+  "transcriptGenerate": "在本机转写",
+  "transcriptGenerateInfo": "使用 Whisper 在本地转写当前剧集或书籍章节。这可能需要一些时间并消耗电量。结果将替换所选文字稿，但不会更改你的文件。",
+  "transcriptDownload": "下载 Whisper Base（60 MB）",
+  "transcriptDownloadInfo": "从 Hugging Face 下载可选的语音模型。音频保留在此设备上。你可以随时移除该模型。",
+  "transcriptRemove": "移除 Whisper Base",
+  "transcriptRemoveInfo": "释放 60 MB 空间，并保留所有已保存的文字稿。",
+  "transcriptModelError": "无法下载或验证模型。请检查连接和可用空间。",
+  "transcriptSpeechError": "无法转写此音频。对于流媒体剧集，请先尝试下载它。",
+  "transcriptAppearance": "文字大小和时序",
+  "transcriptTiming": "字幕时序",
+  "transcriptTranslateInfo": "将文字稿文本发送给 {provider} 进行翻译。提供商可能会收费。",
+  "transcriptReset": "使用原始字幕",
+  "transcriptResetInfo": "移除此项目的导入或生成副本，并重新查找本地或发布者字幕。",
   "nowPlayingTabLyrics": "歌词",
   "@nowPlayingTabLyrics": {
     "description": "Tab label for the lyrics view"
@@ -7069,6 +7243,9 @@
   },
   "nowPlayingHidePronunciation": "隐藏发音",
   "nowPlayingShowPronunciation": "显示发音",
+  "lyricsOriginalMainLine": "原文作为主行",
+  "nowPlayingHideOriginal": "隐藏原文",
+  "nowPlayingShowOriginal": "显示原文",
   "nowPlayingHideTranslation": "隐藏翻译",
   "nowPlayingShowTranslation": "显示翻译",
   "@nowPlayingNoLyrics": {
@@ -7278,7 +7455,7 @@
   "@lyricsAiRomanize": {
     "description": "AI translation switch that also asks for romanized lyrics"
   },
-  "lyricsAiRomanizeSubtitle": "Shows how lyrics in other alphabets are sung, such as romaji for Japanese or pinyin for Chinese",
+  "lyricsAiRomanizeSubtitle": "还会为本设备无法处理的歌词行添加罗马字读音，例如日语汉字、泰语或阿拉伯语",
   "@lyricsAiRomanizeSubtitle": {
     "description": "Subtitle of the AI romanization switch"
   },
@@ -7734,10 +7911,6 @@
       }
     }
   },
-  "aboutPaxsenixSubtitle": "Musixmatch、网易云、Apple Music、QQ音乐、Spotify、Deezer、YouTube、酷狗、酷我、Genius 的歌词代理，歌词界的搬运工",
-  "@aboutPaxsenixSubtitle": {
-    "description": "Subtitle for Paxsenix special thanks entry on the about page"
-  },
   "snackbarPlayingNext": "正在播放下一曲",
   "@snackbarPlayingNext": {
     "description": "Snackbar when a track is inserted as the next queue item"
@@ -8007,6 +8180,31 @@
   "@extensionVerificationOpenBrowser": {
     "description": "Button to open the extension verification URL in a browser"
   },
+  "settingsPartReading": "阅读",
+  "settingsPartSpoken": "播客与图书",
+  "settingsPartFiles": "文件",
+  "settingsPartTags": "标签",
+  "settingsPartStorage": "存储",
+  "settingsPartGeneral": "通用",
+  "settingsPartBackup": "备份",
+  "settingsPartAccounts": "账号",
+  "settingsFactThemeSystem": "跟随设备",
+  "settingsFactWallpaper": "壁纸配色",
+  "settingsFactGapless": "无缝衔接",
+  "settingsFactPause": "歌曲间有停顿",
+  "settingsFactTranslated": "翻译为{language}",
+  "settingsFactRomanized": "附带罗马音",
+  "settingsFactAsSung": "按原文显示",
+  "settingsFactNoSongs": "还没有歌曲",
+  "settingsUseLight": "使用浅色主题",
+  "settingsUseDark": "使用深色主题",
+  "settingsSearchMostChanged": "最常更改",
+  "settingsPictureMixer": "混音器",
+  "settingsPictureOutput": "输入 {input} kHz，输出 {output} kHz",
+  "settingsPictureSongSize": "{format}，每首约 {size} MB",
+  "settingsPictureAskedFirst": "先询问 {name}",
+  "settingsPictureYourSongs": "你的歌曲",
+  "settingsPictureNoBackup": "还没有备份",
   "settingsSearchHint": "搜索设置",
   "@settingsSearchHint": {
     "description": "Placeholder of the search field on the Settings tab"
@@ -8091,6 +8289,10 @@
   },
   "mosixFavorite": "收藏",
   "mosixGoToArtist": "前往艺术家",
+  "artistInYourLibrary": "在你的乐库中",
+  "artistOnline": "在线",
+  "artistOnlineHint": "查找所有专辑和歌曲",
+  "artistOnlineSavedHint": "你上次看到的页面",
   "@mosixFavorite": {
     "description": "Compact context menu action that adds a track to Loved"
   },
@@ -8448,7 +8650,7 @@
   "@homeMixGenreReggae": {
     "description": "Genre name used in a daily mix title such as 'Reggae Mix'"
   },
-  "homeMixGenreAfro": "Afrobeats",
+  "homeMixGenreAfro": "非洲流行",
   "@homeMixGenreAfro": {
     "description": "Genre name used in a daily mix title such as 'Afrobeats Mix'"
   },
@@ -8456,7 +8658,7 @@
   "@homeMixGenreGospel": {
     "description": "Genre name (Christian music) used in a daily mix title such as 'Gospel & Worship Mix'"
   },
-  "homeMixGenreDangdut": "Dangdut",
+  "homeMixGenreDangdut": "当杜特音乐",
   "@homeMixGenreDangdut": {
     "description": "Genre name (Indonesian popular music) used in a daily mix title such as 'Dangdut Mix'"
   },
@@ -8698,8 +8900,8 @@
     }
   },
   "listeningRewindMonthlyArtistsTitle": "月度艺术家",
-  "listeningRewindLoyalTitle": "始终在你身边",
-  "listeningRewindLoyalBody": "{days, plural, =1{有1天陪伴你} other{有 {days} 天陪伴你}}",
+  "listeningRewindLoyalTitle": "一直陪伴你的音乐",
+  "listeningRewindLoyalBody": "{days, plural, =1{陪伴了你 1 天} other{陪伴了你 {days} 天}}",
   "@listeningRewindLoyalBody": {
     "placeholders": {
       "days": {
@@ -8716,6 +8918,19 @@
       }
     }
   },
+  "listeningRewindYearReady": "你的音乐年度回顾来了",
+  "listeningRewindAgain": "再看一次",
+  "listeningRewindMusicOn": "打开音乐",
+  "listeningRewindMusicOff": "关闭音乐",
+  "listeningRewindWeeksOfMusic": "周的音乐",
+  "listeningRewindReady": "可以回顾了",
+  "listeningRewindWeeksWord": "{weeks, plural, other{周}}",
+  "listeningRewindMonthsWord": "{months, plural, other{个月}}",
+  "listeningRewindYearWord": "今年",
+  "listeningRewindYearHeadline": "你的音乐之年",
+  "listeningRewindFullDays": "{days, plural, other{不分昼夜，约 {days} 天}}",
+  "listeningRewindRings": "每播放一次，就有一个圆环",
+  "listeningRewindFavoriteDayTitle": "{day}是你的音乐日",
   "listeningRewindYearOutroTitle": "这就是你的 {year}",
   "@listeningRewindYearOutroTitle": {
     "placeholders": {
@@ -8771,6 +8986,18 @@
   "autoMixPitch": "音高（半音）",
   "autoMixEcho": "回声",
   "autoMixLowPass": "低通滤波",
+  "autoMixAlbumsStraight": "完整播放专辑",
+  "@autoMixAlbumsStraight": {
+    "description": "AutoMix setting switch: the next song of the same album, in track order, follows without a mix"
+  },
+  "autoMixAlbumsStraightDescription": "同一专辑的下一首歌曲将紧接着播放，不进行混音，就像专辑中一样。",
+  "@autoMixAlbumsStraightDescription": {
+    "description": "Subtitle of the Play albums straight through switch"
+  },
+  "gaplessPlaybackAutoMixAlbums": "AutoMix 开启时，用于完整播放的专辑歌曲之间。",
+  "@gaplessPlaybackAutoMixAlbums": {
+    "description": "Added to the Gapless playback subtitle while AutoMix is on and albums play straight through, the only time gapless then applies"
+  },
   "autoMixMixing": "混合中",
   "autoMixCrossfading": "交叉淡入淡出",
   "playbackAutomation": "自动播放",
@@ -8806,6 +9033,48 @@
   "equalizerRatio": "比率",
   "equalizerAttack": "启动时间",
   "equalizerRelease": "释放时间",
+  "equalizerShapeHint": "拉动形状来改变声音",
+  "equalizerCompare": "按住对比",
+  "equalizerWithout": "不使用均衡器",
+  "equalizerKeyWith": "使用均衡器",
+  "equalizerKeyWithout": "不使用",
+  "equalizerInput": "输入 {gain}",
+  "equalizerUntouched": "未作处理",
+  "equalizerZoneDeep": "超低音",
+  "equalizerZoneBass": "低音",
+  "equalizerZoneWarmth": "温暖",
+  "equalizerZoneVoices": "人声",
+  "equalizerZoneClarity": "清晰",
+  "equalizerZoneAir": "空气感",
+  "equalizerShapeEmpty": "还没有滤波器。点按形状添加一个，或导入滤波器列表。",
+  "equalizerOutputEvery": "用于所有输出",
+  "equalizerOutputThis": "仅此输出",
+  "equalizerOutputOthers": "其他所有输出",
+  "equalizerSavedSounds": "已保存的声音",
+  "equalizerDirectUsb": "Direct USB 不经过均衡器",
+  "equalizerDirectUsbNote": "Direct USB 会将音乐原样发送到 DAC，因此均衡器暂时休息。换用其他输出播放后会立即恢复。",
+  "headphonesTitle": "匹配你的耳机",
+  "headphonesMatchThis": "匹配这副耳机",
+  "headphonesMatch": "匹配耳机",
+  "headphonesOnly": "适用于耳机",
+  "headphonesRests": "Direct USB 时休息",
+  "headphonesConnectFirst": "请先连接耳机",
+  "headphonesSearch": "品牌或型号",
+  "headphonesConnected": "当前已连接",
+  "headphonesAll": "所有型号",
+  "headphonesAnother": "其他耳机",
+  "headphonesFound": "{count, plural, other{{count} 个型号}}",
+  "headphonesNone": "暂无“{query}”的测量数据。AutoEq 只收录有人测量过的型号。",
+  "headphonesMeasuredBy": "测量者",
+  "headphonesMeasuredByOne": "由 {source} 测量",
+  "headphonesMeasuredByMore": "由 {source} 和另外 {count} 个来源测量",
+  "headphonesEvened": "已校正",
+  "headphonesEvenedFor": "已针对 {model} 校正",
+  "headphonesSoundNow": "目前的声音",
+  "headphonesOffline": "首次加载型号列表需要连接互联网。",
+  "headphonesUnavailable": "AutoEq 没有响应。请稍后再试。",
+  "headphonesData": "数据由 AutoEq 提供",
+  "aboutAutoEqDesc": "Jaakko Pasanen 制作的耳机校正数据，MIT 许可证，由 oratory1990、crinacle、Rtings、Innerfidelity、Super Review 等测量。",
   "equalizerPresets": "预设",
   "equalizerSavePreset": "保存预设",
   "equalizerPresetName": "预设名称",
@@ -9054,6 +9323,34 @@
       }
     }
   },
+  "lyricsOffsetOutput": "在 {output} 上",
+  "@lyricsOffsetOutput": {
+    "description": "Player lyrics timing sheet: line under All songs naming the audio output playing now (a car, a Bluetooth speaker, the phone speaker), which keeps its own timing",
+    "placeholders": {
+      "output": {
+        "type": "String",
+        "example": "Car Audio"
+      }
+    }
+  },
+  "lyricsOffsetOutputSubtitle": "在 {output} 上延后或提前显示同步歌词。每个音频输出（例如车载或蓝牙音箱）都保留各自的时序",
+  "@lyricsOffsetOutputSubtitle": {
+    "description": "Lyrics settings on a phone: description of the Lyrics timing slider, naming the audio output playing now",
+    "placeholders": {
+      "output": {
+        "type": "String",
+        "example": "Car Audio"
+      }
+    }
+  },
+  "lyricsOffsetOutputs": "按输出设备设置歌词时序",
+  "@lyricsOffsetOutputs": {
+    "description": "Lyrics settings: heading of the list of audio outputs that keep their own lyrics timing"
+  },
+  "lyricsOffsetOtherOutputs": "其他输出设备",
+  "@lyricsOffsetOtherOutputs": {
+    "description": "Lyrics settings, timing per output list: the row for every output without its own timing"
+  },
   "appCrashTitle": "应用此前崩溃",
   "appAnrTitle": "应用此前停止响应",
   "@appAnrTitle": {
@@ -9091,6 +9388,8 @@
   },
   "desktopVolumeUp": "增大音量",
   "desktopVolumeDown": "减小音量",
+  "desktopTableAutoFitAllColumns": "自动调整所有列宽",
+  "desktopTableResetColumnWidths": "重置列宽",
   "desktopTableSortedAscending": "{column}，升序排列",
   "@desktopTableSortedAscending": {
     "description": "Screen reader label of a song table column header that sorts the table A to Z",
@@ -9149,6 +9448,23 @@
   "desktopWindowed": "窗口化",
   "desktopWindowFullscreen": "全屏",
   "desktopWindowBorderless": "无边框",
+  "desktopTitleBarAutoHide": "自动隐藏无边框窗口的标题栏",
+  "desktopTitleBarAutoHideHint": "将指针移至窗口顶部边缘即可显示窗口控制按钮。",
+  "desktopTitleBarNever": "从不",
+  "desktopTitleBarNowPlaying": "仅在“正在播放”中",
+  "desktopTitleBarAlways": "始终",
+  "desktopPlayerExpanded": "播放器始终保持展开",
+  "desktopPlayerExpandedHint": "底部的播放器始终显示控制按钮，滚动页面时也不会收起",
+  "librarySongsShowCovers": "显示封面",
+  "librarySongsShowTable": "以表格显示",
+  "searchPasteLink": "粘贴链接",
+  "searchImportList": "导入列表",
+  "searchTryProvider": "试试 {name}",
+  "searchHoldToTake": "按住一首歌曲并滑动，可一次选取多首",
+  "searchDragToTake": "在歌曲上拖动，可一次选取多首",
+  "searchKeyChoose": "选择",
+  "appearanceCoverSearch": "封面式搜索",
+  "appearanceCoverSearchHint": "以封面堆叠代替列表显示搜索结果",
   "desktopExitFullscreen": "退出全屏",
   "desktopMinimizeWindow": "最小化窗口",
   "desktopZoomWindow": "最大化或还原窗口",
@@ -9231,6 +9547,15 @@
   "@linkDesktopSectionComputer": {
     "description": "Section of the phone link settings about this computer's name and address"
   },
+  "linkDesktopCouldNotStart": "无法启动",
+  "linkDesktopTurnOnSharing": "开启共享",
+  "linkDesktopClickToPlay": "点击在此播放",
+  "linkDesktopTogetherHint": "“一起播放”需在手机上开始",
+  "linkDesktopRenameComputer": "更改名称",
+  "linkDesktopTrustNetworkShort": "此网络上的新手机无需 PIN 或询问即可配对。在其他网络上仍会询问你。",
+  "linkDesktopWhatItMayDo": "允许的操作",
+  "linkDesktopBackToDevices": "返回设备",
+  "linkDesktopPairCompareShapes": "它的地址是 {address}，想与这台电脑配对。仅当它显示相同的图形时才允许。",
   "linkDesktopDeviceName": "名称",
   "@linkDesktopDeviceName": {
     "description": "Row and field label for the name phones see for this computer"
@@ -9556,6 +9881,22 @@
     "description": "Desktop Settings page that lists the app's keyboard shortcuts"
   },
   "settingsKeyboardShortcutsSubtitle": "用于播放、导航和面板的按键",
+  "desktopRepeat": "循环切换重复模式",
+  "desktopLocalKeys": "在 Mosix 中",
+  "desktopGlobalKeys": "全局热键",
+  "desktopGlobalHint": "即使 Mosix 已最小化，也可控制播放。请选择未被占用的组合键或功能键。",
+  "desktopRecordKey": "请按下新的快捷键。按 Esc 取消。",
+  "desktopUnassigned": "未分配",
+  "desktopKeyReserved": "请使用其他快捷键。对于全局热键，请包含 Ctrl、Alt 或 Command，或使用功能键。",
+  "desktopKeyConflict": "Mosix 已在使用此快捷键。请先清除它，或选择其他快捷键。",
+  "desktopKeyUnavailable": "系统无法注册此快捷键。请检查系统设置，或尝试其他组合。",
+  "desktopPlayerApi": "本地播放器 API",
+  "desktopPlayerApiHint": "让此电脑上的工具使用令牌读取当前歌曲并控制播放。",
+  "desktopPlayerApiError": "无法启动 API。请检查系统钥匙串和端口 47821，然后重试。",
+  "desktopCopyToken": "复制访问令牌",
+  "desktopTokenError": "无法复制访问令牌。",
+  "desktopRotateToken": "替换访问令牌",
+  "desktopRotateHint": "已连接的工具将需要新令牌。是否继续？",
   "@settingsKeyboardShortcutsSubtitle": {
     "description": "Subtitle of the Keyboard Shortcuts entry in desktop Settings"
   },
@@ -9571,23 +9912,23 @@
   "@desktopShortcutToggleSidebar": {
     "description": "Keyboard Shortcuts row for the shortcut that collapses or expands the desktop sidebar"
   },
-  "linkSettingsTitle": "Mosix on your computer",
+  "linkSettingsTitle": "其他设备上的 Mosix",
   "@linkSettingsTitle": {
     "description": "Phone Settings entry that pairs the phone with the Mosix desktop app on the local network"
   },
-  "linkSettingsSubtitle": "Play and control your computer's library",
+  "linkSettingsSubtitle": "播放并控制电脑或另一部手机的乐库",
   "@linkSettingsSubtitle": {
     "description": "Subtitle of the Mosix on your computer entry in phone Settings"
   },
-  "linkPageTitle": "Computers",
+  "linkPageTitle": "设备",
   "@linkPageTitle": {
     "description": "Title of the page listing computers running Mosix that the phone can pair with; kept short for the large title"
   },
-  "linkPageDescription": "Pair with Mosix on your computer to play its library on this phone and control what it plays. Both devices need to be on the same network.",
+  "linkPageDescription": "与电脑或另一部手机上的 Mosix 配对，在本手机上播放其乐库并控制播放。两台设备需要位于同一网络。",
   "@linkPageDescription": {
     "description": "Introduction at the top of the computers page"
   },
-  "linkPairedSection": "Paired computers",
+  "linkPairedSection": "已配对的设备",
   "@linkPairedSection": {
     "description": "Section header for computers this phone is paired with"
   },
@@ -9595,19 +9936,19 @@
   "@linkPhoneSection": {
     "description": "Section header for what this phone shares with and how it follows its paired computer"
   },
-  "linkShareSongsTitle": "Show songs on the computer",
+  "linkShareSongsTitle": "在另一台设备上显示歌曲",
   "@linkShareSongsTitle": {
     "description": "Switch title: this phone's songs appear in the paired computer's Library"
   },
-  "linkShareSongsSubtitle": "Songs on this phone appear in the computer's Library and play there while this phone is connected",
+  "linkShareSongsSubtitle": "本手机上的歌曲会出现在另一台设备的乐库中，并在本手机连接期间在那里播放",
   "@linkShareSongsSubtitle": {
     "description": "Switch subtitle for showing this phone's songs on the computer"
   },
-  "linkFollowDesktopTitle": "Follow the computer's playback",
+  "linkFollowDesktopTitle": "跟随另一台设备的播放",
   "@linkFollowDesktopTitle": {
     "description": "Switch title: the phone's player shows the computer when the computer starts playing"
   },
-  "linkFollowDesktopSubtitle": "When the computer starts playing, this phone shows and controls it",
+  "linkFollowDesktopSubtitle": "另一台设备开始播放时，本手机会显示并控制它",
   "@linkFollowDesktopSubtitle": {
     "description": "Switch subtitle for following the computer's playback"
   },
@@ -9615,15 +9956,15 @@
   "@linkNearbySection": {
     "description": "Section header for computers running Mosix found on the local network"
   },
-  "linkSearching": "Looking for computers...",
+  "linkSearching": "正在查找设备...",
   "@linkSearching": {
     "description": "Row shown while the phone searches the local network for computers"
   },
-  "linkNoneFoundTitle": "No computers found",
+  "linkNoneFoundTitle": "未找到设备",
   "@linkNoneFoundTitle": {
     "description": "Row shown when the phone is not searching and found no computer"
   },
-  "linkNoneFound": "Open Mosix on your computer and turn on Share with Mosix on your phone in its settings.",
+  "linkNoneFound": "在另一台设备的 Mosix Link 中开启共享。如果仍未显示该设备，请扫描二维码或输入其局域网地址和端口。",
   "@linkNoneFound": {
     "description": "Hint under the search row when no computer was found yet; Share with Mosix on your phone is the name of the desktop setting"
   },
@@ -9631,7 +9972,7 @@
   "@linkAddManually": {
     "description": "Button and dialog title for pairing with a computer by typing its address and port"
   },
-  "linkManualHost": "Computer address",
+  "linkManualHost": "设备地址",
   "@linkManualHost": {
     "description": "Field label for the computer's IP address or host name"
   },
@@ -9639,7 +9980,7 @@
   "@linkManualPort": {
     "description": "Field label for the network port of the Mosix desktop server"
   },
-  "linkManualMessage": "Mosix on your computer shows its address and port where you turn on sharing.",
+  "linkManualMessage": "另一台设备上的 Mosix 会在开启共享的位置显示其地址和端口。",
   "@linkManualMessage": {
     "description": "Explains where to find the address and port to type"
   },
@@ -9658,14 +9999,6 @@
   "linkStateDisconnected": "未连接",
   "@linkStateDisconnected": {
     "description": "Status of the paired computer when it cannot be reached"
-  },
-  "linkStateInactive": "Tap to use this computer",
-  "@linkStateInactive": {
-    "description": "Status of a paired computer other than the one in use; tapping it makes it the one in use"
-  },
-  "linkActive": "使用中",
-  "@linkActive": {
-    "description": "Label next to the paired computer the phone currently uses, shown when several are paired"
   },
   "linkForget": "取消配对",
   "@linkForget": {
@@ -9697,7 +10030,7 @@
       }
     }
   },
-  "linkPinMessage": "Enter the 6-digit PIN shown on your computer.",
+  "linkPinMessage": "输入另一台设备上显示的 6 位 PIN 码。",
   "@linkPinMessage": {
     "description": "Instruction in the pairing PIN dialog"
   },
@@ -9705,7 +10038,7 @@
   "@linkPinField": {
     "description": "Label of the pairing PIN field"
   },
-  "linkPinCode": "Your computer shows the code {code} next to the PIN. Pair only if it matches.",
+  "linkPinCode": "另一台设备在 PIN 码旁显示代码 {code}。仅在代码一致时配对。",
   "@linkPinCode": {
     "description": "Security check in the PIN dialog; the placeholder is 8 hexadecimal characters of the computer's certificate fingerprint, grouped as 'ab12 cd34'",
     "placeholders": {
@@ -9714,7 +10047,7 @@
       }
     }
   },
-  "linkPinNotOpen": "Pairing is not open yet. Start pairing in Mosix on your computer to show a PIN.",
+  "linkPinNotOpen": "配对尚未开启。在另一台设备的 Mosix 中开始配对以显示 PIN 码。",
   "@linkPinNotOpen": {
     "description": "Note in the PIN dialog when the computer reports that no pairing window is open"
   },
@@ -9986,11 +10319,11 @@
       }
     }
   },
-  "linkErrorBadPin": "That PIN is not right. Check the PIN on your computer and try again.",
+  "linkErrorBadPin": "PIN 码不正确。请检查另一台设备上的 PIN 码后重试。",
   "@linkErrorBadPin": {
     "description": "Pairing error when the PIN is wrong"
   },
-  "linkErrorPairingClosed": "Pairing is not open on your computer. Start pairing there, then try again.",
+  "linkErrorPairingClosed": "另一台设备上未开启配对。请在那里开始配对，然后重试。",
   "@linkErrorPairingClosed": {
     "description": "Pairing error when the computer has no pairing window open"
   },
@@ -9998,23 +10331,23 @@
   "@linkErrorTooManyAttempts": {
     "description": "Pairing error when the computer rate limits pairing attempts"
   },
-  "linkErrorCertificateTitle": "Computer not verified",
+  "linkErrorCertificateTitle": "设备未通过验证",
   "@linkErrorCertificateTitle": {
     "description": "Title of the warning shown when the computer's certificate does not match what it reported"
   },
-  "linkErrorCertificate": "The computer's security certificate does not match what it reported. Someone on this network may be intercepting the connection, so pairing stopped.",
+  "linkErrorCertificate": "该设备的安全证书与其报告的不一致。同一网络中可能有人拦截连接，因此配对已停止。",
   "@linkErrorCertificate": {
     "description": "Warning shown when the certificate seen during the connection differs from the computer's reported fingerprint"
   },
-  "linkErrorIncompatible": "This computer runs a Mosix version that cannot pair with this phone. Update Mosix on both devices.",
+  "linkErrorIncompatible": "该设备运行的 Mosix 版本无法与本手机配对。请更新两台设备上的 Mosix。",
   "@linkErrorIncompatible": {
     "description": "Pairing error when the computer is not a compatible Mosix desktop"
   },
-  "linkErrorUnreachable": "The computer could not be reached. Check that Mosix is open on it and that both devices are on the same network.",
+  "linkErrorUnreachable": "无法连接该设备。请确认 Mosix 已在该设备上打开，且两台设备位于同一网络。",
   "@linkErrorUnreachable": {
     "description": "Pairing error when the computer cannot be reached"
   },
-  "linkErrorTimeout": "The computer did not answer in time. Try again.",
+  "linkErrorTimeout": "该设备未及时响应。请重试。",
   "@linkErrorTimeout": {
     "description": "Pairing error when the computer does not answer"
   },
@@ -10030,7 +10363,7 @@
   "@linkLocalNetworkTitle": {
     "description": "Title of the notice shown when the phone is not allowed to use the local network"
   },
-  "linkLocalNetworkMessage": "Mosix needs local network access to find your computer and connect to it.",
+  "linkLocalNetworkMessage": "Mosix 需要本地网络访问权限，才能查找并连接你的其他设备。",
   "@linkLocalNetworkMessage": {
     "description": "Explains why local network access is needed"
   },
@@ -10038,11 +10371,11 @@
   "@linkLocalNetworkAllow": {
     "description": "Button that asks for local network access again"
   },
-  "linkWifiOffTitle": "未连接 Wi-Fi",
+  "linkWifiOffTitle": "未检测到局域网",
   "@linkWifiOffTitle": {
     "description": "Title of the notice shown when the phone is not connected to Wi-Fi or Ethernet"
   },
-  "linkWifiOffMessage": "Connect this phone to the same Wi-Fi network as your computer.",
+  "linkWifiOffMessage": "将两台设备连接到同一网络，或使用个人热点或 USB 网络共享。",
   "@linkWifiOffMessage": {
     "description": "Explains that the phone must join the computer's Wi-Fi network"
   },
@@ -10055,7 +10388,7 @@
       }
     }
   },
-  "linkIssueCertificate": "{name} presented a different security certificate. Pair again only if you reinstalled or reset Mosix on that computer.",
+  "linkIssueCertificate": "{name} 提供了不同的安全证书。仅当你重新安装或重置了该设备上的 Mosix 时才重新配对。",
   "@linkIssueCertificate": {
     "description": "Warning when a paired computer's certificate changed",
     "placeholders": {
@@ -10100,6 +10433,10 @@
   "@playlistCreateFromFolder": {
     "description": "Create playlist option that uses the tracks of one Library folder"
   },
+  "downloadMetadataTags": "新下载中包含的标签",
+  "@downloadMetadataTags": {
+    "description": "Heading for optional metadata written to downloaded files"
+  },
   "playlistCreateFromFolderSubtitle": "乐库某个文件夹中的所有曲目",
   "@playlistCreateFromFolderSubtitle": {
     "description": "Subtitle of the create playlist from folder option"
@@ -10111,6 +10448,339 @@
   "playlistImportFileSubtitle": "M3U、M3U8 或 CSV，将与此设备上的文件匹配",
   "@playlistImportFileSubtitle": {
     "description": "Subtitle of the import playlist file option"
+  },
+  "smartPlaylistCreate": "智能播放列表",
+  "@smartPlaylistCreate": {
+    "description": "Create playlist option that fills the playlist from rules"
+  },
+  "smartPlaylistCreateSubtitle": "符合你的规则的歌曲，持续保持更新",
+  "@smartPlaylistCreateSubtitle": {
+    "description": "Subtitle of the smart playlist option"
+  },
+  "smartPlaylistNewTitle": "新建智能播放列表",
+  "@smartPlaylistNewTitle": {
+    "description": "Title of the smart playlist editor for a new playlist"
+  },
+  "smartPlaylistEditTitle": "编辑智能播放列表",
+  "@smartPlaylistEditTitle": {
+    "description": "Title of the smart playlist editor for a saved playlist"
+  },
+  "smartPlaylistRules": "规则",
+  "@smartPlaylistRules": {
+    "description": "Section header above the rules of a smart playlist"
+  },
+  "smartPlaylistMatchLabel": "歌曲必须匹配",
+  "@smartPlaylistMatchLabel": {
+    "description": "Accessibility label of the choice between all rules and any rule"
+  },
+  "smartPlaylistMatchAll": "所有规则",
+  "@smartPlaylistMatchAll": {
+    "description": "Smart playlist choice: a song must match every rule"
+  },
+  "smartPlaylistMatchAny": "任意规则",
+  "@smartPlaylistMatchAny": {
+    "description": "Smart playlist choice: a song must match at least one rule"
+  },
+  "smartPlaylistAddRule": "添加规则",
+  "@smartPlaylistAddRule": {
+    "description": "Row that adds a rule to a smart playlist"
+  },
+  "smartPlaylistRemoveRule": "移除规则",
+  "@smartPlaylistRemoveRule": {
+    "description": "Tooltip of the button that removes one rule from a smart playlist"
+  },
+  "smartPlaylistRuleTitle": "规则",
+  "@smartPlaylistRuleTitle": {
+    "description": "Title of the sheet that sets one smart playlist rule"
+  },
+  "smartPlaylistRuleField": "字段",
+  "@smartPlaylistRuleField": {
+    "description": "Label of the song property a smart playlist rule tests"
+  },
+  "smartPlaylistRuleCondition": "条件",
+  "@smartPlaylistRuleCondition": {
+    "description": "Label of the comparison a smart playlist rule makes"
+  },
+  "smartPlaylistRuleValue": "值",
+  "@smartPlaylistRuleValue": {
+    "description": "Label of the value a smart playlist rule compares with"
+  },
+  "smartPlaylistRuleFrom": "从",
+  "@smartPlaylistRuleFrom": {
+    "description": "Label of the first value of a range in a smart playlist rule"
+  },
+  "smartPlaylistRuleTo": "到",
+  "@smartPlaylistRuleTo": {
+    "description": "Label of the last value of a range in a smart playlist rule"
+  },
+  "smartPlaylistRuleDays": "天数",
+  "@smartPlaylistRuleDays": {
+    "description": "Label of the number of days in a smart playlist rule"
+  },
+  "smartPlaylistDaysCount": "{days, plural, =1{1 天} other{{days} 天}}",
+  "@smartPlaylistDaysCount": {
+    "description": "Quick choice of a number of days in a smart playlist rule",
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "smartPlaylistFieldYear": "年份",
+  "@smartPlaylistFieldYear": {
+    "description": "Smart playlist field: a song's release year"
+  },
+  "smartPlaylistFieldDateAdded": "添加日期",
+  "@smartPlaylistFieldDateAdded": {
+    "description": "Smart playlist field: when a song came into the Library"
+  },
+  "smartPlaylistFieldLastPlayed": "上次播放",
+  "@smartPlaylistFieldLastPlayed": {
+    "description": "Smart playlist field: when a song was last played"
+  },
+  "smartPlaylistOpIs": "是",
+  "@smartPlaylistOpIs": {
+    "description": "Smart playlist condition, lowercase: the field equals the value"
+  },
+  "smartPlaylistOpIsNot": "不是",
+  "@smartPlaylistOpIsNot": {
+    "description": "Smart playlist condition, lowercase: the field differs from the value"
+  },
+  "smartPlaylistOpContains": "包含",
+  "@smartPlaylistOpContains": {
+    "description": "Smart playlist condition, lowercase: the field holds the text"
+  },
+  "smartPlaylistOpNotContains": "不包含",
+  "@smartPlaylistOpNotContains": {
+    "description": "Smart playlist condition, lowercase: the field does not hold the text"
+  },
+  "smartPlaylistOpBefore": "早于",
+  "@smartPlaylistOpBefore": {
+    "description": "Smart playlist condition, lowercase: the year is earlier than the value"
+  },
+  "smartPlaylistOpAfter": "晚于",
+  "@smartPlaylistOpAfter": {
+    "description": "Smart playlist condition, lowercase: the year is later than the value"
+  },
+  "smartPlaylistOpBetween": "介于",
+  "@smartPlaylistOpBetween": {
+    "description": "Smart playlist condition, lowercase: the year lies in a range"
+  },
+  "smartPlaylistOpInLast": "在过去",
+  "@smartPlaylistOpInLast": {
+    "description": "Smart playlist condition, lowercase: the date falls within a number of days before today"
+  },
+  "smartPlaylistOpNotInLast": "不在过去",
+  "@smartPlaylistOpNotInLast": {
+    "description": "Smart playlist condition, lowercase: the date is older than a number of days"
+  },
+  "smartPlaylistOpYes": "是",
+  "@smartPlaylistOpYes": {
+    "description": "Smart playlist condition, lowercase: the song has the property, such as being loved"
+  },
+  "smartPlaylistOpNo": "否",
+  "@smartPlaylistOpNo": {
+    "description": "Smart playlist condition, lowercase: the song lacks the property"
+  },
+  "smartPlaylistOpNever": "从未",
+  "@smartPlaylistOpNever": {
+    "description": "Smart playlist condition, lowercase: the song has no such date, as a song never played"
+  },
+  "smartPlaylistRuleIs": "{field} 是 {value}",
+  "@smartPlaylistRuleIs": {
+    "description": "A smart playlist rule as one line, for example: Genre is Rock",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "smartPlaylistRuleIsNot": "{field} 不是 {value}",
+  "@smartPlaylistRuleIsNot": {
+    "description": "A smart playlist rule as one line, for example: Genre is not Rock",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "smartPlaylistRuleContains": "{field} 包含 {value}",
+  "@smartPlaylistRuleContains": {
+    "description": "A smart playlist rule as one line, for example: Genre contains rock",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "smartPlaylistRuleNotContains": "{field} 不包含 {value}",
+  "@smartPlaylistRuleNotContains": {
+    "description": "A smart playlist rule as one line, for example: Genre does not contain live",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "smartPlaylistRuleBefore": "{field} 早于 {value}",
+  "@smartPlaylistRuleBefore": {
+    "description": "A smart playlist rule as one line, for example: Year before 2000",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "smartPlaylistRuleAfter": "{field} 晚于 {value}",
+  "@smartPlaylistRuleAfter": {
+    "description": "A smart playlist rule as one line, for example: Year after 2000",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "smartPlaylistRuleBetween": "{field} 从 {from} 到 {to}",
+  "@smartPlaylistRuleBetween": {
+    "description": "A smart playlist rule as one line, for example: Year from 1990 to 1999",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "smartPlaylistRuleInLast": "{field} 在过去 {days, plural, =1{1 天} other{{days} 天}}内",
+  "@smartPlaylistRuleInLast": {
+    "description": "A smart playlist rule as one line, for example: Date added in the last 30 days",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "smartPlaylistRuleNotInLast": "{field} 不在过去 {days, plural, =1{1 天} other{{days} 天}}内",
+  "@smartPlaylistRuleNotInLast": {
+    "description": "A smart playlist rule as one line, for example: Last played not in the last 90 days",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      },
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "smartPlaylistRuleYes": "{field}：是",
+  "@smartPlaylistRuleYes": {
+    "description": "A smart playlist rule as one line, for example: Loved: yes",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "smartPlaylistRuleNo": "{field}：否",
+  "@smartPlaylistRuleNo": {
+    "description": "A smart playlist rule as one line, for example: Loved: no",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "smartPlaylistRuleNever": "{field}：从未",
+  "@smartPlaylistRuleNever": {
+    "description": "A smart playlist rule as one line, for example: Last played: never",
+    "placeholders": {
+      "field": {
+        "type": "String"
+      }
+    }
+  },
+  "smartPlaylistIssueValueMissing": "需要填写值",
+  "@smartPlaylistIssueValueMissing": {
+    "description": "Under a smart playlist rule whose value is empty"
+  },
+  "smartPlaylistIssueValueInvalid": "此值无法使用",
+  "@smartPlaylistIssueValueInvalid": {
+    "description": "Under a smart playlist rule whose value the Library cannot read"
+  },
+  "smartPlaylistIssueRangeReversed": "第一个值必须在第二个值之前",
+  "@smartPlaylistIssueRangeReversed": {
+    "description": "Under a smart playlist rule whose range ends before it starts"
+  },
+  "smartPlaylistIssueOther": "此规则无法使用",
+  "@smartPlaylistIssueOther": {
+    "description": "Under a smart playlist rule the Library turns down for another reason"
+  },
+  "smartPlaylistMatches": "{count, plural, =0{尚无歌曲匹配} =1{1 首歌曲匹配} other{{count} 首歌曲匹配}}",
+  "@smartPlaylistMatches": {
+    "description": "How many Library songs the rules of a smart playlist match",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "smartPlaylistCounting": "正在统计歌曲…",
+  "@smartPlaylistCounting": {
+    "description": "Shown while the songs matching a smart playlist's rules are counted"
+  },
+  "smartPlaylistPreviewIssues": "请修正标记的规则，以查看匹配结果",
+  "@smartPlaylistPreviewIssues": {
+    "description": "Shown in place of the song count while a smart playlist rule cannot run"
+  },
+  "smartPlaylistPreviewFailed": "无法统计匹配的歌曲",
+  "@smartPlaylistPreviewFailed": {
+    "description": "Shown when counting the songs of a smart playlist failed"
+  },
+  "smartPlaylistNoRules": "添加一条规则以选择歌曲",
+  "@smartPlaylistNoRules": {
+    "description": "Shown in place of the song count while a smart playlist has no rules"
+  },
+  "smartPlaylistFieldsFailed": "无法加载规则",
+  "@smartPlaylistFieldsFailed": {
+    "description": "Shown when the fields a smart playlist can test could not be read"
+  },
+  "smartPlaylistSaveFailed": "无法保存智能播放列表",
+  "@smartPlaylistSaveFailed": {
+    "description": "Snackbar when saving a smart playlist failed"
+  },
+  "smartPlaylistSaved": "已保存 {name}",
+  "@smartPlaylistSaved": {
+    "description": "Snackbar after a smart playlist was saved",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
   },
   "playlistFolderPickerTitle": "选择文件夹",
   "@playlistFolderPickerTitle": {
@@ -10287,6 +10957,25 @@
   "@recognizeClearHistoryMessage": {
     "description": "Confirmation message before clearing the identification history"
   },
+  "recognizeCloserTitle": "请靠近一些",
+  "recognizeCloserMessage": "从这里很难听清音乐。",
+  "recognizeCloserThanks": "好多了，请保持在这里。",
+  "recognizeStillListening": "仍在聆听…",
+  "recognizeStillListeningMessage": "这首歌需要多一点时间。",
+  "recognizeKeptMessage": "此页面打开期间会保留录音。恢复联网后请重新发送。",
+  "recognizeSendAgain": "重新发送",
+  "recognizeInLibrary": "已在乐库中",
+  "recognizeNotInLibrary": "尚未加入乐库",
+  "recognizeSaved": "已保存到“最近识别的歌曲”",
+  "recognizeComputerIdleMessage": "请在麦克风能听到的地方播放音乐。",
+  "recognizeComputerServiceNote": "声音指纹将发送至 Shazam 以查找歌曲，录音将保留在你的电脑上。",
+  "recognizeComputerListeningMessage": "请让音乐在电脑附近持续播放。",
+  "recognizeComputerNoMatchMessage": "请在音乐更响时重试，或换到歌曲的其他部分。",
+  "recognizeLouderTitle": "请调高一点音量",
+  "recognizeLouderThanks": "好多了，请继续播放。",
+  "recognizeLouderMessage": "请调高音乐音量后重试。",
+  "recognizeMicrophonePathMac": "系统设置 › 隐私与安全性 › 麦克风",
+  "recognizeMicrophonePathWindows": "设置 › 隐私和安全性 › 麦克风",
   "collectionSuggestionsTitle": "推荐歌曲",
   "@collectionSuggestionsTitle": {
     "description": "Heading of the songs suggested below an album, single or playlist"
@@ -10426,6 +11115,10 @@
   "@reorganizeLibraryMoving": {
     "description": "Title of the progress dialog while files are moved"
   },
+  "batchRunInBackground": "在后台运行",
+  "@batchRunInBackground": {
+    "description": "Button of a batch progress dialog: hides the dialog while the work goes on; Library lists the work until it ends"
+  },
   "reorganizeLibraryDone": "已移动 {moved} / {total} {total, plural, =1{个文件} other{个文件}}",
   "@reorganizeLibraryDone": {
     "description": "Snackbar after reorganizing files",
@@ -10462,6 +11155,35 @@
       }
     }
   },
+  "folderPlaylistMissing": "{count} 个不可用",
+  "@folderPlaylistMissing": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "folderPlaylistAmbiguous": "{count} 个有多个匹配项",
+  "@folderPlaylistAmbiguous": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "folderPlaylistReadFailed": "无法从其乐库文件夹中读取此播放列表。",
+  "precisePlayerVolume": "播放器音量微调",
+  "precisePlayerVolumeHint": "以 1% 的步进调整应用音量。手机按键仍控制系统音量。USB 直连使用 DAC 的音量控制。",
+  "precisePlayerVolumeReset": "关闭后，应用音量将恢复为 100%。系统音量保持当前水平不变。",
+  "usbVolumeResolution": "每步 {step} dB",
+  "@usbVolumeResolution": {
+    "placeholders": {
+      "step": {
+        "type": "String"
+      }
+    }
+  },
+  "audioInfoUnityGain": "无增益调整（0 dB）",
   "libraryLyricsSearchDescription": "搜索歌曲中保存的歌词。首次搜索可能需要一些时间；切换筛选条件可停止搜索。",
   "libraryLyricsIndexing": "正在准备歌词搜索：已检查 {count} 首歌曲",
   "@libraryLyricsIndexing": {
@@ -10480,11 +11202,11 @@
   "extensionsStorageStartOver": "重新开始",
   "extensionsStorageRecoveredTitle": "扩展登录信息已重置",
   "extensionsStorageRecoveredMessage": "此设备丢失了保护扩展设置和登录信息的密钥，因此无法读取它们。扩展仍已安装，请重新设置并登录。",
-  "linkHideDisconnectedNeedsSongs": "请先开启“显示来自已配对设备的歌曲”才能使用此功能。",
+  "linkHideDisconnectedNeedsSongs": "请先开启“显示配对设备上的歌曲”才能使用此功能。",
   "@linkHideDisconnectedNeedsSongs": {
     "description": "Link page: why Hide songs while disconnected is greyed out while songs from paired devices are hidden"
   },
-  "linkForgotten": "已忘记 {name}",
+  "linkForgotten": "已取消与 {name} 的配对",
   "@linkForgotten": {
     "description": "Link page: message after a paired device is forgotten",
     "placeholders": {
@@ -10710,6 +11432,36 @@
   "playbackTempoSpeedOnly": "在此输出上只能更改速度；音高保持录制时的原样。",
   "@playbackTempoSpeedOnly": {
     "description": "Note in the Speed and pitch sheet while Keep pitch and the pitch slider are disabled because the current output cannot shift pitch"
+  },
+  "playbackTempoRememberSong": "为这首歌曲记住",
+  "@playbackTempoRememberSong": {
+    "description": "Switch in the Speed and pitch sheet: on keeps the speed and pitch for the playing song and applies them whenever it plays"
+  },
+  "playbackTempoRememberSongDescription": "关闭后，所有歌曲使用相同的速度和音高",
+  "@playbackTempoRememberSongDescription": {
+    "description": "Explanation under the Remember for this song switch"
+  },
+  "playbackTempoRememberShow": "为这个节目记住",
+  "@playbackTempoRememberShow": {
+    "description": "Switch in the Speed sheet while a podcast episode plays: on keeps the speed for every episode of the show"
+  },
+  "playbackTempoRememberBook": "为这本书记住",
+  "@playbackTempoRememberBook": {
+    "description": "Switch in the Speed sheet while an audiobook plays: on keeps the speed for the whole book"
+  },
+  "playbackTempoRememberSpokenDescription": "关闭后，以应用的速度播放（{speed}）",
+  "@playbackTempoRememberSpokenDescription": {
+    "description": "Explanation under the Remember for this show or book switch",
+    "placeholders": {
+      "speed": {
+        "type": "String",
+        "example": "1x"
+      }
+    }
+  },
+  "playbackTempoRemembered": "已为这首歌曲记住",
+  "@playbackTempoRemembered": {
+    "description": "Spoken and tooltip label of the speed and pitch label in the player while the playing song keeps its own speed and pitch"
   },
   "sectionPlaybackQueue": "队列",
   "@sectionPlaybackQueue": {
@@ -11004,9 +11756,9 @@
   "@settingsPodcastAutoRefreshSubtitle": {
     "description": "Explanation under the Check for new episodes switch"
   },
-  "settingsPodcastNotice": "新单集通知",
+  "settingsPodcastNotice": "新单集",
   "@settingsPodcastNotice": {
-    "description": "Podcast switch: show a notification when a followed show has a new episode"
+    "description": "Switch under Notify me about: show a notification when a followed show has a new episode"
   },
   "settingsPodcastNoticeSubtitle": "你关注的节目有新单集时显示通知",
   "@settingsPodcastNoticeSubtitle": {
@@ -11174,10 +11926,6 @@
   "aboutAppManager": "应用管理者与版主",
   "@aboutAppManager": {
     "description": "Role description for the contributor who manages the app's community and moderates it"
-  },
-  "lyricsProviderBuiltInProxyDesc": "内置来源（经代理）",
-  "@lyricsProviderBuiltInProxyDesc": {
-    "description": "Lyrics provider priority: description of a built-in lyrics source that is reached through the app's proxy"
   },
   "lyricsProviderLineSyncedDirectDesc": "逐行同步歌词（直连）",
   "@lyricsProviderLineSyncedDirectDesc": {
@@ -11478,6 +12226,22 @@
   "@lyricsLockScreenSubtitleIos": {
     "description": "Subtitle of the Lyrics on lock screen switch on iOS, where it also shows in Control Center. Keep 'Mosix' as is: it is the app name"
   },
+  "lyricsLockScreenPreference": "首选歌词",
+  "@lyricsLockScreenPreference": {
+    "description": "Choice of which version of each lyric line to show on the lock screen"
+  },
+  "lyricsLockScreenPreferenceDescription": "罗马化取自歌曲或在本设备上生成，翻译取自歌曲或 AI 翻译。没有对应版本的行显示原文。",
+  "@lyricsLockScreenPreferenceDescription": {
+    "description": "Explains the source and per-line fallback for the lock screen lyrics choice"
+  },
+  "lyricsOriginal": "原文",
+  "@lyricsOriginal": {
+    "description": "Choice to show the original lyrics in the language they are sung in"
+  },
+  "lyricsRomanization": "罗马化",
+  "@lyricsRomanization": {
+    "description": "Choice to show the pronunciation of a lyric line in Latin letters"
+  },
   "lyricsLockScreenKeepTitle": "保留歌曲标题",
   "@lyricsLockScreenKeepTitle": {
     "description": "Switch under Lyrics on lock screen: the line being sung replaces the artist's name instead of the song title"
@@ -11490,7 +12254,7 @@
   "@lyricsLockScreenNotification": {
     "description": "Switch under Lyrics on lock screen on Android: the line being sung also shows in the media notification while the phone is unlocked"
   },
-  "lyricsLockScreenNotificationSubtitle": "手机解锁时也显示歌词行",
+  "lyricsLockScreenNotificationSubtitle": "手机解锁时也显示歌词行，手机屏幕关闭时也在 Android Auto 中显示",
   "@lyricsLockScreenNotificationSubtitle": {
     "description": "Subtitle of the Also in the notification switch"
   },
@@ -11846,7 +12610,7 @@
   "@libraryFindArtworkNoProvider": {
     "description": "Snackbar when no enabled extension can look up albums"
   },
-  "libraryFindArtworkNothing": "每张专辑都已有封面。",
+  "libraryFindArtworkNothing": "本次搜索范围内没有缺失的封面。",
   "@libraryFindArtworkNothing": {
     "description": "Snackbar when no album needs a cover or animated cover"
   },
@@ -13196,6 +13960,8 @@
     "description": "Why a feed could not be read: it is larger than the app reads"
   },
   "podcastFeedErrorNotAFeed": "此链接并不指向播客订阅源。",
+  "podcastNoPublicFeed": "Mosix 找不到这个节目的公开 RSS 订阅源。你可以打开节目网站收听。",
+  "podcastEpisodeNotFound": "Mosix 无法将这一集与公开 RSS 订阅源中的单个条目匹配。你可以在该集页面收听。",
   "@podcastFeedErrorNotAFeed": {
     "description": "Why a feed could not be read: the page is not a feed"
   },
@@ -13491,6 +14257,19 @@
   "@nowPlayingSleepTimerEndOfSongActive": {
     "description": "Active end-of-song sleep timer shown in the player menu"
   },
+  "nowPlayingSleepTimerTurnHint": "转动花朵，或选择时间",
+  "nowPlayingSleepTimerWheelHint": "在花朵上滚动，或输入分钟数",
+  "nowPlayingSleepTimerPreview": "{minutes} 分钟，到 {time}",
+  "nowPlayingSleepTimerMusicStopsAt": "音乐将于 {time} 停止",
+  "nowPlayingSleepTimerStopsAt": "播放将于 {time} 停止",
+  "nowPlayingSleepTimerShortMinutes": "{minutes} 分钟",
+  "nowPlayingSleepTimerAddMinutes": "+{minutes} 分钟",
+  "nowPlayingSleepTimerTurnOff": "关闭",
+  "nowPlayingSleepTimerUnitMinutes": "{minutes, plural, other{分钟}}",
+  "nowPlayingSleepTimerUnitOff": "已关闭",
+  "nowPlayingSleepTimerUnitLeft": "剩余",
+  "nowPlayingSleepTimerGoodNight": "晚安",
+  "nowPlayingSleepTimerPaused": "睡眠定时器已暂停播放",
   "nowPlayingSleepTimerEndOfSongSet": "这首歌结束时暂停播放",
   "@nowPlayingSleepTimerEndOfSongSet": {
     "description": "Confirmation after choosing the end-of-song sleep timer"
@@ -14756,10 +15535,6 @@
   "@radioYourStationsEmptyMessage": {
     "description": "Message shown while the listener has saved no station, naming how to save one"
   },
-  "radioYourStationsEmptyMenuMessage": "从电台的“更多”菜单中选择“添加到你的电台”即可将其保存在这里，或通过链接添加。",
-  "@radioYourStationsEmptyMenuMessage": {
-    "description": "Message shown on a computer while the listener has saved no station; there a station is saved from its More menu, whose item is named Add to your stations"
-  },
   "radioRecentlyPlayed": "最近播放",
   "@radioRecentlyPlayed": {
     "description": "Heading of the stations the listener played lately"
@@ -15532,6 +16307,14 @@
   "@desktopShortcutForward": {
     "description": "Keyboard Shortcuts row and View menu item that returns to the destination left with Back"
   },
+  "linkCompressUploadsTitle": "发送更小的无损歌曲副本",
+  "@linkCompressUploadsTitle": {
+    "description": "Switch title: lossless songs this phone sends to a paired computer are converted to AAC first"
+  },
+  "linkCompressUploadsSubtitle": "FLAC、ALAC、WAV 和 AIFF 歌曲将以 AAC 256 kbps 副本发送到电脑：文件更小、数据更少，音质略有损失。此手机转换歌曲时，歌曲开始播放可能需要更长时间",
+  "@linkCompressUploadsSubtitle": {
+    "description": "Switch subtitle for sending lossless songs to the computer as compressed AAC copies"
+  },
   "linkShowComputerSongsTitle": "显示配对设备上的歌曲",
   "@linkShowComputerSongsTitle": {
     "description": "Switch title: songs from paired computers and phones appear in this phone's Library"
@@ -15602,6 +16385,8 @@
     "description": "Switch that lets other phones running Mosix pair with this phone and play its songs"
   },
   "linkPhoneHostSubtitle": "当 Mosix 处于打开状态或正在播放时，其他手机可以浏览并播放你的歌曲",
+  "linkPhoneHostAndroidSubtitle": "即使本机屏幕关闭，已配对的手机也能浏览和播放你的歌曲",
+  "linkPhoneHostActive": "正在与其他手机共享",
   "@linkPhoneHostSubtitle": {
     "description": "Subtitle of the Share with other phones switch while it is off"
   },
@@ -15621,7 +16406,7 @@
   "@linkPhoneHostPairInstructions": {
     "description": "Instruction in the pairing dialog of a phone shared with other phones"
   },
-  "linkPhoneHostPairCheckCode": "请确认另一台手机显示的安全代码为 {code}。",
+  "linkPhoneHostPairCheckCode": "请确认另一台手机显示的安全码为 {code}。",
   "@linkPhoneHostPairCheckCode": {
     "description": "Security check in the pairing dialog of a phone shared with other phones; the placeholder is 8 hexadecimal characters grouped as 'ab12 cd34'",
     "placeholders": {
@@ -15975,7 +16760,24 @@
   "@linkMetadataUpdateTitle": {
     "description": "Mosix Link settings row and page title: brings tag changes made on a connected device to the songs this phone saved from it"
   },
-  "linkMetadataUpdateSubtitle": "将 {name} 上的标签更改应用到从中保存的歌曲",
+  "linkKeepComputerDownloads": "保存来自 {name} 的下载",
+  "@linkKeepComputerDownloads": {
+    "description": "Opt in to automatic copies from one paired computer",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "linkKeepComputerDownloadsSubtitle": "立即将所有缺失的下载复制到此手机，并在每次连接时复制。这可能占用大量存储空间。关闭后，已保存的歌曲仍会保留。",
+  "@linkKeepComputerDownloadsSubtitle": {
+    "description": "What happens when automatic download transfers are enabled or disabled"
+  },
+  "linkCompareLyrics": "同时比较内嵌歌词",
+  "@linkCompareLyrics": {
+    "description": "Include lyrics when reviewing tag changes for saved songs"
+  },
+  "linkMetadataUpdateSubtitle": "将 {name} 上的标签和歌词更改应用到从中保存的歌曲",
   "@linkMetadataUpdateSubtitle": {
     "description": "Subtitle of the Update metadata row on the Mosix Link page; name is the connected device",
     "placeholders": {
@@ -16489,18 +17291,6 @@
   "@linkPairUsePin": {
     "description": "Mosix Link pairing: button in the waiting dialog that stops the approval request and asks for the PIN the other device shows instead"
   },
-  "linkPairRequestPending": "请在 {name} 上批准请求。它显示的代码为 {code}；仅当代码一致时才批准。",
-  "@linkPairRequestPending": {
-    "description": "Mosix Link pairing: shown while waiting for the other device to approve the pairing request. {name} is that device's name, {code} the short code it shows next to the request",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "code": {
-        "type": "String"
-      }
-    }
-  },
   "linkPairRequestDenied": "另一台设备已拒绝请求。",
   "@linkPairRequestDenied": {
     "description": "Mosix Link pairing: shown when the other device declines the pairing request"
@@ -16512,5 +17302,672 @@
   "linkPairRequestCancelled": "请求已取消。",
   "@linkPairRequestCancelled": {
     "description": "Mosix Link pairing: the pairing request was stopped on this phone before the other device answered"
-  }
+  },
+  "coverViewerOpen": "查看封面",
+  "@coverViewerOpen": {
+    "description": "Menu item and accessibility label that opens a cover picture full screen, where it can be zoomed, saved and shared"
+  },
+  "coverViewerSave": "保存图片",
+  "@coverViewerSave": {
+    "description": "Cover viewer: button that saves the cover picture to the download folder"
+  },
+  "coverViewerShareFailed": "无法分享此封面",
+  "@coverViewerShareFailed": {
+    "description": "Cover viewer: message when the cover picture could not be handed to the share sheet"
+  },
+  "linkDesktopTrustNetworkTitle": "信任此网络",
+  "@linkDesktopTrustNetworkTitle": {
+    "description": "Mosix Link desktop settings: switch that lets new phones on the network the computer was on when it was turned on pair without a PIN and without asking"
+  },
+  "linkDesktopTrustNetworkSubtitle": "此网络上的新手机无需 PIN 或询问即可配对。仅当你开启此功能时这台电脑所在的网络受信任；在其他任何网络上都会询问你。关闭再重新开启，以信任其他网络。",
+  "@linkDesktopTrustNetworkSubtitle": {
+    "description": "Mosix Link desktop settings: explains the Trust this network switch, which remembers the network the computer is on at the moment it is turned on"
+  },
+  "linkDesktopPairRequestTitle": "允许 {name}？",
+  "@linkDesktopPairRequestTitle": {
+    "description": "Mosix Link desktop: title of the dialog shown when a phone asks to pair without a PIN. {name} is the phone's name",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "linkDesktopPairRequestReplaces": "{name} 已使用此 ID 配对。允许将替换其配对；如果此请求来自其他设备，{name} 需要重新配对。",
+  "@linkDesktopPairRequestReplaces": {
+    "description": "Mosix Link desktop: extra line in the Allow dialog when the asking device uses the ID of a phone that is already paired. {name} is the paired phone's name",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "linkDesktopPairRequestAllow": "允许",
+  "@linkDesktopPairRequestAllow": {
+    "description": "Mosix Link desktop: button that lets a phone pair without a PIN"
+  },
+  "linkDesktopPairRequestDeny": "拒绝",
+  "@linkDesktopPairRequestDeny": {
+    "description": "Mosix Link desktop: button that refuses a phone's request to pair"
+  },
+  "linkDesktopPairRequestGone": "该请求已不在等待中。",
+  "@linkDesktopPairRequestGone": {
+    "description": "Mosix Link desktop: snackbar when the owner answered a pairing request that had already expired"
+  },
+  "networkStreamQuality": "串流质量",
+  "@networkStreamQuality": {
+    "description": "Section title in a Subsonic connection form: the bit rate songs stream at"
+  },
+  "networkStreamOnWifi": "在 Wi-Fi 上",
+  "@networkStreamOnWifi": {
+    "description": "Label of the streaming quality used on Wi-Fi or Ethernet"
+  },
+  "networkStreamOnMobile": "在移动数据上",
+  "@networkStreamOnMobile": {
+    "description": "Label of the streaming quality used on mobile data"
+  },
+  "networkStreamOriginal": "原始",
+  "@networkStreamOriginal": {
+    "description": "Streaming quality choice: songs play as stored, never converted"
+  },
+  "networkStreamKbps": "{kbps} kbps",
+  "@networkStreamKbps": {
+    "description": "Streaming quality choice: the most a song streams at, in kilobits per second",
+    "placeholders": {
+      "kbps": {
+        "type": "int"
+      }
+    }
+  },
+  "networkStreamQualityDescription": "低于“原始”时，服务器会在播放期间转换无损歌曲，以及超过上限的有损歌曲。已在上限内的歌曲将按原样播放。",
+  "@networkStreamQualityDescription": {
+    "description": "Explains the streaming quality choices of a Subsonic connection"
+  },
+  "onboardingWelcomeTitle": "欢迎使用\nMosix",
+  "onboardingWelcomeMessage": "来准备你的音乐吧。",
+  "onboardingLanguageTitle": "选择你的语言",
+  "onboardingLanguageMessage": "之后可以在设置中更改。",
+  "onboardingPermissionsTitle": "{count, plural, =1{只需\n一项权限} =2{只需\n两项权限} other{只需\n三项权限}}",
+  "onboardingPermissionsMessage": "点一下票券即可允许。",
+  "onboardingTicketStorageNote": "将歌曲保存到手机",
+  "onboardingTicketNotifications": "通知",
+  "onboardingTicketNotificationsNote": "歌曲准备好时通知你",
+  "onboardingTicketNearbyNote": "查找你的电脑或电视",
+  "onboardingTicketAllowed": "已允许",
+  "onboardingFolderTitle": "给音乐\n安个家",
+  "onboardingFolderMessage": "这里已有的歌曲会加入乐库。",
+  "onboardingFolderChosen": "新歌曲保存在这里",
+  "onboardingExtensionsTitle": "需要什么\n就加什么",
+  "onboardingExtensionsMessage": "扩展可以带来搜索、音乐来源和歌词。你可以在“{tab}”中添加它们。",
+  "onboardingExtensionSongInfo": "歌曲信息",
+  "onboardingExtensionSources": "来源",
+  "onboardingFindTitle": "找到\n想听的歌",
+  "onboardingFindMessage": "输入歌名，或粘贴链接。",
+  "onboardingFindHint": "歌曲或链接",
+  "onboardingSaveTitle": "存下来，\n随处听",
+  "onboardingSaveMessage": "选择音质，没有网络也能播放。",
+  "onboardingQualitySmall": "小文件",
+  "onboardingPlaysOffline": "可离线播放",
+  "onboardingLibraryTitle": "音乐\n都在这里",
+  "onboardingLibraryMessage": "歌曲、专辑、艺术家和播放列表。",
+  "onboardingSongCount": "{count, plural, other{{count} 首歌曲}}",
+  "onboardingLookTitle": "换成\n你的风格",
+  "onboardingLookMessage": "选一种颜色，整个应用随之改变。",
+  "onboardingReadyTitle": "随时\n可以开始",
+  "onboardingReadyMessage": "一切都已设置好。",
+  "onboardingOpenApp": "打开 Mosix",
+  "onboardingSkip": "跳过",
+  "onboardingFolderChange": "更改",
+  "onboardingFolderDropHint": "也可以把文件夹拖到这个窗口。",
+  "onboardingFolderDrop": "放在这里",
+  "onboardingFolderJoins": "会加入你的乐库",
+  "onboardingFolderReady": "可以放入歌曲了",
+  "onboardingFolderSongs": "{count, plural, other{找到 {count} 首歌曲}}",
+  "onboardingSampleFolder": "我的专辑",
+  "onboardingExtensionSearchNote": "查找歌曲、专辑和艺人",
+  "onboardingExtensionSongInfoNote": "名称、封面和年份",
+  "onboardingExtensionSourcesNote": "歌曲从哪里来",
+  "onboardingExtensionLyricsNote": "随歌曲滚动的歌词",
+  "onboardingQualityHiResNote": "24 位",
+  "onboardingQualityLosslessNote": "CD 音质",
+  "onboardingQualitySmallNote": "能存更多",
+  "onboardingKeyboardTitle": "用键盘\n听歌",
+  "onboardingKeyboardMessage": "空格键播放和暂停。按住 {key} 再按方向键，可以切歌或调音量。",
+  "onboardingVolume": "音量 {percent}%",
+  "homeFirstTitle": "你的音乐从这里开始",
+  "homeFirstWayPhone": "这部手机上的歌曲",
+  "homeFirstWayTablet": "这台平板上的歌曲",
+  "homeFirstWayExtensions": "搜索，需要扩展",
+  "homeFirstWaySearch": "搜索歌曲",
+  "homeFirstWayComputer": "你电脑上的歌曲",
+  "homeFirstWayServer": "你的服务器或 NAS 上的歌曲",
+  "homeFirstWayThisComputer": "这台电脑上的歌曲",
+  "homeFirstWayDevices": "你其他设备上的歌曲",
+  "homeFirstWayPlaylist": "播放列表文件（M3U、CSV）",
+  "homeFirstAddFolder": "添加文件夹",
+  "homeFirstPlayRadio": "播放电台",
+  "homeFirstFindSong": "查找歌曲",
+  "homeFirstPlayedSong": "你的第一首歌",
+  "homeFirstPlayedStation": "你的第一个电台",
+  "homeFirstPlayedPodcast": "你的第一个播客",
+  "homeFirstPlayedBook": "你的第一本有声书",
+  "homeFirstTitleByArtist": "{artist} 的《{title}》",
+  "homeFirstFillingUp": "主页正在充实起来",
+  "homeFirstFilled": "{count}/{total}",
+  "homeFirstSongs": "{count, plural, other{{count} 首歌曲}}",
+  "homeFirstAddingFolder": "正在添加你的 {folder} 文件夹",
+  "homeFirstFromFolder": "来自你的 {folder} 文件夹",
+  "homeFirstNoSongs": "{folder} 中没有歌曲",
+  "homeFirstStartListening": "开始聆听",
+  "homeFirstAdding": "{count, plural, other{正在添加 {count} 首歌曲}}",
+  "homeFirstAdded": "{count, plural, other{已添加 {count} 首歌曲}}",
+  "listeningStatsHoursMinutes": "{hours} 小时 {minutes} 分钟",
+  "listeningStatsChart": "收听时长",
+  "listeningStatsLastDays": "最近 {days} 天",
+  "listeningStatsThisYear": "今年",
+  "listeningStatsSame": "与之前差不多",
+  "listeningStatsMoreDays": "比之前 {days} 天多 {time}",
+  "listeningStatsLessDays": "比之前 {days} 天少 {time}",
+  "listeningStatsMoreMonth": "比前一个月多 {time}",
+  "listeningStatsLessMonth": "比前一个月少 {time}",
+  "listeningStatsMoreMonthSoFar": "比上月同期多 {time}",
+  "listeningStatsLessMonthSoFar": "比上月同期少 {time}",
+  "listeningStatsMoreYear": "比前一年多 {time}",
+  "listeningStatsLessYear": "比前一年少 {time}",
+  "listeningStatsMoreYearSoFar": "比去年同期多 {time}",
+  "listeningStatsLessYearSoFar": "比去年同期少 {time}",
+  "listeningStatsNoMusic": "没有播放音乐",
+  "listeningStatsMostly": "听得最多：{artist} 的 {title}",
+  "listeningStatsFirstDay": "你的第一天",
+  "listeningStatsSeeMonth": "查看{month}",
+  "listeningStatsWholePeriod": "显示整个时段",
+  "listeningStatsEarlier": "更早",
+  "listeningStatsLater": "更晚",
+  "listeningStatsShowLess": "收起",
+  "listeningStatsFirstBar": "播放一首歌曲，今天就会有第一根柱子。",
+  "listeningStatsTurnOnHint": "开启后，你从现在起播放的内容会显示在这里。",
+  "listeningStatsTurnOn": "开启记录",
+  "listeningStatsRange": "{from}至{to}",
+  "listeningStatsRangeToday": "{from}至今天",
+  "listeningStatsPlaysOnDays": "{days, plural, other{{days} 天}}内播放 {plays, plural, other{{plays} 次}}",
+  "listeningStatsPlayToday": "播放今天听过的歌曲",
+  "listeningStatsPlayDay": "播放这一天的歌曲",
+  "listeningStatsPlayDays": "播放这些天的歌曲",
+  "listeningStatsPlayMonth": "播放{month}的歌曲",
+  "listeningStatsPlayMonths": "播放这几个月的歌曲",
+  "listeningStatsRewindHint": "以故事的形式回放你的一年",
+  "listeningStatsRecordShort": "仅保存在此设备上。歌曲播放 30 秒后计为一次。",
+  "linkPairFindTitle": "找到你的\n另一台设备",
+  "linkPairFindMessage": "在同一局域网内的两台设备上打开 Mosix。",
+  "linkPairTapDevice": "点一下设备即可连接。",
+  "linkPairFailedTitle": "这次\n没成功",
+  "linkPairAskingTitle": "稍等\n一下",
+  "linkPairCompareTitle": "两边的代码\n一样吗？",
+  "linkPairCompareDiffers": "不一样",
+  "linkPairWaitingTitle": "就快\n好了",
+  "linkPairDeniedTitle": "这次\n不行",
+  "linkPairDiffersTitle": "幸好你\n看了一眼",
+  "linkPairDiffersMessage": "代码不同就是另一台设备。没有共享任何内容。",
+  "linkPairPinTitle": "输入那边\n显示的 PIN",
+  "linkPairPinWrongTitle": "不是\n这个",
+  "linkPairConnectedTitle": "已经\n连上了",
+  "linkPairSongs": "{count, plural, other{{count} 首歌曲正在加入你的乐库。}}",
+  "linkConnectDevice": "连接设备",
+  "linkConnectDeviceSubtitle": "电脑、手机或平板",
+  "linkDevicePlaying": "正在播放",
+  "linkDevicePaused": "已暂停",
+  "linkDeviceTapToPlay": "点一下在此播放",
+  "linkErrorCodeExpired": "此代码已失效。请在另一台设备上显示新代码，然后扫描。",
+  "linkErrorHostOutdated": "另一台设备需要当前版本的 Mosix 才能配对。请在那里更新，然后重试。",
+  "linkPairCompareAsking": "正在询问 {name}...",
+  "linkPairCompareMatch": "代码一样",
+  "linkPairCompareMessage": "请确认 {name} 也显示此代码，然后在那里允许本手机。",
+  "linkPairCompareWaiting": "现在请在 {name} 上允许本手机。",
+  "linkPairUncompared": "{name} 未经询问就允许了本手机，因此没有核对代码。仅当那里已开启\"信任此网络\"时才配对。",
+  "linkScanCode": "扫描代码",
+  "linkScanFailed": "扫描器未能打开。请重试，或使用 PIN 码配对。",
+  "linkScanPermission": "Mosix 无法使用相机。请在系统设置中允许，或使用 PIN 码配对。",
+  "linkScanUnknown": "这不是配对代码，或来自其他版本的 Mosix。",
+  "linkScanHint": "将相机对准另一台设备上 Mosix 显示的代码",
+  "upNextSongCount": "{count} 首歌曲",
+  "upNextEndsAt": "{songs}，{time} 结束",
+  "upNextStopsAt": "{songs}，{time} 停止",
+  "upNextThenRepeats": "{songs}，然后从头开始",
+  "upNextThenSimilar": "{songs}，然后播放相似歌曲",
+  "upNextLastSong": "最后一首",
+  "upNextLastSongEndsAt": "最后一首，{time} 结束",
+  "upNextMusicStopsAt": "音乐将于 {time} 停止",
+  "upNextPlaysAt": "{time} 播放",
+  "upNextStartsIn": "{time} 后",
+  "upNextSwipeHint": "向上滑动，查看接下来播放的歌曲",
+  "upNextPlayed": "已播放",
+  "upNextHidePlayed": "隐藏",
+  "upNextEmptyTitle": "这是最后一首歌",
+  "upNextEmptyMessage": "播放完后音乐会停止。",
+  "upNextSimilarFollow": "接下来是相似歌曲",
+  "upNextSimilarAfterLast": "最后一首之后播放相似歌曲",
+  "upNextSimilarWaits": "队列循环时暂不添加",
+  "upNextRemoved": "已移除 {title}",
+  "upNextMovedNext": "接下来播放 {title}",
+  "songSound": "声音",
+  "songAbout": "关于",
+  "songFile": "文件",
+  "songChecking": "正在检查…",
+  "songChecked": "已检查",
+  "songCheckAgain": "重新检查",
+  "songReaches": "最高 {frequency}",
+  "songNothingAbove": "{frequency} 以上没有声音",
+  "songNothingAboveReason": "低比特率和老录音听起来就是这样。",
+  "songNormalFor": "对 {format} 来说正常",
+  "songLeavesOut": "{format} 会舍去 {frequency} 以上的声音。",
+  "songLoudness": "响度",
+  "songDynamicRange": "动态范围",
+  "songHighestPeak": "最高峰值",
+  "songNoClipping": "无",
+  "songClippedSamples": "{count, plural, other{{count} 个样本}}",
+  "songTruePeak": "真实峰值",
+  "songAverageLevel": "平均电平 (RMS)",
+  "songHighestSound": "最高的声音",
+  "songHighestPossible": "可容纳的上限",
+  "songChannelPeaks": "各声道峰值",
+  "songBitsInUse": "实际使用位数",
+  "songNumberOfTotal": "{number} / {total}",
+  "songIntact": "完好",
+  "songMatchesChecksum": "与校验和一致",
+  "songAllNumbers": "全部数值",
+  "songFewerNumbers": "收起部分数值",
+  "songSavePicture": "保存图片",
+  "songCompare": "比较",
+  "songLyricsLookHint": "Mosix 可以在线查找。",
+  "songLyricsLook": "在线查找",
+  "songLooking": "正在查找…",
+  "songNoWords": "这首歌没有歌词。",
+  "songLyricsGone": "歌词原本在文件里",
+  "songLyricsGoneHint": "文件恢复后歌词也会回来，也可以在线查找。",
+  "songLyricsInFile": "在文件中",
+  "songLyricsSave": "保存到文件",
+  "songPlaceOfTotal": "第 {number} 首，共 {total} 首",
+  "songPlace": "第 {number} 首",
+  "songTempo": "速度",
+  "songMissing": "缺少：{details}",
+  "songFindDetails": "查找",
+  "songDetailsAdded": "已补充信息",
+  "songCopied": "已复制",
+  "songDownloadedFrom": "下载来源",
+  "songPageOnline": "这首歌的在线页面",
+  "songFileGone": "文件已不在这里",
+  "songFileGoneHint": "它被移动或删除了。点按封面上的按钮可重新下载。",
+  "songDownloadingAgain": "正在重新下载",
+  "songDownloadingAgainHint": "完成后会回到乐库中的原位。",
+  "linkFileJobNotAllowed": "不允许",
+  "selectionButtonLinkSend": "发送到已配对设备",
+  "linkPartSharing": "共享与同步",
+  "linkPartSharingHint": "显示哪些歌曲、共享哪些歌曲以及同步哪些内容",
+  "linkPartTheirSongs": "其他设备上的歌曲",
+  "linkPartYourSongs": "与其他设备共享你的歌曲",
+  "linkPartKeepInSync": "保持同步",
+  "linkShowComputerSongsHint": "关闭后，连接和已保存的歌曲仍会保留",
+  "linkDeviceWhyUpdate": "需要较新的应用版本",
+  "linkDeviceWhyNotAllowed": "不允许控制",
+  "linkDeviceWhyOffHere": "{name} 不允许在此播放",
+  "linkDeviceWhyTogether": "正在一起播放",
+  "linkDeviceMoveWaiting": "正在等待开始播放",
+  "linkDeviceMoveNoAnswer": "{name} 没有响应，因此仍在原设备上播放。",
+  "linkDeviceMoveRefused": "{name} 不允许此操作。可在 {name} 的 Mosix Link 中允许。",
+  "linkDeviceMoveSourceRefused": "{name} 不允许转移它的音乐。可在 {name} 的 Mosix Link 中允许。",
+  "linkDeviceMoveLocked": "{name} 的队列已锁定，因此未切换播放。",
+  "linkDeviceMoveAway": "{name} 当前未连接。",
+  "linkDeviceTakesOver": "接替 {name} 播放",
+  "linkDeviceMoveBusy": "仍在将播放切换到另一台设备。请稍后重试。",
+  "linkDeviceMoveNothing": "没有可切换的播放内容。",
+  "linkDeviceMoveSkipped": "正在 {name} 上播放。那里没有的 {count} 首歌曲已跳过。",
+  "linkRefusedPlayer": "{name} 不允许此设备控制其播放器。你可以在 {name} 的 Mosix Link 中允许。",
+  "linkRefusedCatalog": "{name} 不允许此设备浏览其乐库。你可以在 {name} 的 Mosix Link 中允许。",
+  "linkRefusedStream": "{name} 不允许此设备播放其歌曲。你可以在 {name} 的 Mosix Link 中允许。",
+  "linkRefusedTransfers": "{name} 不允许此设备复制歌曲。你可以在 {name} 的 Mosix Link 中允许。",
+  "linkRefusedCollections": "{name} 不允许此设备同步播放列表、喜欢的歌曲和历史记录。你可以在 {name} 的 Mosix Link 中允许。",
+  "linkRefusedSettings": "{name} 不允许此设备同步设置。你可以在 {name} 的 Mosix Link 中允许。",
+  "linkRefusedFiles": "{name} 不允许此设备更改或删除其文件。你可以在 {name} 的 Mosix Link 中允许。",
+  "linkRefusedOther": "{name} 不允许此设备执行该操作。你可以在 {name} 的 Mosix Link 中允许。",
+  "linkRefusedHereTransfers": "此设备不允许 {name} 将歌曲复制到这里。你可以在 Mosix Link 的 {name} 页面中允许。",
+  "linkRefusedHereOther": "此设备不允许 {name} 执行该操作。你可以在 Mosix Link 的 {name} 页面中允许。",
+  "linkPermissionsIntro": "{name} 可以在这里做什么。更改会立即生效，即使它正处于连接状态。",
+  "linkPermissionsLimited": "访问受限",
+  "linkPermissionsSubsonicOnly": "Subsonic 应用只能访问这里的音乐。控制播放器、复制歌曲和同步仅限 Mosix 应用使用。",
+  "linkPermissionsSectionPlayback": "播放",
+  "linkPermissionsSectionLibrary": "乐库",
+  "linkPermissionsSectionSync": "同步",
+  "linkPermissionsSectionFiles": "文件",
+  "linkPermissionPlayerTitle": "控制播放器",
+  "linkPermissionPlayerSubtitle": "查看这里正在播放的内容，播放、暂停、切歌、更改队列以及一起播放",
+  "linkPermissionPlayQueueTitle": "记住播放队列",
+  "linkPermissionPlayQueueSubtitle": "保存应用停止的位置，下次从那里继续",
+  "linkPermissionCatalogTitle": "浏览乐库",
+  "linkPermissionCatalogSubtitle": "浏览和搜索这里的歌曲，包括封面和歌词",
+  "linkPermissionStreamTitle": "播放歌曲",
+  "linkPermissionStreamSubtitle": "播放和下载这里的歌曲",
+  "linkPermissionCatalogDeviceSubtitle": "浏览和搜索这里的歌曲，包括封面和歌词。关闭后，该设备自己的歌曲也会从这台电脑的乐库中消失，直到重新开启",
+  "linkPermissionStreamDeviceSubtitle": "播放和下载这里的歌曲。关闭后，该设备自己的歌曲也会从这台电脑的乐库中消失，直到重新开启",
+  "linkPermissionTransfersTitle": "复制歌曲",
+  "linkPermissionTransfersSubtitle": "在设备之间复制歌曲，在这里显示该设备自己的歌曲，并将链接发送到这里下载或打开",
+  "linkPermissionTransfersPhoneSubtitle": "在设备之间复制歌曲，并在这里显示该设备自己的歌曲",
+  "linkPermissionCollectionsTitle": "播放列表、喜欢的歌曲和历史记录",
+  "linkPermissionCollectionsSubtitle": "让两台设备上的播放列表、喜欢的歌曲、收藏的艺人和收听历史保持一致",
+  "linkPermissionCollectionsAppSubtitle": "读取和更改播放列表与喜欢的歌曲，并记录播放过的内容",
+  "linkPermissionSettingsTitle": "个人资料和设置",
+  "linkPermissionSettingsSubtitle": "让两台设备上的名称、头像、声音设置和应用设置保持一致",
+  "linkPermissionFilesTitle": "更改和删除文件",
+  "linkPermissionFilesSubtitle": "编辑标签，以及转换、重命名和删除这里的歌曲文件",
+  "linkPermissionNeeds": "请先开启“{name}”",
+  "linkComputerPermissionsTitle": "{name} 的权限",
+  "linkComputerPermissionsSubtitle": "选择它可以在此手机上做什么",
+  "linkComputerPermissionsIntro": "{name} 可以在此手机上做什么。更改会立即生效，即使它正处于连接状态。Mosix Link 页面上的开关仍然有效。",
+  "linkComputerPermissionsSectionSongs": "此手机上的歌曲",
+  "linkComputerPermissionsUnreadable": "无法读取 {name} 的权限选择，因此它不能在此手机上执行任何操作。请在下方重新设置。",
+  "linkComputerPermissionsNotSaved": "更改未保存。{name} 的权限与之前相同。",
+  "linkComputerPermissionPlayerTitle": "控制此手机的播放器",
+  "linkComputerPermissionPlayerSubtitle": "从 {name} 播放、暂停、切歌和更改这里的队列",
+  "linkComputerPermissionRelayTitle": "允许其他手机转移音乐",
+  "linkComputerPermissionRelaySubtitle": "连接到 {name} 的手机可以控制此手机的播放器、接走正在播放的内容，并将音乐转移到此手机",
+  "linkPermissionRelaySubtitle": "其他已连接的手机可以控制此手机的播放器、接走正在播放的内容，并将音乐转移到此手机",
+  "linkComputerPermissionCatalogTitle": "显示此手机的歌曲",
+  "linkComputerPermissionCatalogSubtitle": "在 {name} 的乐库中列出此手机上的歌曲及其歌词",
+  "linkComputerPermissionStreamTitle": "播放此手机的歌曲",
+  "linkComputerPermissionStreamSubtitle": "在 {name} 上播放歌曲时，将该歌曲发送过去",
+  "linkComputerPermissionFilesTitle": "删除此手机的歌曲",
+  "linkComputerPermissionFilesSubtitle": "从 {name} 删除此手机上的歌曲",
+  "linkComputerPermissionTransfersTitle": "将歌曲和链接发送到这里",
+  "linkComputerPermissionTransfersSubtitle": "将 {name} 的歌曲保存到此手机，并打开它发送的链接",
+  "linkComputerPermissionCollectionsSubtitle": "让此手机和 {name} 上的播放列表、喜欢的歌曲、收藏的艺人和收听历史保持一致",
+  "linkComputerPermissionSettingsSubtitle": "让此手机和 {name} 上的名称、头像、声音设置和应用设置保持一致",
+  "linkDesktopPairScan": "或在要配对的手机上，点按 Mosix Link 中的“扫描代码”。",
+  "linkDesktopPairQrLabel": "供扫描的配对代码",
+  "linkPhoneQueueChanged": "{name} 上的队列已更改。请重试。",
+  "linkPhoneNoAnswer": "{name} 尚未响应",
+  "linkPhoneRefused": "{name} 无法进行该更改",
+  "linkPhoneAway": "{name} 未连接",
+  "linkPhoneSongsMissing": "{name} 上未找到：{titles}",
+  "linkDesktopPhoneChosen": "播放你在这里选择的内容",
+  "linkDesktopPhoneMayNotPlay": "为此手机开启“控制播放器”后才能在上面播放",
+  "linkDesktopPhoneAwayWaiting": "未连接。你选择的歌曲正在等待",
+  "linkDesktopPhoneNoAnswerWaiting": "尚未响应。你选择的歌曲正在等待",
+  "linkDesktopContinueHere": "在这里继续播放",
+  "linkDesktopTryAgain": "重试",
+  "linkDesktopPlayHere": "在此播放",
+  "linkTransfersReasonForbidden": "{name} 不允许",
+  "linkTransfersReasonForbiddenHere": "此设备不允许",
+  "linkTransfersWaitingForConnection": "正在等待连接",
+  "linkTransfersReasonNoSpace": "存储空间不足",
+  "linkTransfersRetryFailed": "重试失败的歌曲",
+  "linkTransfersRetrySong": "重试此歌曲",
+  "linkTransfersRetryUnavailable": "连接 {name} 后重试",
+  "linkTransfersRetryRefused": "{name} 未接收这些歌曲。请稍后再试。",
+  "linkTransfersRetryGone": "此传输已无法重试",
+  "dlnaLinkSubtitle": "连接电脑或手机，或与电视共享下载内容",
+  "linkDesktopPairCompareMessage": "位于 {address} 的 {name} 想与这台电脑配对。仅当你的手机显示此代码时才允许。",
+  "audiobookTimeLong": "全长 {time}",
+  "audiobookTimeInAll": "共 {time}",
+  "audiobookChapterOf": "第 {number} 章，共 {count} 章",
+  "audiobookChapterCount": "{count, plural, other{{count} 章}}",
+  "audiobookChaptersTo": "第 1 至 {number} 章",
+  "audiobookBackTo": "返回 {time}",
+  "audiobookAuthorReads": "{author}，作者朗读",
+  "audiobookAuthorReadBy": "{author}，{name} 朗读",
+  "audiobookAlreadyMarked": "此处已有书签",
+  "audiobookBookmarksHint": "点按书签按钮即可在本书中标记位置。",
+  "podcastNewEpisodesCount": "{count, plural, other{{count} 集更新}}",
+  "podcastGoOnWith": "继续收听 {title}",
+  "podcastNextEpisode": "接下来：{title}",
+  "podcastNothingNew": "没有更新，你已全部听完。",
+  "podcastDownloadsHere": "你下载的单集会显示在这里。",
+  "libraryNewSongs": "{count, plural, other{{count} 首新歌曲}}",
+  "libraryNoNewSongs": "没有新歌曲",
+  "profileFaceDay": "一天",
+  "profileFaceWeek": "一周",
+  "profilePart": "{amount}，占你收听的 {percent}",
+  "profileQuietDay": "安静的一天",
+  "profileMostlyDecade": "主要是{decade}",
+  "profileGoalTo": "目标 {goal}",
+  "profileGoalLeft": "距离 {goal} 还差 {left}",
+  "profileFirstSteps": "你的第一步",
+  "profileHalfArtists": "{count, plural, other{{count} 位艺人占了一半}}",
+  "profileReturnTo": "你常回来听的歌",
+  "profileNewTitle": "很高兴认识你",
+  "profileNewNote": "听得越多，圆环就越长",
+  "shelfTabSongs": "歌曲",
+  "shelfTabLyrics": "歌词",
+  "shelfTabNewMusic": "新音乐",
+  "shelfTabCovers": "封面",
+  "shelfTabPlaylists": "播放列表",
+  "shelfSongsLine": "查找歌曲并下载",
+  "shelfLyricsLine": "歌曲播放时逐字显示",
+  "shelfNewMusicLine": "新歌和大家都在听的歌",
+  "shelfCoversLine": "每个文件都有正确的名称和封面",
+  "shelfPlaylistsLine": "把你的播放列表带过来",
+  "shelfSongsMissing": "还没有可以查找歌曲的扩展",
+  "shelfLyricsMissing": "还没有可以提供歌词的扩展",
+  "shelfNewMusicMissing": "还没有可以提供排行榜的扩展",
+  "shelfCoversMissing": "还没有可以修正名称和封面的扩展",
+  "shelfPlaylistsMissing": "还没有可以带来播放列表的扩展",
+  "shelfBringsDownloads": "查找并下载歌曲",
+  "shelfBringsSongs": "查找歌曲",
+  "shelfBringsLyrics": "为你的歌曲提供歌词",
+  "shelfBringsNewMusic": "显示新音乐和排行榜",
+  "shelfBringsCovers": "补全标题和封面",
+  "shelfBringsPlaylists": "带来你的播放列表",
+  "shelfOnPhone": "在此手机上",
+  "shelfOnTablet": "在此平板上",
+  "shelfOnComputer": "在此电脑上",
+  "shelfToAdd": "可添加",
+  "shelfUpdatesReady": "{count, plural, other{{count} 个更新已就绪}}",
+  "shelfUpdateAll": "全部更新",
+  "shelfInstalledCount": "{count, plural, other{已安装 {count} 个扩展}}",
+  "shelfPickFirst": "选择第一个",
+  "shelfInstalling": "正在安装",
+  "shelfUpdating": "正在更新",
+  "shelfGetting": "正在获取版本 {version}",
+  "shelfVersionReady": "版本 {version} 已就绪",
+  "shelfVersionAndReady": "版本 {version}，{newest} 已就绪",
+  "shelfNotAnswering": "没有响应",
+  "shelfServiceSilent": "它的服务没有响应",
+  "shelfAsking": "正在询问它的服务",
+  "shelfCheck": "检查",
+  "shelfCheckAgain": "再次检查",
+  "shelfNotStarting": "无法启动",
+  "shelfNeedsApp": "需要应用版本 {version}",
+  "shelfUpdateTo": "更新到 {version}",
+  "shelfWhatItBrings": "它能做什么",
+  "shelfSongsFromHere": "{count, plural, other{{count} 首歌曲来自这里}}",
+  "shelfConnection": "连接",
+  "shelfAnswersIn": "{milliseconds} 毫秒内响应",
+  "shelfSwitchedOff": "已关闭",
+  "shelfMayReach": "可以访问 {address}",
+  "shelfMayReachCount": "{count, plural, other{可以访问 {count} 个地址}}",
+  "shelfMayReachAll": "可以访问所有地址",
+  "shelfMayKeepData": "可以保存自己的数据",
+  "shelfMaySaveFiles": "可以在自己的文件夹中保存文件",
+  "shelfWorksWith": "适用于",
+  "shelfWorksWithVersion": "版本 {version} 及更高",
+  "shelfAdd": "添加",
+  "shelfRepoNote": "扩展来自仓库。粘贴你信任的仓库地址，它提供的一切都会出现在这里。",
+  "shelfOpen": "打开",
+  "shelfNobodyBrings": "你的仓库里还没有这类扩展",
+  "downloadFromAddFirst": "添加扩展后即可下载",
+  "downloadFromSilent": "{name} 没有响应",
+  "downloadFromNamed": "从 {name} 下载",
+  "downloadFromAdd": "添加扩展",
+  "downloadFromAll": "所有扩展",
+  "noticeVersionOut": "Mosix {version} 已发布",
+  "noticeVersionText": "打开查看有哪些变化",
+  "noticeVersionSkip": "跳过此版本",
+  "noticeNewEpisode": "新单集",
+  "noticeMoreSongs": "{count, plural, other{乐库新增 {count} 首歌曲}}",
+  "liveActivityOf": "{done}/{total}",
+  "outsideTitle": "通知和小组件",
+  "outsideSubtitle": "外观以及接收哪些通知",
+  "outsideShape": "封面形状",
+  "outsideShapeShapes": "图形",
+  "outsideShapeRounded": "圆角",
+  "outsideShapeCircle": "圆形",
+  "outsideCoverColors": "封面颜色",
+  "outsideCoverColorsSubtitle": "进度使用歌曲的颜色",
+  "outsidePictures": "通知中的封面",
+  "outsidePicturesSubtitle": "下载完成后显示已保存的歌曲",
+  "outsideCount": "下载时的计数",
+  "outsideCountStatusBar": "在状态栏中，需要 Android 16 或更高版本",
+  "outsideCountIsland": "在灵动岛中",
+  "outsideCountPercent": "百分比",
+  "outsideNotices": "通知我",
+  "outsideNoticeDownloads": "下载完成",
+  "outsideNoticeLibrary": "乐库中的新歌曲",
+  "outsideNoticeVersions": "Mosix 新版本",
+  "outsideNoticeVersionsOff": "请先开启“{setting}”",
+  "outsideWidgets": "小组件",
+  "outsideDownloadsWidget": "自定义下载小组件",
+  "outsideDownloadsWidgetSubtitle": "更改主题、颜色和透明度",
+  "updateYouHave": "当前版本为 {current}。",
+  "updateYouHaveSize": "当前版本为 {current}。下载大小为 {size} MB。",
+  "updateAllChanges": "{count, plural, other{查看全部 {count} 项更改}}",
+  "updateVersionChanges": "{count, plural, other{{version}，{count} 项更改}}",
+  "updateSkipVersion": "跳过此版本",
+  "updateDownloadingVersion": "正在下载 {version}",
+  "updateReceived": "{received} / {total} MB",
+  "updateReceivedLeft": "{received} / {total} MB，{left}",
+  "updateLeftMinutes": "{count, plural, other{大约还需 {count} 分钟}}",
+  "updateLeftSeconds": "{count, plural, other{大约还需 {count} 秒}}",
+  "updateLeftMoment": "还需几秒",
+  "updateStoppedTitle": "下载已中断",
+  "updateStoppedKept": "下载未能完成。{total} MB 中的 {received} MB 已保存，下次会从这里继续。",
+  "updateStoppedAnew": "下载未能完成。下次会从头开始。",
+  "updateReadyTitle": "可以安装了",
+  "updateReadyAndroid": "Android 会再向你确认一次。你的歌曲、播放列表和设置都会保持原样。",
+  "updateReadyComputer": "Mosix 会关闭片刻，然后重新打开。你的歌曲、播放列表和设置都会保持原样。",
+  "updateReadyMac": "Mosix 会关闭，并在单独的窗口中显示新版本。请在那里将它拖到“应用程序”，然后重新打开 Mosix。",
+  "updateCloseAndInstall": "关闭并安装",
+  "updateNotInstalled": "安装没有开始。请再试一次。",
+  "updateCatchUpTitle": "该更新了",
+  "updateCatchUpText": "{count, plural, other{Mosix {current} 已不再受支持。一次更新即可跨越 {count} 个版本，你的歌曲和播放列表都会保持原样。}}",
+  "updateNewIn": "{version} 的新内容",
+  "updateMissed": "你错过的更新",
+  "updateMore": "更多",
+  "folderLostTitle": "无法访问你的文件夹",
+  "folderLostText": "Mosix 无法再保存到 {folder}。请重新选择该文件夹，或让 Mosix 使用自己的文件夹。",
+  "folderChoose": "选择文件夹",
+  "folderLetChoose": "让 Mosix 选择",
+  "folderBackTitle": "恢复正常了",
+  "folderBackText": "下载内容会保存到 {folder}。",
+  "folderAgainTitle": "请再选择一次文件夹",
+  "folderAgainText": "Android 需要由你指定 Mosix 可以使用哪个文件夹。选择一次你的音乐文件夹，下载即可继续使用。",
+  "folderAgainDone": "这样就好了",
+  "announcementGotIt": "知道了",
+  "verificationTitle": "请在浏览器中完成",
+  "verificationText": "{extension} 需要确认你不是机器人。页面已在浏览器中打开，Mosix 会在这里等待。",
+  "verificationTextClosed": "{extension} 需要确认你不是机器人。页面没有自动打开，请在此打开或复制链接。",
+  "verificationPaste": "粘贴浏览器中的结果",
+  "verificationOpen": "打开页面",
+  "verificationAgain": "再次打开页面",
+  "verificationDoneTitle": "已确认",
+  "verificationDoneText": "Mosix 会自动继续。",
+  "batchAllDone": "全部完成",
+  "updateInstall": "安装",
+  "offlineAlreadySaving": "另一项保存仍在进行。请在完成后再保存这些歌曲。",
+  "outputPlayThrough": "播放方式",
+  "outputAutomatic": "自动",
+  "outputAutomaticHint": "Android 共享混音器（AudioTrack），适用于所有输出",
+  "outputAutomaticComputerHint": "系统混音器，与其他应用共用",
+  "outputUsbDac": "USB DAC",
+  "outputUsbDacHint": "Android 的 bit-perfect 混音模式：不重采样，不混音",
+  "outputUsbDacNeedsAndroid": "需要 Android 14 或更高版本",
+  "outputUsbDirect": "USB DAC（直连）",
+  "outputUsbDirectHint": "Mosix 自带的 USB 驱动：PCM、DoP 和原生 DSD",
+  "outputHiResPlayer": "Hi-Res 播放器",
+  "outputHiResPlayerHint": "AAudio，以每首歌曲的原始采样率打开",
+  "outputConnected": "已连接 {name}",
+  "outputRests": "此输出会绕过均衡器、AutoMix 和音量标准化。",
+  "outputExclusive": "独占",
+  "outputExclusiveHint": "{driver} 独占模式，使用每首歌曲的原始采样率。其他应用不会发声。",
+  "outputExclusiveRests": "AutoMix 和试听已关闭。要实现 bit-perfect，请将音量开到最大，并关闭均衡器和音量标准化。",
+  "outputHeadphones": "耳机和扬声器",
+  "outputVolumeTitle": "请先调低音量",
+  "outputVolumeMessage": "DAC 的声音可能比手机大得多，手机的音量键可能不起作用。",
+  "outputVolumeDown": "已调低",
+  "outputNotNow": "暂不",
+  "settingsPicturePlugIn": "请接上 DAC",
+  "outputBitDepthHint": "发送给 DAC 的最小采样位数。歌曲只会补位，不会被截断。",
+  "outputAtLeastBits": "至少 {bits} 位",
+  "outputSampleFormat": "采样格式",
+  "outputTrackFormatHint": "自动模式下，16 位及以下的歌曲以 16 位发送，更高的以 32 位浮点发送。",
+  "outputAaudioFormatHint": "自动模式使用能容纳歌曲的最小格式，过小的格式会被跳过。",
+  "outputBuffer": "缓冲区",
+  "outputBufferHint": "较长可应对设备繁忙，较短则响应更快。",
+  "outputBursts": "缓冲区（突发数）",
+  "outputBurstsHint": "一次突发是音频硬件一次取走的数据量。",
+  "outputSharing": "共享模式",
+  "outputSharingExclusiveHint": "绕过 Android 混音器。设备不支持时会被拒绝。",
+  "outputShared": "共享",
+  "outputSharedHint": "经过 Android 混音器，因此不是 bit-perfect。所有设备都可用。",
+  "outputPerformance": "性能模式",
+  "outputPerformanceLow": "低延迟",
+  "outputPerformanceNone": "无",
+  "outputPerformancePower": "省电",
+  "outputFilter": "重采样滤波器",
+  "outputFilterHint": "仅用于 DAC 不接受其原始采样率的歌曲。",
+  "outputFilterSharp": "陡峭",
+  "outputFilterSharpHint": "44.1 kHz 时平直至 20 kHz",
+  "outputFilterGentle": "平缓",
+  "outputFilterGentleHint": "44.1 kHz 时平直至 17.6 kHz，振铃更少",
+  "outputUsbTransfers": "USB 总线上的音频",
+  "outputUsbTransfersHint": "提前交给总线的音频。如有爆音，请调高。",
+  "outputRateHint": "固定采样率会对采样率不同的歌曲重采样。",
+  "outputFilterLength": "重采样滤波器长度",
+  "outputFilterLengthHint": "以抽头数计。越长越干净，也越占用处理器。",
+  "outputDeviceBuffer": "设备缓冲区",
+  "outputDeviceBufferHint": "通过 {driver} 向声卡请求。",
+  "outputNextSong": "格式、采样率和缓冲区从下一首歌曲开始生效。",
+  "outputReset": "重置手动设置",
+  "outputResetHint": "所有手动设置都会恢复为自动。",
+  "outputBitPerfectModes": "Bit-perfect 格式",
+  "outputThisDevice": "此设备",
+  "outputPerformanceHint": "Android 针对什么来优化音频流。",
+  "outputFormat16Loss": "高解析度歌曲会丢失多出的位数",
+  "outputComputerFormatHint": "自动模式保留每首歌曲的原始格式。",
+  "playbackGainTitle": "增益",
+  "playbackGainDescription": "让安静的歌曲更响，或让响亮的歌曲更轻",
+  "playbackGainRememberDescription": "关闭时使用为全部内容设置的增益",
+  "playbackGainPeaksNote": "高于 0 dB 时，最响的片段可能听起来被压缩或出现削波。",
+  "playbackGainLowerOnly": "在此输出上，增益只能调低歌曲音量。",
+  "playbackGainUnavailable": "此输出会原样播放歌曲，例如投放、USB 直通或比特完美输出时，因此增益在这里不起作用。",
+  "playbackBpmSong": "这首歌为 {bpm} BPM",
+  "playbackBpmFinding": "正在识别节拍…",
+  "playbackBpmUnknown": "未找到稳定的节拍。跟着歌曲点按即可设定。",
+  "playbackBpmRange": "这首歌可以用 {slowest} 到 {fastest} BPM 播放",
+  "playbackBpmTap": "点按节拍",
+  "playbackBpmKeepTapping": "继续点按",
+  "playbackBpmSlower": "慢 1 BPM",
+  "playbackBpmFaster": "快 1 BPM",
+  "playbackBpmHalve": "将歌曲的 BPM 减半",
+  "playbackBpmDouble": "将歌曲的 BPM 加倍",
+  "lockPlayerTitle": "锁屏",
+  "lockPlayerSubtitle": "在锁屏上显示正在播放的歌曲",
+  "lockPlayerShow": "在锁屏上显示",
+  "lockPlayerShowSubtitle": "上滑解锁，下滑回到手机自带的锁屏",
+  "lockPlayerLook": "样式",
+  "lockPlayerLookClock": "时钟",
+  "lockPlayerLookCover": "封面",
+  "lockPlayerMovingCovers": "动态封面",
+  "lockPlayerMovingCoversSubtitle": "“封面”样式会播放封面视频（如果有）",
+  "lockPlayerWhilePaused": "暂停时也显示",
+  "lockPlayerSwipe": "滑动切歌",
+  "lockPlayerUnlock": "解锁",
+  "lockPlayerAllowTitle": "让 Mosix 显示在锁屏上？",
+  "lockPlayerAllowMessage": "Android 需要一项权限：“显示在其他应用的上层”。请在下一页找到 Mosix 并开启。Mosix 只将它用于此播放器。",
+  "lockPlayerNotAllowed": "需要权限",
+  "lockPlayerNotAllowedMessage": "请为 Mosix 开启“显示在其他应用的上层”。在此之前，播放器不会出现在锁屏上。",
+  "lockPlayerMaker": "没有出现？",
+  "lockPlayerMakerAllow": "允许“锁屏显示”",
+  "lockPlayerMakerAllowSubtitle": "这部手机还有一项相关权限，位于应用的权限列表中",
+  "lockPlayerIdleTitle": "待机画面",
+  "lockPlayerIdleSubtitle": "电脑无人使用时显示正在播放的歌曲",
+  "lockPlayerIdleShow": "电脑闲置时显示",
+  "lockPlayerIdleShowSubtitle": "在 Mosix 窗口中播放歌曲时显示，任何操作都会将其关闭。",
+  "lockPlayerIdleAfter": "多久后显示"
 }

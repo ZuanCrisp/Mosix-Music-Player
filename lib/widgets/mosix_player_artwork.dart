@@ -1,8 +1,10 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/player_artwork_video_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/routes/now_playing_route.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/widgets/motion_header_banner.dart';
 import 'package:mosix/widgets/player_artwork.dart';
@@ -43,10 +45,14 @@ class _MosixPlayerArtworkState extends ConsumerState<MosixPlayerArtwork> {
 
   @override
   Widget build(BuildContext context) {
+    // Material also uses this artwork on its full-screen cover. A Hero
+    // caught mid-flight can keep the previous song's widget and video URL.
+    final item = PlayerCoverFlight.active(context)
+        ? ref.watch(currentMediaItemProvider).value ?? widget.mediaItem
+        : widget.mediaItem;
     final cover = PlayerArtwork(
-      artUri: widget.mediaItem.artUri?.toString(),
-      trackAnimation:
-          widget.mediaItem.extras?['trackArtworkAnimation'] as String?,
+      artUri: item.artUri?.toString(),
+      trackAnimation: item.extras?['trackArtworkAnimation'] as String?,
       colorScheme: Theme.of(context).colorScheme,
       cacheWidth: PlayerArtwork.transitionCacheWidth(context),
       crossfade: widget.crossfade,
@@ -60,7 +66,8 @@ class _MosixPlayerArtworkState extends ConsumerState<MosixPlayerArtwork> {
             alignment: Alignment.topCenter,
             child: AspectRatio(aspectRatio: 1, child: cover),
           );
-    if (widget.mediaItem.extras?['trackArtwork'] == true ||
+    if (item.id != widget.mediaItem.id ||
+        item.extras?['trackArtwork'] == true ||
         MediaQuery.disableAnimationsOf(context) ||
         !ref.watch(settingsProvider.select((s) => s.motionArtworkEnabled))) {
       _shown.clear();

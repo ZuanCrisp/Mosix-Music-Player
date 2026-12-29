@@ -5,9 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
+import 'package:mosix/screens/repo/repo_actions.dart';
+import 'package:mosix/screens/repo/shelf/shelf_extension_page.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
+import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/top_bar_frost.dart' show desktopRowFrost;
 import 'package:mosix/widgets/album_detail_header.dart'
     show HeaderCircleButton, HeaderFilledButton, HeaderMetaItem, HeaderMetaRow;
 import 'package:mosix/widgets/desktop/detail_header.dart'
@@ -19,25 +23,37 @@ import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/widgets/extension_repo_card.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
-import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/extension_icon_image.dart';
 
-class ExtensionDetailsScreen extends ConsumerStatefulWidget {
+/// The page of an extension a repository offers, in the form the style gives
+/// it.
+class ExtensionDetailsScreen extends StatelessWidget {
   final RepoExtension extension;
 
   const ExtensionDetailsScreen({super.key, required this.extension});
 
   @override
-  ConsumerState<ExtensionDetailsScreen> createState() =>
-      _ExtensionDetailsScreenState();
+  Widget build(BuildContext context) => materialRefreshedLayout(context)
+      ? ShelfExtensionPage(id: extension.id, offer: extension)
+      : _OfferedExtensionPage(extension: extension);
 }
 
-class _ExtensionDetailsScreenState
-    extends ConsumerState<ExtensionDetailsScreen> {
+class _OfferedExtensionPage extends ConsumerStatefulWidget {
+  final RepoExtension extension;
+
+  const _OfferedExtensionPage({required this.extension});
+
+  @override
+  ConsumerState<_OfferedExtensionPage> createState() =>
+      _OfferedExtensionPageState();
+}
+
+class _OfferedExtensionPageState extends ConsumerState<_OfferedExtensionPage>
+    with RepoActions<_OfferedExtensionPage> {
   /// The repository picked to install from, while not installed.
   String? _installSource;
 
@@ -61,8 +77,11 @@ class _ExtensionDetailsScreenState
     final showRepository =
         storeState.hasMultipleRepositories || merged.sourceMissing;
 
-    final isDownloading = storeState.downloadingId == liveExtension.id;
+    final isDownloading = storeState.busyIds.contains(liveExtension.id);
     final colorScheme = Theme.of(context).colorScheme;
+    final noticePadding =
+        const EdgeInsets.fromLTRB(16, 0, 16, 16) +
+        EdgeInsets.symmetric(horizontal: wideListInset(context));
 
     if (context.isMosix && isDesktopPlatform) {
       return _buildDesktop(
@@ -74,7 +93,6 @@ class _ExtensionDetailsScreenState
         isDownloading: isDownloading,
       );
     }
-
     return MosixSettingsTheme(
       child: Scaffold(
         body: CustomScrollView(
@@ -84,9 +102,7 @@ class _ExtensionDetailsScreenState
             if (merged.sourceMissing)
               SliverToBoxAdapter(
                 child: Padding(
-                  padding:
-                      const EdgeInsets.fromLTRB(16, 0, 16, 16) +
-                      EdgeInsets.symmetric(horizontal: wideListInset(context)),
+                  padding: noticePadding,
                   child: ErrorCard(
                     key: const ValueKey('store-source-missing'),
                     error: canChangeSource
@@ -96,6 +112,23 @@ class _ExtensionDetailsScreenState
                   ),
                 ),
               ),
+<<<<<<< HEAD
+=======
+            // The store row warns about this too; say it before Install.
+            if (liveExtension.requiresNewerApp)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: noticePadding,
+                  child: ErrorCard(
+                    key: const ValueKey('store-requires-newer-app'),
+                    error: context.l10n.storeRequiresNewerApp(
+                      liveExtension.minAppVersion ?? '',
+                    ),
+                    colorScheme: colorScheme,
+                  ),
+                ),
+              ),
+>>>>>>> theirs
             _buildSectionHeader(
               context,
               context.l10n.aboutTitle,
@@ -213,6 +246,7 @@ class _ExtensionDetailsScreenState
             backgroundColor: Colors.transparent,
             surfaceTintColor: Colors.transparent,
             scrolledUnderElevation: 0,
+            flexibleSpace: desktopRowFrost(context),
             leadingWidth: 64,
             leading: Padding(
               padding: const EdgeInsetsDirectional.only(start: 8),
@@ -264,7 +298,7 @@ class _ExtensionDetailsScreenState
                 _DesktopInfoCell(
                   label: l10n.extensionUpdated,
                   value: ext.updatedAt.isNotEmpty
-                      ? _formatDate(context, ext.updatedAt)
+                      ? extensionDateLabel(context, ext.updatedAt)
                       : '-',
                 ),
                 _DesktopInfoCell(label: l10n.extensionId, value: ext.id),
@@ -608,7 +642,13 @@ class _ExtensionDetailsScreenState
                 const SizedBox(height: 24),
 
                 if (isDownloading)
-                  Center(child: AppLoadingIndicator(color: colorScheme.primary))
+                  // As tall as the button, so nothing below moves.
+                  SizedBox(
+                    height: 52,
+                    child: Center(
+                      child: AppLoadingIndicator(color: colorScheme.primary),
+                    ),
+                  )
                 else ...[
                   if (ext.hasUpdate)
                     ExpressiveButton(
@@ -801,7 +841,7 @@ class _ExtensionDetailsScreenState
               _MetadataRow(
                 label: context.l10n.extensionUpdated,
                 value: ext.updatedAt.isNotEmpty
-                    ? _formatDate(context, ext.updatedAt)
+                    ? extensionDateLabel(context, ext.updatedAt)
                     : '-',
                 colorScheme: colorScheme,
               ),
@@ -883,30 +923,6 @@ class _ExtensionDetailsScreenState
     );
   }
 
-  String _formatDate(BuildContext context, String dateStr) {
-    try {
-      final date = DateTime.parse(dateStr);
-      final now = DateTime.now();
-      final diff = now.difference(date);
-
-      if (diff.inDays == 0) {
-        return context.l10n.dateToday;
-      } else if (diff.inDays == 1) {
-        return context.l10n.dateYesterday;
-      } else if (diff.inDays < 7) {
-        return context.l10n.dateDaysAgo(diff.inDays);
-      } else if (diff.inDays < 30) {
-        return context.l10n.dateWeeksAgo((diff.inDays / 7).floor());
-      } else if (diff.inDays < 365) {
-        return context.l10n.dateMonthsAgo((diff.inDays / 30).floor());
-      } else {
-        return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-      }
-    } catch (_) {
-      return dateStr.split('T').first;
-    }
-  }
-
   IconData _getCategoryIcon(String category) {
     switch (category) {
       case 'metadata':
@@ -941,47 +957,10 @@ class _ExtensionDetailsScreenState
     }
   }
 
-  /// Picks another repository that lists the extension: an installed one
-  /// moves its pin (nothing is reinstalled), one not installed installs
-  /// from the picked repository.
-  Future<void> _changeRepository(RepoExtension ext) async {
-    await showAppChoiceSheet<String>(
-      context: context,
-      title: context.l10n.storeChangeRepoTooltip,
-      subtitle: ext.displayName,
-      selected: ext.registryUrl,
-      choices: [
-        for (final source in ext.sources)
-          AppChoice(
-            source.registryUrl,
-            Icons.link,
-            source.registryName.isEmpty
-                ? source.registryUrl
-                : source.registryName,
-            subtitle: 'v${source.version}',
-          ),
-      ],
-      onSelected: (url) async {
-        if (url == ext.registryUrl) return;
-        if (!ext.isInstalled) {
-          setState(() => _installSource = url);
-          return;
-        }
-        final l10n = context.l10n;
-        await ref
-            .read(repoProvider.notifier)
-            .changeExtensionSource(ext.id, url);
-        final name = ext.sourceEntry(url)?.registryName ?? url;
-        if (mounted) {
-          showAppSnackBar(
-            context,
-            content: Text(l10n.storeRepositoryChanged(ext.displayName, name)),
-            behavior: SnackBarBehavior.floating,
-          );
-        }
-      },
-    );
-  }
+  Future<void> _changeRepository(RepoExtension ext) => changeRepository(
+    ext,
+    onInstallSource: (url) => setState(() => _installSource = url),
+  );
 
   Future<void> _installExtension(RepoExtension ext) async {
     final success = await ref

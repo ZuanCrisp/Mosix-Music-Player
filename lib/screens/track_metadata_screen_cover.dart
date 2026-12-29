@@ -106,6 +106,26 @@ extension _TrackMetadataCover on _TrackMetadataScreenState {
     return cached;
   }
 
+  /// The file's cover as this page shows it, for the editor's first frame.
+  MetadataCoverPreview? get _embeddedCoverForEditor {
+    final path = _embeddedCoverPreviewPath;
+    if (path == null) return null;
+    final file = File(path).statSync();
+    if (file.type != FileSystemEntityType.file) return null;
+    return MetadataCoverPreview(
+      path: path,
+      tempDir: '',
+      details: switch (_embeddedCoverDimensions) {
+        final size? => (
+          width: size.width,
+          height: size.height,
+          bytes: file.size,
+        ),
+        null => null,
+      },
+    );
+  }
+
   Future<void> _refreshEmbeddedCoverPreview({bool force = false}) async {
     final generation = _metadataLoadGeneration;
     final cacheKey = _coverCacheKey;
@@ -115,9 +135,7 @@ extension _TrackMetadataCover on _TrackMetadataScreenState {
     if (!_fileExists) {
       await _invalidateEmbeddedCoverPreviewCacheForPath(cacheKey);
       await DownloadedEmbeddedCoverResolver.invalidate(sourcePath);
-      if (mounted &&
-          generation == _metadataLoadGeneration &&
-          sourcePath == cleanFilePath) {
+      if (_isCurrentSource(generation, sourcePath)) {
         setState(() {
           _embeddedCoverPreviewPath = null;
           _embeddedCoverDimensions = null;
@@ -158,9 +176,12 @@ extension _TrackMetadataCover on _TrackMetadataScreenState {
       }
     } catch (_) {}
 
-    if (!mounted ||
-        generation != _metadataLoadGeneration ||
-        sourcePath != cleanFilePath) {
+    if (!mounted || !_isCurrentSource(generation, sourcePath)) return;
+    // Most songs without embedded art already show their fallback. Finishing
+    // that lookup must not rebuild the whole page as its cover lands.
+    if (!force &&
+        _embeddedCoverPreviewPath == newPreviewPath &&
+        _embeddedCoverDimensions == newDimensions) {
       return;
     }
     // A song opened on its library cover changes to the file's own picture
@@ -168,24 +189,12 @@ extension _TrackMetadataCover on _TrackMetadataScreenState {
     // picture is there in the frame the cover lands or changes; otherwise
     // the cover blinks empty for a frame.
     if (newPreviewPath != null && newPreviewPath != oldPreviewPath) {
-      final cover = coverImageProvider(
+      await precacheMetadataCover(
+        context,
         newPreviewPath,
-        cacheWidth: coverCacheWidthForViewport(context),
+        waitForLocalCover: true,
       );
-      await Future.wait([
-        if (cover != null)
-          precacheImage(
-            cover,
-            context,
-            onError: (_, _) {},
-          ).timeout(const Duration(milliseconds: 400), onTimeout: () {}),
-        precacheMetadataBackdrop(context, newPreviewPath),
-      ]);
-      if (!mounted ||
-          generation != _metadataLoadGeneration ||
-          sourcePath != cleanFilePath) {
-        return;
-      }
+      if (!_isCurrentSource(generation, sourcePath)) return;
     }
 
     setState(() {
@@ -324,7 +333,9 @@ extension _TrackMetadataCover on _TrackMetadataScreenState {
           ? _localLibraryItem!.sampleRate
           : _downloadItem!.sampleRate);
   int? get _audioBitrate =>
-      _isLocalItem ? _localLibraryItem!.bitrate : _downloadItem?.bitrate;
+      readPositiveInt(_editedMetadata?['bitrate_kbps']) ??
+      _localLibraryItem?.bitrate ??
+      _downloadItem?.bitrate;
   String? get _storedAudioFormat =>
       _resolvedAudioFormat ??
       (_isLocalItem ? _localLibraryItem?.format : _downloadItem?.format);
@@ -334,9 +345,8 @@ extension _TrackMetadataCover on _TrackMetadataScreenState {
   String get _coverHeroTag =>
       widget.coverHeroTag ??
       (_isLocalItem ? 'cover_lib_$_itemId' : 'cover_$_itemId');
-  String? get _coverUrl => _isLocalItem
-      ? null
-      : highResCoverUrl(normalizeRemoteHttpUrl(_downloadItem!.coverUrl));
+  String? get _coverUrl =>
+      _isLocalItem ? null : metadataRemoteCoverUrl(_downloadItem!.coverUrl);
 
   String? get _localCoverPath =>
       normalizeOptionalString(_editedMetadata?['cover_path']?.toString()) ??

@@ -1,3 +1,5 @@
+import 'dart:ui' show Size;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/utils/desktop_platform.dart';
@@ -20,7 +22,7 @@ void main() {
     );
   });
 
-  test('a phone bar holds Settings or Radio, never more than five', () {
+  test('a bar holds Settings or Radio, never more than five', () {
     debugDesktopPlatformOverride = false;
     addTearDown(() => debugDesktopPlatformOverride = null);
     for (final mosix in [false, true]) {
@@ -43,6 +45,12 @@ void main() {
         }
       }
     }
+  });
+
+  test('the phone layout ends at a 600 dp shortest side', () {
+    expect(shellPhoneLayout(const Size(393, 851)), true);
+    expect(shellPhoneLayout(const Size(851, 393)), true);
+    expect(shellPhoneLayout(const Size(600, 960)), false);
   });
 
   test('desktop always lists Settings last', () {

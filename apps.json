@@ -7,12 +7,12 @@
       "name": "Mosix",
       "bundleIdentifier": "com.zuancrisp.mosix",
       "developerName": "ZuanCrisp",
-      "version": "5.5.5",
-      "versionDate": "2026-12-23",
-      "downloadURL": "https://github.com/ZuanCrisp/Mosix-Music-Player/releases/download/v5.5.5/Mosix-v5.5.5-ios-unsigned.ipa",
+      "version": "5.6.1",
+      "versionDate": "2026-12-29",
+      "downloadURL": "https://github.com/ZuanCrisp/Mosix-Music-Player/releases/download/v5.6.1/Mosix-v5.6.1-ios-unsigned.ipa",
       "localizedDescription": "Mosix is written in Flutter and uses installable extensions for metadata and audio downloads.",
       "iconURL": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/assets/images/logo.png",
-      "size": 37357293
+      "size": 41721898
     }
   ]
 }

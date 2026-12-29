@@ -14,6 +14,7 @@ import 'package:mosix/providers/library_counts_provider.dart';
 import 'package:mosix/providers/library_mixes_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/played_songs_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/home_tab.dart';
 import 'package:mosix/services/history_database.dart';
@@ -23,6 +24,7 @@ import 'package:mosix/services/library_row_mapper.dart';
 import 'package:mosix/services/listening_statistics.dart';
 import 'package:mosix/services/music_player_runtime.dart';
 import 'package:mosix/services/sqlite_helpers.dart' as sqlite;
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/file_access.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_riverpod/misc.dart' show Override, ProviderListenable;
@@ -243,6 +245,7 @@ List<Object?> _describe(List<HomeRepeatTrack> tracks) => [
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const paths = MethodChannel('plugins.flutter.io/path_provider');
+  const backend = MethodChannel('com.zuancrisp.mosix/backend');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
@@ -440,7 +443,119 @@ void main() {
     }
   });
 
+  for (final includeLocal in [true, false]) {
+    test('a list of the record keeps its songs in the Library, in order '
+        '(Local Library ${includeLocal ? 'on' : 'off'})', () async {
+      final probes = <String>[];
+      messenger.setMockMethodCallHandler(backend, (call) async {
+        if (call.method.startsWith('safExists')) probes.add(call.method);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(backend, null));
+      await HistoryDatabase.instance.upsertBatch([
+        _download('d0', _path('d0.flac')),
+      ]);
+      await _addScanned('s0', _path('s0.flac'));
+      // Played from outside the Library: it exists, but is not one of it.
+      await File(_path('outside0.flac')).writeAsString('audio');
+      final shown = ShownSongs([
+        for (final name in ['s0', 'outside0', 'gone', 'd0', 'document'])
+          ListeningTotal(
+            ListeningTrack(
+              key: name == 'document'
+                  ? 'content://music/1'
+                  : _path('$name.flac'),
+              title: name,
+              artist: 'Artist',
+              album: 'Album',
+            ),
+            60000,
+            1,
+          ),
+      ]);
+      final songs = await _container(
+        includeLocal: includeLocal,
+      ).read(shownSongsInLibraryProvider(shown).future);
+      expect(
+        [for (final song in songs) song.track.title],
+        [if (includeLocal) 's0', 'd0'],
+      );
+      expect(songs.every((song) => song.item != null), isTrue);
+      expect(probes, isEmpty);
+      expect(_ran('JOIN library_path_keys keys'), includeLocal ? 1 : 0);
+    });
+  }
+
   group('On Repeat', () {
+    test('outside files check each document once and retry unknowns', () async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(backend, (call) async {
+        if (!call.method.startsWith('safExists')) return null;
+        calls.add(call.method);
+        if (call.method == 'safExists') {
+          return (call.arguments as Map)['uri'] == 'content://music/unknown';
+        }
+        final uris = jsonDecode((call.arguments as Map)['uris_json'] as String);
+        expect(uris, [
+          'content://music/album.cue',
+          'content://music/unknown',
+          'content://music/gone',
+        ]);
+        return jsonEncode({
+          'content://music/album.cue': 'found',
+          'content://music/gone': 'missing',
+        });
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(backend, null));
+      const files = [
+        'album.cue#track01',
+        'album.cue#track02',
+        'unknown',
+        'gone',
+      ];
+      for (final (i, file) in files.indexed) {
+        await _played('content://music/$file', 100000 - i);
+      }
+      final container = _container(includeLocal: false);
+      final songs = await container.read(homeOnRepeatProvider.future);
+      expect(calls, ['safExistsBatch', 'safExists']);
+      expect(songs.map((song) => song.track.key), [
+        for (final file in files.take(3)) 'content://music/$file',
+      ]);
+    });
+
+    test(
+      'outside files on older bindings keep CUE positions and skip desktop',
+      () async {
+        // The document name itself ends in digits. Strip only the added track.
+        const source = 'content://music/sheet#track42';
+        final checks = <String>[];
+        messenger.setMockMethodCallHandler(backend, (call) async {
+          if (call.method == 'safExistsBatch') throw MissingPluginException();
+          if (call.method != 'safExists') return null;
+          final path = (call.arguments as Map)['uri'] as String;
+          checks.add(path);
+          return path == source;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(backend, null));
+        await _played('$source#track01', 100000);
+        await _played('$source#track02', 90000);
+        final phone = _container(includeLocal: false);
+        final songs = await phone.read(homeOnRepeatProvider.future);
+        expect(checks, [source]);
+        expect(songs.map((song) => song.track.key), [
+          '$source#track01',
+          '$source#track02',
+        ]);
+
+        debugDesktopPlatformOverride = true;
+        addTearDown(() => debugDesktopPlatformOverride = null);
+        final desktop = _container(includeLocal: false);
+        expect(await desktop.read(homeOnRepeatProvider.future), isEmpty);
+        expect(checks, [source]);
+      },
+    );
+
     /// Downloads, scanned files (one on an offline source), files outside
     /// the Library that exist or are gone, streams, songs never counted as
     /// played and equal listening times; more matches than the shelf holds.
@@ -567,6 +682,38 @@ void main() {
           _path('candidate-$index.flac'),
       ]);
       expect(_ran(_statisticsRead), 2);
+    });
+
+    test('songs that cannot play cost few reads and lookups', () async {
+      final now = DateTime.now();
+      final day = listeningDay(DateTime(now.year, now.month, now.day - 1));
+      String path(int index) => _path('server-off-$index.flac');
+      await writeListeningDeltas(
+        await ListeningStatisticsStore.instance.database,
+        [
+          for (var index = 0; index < 600; index++)
+            ListeningDelta(
+              day,
+              ListeningTrack(
+                key: path(index),
+                title: 'Song $index',
+                artist: 'Artist',
+                album: 'Album',
+              ),
+              1000000 - index * 1000,
+              1,
+            ),
+        ],
+      );
+      await File(path(599)).writeAsString('audio');
+      _statements.clear();
+      final container = _container(includeLocal: true);
+      container.listen(homeOnRepeatProvider, (_, _) {});
+      final tracks = await container.read(homeOnRepeatProvider.future);
+      expect(tracks.map((entry) => entry.track.key), [path(599)]);
+      // Pages of 40, 80, 160, 320 and an empty last one.
+      expect(_ran(_statisticsRead), 5);
+      expect(_lookupsRan(), lessThan(60));
     });
 
     test(

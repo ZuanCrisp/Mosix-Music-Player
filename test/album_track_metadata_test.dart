@@ -13,13 +13,16 @@ import 'package:mosix/providers/recent_access_provider.dart';
 import 'package:mosix/screens/album_screen.dart';
 import 'package:mosix/screens/home_tab.dart';
 import 'package:mosix/services/platform_bridge.dart';
+import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/album_description.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
+import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
 import 'package:mosix/widgets/disc_separator_chip.dart';
 import 'package:mosix/widgets/track_list_tile.dart';
 
+import 'support/page_back.dart';
 import 'support/tooltip_finder.dart';
 
 void main() {
@@ -124,7 +127,7 @@ void main() {
       );
       if (source == null) {
         // The catalog page keeps the resolved name with its cached songs.
-        await tester.pageBack();
+        await pageBack(tester);
         await tester.pumpAndSettle();
         await navigateToTrackAlbum(tester.element(find.text('Song')), song);
         await tester.pump();
@@ -250,7 +253,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(AlbumScreen), findsNothing);
-    expect(find.text('No tracks found'), findsOneWidget);
+    expect(find.text('No songs found'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
     expect(requests, 1);
     expect(tester.takeException(), isNull);
@@ -259,13 +262,91 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
+  testWidgets('a Material phone keeps the large title over the failure', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel('com.zuancrisp.mosix/backend');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'getProviderMetadata') return null;
+      return jsonEncode({
+        'album_info': {'name': 'Example Album', 'artists': 'Example Artist'},
+        'track_list': <Object>[],
+      });
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const ExtensionAlbumScreen(
+            extensionId: 'example-metadata',
+            albumId: 'example-album-phone',
+            albumName: 'Album',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AppSliverHeader), findsOneWidget);
+    expect(find.text('No songs found'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('a Material phone leads a failed album with plain words', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel('com.zuancrisp.mosix/backend');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    // No answer at all: the extension's own message must not come first.
+    messenger.setMockMethodCallHandler(channel, (call) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const ExtensionAlbumScreen(
+            extensionId: 'example-metadata',
+            albumId: 'example-album-failed',
+            albumName: 'Album',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // The shared notice leads with what failed and puts the advice under it.
+    expect(find.text("Couldn't open this album"), findsOneWidget);
+    expect(find.text('Check your connection and try again.'), findsOneWidget);
+    expect(find.textContaining('getProviderMetadata'), findsNothing);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   for (final mosix in [false, true]) {
     for (final discs in [1, 2]) {
       testWidgets('online album disc groups (Mosix: $mosix, discs: $discs)', (
         tester,
       ) async {
-        await tester.binding.setSurfaceSize(const Size(430, 1200));
-        addTearDown(() => tester.binding.setSurfaceSize(null));
+        tester.view.physicalSize = const Size(430, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
         backendMessenger.setMockMethodCallHandler(backendChannel, (call) async {
           if (call.method != 'getProviderMetadata') return null;
           return jsonEncode({
@@ -401,8 +482,9 @@ void main() {
     testWidgets('Material album quality badges: ${scenario.name}', (
       tester,
     ) async {
-      await tester.binding.setSurfaceSize(const Size(430, 1400));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.view.physicalSize = const Size(430, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
@@ -495,6 +577,7 @@ void main() {
       'name': 'Example Song',
       'artists': 'Example Artist',
       'album_name': 'Example Album',
+      'external_urls': 'https://music.example.org/tracks/song-1',
       'duration_ms': 180000,
       'track_number': 1,
       'genre': 'Example Genre',
@@ -559,6 +642,8 @@ void main() {
         .widget<TrackListTile>(find.byType(TrackListTile).first)
         .track;
     expect(albumTrack.id, searchTrack.id);
+    expect(albumTrack.externalUrl, 'https://music.example.org/tracks/song-1');
+    expect(albumTrack.externalUrl, searchTrack.externalUrl);
     expect(albumTrack.name, searchTrack.name);
     expect(albumTrack.genre, searchTrack.genre);
     expect(albumTrack.label, searchTrack.label);

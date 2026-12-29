@@ -41,6 +41,7 @@ void main() {
   });
 
   for (final mosix in [false, true]) {
+<<<<<<< HEAD
     testWidgets('Best timing first follows provider priority (Mosix: $mosix)', (
       tester,
     ) async {
@@ -106,6 +107,97 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+=======
+    testWidgets(
+      'Best timing first follows provider priority (Mosix: $mosix)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(430, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final container = ProviderContainer(
+          overrides: [
+            initialSettingsProvider.overrideWithValue(const AppSettings()),
+            extensionProvider.overrideWith(_Extensions.new),
+          ],
+        );
+        addTearDown(container.dispose);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: mosix
+                  ? MosixTheme.build(Brightness.dark)
+                  : AppTheme.light(),
+              locale: const Locale('en'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: const LyricsSettingsPage(
+                section: LyricsSettingsSection.sources,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final l10n = AppLocalizations.of(
+          tester.element(find.byType(LyricsSettingsPage)),
+        );
+        final row = find.byWidgetPredicate(
+          (widget) =>
+              widget is SettingsSwitchItem &&
+              widget.title == l10n.lyricsPreferBestTiming,
+        );
+        await tester.scrollUntilVisible(
+          row,
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        final priority = find.byWidgetPredicate(
+          (widget) =>
+              widget is SettingsItem &&
+              widget.title == l10n.lyricsProvidersTitle,
+        );
+        expect(
+          tester.getTopLeft(priority).dy,
+          lessThan(tester.getTopLeft(row).dy),
+        );
+        expect(tester.widget<SettingsSwitchItem>(row).value, isTrue);
+        // A phone says it in short.
+        expect(
+          find.text(
+            mosix
+                ? l10n.lyricsPreferBestTimingEnabled
+                : l10n.lyricsPreferBestTimingEnabledShort,
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text(l10n.lyricsPreferBestTiming));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(settingsProvider).lyricsPreferBestTiming,
+          isFalse,
+        );
+        expect(tester.widget<SettingsSwitchItem>(row).value, isFalse);
+        expect(
+          find.text(
+            mosix
+                ? l10n.lyricsPreferBestTimingDisabled
+                : l10n.lyricsPreferBestTimingDisabledShort,
+          ),
+          findsOneWidget,
+        );
+        expect(
+          container
+              .read(settingsProvider)
+              .lyricsFetchOptions['prefer_best_timing'],
+          isFalse,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+>>>>>>> theirs
 
     testWidgets('a greyed lyric line switch says why (Mosix: $mosix)', (
       tester,
@@ -129,7 +221,9 @@ void main() {
             locale: const Locale('en'),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
-            home: const LyricsSettingsPage(),
+            home: const LyricsSettingsPage(
+              section: LyricsSettingsSection.reading,
+            ),
           ),
         ),
       );
@@ -146,8 +240,13 @@ void main() {
           l10n.lyricsSettingNeedsSwitch(l10n.lyricsPlayerPreview),
         ),
       );
-      expect(tester.widget<SettingsSwitchItem>(translation).enabled, isFalse);
-      expect(reason, findsOneWidget);
+      if (mosix) {
+        expect(tester.widget<SettingsSwitchItem>(translation).enabled, isFalse);
+        expect(reason, findsOneWidget);
+      } else {
+        // A phone shows the row only once the lyric line is on.
+        expect(translation, findsNothing);
+      }
 
       container.read(settingsProvider.notifier).setPlayerShowLyricSnippet(true);
       await tester.pumpAndSettle();

@@ -12,9 +12,11 @@ import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/library_view_toggle.dart';
+import 'package:mosix/widgets/settings_group.dart' show materialRefreshedLayout;
 
 /// A Library artist: their albums, or every song of theirs, whichever view
-/// was chosen last on an artist.
+/// was chosen last on an artist. Material has the albums and the songs on
+/// one page.
 class LibraryArtistScreen extends ConsumerWidget {
   const LibraryArtistScreen({
     super.key,
@@ -34,6 +36,10 @@ class LibraryArtistScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Material shows both on one page.
+    if (materialRefreshedLayout(context)) {
+      return LibraryMixScreen.artist(artist: artist);
+    }
     final songs = ref.watch(
       settingsProvider.select((s) => s.libraryArtistShowsSongs),
     );
@@ -103,8 +109,8 @@ class LibraryArtistScreen extends ConsumerWidget {
   }
 }
 
-/// The Albums | Songs switch of a Library artist, with the link to the
-/// artist's page.
+/// The Albums | Songs switch of a Library artist in Mosix, with the link to
+/// the artist's page.
 class _ArtistToolbar extends ConsumerWidget {
   const _ArtistToolbar({required this.artist, required this.songs});
 

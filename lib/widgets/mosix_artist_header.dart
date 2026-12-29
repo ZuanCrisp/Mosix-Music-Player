@@ -4,6 +4,8 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassBackdropGroup;
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/cover_palette.dart';
@@ -14,6 +16,9 @@ import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/image_cache_utils.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/desktop/desktop_top_row.dart';
+import 'package:mosix/widgets/desktop/desktop_window.dart'
+    show desktopOwnTitleBarPlatform;
 import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 
 /// Share the same artwork-derived dark surface while loading and after the
@@ -211,7 +216,10 @@ class _MosixArtistSurfaceState extends State<MosixArtistSurface> {
         }
         final page = HeaderPalette(
           scheme: _innerTheme.colorScheme,
-          child: widget.child,
+          // Album pages have a group in their scaffold.
+          child: widget.neutralActions
+              ? widget.child
+              : _SharedBackdrop(child: widget.child),
         );
         return Theme(
           data: _innerTheme,
@@ -260,6 +268,19 @@ class _MosixArtistSurfaceState extends State<MosixArtistSurface> {
   }
 }
 
+/// Glass on an artist page reads what is behind it once, as an album page's
+/// does.
+class _SharedBackdrop extends StatelessWidget {
+  const _SharedBackdrop({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => isDesktopPlatform
+      ? child
+      : GlassBackdropGroup(child: BackdropGroup(child: child));
+}
+
 /// Portrait and centered identity from Mosix's MobileArtistView. Actions stay
 /// supplied by the screen so remote artists retain download/favorite behavior.
 class MosixArtistHeader extends StatelessWidget {
@@ -295,7 +316,12 @@ class MosixArtistHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => buildSlivers(context).single;
 
-  List<Widget> buildSlivers(BuildContext context) {
+  List<Widget> buildSlivers(BuildContext context) => [
+    for (final sliver in _slivers(context))
+      DesktopTopRow(trailing: 8, child: sliver),
+  ];
+
+  List<Widget> _slivers(BuildContext context) {
     final surface = Theme.of(context).colorScheme.surface;
     // The title dissolves in on the effects spring, and with reduced motion
     // as well.
@@ -408,6 +434,8 @@ class MosixArtistHeader extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   _ArtistCollapsingArtwork(surface: surface, child: artwork),
+                  if (desktopOwnTitleBarPlatform)
+                    DesktopWindowButtonShade(color: surface),
                   Align(
                     alignment: Alignment.bottomCenter,
                     child: Padding(
@@ -446,10 +474,14 @@ class MosixArtistHeader extends StatelessWidget {
                             const SizedBox(height: 16),
                             SizedBox(
                               height: 74,
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                spacing: 24,
-                                children: actions,
+                              // Apart from the toolbar, which they scroll
+                              // under and fade out behind.
+                              child: _SharedBackdrop(
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  spacing: 24,
+                                  children: actions,
+                                ),
                               ),
                             ),
                           ],
@@ -491,7 +523,10 @@ class MosixArtistHeader extends StatelessWidget {
       excludeSemantics: true,
       child: Image(
         image: ResizeImage(
-          cachedCoverImageProvider(logo),
+          cachedCoverImageProvider(
+            logo,
+            width: (logoSize.width * pixelRatio).ceil(),
+          ),
           width: (logoSize.width * pixelRatio).ceil(),
           height: (logoSize.height * pixelRatio).ceil(),
           policy: ResizeImagePolicy.fit,

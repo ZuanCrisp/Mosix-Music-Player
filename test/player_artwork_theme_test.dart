@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/app_localizations.dart';
+import 'package:mosix/models/download_item.dart';
 import 'package:mosix/models/track.dart';
+import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
@@ -14,9 +16,12 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/system_volume_provider.dart';
 import 'package:mosix/screens/now_playing_screen.dart';
 import 'package:mosix/theme/app_theme.dart';
+import 'package:mosix/theme/material_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/theme/player_artwork_theme.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/collection_scaffold.dart';
 import 'package:mosix/widgets/desktop/desktop_downloads_button.dart';
 import 'package:mosix/widgets/desktop/desktop_player_bar.dart';
 import 'package:mosix/widgets/expressive_playback_transport.dart';
@@ -126,6 +131,34 @@ void main() {
       await tester.pumpWidget(host(_coverA, AppTheme.light()));
       expect(shown(tester), red);
       expect(palette.requests, [_coverA]);
+    });
+
+    testWidgets('sheets and dialogs take the cover scheme in Material only', (
+      tester,
+    ) async {
+      palette.cached[_coverA] = red;
+      Future<ThemeData> under(ThemeData theme) async {
+        await tester.pumpWidget(host(_coverA, theme));
+        await tester.pumpAndSettle();
+        return Theme.of(tester.element(find.byKey(probe)));
+      }
+
+      final material = await under(AppTheme.light());
+      expect(
+        material.bottomSheetTheme.backgroundColor,
+        red.surfaceContainerLow,
+      );
+      expect(material.dialogTheme.backgroundColor, red.surfaceContainerHigh);
+      final mosix = MosixTheme.build(Brightness.light);
+      final scoped = await under(mosix);
+      expect(
+        scoped.bottomSheetTheme.backgroundColor,
+        mosix.bottomSheetTheme.backgroundColor,
+      );
+      expect(
+        scoped.dialogTheme.backgroundColor,
+        mosix.dialogTheme.backgroundColor,
+      );
     });
 
     testWidgets('a static row theme ignores tab visibility changes', (
@@ -244,6 +277,132 @@ void main() {
       await tester.pumpAndSettle();
       expect(shown(tester), theme.colorScheme);
     });
+
+    Future<SteadyPageRoute<void>> openCollection(
+      WidgetTester tester, {
+      MaterialMotionTier tier = MaterialMotionTier.mid,
+      String source = _coverA,
+    }) async {
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialMotionScope(
+          tier: tier,
+          child: MaterialApp(
+            navigatorKey: navigator,
+            theme: AppTheme.light(),
+            home: const SizedBox(),
+          ),
+        ),
+      );
+      final route = SteadyPageRoute<void>(
+        builder: (_) => CollectionTint(
+          source: source,
+          previewSource: _coverB,
+          child: const SizedBox(key: probe),
+        ),
+      );
+      unawaited(navigator.currentState!.push(route));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(route.entranceAnimation!.isAnimating, isTrue);
+      return route;
+    }
+
+    for (final tier in [MaterialMotionTier.low, MaterialMotionTier.mid]) {
+      testWidgets(
+        'a cold collection on ${tier.name} keeps its preview and starts '
+        'one palette job after the real entrance',
+        (tester) async {
+          palette.cached[_coverB] = green;
+          await openCollection(tester, tier: tier);
+          expect(palette.requests, isEmpty);
+          expect(shown(tester), green);
+          await tester.pumpAndSettle();
+          expect(palette.requests, [_coverA]);
+          palette.complete(_coverA, red);
+          await tester.pumpAndSettle();
+          expect(shown(tester), red);
+        },
+      );
+    }
+
+    testWidgets('leaving a cold collection cancels its deferred palette', (
+      tester,
+    ) async {
+      final route = await openCollection(tester);
+      route.navigator!.pop();
+      await tester.pumpAndSettle();
+      expect(palette.requests, isEmpty);
+    });
+
+    testWidgets('a warm collection uses its scheme during the entrance', (
+      tester,
+    ) async {
+      palette.cached[_coverA] = red;
+      await openCollection(tester);
+      expect(shown(tester), red);
+      await tester.pumpAndSettle();
+      expect(palette.requests, [_coverA]);
+    });
+
+    testWidgets('a fast device starts the collection palette immediately', (
+      tester,
+    ) async {
+      await openCollection(tester, tier: MaterialMotionTier.high);
+      expect(palette.requests, [_coverA]);
+      palette.complete(_coverA, red);
+      await tester.pump();
+      expect(shown(tester), red);
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a remote collection starts fetching its palette at once', (
+      tester,
+    ) async {
+      const image = 'https://example.invalid/cover.jpg';
+      await openCollection(tester, source: image);
+      expect(palette.requests, [image]);
+      palette.complete(image, red);
+      await tester.pumpAndSettle();
+      expect(shown(tester), red);
+    });
+
+    for (final tier in [MaterialMotionTier.low, MaterialMotionTier.high]) {
+      testWidgets(
+        'a page coming in on ${tier.name} takes new colours '
+        '${tier == MaterialMotionTier.low ? 'once it is there' : 'at once'}',
+        (tester) async {
+          final navigator = GlobalKey<NavigatorState>();
+          await tester.pumpWidget(
+            MaterialMotionScope(
+              tier: tier,
+              child: MaterialApp(
+                navigatorKey: navigator,
+                theme: AppTheme.light(),
+                home: const SizedBox(),
+              ),
+            ),
+          );
+          final route = MaterialPageRoute<void>(
+            builder: (_) => const PlayerArtworkTheme(
+              artUri: _coverA,
+              fadesSurfaceOnly: true,
+              child: SizedBox(key: probe),
+            ),
+          );
+          unawaited(navigator.currentState!.push(route));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 60));
+          palette.complete(_coverA, red);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 20));
+          expect(route.animation!.isAnimating, isTrue);
+          expect(shown(tester) == red, tier == MaterialMotionTier.high);
+          await tester.pumpAndSettle();
+          expect(shown(tester), red);
+        },
+      );
+    }
 
     testWidgets('a cover that changed while hidden swaps as the scope shows', (
       tester,
@@ -501,6 +660,7 @@ void main() {
         )
         .color;
 
+<<<<<<< HEAD
     Widget app(Widget home, {required bool mosix, Stream<MediaItem?>? items}) =>
         ProviderScope(
           overrides: [
@@ -535,6 +695,37 @@ void main() {
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: home,
+=======
+    Widget app(
+      Widget home, {
+      required bool mosix,
+      Stream<MediaItem?>? items,
+      List<DownloadItem> downloads = const [],
+    }) => ProviderScope(
+      overrides: [
+        currentMediaItemProvider.overrideWithBuild(
+          (ref, notifier) => items ?? Stream.value(track),
+        ),
+        playbackStateProvider.overrideWith(
+          (ref) => Stream.value(PlaybackState()),
+        ),
+        musicPlayerControllerProvider.overrideWithValue(_Controller()),
+        mosixLiquidGlassProvider.overrideWithValue(false),
+        downloadQueueLookupProvider.overrideWithValue(
+          DownloadQueueLookup.fromItems(downloads),
+        ),
+        backdropBlurEnabledProvider.overrideWithValue(false),
+        systemVolumeProvider.overrideWith((ref) => Stream.value(0.5)),
+        systemVolumeWriterProvider.overrideWithValue((value) async {}),
+        playerCollectionTrackProvider.overrideWith(
+          (ref, item) async => Track(
+            id: item.id,
+            name: item.title,
+            artistName: item.artist ?? '',
+            albumName: item.album ?? '',
+            duration: item.duration?.inSeconds ?? 0,
+            source: 'local',
+>>>>>>> theirs
           ),
         );
 
@@ -546,13 +737,26 @@ void main() {
         app(
           const Scaffold(bottomNavigationBar: DesktopPlayerBar()),
           mosix: false,
+          downloads: [
+            DownloadItem(
+              id: 'download',
+              track: Track(
+                id: 'download',
+                name: 'Download',
+                artistName: 'Artist',
+                albumName: 'Album',
+                duration: 180,
+              ),
+              service: 'example',
+              createdAt: DateTime(2026),
+            ),
+          ],
         ),
       );
       await tester.pumpAndSettle();
 
       final bar = find.byType(DesktopPlayerBar);
-      // Resting chrome keeps its container tier, now from the cover.
-      expect(barFill(tester), cover.surfaceContainer);
+      expect(barFill(tester), cover.surfaceContainerHigh);
       expect(Theme.of(tester.element(find.text('Song'))).colorScheme, cover);
       final transport = tester.widget<ExpressivePlaybackTransport>(
         find.descendant(
@@ -592,7 +796,7 @@ void main() {
         tester.element(find.byType(ExpressivePlaybackTransport)),
       ).colorScheme;
       expect(scheme(), cover);
-      expect(barFill(tester), cover.surfaceContainer);
+      expect(barFill(tester), cover.surfaceContainerHigh);
 
       items.add(track.copyWith(id: 'b', artUri: Uri.file(_coverB)));
       await tester.pump();
@@ -601,10 +805,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 48));
       expect(scheme(), red);
       final moving = barFill(tester);
-      expect(moving, isNot(cover.surfaceContainer));
-      expect(moving, isNot(red.surfaceContainer));
+      expect(moving, isNot(cover.surfaceContainerHigh));
+      expect(moving, isNot(red.surfaceContainerHigh));
       await tester.pumpAndSettle();
-      expect(barFill(tester), red.surfaceContainer);
+      expect(barFill(tester), red.surfaceContainerHigh);
     });
 
     testWidgets('the Material mini player takes the cover scheme', (

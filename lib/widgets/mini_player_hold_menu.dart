@@ -4,16 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/controllers/player_track_navigation.dart';
 import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/models/track.dart';
-import 'package:mosix/providers/library_collections_provider.dart';
-import 'package:mosix/providers/music_player_provider.dart';
-import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
 import 'package:mosix/widgets/mosix_player_actions_sheet.dart';
 import 'package:mosix/widgets/player_artwork.dart';
+import 'package:mosix/widgets/player_collection_actions.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_actions.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
-import 'package:mosix/widgets/playlist_picker_sheet.dart';
 import 'package:mosix/widgets/song_share_sheet.dart';
 
 /// The menu a held Mosix mini player opens: what is playing, over the
@@ -65,20 +61,9 @@ Future<void> showMiniPlayerHoldMenu(
     case 'open':
       onOpenPlayer();
     case 'favorite':
-      await _withTrack(
-        context,
-        ref,
-        mediaItem,
-        (track) =>
-            ref.read(libraryCollectionsProvider.notifier).toggleLoved(track),
-      );
+      await togglePlayerItemLoved(context, ref, mediaItem);
     case 'playlist':
-      await _withTrack(
-        context,
-        ref,
-        mediaItem,
-        (track) => showAddTrackToPlaylistSheet(context, ref, track),
-      );
+      await addPlayerItemToPlaylist(context, ref, mediaItem);
     case 'share':
       await showSongShare(
         context,
@@ -104,28 +89,6 @@ Future<void> showMiniPlayerHoldMenu(
       await openPlayerShow(context, ref, mediaItem);
     case 'book':
       openPlayerBook(context, ref, mediaItem);
-  }
-}
-
-/// Runs [act] on the Library's own record of [item], as the player does.
-Future<void> _withTrack(
-  BuildContext context,
-  WidgetRef ref,
-  MediaItem item,
-  Future<Object?> Function(Track track) act,
-) async {
-  try {
-    final provider = playerCollectionTrackProvider(item);
-    if (ref.read(provider).hasError) ref.invalidate(provider);
-    final track = await ref.read(provider.future);
-    if (!context.mounted) return;
-    await act(track);
-  } catch (error) {
-    if (!context.mounted) return;
-    showAppSnackBar(
-      context,
-      content: Text(context.l10n.snackbarError(context.friendlyError(error))),
-    );
   }
 }
 
@@ -156,12 +119,7 @@ class _MiniPlayerHoldMenu extends ConsumerWidget {
         groups: [mosixPlayerKindActions(context, ref, mediaItem, kind)],
       );
     }
-    final track = ref.watch(playerCollectionTrackProvider(mediaItem)).value;
-    final loved = ref.watch(
-      libraryCollectionsProvider.select(
-        (state) => track != null && state.isLoved(track),
-      ),
-    );
+    final loved = watchPlayerItemLoved(ref, mediaItem);
     final album = (mediaItem.album ?? '').trim();
     final artist = (mediaItem.artist ?? '').trim();
     return MosixContextMenu(

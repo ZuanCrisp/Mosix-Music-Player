@@ -6,7 +6,20 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassAccessibilityScope, LiquidGlassWidgets;
 import 'package:mosix/controllers/mosix_glass_warmup.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
+import 'package:mosix/providers/theme_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+
+/// Whether any Mosix glass here is a lens. The bar of a phone at the frosted
+/// level is one too, and a flat one becomes it with Full Liquid Glass.
+final mosixDrawsLensProvider = Provider<bool>(
+  (ref) => switch (ref.watch(mosixGlassLevelProvider)) {
+    MosixGlassLevel.liquid => true,
+    MosixGlassLevel.frosted => usesMosixPhoneGlassSettings,
+    MosixGlassLevel.flat =>
+      usesMosixPhoneGlassSettings &&
+          ref.watch(themeProvider.select((s) => s.mosixFullLiquidGlass)),
+  },
+);
 
 /// Starts the one-time preparation when the full glass theme is enabled,
 /// including switching to Mosix or enabling blur after the app has started.
@@ -22,8 +35,7 @@ class MosixGlassPreparation extends ConsumerWidget {
     );
     if (!MosixGlassWarmup.isReady &&
         context.isMosix &&
-        (usesMosixPhoneGlassSettings ||
-            ref.watch(mosixGlassLevelProvider) == MosixGlassLevel.liquid) &&
+        ref.watch(mosixDrawsLensProvider) &&
         MosixTheme.glassClarityOf(context) > 0.2 &&
         !contrastBlocked) {
       final view = View.maybeOf(context);

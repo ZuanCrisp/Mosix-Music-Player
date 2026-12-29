@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,11 +75,10 @@ void main() {
     bool mosix = false,
     Brightness brightness = Brightness.dark,
     MediaItem item = _item,
+    Size phone = const Size(400, 860),
     Future<void> Function(PlayerMetadataController metadata)? beforeBuild,
   }) async {
-    tester.view.physicalSize = desktop
-        ? const Size(1280, 900)
-        : const Size(400, 860);
+    tester.view.physicalSize = desktop ? const Size(1280, 900) : phone;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     debugDesktopPlatformOverride = desktop;
@@ -266,6 +266,42 @@ void main() {
     expect(metadata.lyrics.isEmpty, isTrue);
   });
 
+  testWidgets('playback within one line leaves its text fields alone', (
+    tester,
+  ) async {
+    await open(tester, '[00:01.00]One\n[00:02.00]Two');
+    // Start the clock after the sheet has subscribed to the broadcast.
+    playback.add(PlaybackState(updatePosition: const Duration(seconds: 12)));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextField);
+    final before = tester.widgetList<TextField>(fields).toList();
+    playback.add(PlaybackState(updatePosition: const Duration(seconds: 15)));
+    await tester.pumpAndSettle();
+    final slider = tester.widget<PlaybackSeekSlider>(
+      find.byType(PlaybackSeekSlider),
+    );
+    expect(slider.position, const Duration(seconds: 15));
+    final after = tester.widgetList<TextField>(fields).toList();
+    expect(after, hasLength(2));
+    expect(after.first, same(before.first));
+    expect(after.last, same(before.last));
+
+    // Seeking back across a timestamp still moves the playing highlight.
+    final first = find.text('00:01.00');
+    Color? fill() => tester
+        .widget<Material>(
+          find.ancestor(of: first, matching: find.byType(Material)).first,
+        )
+        .color;
+    expect(fill(), Colors.transparent);
+    playback.add(PlaybackState(updatePosition: const Duration(seconds: 1)));
+    await tester.pumpAndSettle();
+    expect(
+      fill(),
+      Theme.of(tester.element(first)).colorScheme.primaryContainer,
+    );
+  });
+
   testWidgets('Set time syncs plain lyrics line by line and saves them', (
     tester,
   ) async {
@@ -362,6 +398,89 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('lyrics-editor-save')));
     await tester.pumpAndSettle();
     expect(saved, ['[00:02.00]Two']);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final mosix in [false, true]) {
+    testWidgets('a chosen line takes its fill (Mosix: $mosix)', (tester) async {
+      await open(tester, 'First line\nSecond line', mosix: mosix);
+      final chips = find.text('--:--');
+      Color fill(int index) => tester
+          .widget<Material>(
+            find
+                .ancestor(
+                  of: chips.at(index),
+                  matching: find.byWidgetPredicate(
+                    (widget) =>
+                        widget is Material &&
+                        widget.shape is RoundedRectangleBorder,
+                  ),
+                )
+                .first,
+          )
+          .color!;
+      final scheme = Theme.of(tester.element(chips.first)).colorScheme;
+      await tester.tap(chips.at(1));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 40));
+      // Material eases the fill to the chosen line; Mosix swaps it.
+      if (mosix) {
+        expect(fill(1), scheme.secondaryContainer);
+      } else {
+        expect(fill(1), isNot(scheme.secondaryContainer));
+        expect(fill(1), isNot(scheme.surfaceContainerHighest));
+      }
+      await tester.pumpAndSettle();
+      expect(fill(1), scheme.secondaryContainer);
+      expect(fill(0), isNot(scheme.secondaryContainer));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final width in [400.0, 277.0]) {
+    testWidgets('Set time keeps its label $width dp wide', (tester) async {
+      await open(tester, 'First line', phone: Size(width, 640));
+      final setTime = find.byKey(const ValueKey('lyrics-editor-set-time'));
+      final play = findByTooltip('Play');
+      // A narrow window gives Set time a row above the round tools.
+      expect(
+        tester.getCenter(setTime).dy,
+        width < 300
+            ? lessThan(tester.getCenter(play).dy - 24)
+            : closeTo(tester.getCenter(play).dy, 1),
+      );
+      final label = find.descendant(
+        of: setTime,
+        matching: find.text('Set time'),
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('Save goes under Cancel where both do not fit', (tester) async {
+    await open(tester, 'First line');
+    final cancel = find.text('Cancel');
+    final save = find.text('Save');
+    // Side by side at the end of the sheet while there is room.
+    expect(tester.getCenter(save).dy, tester.getCenter(cancel).dy);
+    expect(tester.getRect(save).right, greaterThan(340));
+    expect(
+      tester.getRect(save).left,
+      greaterThan(tester.getRect(cancel).right),
+    );
+
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(save).top,
+      greaterThan(tester.getRect(cancel).bottom),
+    );
     expect(tester.takeException(), isNull);
   });
 

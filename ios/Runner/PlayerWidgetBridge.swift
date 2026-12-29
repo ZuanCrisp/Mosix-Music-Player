@@ -8,12 +8,14 @@ final class PlayerWidgetBridge {
     static let shared = PlayerWidgetBridge()
     private var channel: FlutterMethodChannel?
     private var ready = false
-    private var pending: [(UUID, String, CheckedContinuation<Bool, Never>)] = []
+    private let requests = FlutterRequests()
     private let writer = DispatchQueue(label: "com.zuancrisp.mosix.player-widget", qos: .utility)
     private var installedWidgetCount: Int?
     private var foregroundObserver: NSObjectProtocol?
     nonisolated(unsafe) private static var cachedState: PlayerWidgetState?
-    nonisolated(unsafe) private static var cachedEncoded: Data?
+    // The covers of the next songs; only `writer` touches their addresses.
+    nonisolated private static let covers = WidgetCovers(prefix: "next-", side: 180)
+    nonisolated(unsafe) private static var nextCovers: [String] = []
 
     func attach(_ messenger: FlutterBinaryMessenger) {
         let channel = FlutterMethodChannel(name: "com.zuancrisp.mosix/player_widget", binaryMessenger: messenger)
@@ -31,7 +33,7 @@ final class PlayerWidgetBridge {
             case "ready":
                 self.ready = true
                 result(nil)
-                self.flush()
+                self.requests.open(channel)
                 self.refreshInstalledWidgetCount()
             case "getInstalledWidgetCount":
                 self.refreshInstalledWidgetCount(result)
@@ -46,14 +48,31 @@ final class PlayerWidgetBridge {
                     result(nil)
                     return
                 }
-                let presentation = hasWidgets ? values : values.filter { $0.key != "artwork" }
-                self.writer.async {
+                let presentation = hasWidgets ? values : values.filter { $0.key != "artwork" && $0.key != "next" }
+                let writer = self.writer
+                writer.async {
+                    guard let directory = PlayerWidgetState.container else {
+                        DispatchQueue.main.async {
+                            result(FlutterError(code: "widget_group_unavailable", message: "Widget App Group is unavailable", details: nil))
+                        }
+                        return
+                    }
                     do {
-                        let changed = try Self.write(presentation)
+                        let (changed, playingChanged) = try Self.write(presentation, in: directory)
                         if hasWidgets && changed {
                             WidgetCenter.shared.reloadTimelines(ofKind: PlayerWidgetState.kind)
                         }
+                        if #available(iOS 18.0, *), playingChanged {
+                            ControlCenter.shared.reloadControls(ofKind: PlayerWidgetState.playbackControlKind)
+                        }
                         DispatchQueue.main.async { result(nil) }
+                        // The widget is up to date without them, and hears once more when all are there.
+                        Self.covers.load(Self.nextCovers) {
+                            writer.async {
+                                guard (try? Self.addCovers(in: directory)) == true else { return }
+                                WidgetCenter.shared.reloadTimelines(ofKind: PlayerWidgetState.kind)
+                            }
+                        }
                     } catch {
                         DispatchQueue.main.async {
                             result(FlutterError(code: "widget_update", message: error.localizedDescription, details: nil))
@@ -87,41 +106,11 @@ final class PlayerWidgetBridge {
 
     func perform(_ command: String) async -> Bool {
         guard ["play", "pause", "toggle", "previous", "next", "open"].contains(command) else { return false }
-        return await withCheckedContinuation { continuation in
-            let id = UUID()
-            pending.append((id, command, continuation))
-            flush()
-            Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
-                self?.finish(id, success: false)
-            }
-        }
+        return await requests.send("command", command)
     }
 
-    private var sent = Set<UUID>()
-
-    private func flush() {
-        guard ready, let channel else { return }
-        for (id, command, _) in pending where !sent.contains(id) {
-            sent.insert(id)
-            channel.invokeMethod("command", arguments: command) { [weak self] result in
-                self?.finish(id, success: result as? Bool == true)
-            }
-        }
-    }
-
-    private func finish(_ id: UUID, success: Bool) {
-        guard let index = pending.firstIndex(where: { $0.0 == id }) else { return }
-        let entry = pending.remove(at: index)
-        sent.remove(id)
-        entry.2.resume(returning: success)
-    }
-
-    nonisolated private static func write(_ values: [String: Any]) throws -> Bool {
-        guard let directory = PlayerWidgetState.container else {
-            throw NSError(domain: "PlayerWidget", code: 1, userInfo: [NSLocalizedDescriptionKey: "Widget App Group is unavailable"])
-        }
-        let previous = cachedState ?? PlayerWidgetState.read()
+    nonisolated private static func write(_ values: [String: Any], in directory: URL) throws -> (changed: Bool, playingChanged: Bool) {
+        let previous = cachedState ?? PlayerWidgetState.read(in: directory)
         var state = PlayerWidgetState()
         state.id = values["id"] as? String ?? ""
         state.title = values["title"] as? String ?? ""
@@ -133,25 +122,39 @@ final class PlayerWidgetBridge {
         state.canNext = values["canNext"] as? Bool ?? false
         state.background = (values["background"] as? NSNumber)?.uint32Value ?? state.background
         state.artworkKey = values["artworkKey"] as? String ?? ""
+        func number(_ key: String) -> Double { (values[key] as? NSNumber)?.doubleValue ?? 0 }
+        state.duration = max(0, number("duration") / 1000)
+        state.position = max(0, number("position") / 1000)
+        state.positionAt = number("positionAt") / 1000
+        state.speed = number("speed")
+        state.shape = values["shape"] as? String ?? ""
+        let next = (values["next"] as? [[String: Any]] ?? []).prefix(4)
+        state.next = next.map {
+            PlayerWidgetState.Song(title: $0["title"] as? String ?? "", artist: $0["artist"] as? String ?? "")
+        }
+        let sources = next.map { $0["cover"] as? String ?? "" }
+        dress(&state.next, with: sources, knowing: previous.next, in: directory)
+        if sources != nextCovers {
+            // The widget may still be drawing the covers of the last songs.
+            covers.keep(Set(sources + nextCovers))
+            nextCovers = sources
+        }
         var wroteArtwork = false
         if !state.artworkKey.isEmpty {
-            if state.artworkKey == previous.artworkKey, let previousURL = previous.artworkURL,
+            if state.artworkKey == previous.artworkKey,
+               let previousURL = PlayerWidgetState.file(previous.artworkName, in: directory),
                FileManager.default.fileExists(atPath: previousURL.path) {
                 state.artworkName = previous.artworkName
+                state.tone = previous.tone ?? (try? Data(contentsOf: previousURL)).flatMap { CoverTone($0) }
             } else if let artwork = values["artwork"] as? FlutterStandardTypedData {
                 state.artworkName = "cover-\(UUID().uuidString).png"
                 try artwork.data.write(to: directory.appendingPathComponent(state.artworkName), options: .atomic)
+                state.tone = CoverTone(artwork.data)
                 wroteArtwork = true
             }
         }
-        let encoded = try JSONEncoder().encode(state)
-        if !wroteArtwork, let last = cachedEncoded, last == encoded {
-            return false
-        }
-        try encoded.write(to: directory.appendingPathComponent("player.json"), options: .atomic)
-        cachedState = state
-        cachedEncoded = encoded
-        // Only sweep old cover images when a new artwork file was actually written.
+        if state == cachedState { return (false, false) }
+        try save(state, in: directory)
         if wroteArtwork {
             for url in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
                 if url.lastPathComponent.hasPrefix("cover-"), url.pathExtension == "png",
@@ -160,6 +163,36 @@ final class PlayerWidgetBridge {
                 }
             }
         }
+        return (true, state.playing != previous.playing)
+    }
+
+    nonisolated private static func save(_ state: PlayerWidgetState, in directory: URL) throws {
+        try JSONEncoder().encode(state).write(to: directory.appendingPathComponent("player.json"), options: .atomic)
+        cachedState = state
+    }
+
+    /// Adds the covers that have come since; false when nothing changed.
+    nonisolated private static func addCovers(in directory: URL) throws -> Bool {
+        guard var state = cachedState, state.next.count == nextCovers.count else { return false }
+        dress(&state.next, with: nextCovers, knowing: state.next, in: directory)
+        guard state != cachedState else { return false }
+        try save(state, in: directory)
         return true
+    }
+
+    /// Names the cover files that exist; `known` songs bring theirs from an
+    /// earlier run of the app.
+    nonisolated private static func dress(
+        _ songs: inout [PlayerWidgetState.Song], with sources: [String], knowing known: [PlayerWidgetState.Song], in directory: URL
+    ) {
+        for (index, source) in sources.enumerated() where !source.isEmpty {
+            let name = covers.name(source)
+            if let cover = covers.cover(source) {
+                (songs[index].cover, songs[index].tone) = (cover.name, cover.tone)
+            } else if let song = known.first(where: { $0.cover == name }),
+                      FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) {
+                (songs[index].cover, songs[index].tone) = (song.cover, song.tone)
+            }
+        }
     }
 }

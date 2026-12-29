@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoIcons, CupertinoTextField;
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
@@ -17,6 +19,7 @@ import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/repo_provider.dart';
 import 'package:mosix/controllers/extension_action_forms.dart';
 import 'package:mosix/controllers/extension_auth_launcher.dart';
+import 'package:mosix/screens/repo/shelf/shelf_extension_page.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/utils/extension_country_name.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
@@ -24,43 +27,47 @@ import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
+import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/extension_health.dart';
 import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 import 'package:mosix/widgets/extension_icon_image.dart';
 
 part 'extension_detail_page_widgets.dart';
 
-class ExtensionDetailPage extends ConsumerStatefulWidget {
+/// The page of an installed extension, in the form the style gives it.
+class ExtensionDetailPage extends StatelessWidget {
   final String extensionId;
 
   const ExtensionDetailPage({super.key, required this.extensionId});
 
   @override
-  ConsumerState<ExtensionDetailPage> createState() =>
-      _ExtensionDetailPageState();
+  Widget build(BuildContext context) => materialRefreshedLayout(context)
+      ? ShelfExtensionPage(id: extensionId)
+      : _InstalledExtensionPage(extensionId: extensionId);
 }
 
-class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
-  Map<String, dynamic> _settings = {};
-  bool _isLoadingSettings = true;
+class _InstalledExtensionPage extends ConsumerStatefulWidget {
+  final String extensionId;
+
+  const _InstalledExtensionPage({required this.extensionId});
+
+  @override
+  ConsumerState<_InstalledExtensionPage> createState() =>
+      _InstalledExtensionPageState();
+}
+
+class _InstalledExtensionPageState
+    extends ConsumerState<_InstalledExtensionPage> {
   bool _isRefreshingHealth = false;
+
+  /// The extension last seen, kept on the page while it leaves after Remove.
+  Extension? _lastSeen;
 
   @override
   void initState() {
     super.initState();
-    _loadSettings();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refreshHealth();
-    });
-  }
-
-  Future<void> _loadSettings() async {
-    final settings = await ref
-        .read(extensionProvider.notifier)
-        .getExtensionSettings(widget.extensionId);
-    setState(() {
-      _settings = settings;
-      _isLoadingSettings = false;
     });
   }
 
@@ -87,22 +94,88 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
   @override
   Widget build(BuildContext context) {
     final extState = ref.watch(extensionProvider);
-    final extension = extState.extensions.firstWhere(
-      (e) => e.id == widget.extensionId,
-      orElse: () => const Extension(
-        id: '',
-        name: '',
-        displayName: 'Unknown',
-        version: '0.0.0',
-        description: '',
-        enabled: false,
-        status: 'error',
-      ),
-    );
+    _lastSeen =
+        extState.extensions
+            .where((e) => e.id == widget.extensionId)
+            .firstOrNull ??
+        _lastSeen;
+    final extension =
+        _lastSeen ??
+        const Extension(
+          id: '',
+          name: '',
+          displayName: 'Unknown',
+          version: '0.0.0',
+          description: '',
+          enabled: false,
+          status: 'error',
+        );
 
     final colorScheme = Theme.of(context).colorScheme;
     final hasError = extension.status == 'error';
     final healthStatus = extState.healthStatuses[extension.id];
+    final capabilities = [
+      _CapabilityItem(
+        icon: Icons.search,
+        title: context.l10n.extensionMetadataProvider,
+        enabled: extension.hasMetadataProvider,
+      ),
+      _CapabilityItem(
+        icon: Icons.download,
+        title: context.l10n.extensionDownloadProvider,
+        enabled: extension.hasDownloadProvider,
+      ),
+      _CapabilityItem(
+        icon: Icons.lyrics,
+        title: context.l10n.extensionLyricsProvider,
+        enabled: extension.hasLyricsProvider,
+      ),
+      _CapabilityItem(
+        icon: Icons.manage_search,
+        title: context.l10n.extensionsSearchProvider,
+        enabled: extension.hasCustomSearch,
+        subtitle: extension.searchBehavior?.placeholder,
+      ),
+      _CapabilityItem(
+        icon: Icons.compare_arrows,
+        title: context.l10n.extensionCustomTrackMatching,
+        enabled: extension.hasCustomMatching,
+        subtitle: extension.trackMatching?.strategy != null
+            ? context.l10n.extensionStrategy(extension.trackMatching!.strategy!)
+            : null,
+      ),
+      _CapabilityItem(
+        icon: Icons.auto_fix_high,
+        title: context.l10n.extensionPostProcessing,
+        enabled: extension.hasPostProcessing,
+        subtitle: extension.postProcessing?.hooks.isNotEmpty == true
+            ? context.l10n.extensionHooksAvailable(
+                extension.postProcessing!.hooks.length,
+              )
+            : null,
+      ),
+      _CapabilityItem(
+        icon: Icons.link,
+        title: context.l10n.extensionUrlHandler,
+        enabled: extension.hasURLHandler,
+        subtitle: extension.urlHandler?.patterns.isNotEmpty == true
+            ? context.l10n.extensionPatternsCount(
+                extension.urlHandler!.patterns.length,
+              )
+            : null,
+      ),
+      _CapabilityItem(
+        icon: Icons.monitor_heart_outlined,
+        title: context.l10n.extensionServiceHealth,
+        enabled: extension.hasServiceHealth,
+        subtitle: extension.hasServiceHealth
+            ? context.l10n.extensionHealthChecksConfigured(
+                extension.serviceHealth.length,
+              )
+            : null,
+        showDivider: false,
+      ),
+    ];
 
     return MosixSettingsTheme(
       child: PopScope(
@@ -252,17 +325,12 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
                             Divider(
                               color: MosixTheme.metadataDividerColor(context),
                             ),
+                          // The version stands under the name, so no
+                          // row repeats it.
                           _InfoRow(
                             label: context.l10n.extensionId,
                             value: extension.id,
                           ),
-                          if (!context.isMosix)
-                            _InfoRow(
-                              label: context.l10n.extensionsVersion(
-                                extension.version,
-                              ),
-                              value: '',
-                            ),
                           if (hasError && extension.errorMessage != null)
                             _InfoRow(
                               label: context.l10n.extensionError,
@@ -285,37 +353,7 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
                     title: context.l10n.extensionSettings,
                   ),
                 ),
-                if (_isLoadingSettings)
-                  const SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.all(32),
-                      child: Center(child: AppLoadingIndicator()),
-                    ),
-                  )
-                else
-                  SliverToBoxAdapter(
-                    child: SettingsGroup(
-                      glass: true,
-                      connected: true,
-                      children: extension.settings.asMap().entries.map((entry) {
-                        final index = entry.key;
-                        final setting = entry.value;
-                        return _SettingItem(
-                          key: ValueKey(setting.key),
-                          countryOptions:
-                              setting.key ==
-                              extension.homeFeedRegionSetting?.key,
-                          setting: setting,
-                          value: _settings[setting.key] ?? setting.defaultValue,
-                          showDivider: index < extension.settings.length - 1,
-                          onChanged: (value) =>
-                              _updateSetting(setting.key, value),
-                          extensionId: widget.extensionId,
-                          onActionPayload: _handleExtensionActionPayload,
-                        );
-                      }).toList(),
-                    ),
-                  ),
+                SliverToBoxAdapter(child: ExtensionOptions(extension)),
               ],
 
               if (extension.hasServiceHealth)
@@ -407,77 +445,14 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
                 title: context.l10n.extensionCapabilities,
                 glass: true,
                 connected: true,
-                children: [
-                  _CapabilityItem(
-                    icon: Icons.search,
-                    title: context.l10n.extensionMetadataProvider,
-                    enabled: extension.hasMetadataProvider,
-                  ),
-                  _CapabilityItem(
-                    icon: Icons.download,
-                    title: context.l10n.extensionDownloadProvider,
-                    enabled: extension.hasDownloadProvider,
-                  ),
-                  _CapabilityItem(
-                    icon: Icons.lyrics,
-                    title: context.l10n.extensionLyricsProvider,
-                    enabled: extension.hasLyricsProvider,
-                  ),
-                  _CapabilityItem(
-                    icon: Icons.manage_search,
-                    title: context.l10n.extensionsSearchProvider,
-                    enabled: extension.hasCustomSearch,
-                    subtitle: extension.searchBehavior?.placeholder,
-                  ),
-                  _CapabilityItem(
-                    icon: Icons.compare_arrows,
-                    title: context.l10n.extensionCustomTrackMatching,
-                    enabled: extension.hasCustomMatching,
-                    subtitle: extension.trackMatching?.strategy != null
-                        ? context.l10n.extensionStrategy(
-                            extension.trackMatching!.strategy!,
-                          )
-                        : null,
-                  ),
-                  _CapabilityItem(
-                    icon: Icons.auto_fix_high,
-                    title: context.l10n.extensionPostProcessing,
-                    enabled: extension.hasPostProcessing,
-                    subtitle: extension.postProcessing?.hooks.isNotEmpty == true
-                        ? context.l10n.extensionHooksAvailable(
-                            extension.postProcessing!.hooks.length,
-                          )
-                        : null,
-                  ),
-                  _CapabilityItem(
-                    icon: Icons.link,
-                    title: context.l10n.extensionUrlHandler,
-                    enabled: extension.hasURLHandler,
-                    subtitle: extension.urlHandler?.patterns.isNotEmpty == true
-                        ? context.l10n.extensionPatternsCount(
-                            extension.urlHandler!.patterns.length,
-                          )
-                        : null,
-                  ),
-                  _CapabilityItem(
-                    icon: Icons.monitor_heart_outlined,
-                    title: context.l10n.extensionServiceHealth,
-                    enabled: extension.hasServiceHealth,
-                    subtitle: extension.hasServiceHealth
-                        ? context.l10n.extensionHealthChecksConfigured(
-                            extension.serviceHealth.length,
-                          )
-                        : null,
-                    showDivider: false,
-                  ),
-                ],
+                children: capabilities,
               ),
 
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: AppDialogAction(
-                    onPressed: () => _confirmRemove(context),
+                    onPressed: _remove,
                     isDestructive: true,
                     outlined: true,
                     style: OutlinedButton.styleFrom(
@@ -511,6 +486,137 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
     );
   }
 
+  Future<void> _remove() async {
+    if (await confirmRemoveExtension(context, ref, widget.extensionId) &&
+        mounted) {
+      Navigator.pop(context);
+    }
+  }
+}
+
+/// Removes the extension called [id] once the listener agrees, and says how
+/// that went. True when it is gone.
+Future<bool> confirmRemoveExtension(
+  BuildContext context,
+  WidgetRef ref,
+  String id,
+) async {
+  final confirmed = await showAppConfirmDialog(
+    context,
+    title: context.l10n.dialogRemoveExtension,
+    message: context.l10n.dialogRemoveExtensionMessage,
+    confirmLabel: context.l10n.dialogRemove,
+    cancelIsDefault: true,
+    destructive: true,
+    confirmStyle: FilledButton.styleFrom(
+      backgroundColor: Theme.of(context).colorScheme.error,
+    ),
+  );
+  if (!confirmed || !context.mounted) return false;
+  final name =
+      ref
+          .read(extensionProvider)
+          .extensions
+          .where((e) => e.id == id)
+          .firstOrNull
+          ?.displayName ??
+      id;
+  final removed = await ref
+      .read(extensionProvider.notifier)
+      .removeExtension(id);
+  if (!context.mounted) return removed;
+  final l10n = context.l10n;
+  if (removed) {
+    unawaited(ref.read(repoProvider.notifier).refresh());
+  }
+  showAppSnackBar(
+    context,
+    content: Text(
+      removed
+          ? l10n.extensionRemoved(name)
+          : l10n.extensionRemoveFailed(
+              name,
+              context.friendlyError(ref.read(extensionProvider).error),
+            ),
+    ),
+  );
+  return removed;
+}
+
+/// The options an extension brings of its own, as one group of rows.
+class ExtensionOptions extends ConsumerStatefulWidget {
+  const ExtensionOptions(this.extension, {super.key, this.margin});
+
+  final Extension extension;
+  final EdgeInsetsGeometry? margin;
+
+  @override
+  ConsumerState<ExtensionOptions> createState() => _ExtensionOptionsState();
+}
+
+class _ExtensionOptionsState extends ConsumerState<ExtensionOptions> {
+  Map<String, dynamic> _settings = {};
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final settings = await ref
+        .read(extensionProvider.notifier)
+        .getExtensionSettings(widget.extension.id);
+    if (!mounted) return;
+    setState(() {
+      _settings = settings;
+      _isLoading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final extension = widget.extension;
+    final fade = AppMotion.effects(
+      context,
+      const AppMotionSpec(Duration(milliseconds: 150), Curves.easeOut),
+    );
+    // The rows keep their room while their values are read, unseen, so
+    // nothing below moves and no switch shows a value it does not have.
+    return IgnorePointer(
+      ignoring: _isLoading,
+      child: ExcludeFocus(
+        excluding: _isLoading,
+        child: AnimatedOpacity(
+          opacity: _isLoading ? 0 : 1,
+          duration: fade.duration,
+          curve: fade.curve,
+          child: SettingsGroup(
+            key: ValueKey(_isLoading),
+            margin: widget.margin,
+            glass: true,
+            connected: true,
+            children: [
+              for (final (index, setting) in extension.settings.indexed)
+                _SettingItem(
+                  key: ValueKey(setting.key),
+                  countryOptions:
+                      setting.key == extension.homeFeedRegionSetting?.key,
+                  setting: setting,
+                  value: _settings[setting.key] ?? setting.defaultValue,
+                  showDivider: index < extension.settings.length - 1,
+                  onChanged: (value) => _updateSetting(setting.key, value),
+                  extensionId: extension.id,
+                  onActionPayload: _handleExtensionActionPayload,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _updateSetting(String key, dynamic value) async {
     final previous = Map<String, dynamic>.of(_settings);
     setState(() {
@@ -518,15 +624,19 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
     });
     final saved = await ref
         .read(extensionProvider.notifier)
-        .setExtensionSettings(widget.extensionId, _settings);
+        .setExtensionSettings(widget.extension.id, _settings);
     if (saved || !mounted) return;
     // Show the value that is actually kept, and why the new one was not.
     setState(() => _settings = previous);
+    _saySettingNotSaved(key);
+  }
+
+  void _saySettingNotSaved(String key) {
     final label =
         ref
             .read(extensionProvider)
             .extensions
-            .where((e) => e.id == widget.extensionId)
+            .where((e) => e.id == widget.extension.id)
             .firstOrNull
             ?.settings
             .where((s) => s.key == key)
@@ -557,56 +667,64 @@ class _ExtensionDetailPageState extends ConsumerState<ExtensionDetailPage> {
     if (partial.isEmpty) return;
     final merged = Map<String, dynamic>.from(_settings);
     merged.addAll(partial);
-    await ref
+    final saved = await ref
         .read(extensionProvider.notifier)
-        .setExtensionSettings(widget.extensionId, merged);
-    if (mounted) {
+        .setExtensionSettings(widget.extension.id, merged);
+    if (!mounted) return;
+    if (saved) {
       setState(() => _settings = merged);
+    } else {
+      _saySettingNotSaved(partial.keys.first);
     }
   }
+}
 
-  Future<void> _confirmRemove(BuildContext context) async {
-    final confirmed = await showAppConfirmDialog(
-      context,
-      title: context.l10n.dialogRemoveExtension,
-      message: context.l10n.dialogRemoveExtensionMessage,
-      confirmLabel: context.l10n.dialogRemove,
-      cancelIsDefault: true,
-      destructive: true,
-      confirmStyle: FilledButton.styleFrom(
-        backgroundColor: Theme.of(context).colorScheme.error,
-      ),
-    );
+/// Every service of [health] under its own name, as rows of a group.
+List<Widget> extensionCheckRows(ExtensionHealthStatus health) => [
+  for (final check in health.checks)
+    _HealthCheckItem(check: check, showDivider: false),
+];
 
-    if (confirmed && mounted) {
-      final name =
-          ref
-              .read(extensionProvider)
-              .extensions
-              .where((e) => e.id == widget.extensionId)
-              .firstOrNull
-              ?.displayName ??
-          widget.extensionId;
-      final success = await ref
-          .read(extensionProvider.notifier)
-          .removeExtension(widget.extensionId);
-      if (!mounted) return;
-      final l10n = this.context.l10n;
-      if (!success) {
-        showAppSnackBar(
-          this.context,
-          content: Text(
-            l10n.extensionRemoveFailed(
-              name,
-              this.context.friendlyError(ref.read(extensionProvider).error),
+/// What else an extension brings with it, each under a name of its own: the
+/// links it opens, the qualities it has and what it does to finished files.
+List<(String, List<Widget>)> extensionExtras(
+  BuildContext context,
+  Extension extension,
+) {
+  final l10n = context.l10n;
+  final patterns = extension.urlHandler?.patterns ?? const [];
+  final hooks = extension.postProcessing?.hooks ?? const [];
+  final qualities = extension.qualityOptions;
+  return [
+    if (extension.hasDownloadProvider && qualities.isNotEmpty)
+      (
+        l10n.extensionQualityOptions,
+        [
+          for (final (index, quality) in qualities.indexed)
+            _QualityOptionItem(
+              quality: quality,
+              showDivider: index < qualities.length - 1,
             ),
-          ),
-        );
-        return;
-      }
-      ref.read(repoProvider.notifier).refresh();
-      showAppSnackBar(this.context, content: Text(l10n.extensionRemoved(name)));
-      Navigator.pop(this.context);
-    }
-  }
+        ],
+      ),
+    if (extension.hasPostProcessing && hooks.isNotEmpty)
+      (
+        l10n.extensionPostProcessingHooks,
+        [
+          for (final (index, hook) in hooks.indexed)
+            _PostProcessingHookItem(
+              hook: hook,
+              showDivider: index < hooks.length - 1,
+            ),
+        ],
+      ),
+    if (extension.hasURLHandler && patterns.isNotEmpty)
+      (
+        l10n.extensionUrlHandler,
+        [
+          for (final pattern in patterns)
+            SettingsItem(icon: Icons.language, title: pattern),
+        ],
+      ),
+  ];
 }

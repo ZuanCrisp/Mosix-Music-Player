@@ -47,7 +47,8 @@ class _SpectrogramView extends StatelessWidget {
     );
     final channelLabels = [
       l10n.audioAnalysisChannels,
-      for (var channel = 0; channel < channels; channel++) 'Ch ${channel + 1}',
+      for (var channel = 0; channel < channels; channel++)
+        l10n.audioAnalysisChannelNumber(channel + 1),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -167,34 +168,41 @@ class _SpectrogramView extends StatelessWidget {
                     child: channels > 1
                         ? SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                AppChoiceChip(
-                                  singleChoice: true,
-                                  label: Text(
-                                    context.l10n.audioAnalysisChannels,
-                                  ),
-                                  selected: selectedChannel < 0,
-                                  onSelected: channelLoading
-                                      ? null
-                                      : (_) => onChannelChanged(-1),
-                                ),
-                                for (
-                                  var channel = 0;
-                                  channel < channels;
-                                  channel++
-                                ) ...[
-                                  const SizedBox(width: 6),
+                            // One channel at a time: the selection travels.
+                            child: AppChoiceChipGroup(
+                              child: Row(
+                                children: [
                                   AppChoiceChip(
                                     singleChoice: true,
-                                    label: Text('Ch ${channel + 1}'),
-                                    selected: selectedChannel == channel,
+                                    label: Text(
+                                      context.l10n.audioAnalysisChannels,
+                                    ),
+                                    selected: selectedChannel < 0,
                                     onSelected: channelLoading
                                         ? null
-                                        : (_) => onChannelChanged(channel),
+                                        : (_) => onChannelChanged(-1),
                                   ),
+                                  for (
+                                    var channel = 0;
+                                    channel < channels;
+                                    channel++
+                                  ) ...[
+                                    const SizedBox(width: 6),
+                                    AppChoiceChip(
+                                      singleChoice: true,
+                                      label: Text(
+                                        context.l10n.audioAnalysisChannelNumber(
+                                          channel + 1,
+                                        ),
+                                      ),
+                                      selected: selectedChannel == channel,
+                                      onSelected: channelLoading
+                                          ? null
+                                          : (_) => onChannelChanged(channel),
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           )
                         : const SizedBox.shrink(),
@@ -473,6 +481,64 @@ String audioSpectrogramExportBaseName(String filePath, {String? exportName}) {
   name = name.split(RegExp(r'[/\\:]')).last;
   final stem = sanitize(p.basenameWithoutExtension(name));
   return stem.isEmpty ? 'audio' : stem;
+}
+
+/// Renders the spectrogram with its axes and legend, then asks where to
+/// save it: the save panel on desktop, the system file picker on mobile.
+Future<void> saveAudioSpectrogram(
+  BuildContext context, {
+  required ui.Image image,
+  required AudioAnalysisData data,
+  required String filePath,
+  String? exportName,
+  int channel = -1,
+}) async {
+  final l10n = context.l10n;
+  final baseName = audioSpectrogramExportBaseName(
+    filePath,
+    exportName: exportName,
+  );
+  final fileName = channel < 0
+      ? '${baseName}_spectrogram.png'
+      : '${baseName}_spectrogram_ch${channel + 1}.png';
+  // Its owner may dispose the shown image while this still renders.
+  final picture = image.clone();
+  try {
+    final bytes = await renderAudioSpectrogramPng(
+      image: picture,
+      title: baseName,
+      sampleRate: data.sampleRate,
+      duration: data.duration,
+      details: [
+        '${l10n.audioAnalysisSampleRate}: ${data.sampleRate} Hz',
+        '${l10n.audioAnalysisNyquist}: '
+            '${(data.sampleRate / 2000).toStringAsFixed(1)} kHz',
+        if (channel >= 0) l10n.audioAnalysisChannelNumber(channel + 1),
+      ],
+    );
+    final saved = await FilePicker.saveFile(
+      fileName: fileName,
+      bytes: bytes,
+      mimeType: 'image/png',
+      dialogTitle: l10n.audioAnalysisSaveSpectrogram,
+    );
+    if (saved == null || !context.mounted) return;
+    final savedName = saved.scheme == 'file'
+        ? p.basename(saved.toFilePath())
+        : fileName;
+    showAppSnackBar(
+      context,
+      content: Text(l10n.audioAnalysisSpectrogramSaved(savedName)),
+    );
+  } catch (e) {
+    if (!context.mounted) return;
+    showAppSnackBar(
+      context,
+      content: Text(l10n.trackSaveFailed(context.friendlyError(e))),
+    );
+  } finally {
+    picture.dispose();
+  }
 }
 
 /// Draws the spectrogram as the card shows it (axes, grid and the dBFS

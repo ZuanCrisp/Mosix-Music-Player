@@ -7,7 +7,6 @@ import 'package:mosix/services/podcasts/podcast_repository.dart';
 /// refreshes followed shows again.
 const podcastRefreshInterval = Duration(hours: 3);
 
-/// The podcast settings a background refresh follows.
 typedef PodcastRefreshSettings = ({
   bool autoRefresh,
   bool newEpisodeNotice,
@@ -15,9 +14,9 @@ typedef PodcastRefreshSettings = ({
   bool removePlayedDownloads,
 });
 
-/// Refreshes followed shows after startup and on returning to the
-/// foreground, like the extension store check, then posts the new episode
-/// notice and queues downloads as the settings ask.
+/// Refreshes followed shows after startup, on returning to the foreground
+/// and every [interval] while the app stays open, then posts the new
+/// episode notice and queues downloads as the settings ask.
 class PodcastRefresher {
   PodcastRefresher({
     required Future<PodcastRefreshResult> Function() refreshAll,
@@ -44,8 +43,8 @@ class PodcastRefresher {
 
   DateTime? _lastCheckAt;
   Future<void>? _running;
-
-  DateTime? get lastCheckAt => _lastCheckAt;
+  Timer? _next;
+  bool _disposed = false;
 
   /// Runs the first refresh once startup has settled.
   Future<void> checkAfterStartup() {
@@ -66,8 +65,17 @@ class PodcastRefresher {
   Future<void> _check() {
     final running = _running;
     if (running != null) return running;
+    if (_disposed) return Future<void>.value();
     _lastCheckAt = _clock();
+    // An app left open, as on a computer, is never resumed.
+    _next?.cancel();
+    _next = Timer(interval, () => unawaited(_check()));
     return _running = _run().whenComplete(() => _running = null);
+  }
+
+  void dispose() {
+    _disposed = true;
+    _next?.cancel();
   }
 
   Future<void> _run() async {

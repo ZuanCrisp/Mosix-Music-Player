@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart'
-    show PointerDeviceKind, kPrimaryButton, kSecondaryButton;
+    show GestureBinding, PointerDeviceKind, kPrimaryButton, kSecondaryButton;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 import 'package:material_3_expressive/material_3_expressive.dart';
+import 'package:mosix/theme/app_motion.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/material_expressive.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -16,7 +20,16 @@ import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_menu_button.dart';
 import 'package:mosix/widgets/desktop/compact_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
+import 'package:mosix/widgets/desktop/desktop_window.dart'
+    show desktopOwnTitleBarFor, desktopTitleBarHeightFor;
 import 'package:mosix/widgets/mosix_context_menu.dart';
+import 'package:mosix/widgets/settings_group.dart'
+    show materialPhoneLayout, materialWideLayout;
+import 'package:mosix/widgets/song_menu/menu_kind.dart';
+import 'package:mosix/widgets/song_menu/song_menu_sheet.dart';
+
+export 'package:mosix/widgets/song_menu/menu_kind.dart' show MenuKind;
+export 'package:mosix/widgets/song_menu/song_menu_sheet.dart' show MenuSubject;
 
 /// One row of a desktop context menu. Use `Icons.*`; Mosix swaps in the
 /// Cupertino glyph.
@@ -27,6 +40,14 @@ class ContextMenuAction {
     required this.onSelected,
     this.destructive = false,
     this.checked = false,
+    this.kind,
+    this.hosted,
+    this.short,
+    this.value,
+    this.art,
+    this.progress,
+    this.stays = false,
+    this.live,
   });
 
   final IconData icon;
@@ -35,12 +56,62 @@ class ContextMenuAction {
   /// Runs after the menu has closed. Null shows the row disabled.
   final VoidCallback? onSelected;
 
+  /// What the row does, which places it on Material's song menu. The fields
+  /// under it are for that menu too; other menus leave them out.
+  final MenuKind? kind;
+
+  /// Whether what it asks and its steps are pages of the menu; null for what
+  /// its [kind] says. [onSelected] then hands back the future of its work.
+  final bool? hosted;
+
+  /// The label where the row is a button, when [label] is a sentence.
+  final String? short;
+
+  /// What it is set to or leads to, under the label: "1.25x", "FLAC".
+  final String? value;
+
+  /// The cover shown in place of the icon, as `PlayerArtwork` takes it.
+  final String? art;
+
+  /// How far the work it started is, which fills its button.
+  final double? progress;
+
+  /// Whether the menu stays open and shows the change in place, as a heart
+  /// that fills. Its new state comes from [live].
+  final bool stays;
+
+  /// The action as it is now, built again when what it watches changes.
+  final ContextMenuAction Function(WidgetRef ref)? live;
+
   /// Draws the row in the error color. Put destructive rows in the last
   /// group, where the divider sets them apart.
   final bool destructive;
 
   /// Marks the active choice of a toggle, such as Favorite.
   final bool checked;
+
+  /// The same row, which only runs while [allowed].
+  ContextMenuAction when(bool Function() allowed) {
+    final (run, live) = (onSelected, this.live);
+    return ContextMenuAction(
+      icon: icon,
+      label: label,
+      kind: kind,
+      hosted: hosted,
+      short: short,
+      value: value,
+      art: art,
+      progress: progress,
+      stays: stays,
+      live: live == null ? null : (ref) => live(ref).when(allowed),
+      destructive: destructive,
+      checked: checked,
+      onSelected: run == null
+          ? null
+          // A menu waits for the future of a hosted row.
+          : () => allowed() ? Function.apply(run, const []) : null,
+    );
+  }
 }
 
 /// Mosix menus are as wide as the iOS popover, minus its touch padding.
@@ -48,9 +119,13 @@ const double _mosixMenuWidth = 280;
 
 /// Shows [groups] as a context menu at [position], in global coordinates.
 ///
-/// Material opens the M3E menu popup of More buttons, or under reduced
-/// motion a [MenuAnchor] with the M3 Expressive menu container; Mosix
-/// opens the dense [MosixContextMenu]. Empty groups are dropped and a
+/// Material opens the rows with [showSongMenu], each in the place its kind
+/// asks for: a bottom sheet on a phone, where [position] plays no part, a
+/// card on a tablet and a menu with pages beside it on a computer. Rows that
+/// have no kind, about nothing with a [subject], open on a tablet or a
+/// computer as the M3E menu popup of More buttons, or under reduced motion a
+/// [MenuAnchor] with the M3 Expressive menu container. Mosix opens the dense
+/// [MosixContextMenu]. Empty groups are dropped and a
 /// divider sets the remaining ones apart, inside the one menu surface. The
 /// chosen action runs once the menu has been dismissed, so it can open its
 /// own dialog or sheet. The future completes after that action has started,
@@ -62,6 +137,16 @@ const double _mosixMenuWidth = 280;
 /// [roundControl] is as in [showMosixContextMenu]. On desktop Mosix opens
 /// the compact [CompactMenu] at [position] instead, with [quickActions] as
 /// its first group.
+///
+/// [aboveEnd] opens the expressive Material menu above [position] with its
+/// trailing edge there, as a docked bar's More does, whatever its height.
+///
+/// [title] and [subtitle] name the item a held finger chose, one of many on
+/// its page. [subject] says more about it: its cover, which comes out of the
+/// row [context] or [coverFrom] is in, and a third line. [flat] is as in
+/// [MenuLayout.of].
+/// [keepAnchored] keeps the menu at [position] on a phone too, for a row of
+/// an editor whose keyboard a sheet would close.
 Future<bool> showContextMenu(
   BuildContext context, {
   required Offset position,
@@ -69,6 +154,13 @@ Future<bool> showContextMenu(
   List<ContextMenuAction> quickActions = const [],
   Offset? origin,
   bool roundControl = false,
+  bool aboveEnd = false,
+  String? title,
+  String? subtitle,
+  bool keepAnchored = false,
+  MenuSubject? subject,
+  BuildContext? coverFrom,
+  bool flat = false,
 }) async {
   final mosix = context.isMosix;
   final visible = [
@@ -127,8 +219,42 @@ Future<bool> showContextMenu(
     chosen?.onSelected?.call();
     return chosen != null;
   }
+  final named =
+      subject ??
+      (title == null || title.isEmpty
+          ? null
+          : MenuSubject(title: title, subtitle: subtitle));
+  // A wide menu of plain rows about nothing named, such as a sort order,
+  // stays the popup of More.
+  final placed =
+      named != null ||
+      visible.any((group) => group.any((action) => action.kind != null));
+  if (!keepAnchored &&
+      (materialPhoneLayout(context) || placed && materialWideLayout(context))) {
+    return showSongMenu(
+      context,
+      at: position,
+      aboveEnd: aboveEnd,
+      from: coverFrom,
+      row: DesktopContextMenuRegion._rowAt(position),
+      lifts: named != null && named.arts.length < 2,
+      menu: (_, ref) => SongMenu(
+        subject: named,
+        flat: flat,
+        groups: [
+          for (final group in visible)
+            [for (final action in group) action.live?.call(ref) ?? action],
+        ],
+      ),
+    );
+  }
   if (materialExpressiveEnabled(context)) {
-    return _showExpressiveContextMenu(context, position, visible);
+    return _showExpressiveContextMenu(
+      context,
+      position,
+      visible,
+      aboveEnd: aboveEnd,
+    );
   }
   var chosen = false;
   await navigator.push(
@@ -145,6 +271,12 @@ Future<bool> showContextMenu(
   return chosen;
 }
 
+/// Whether the rows' icons say anything: the values of one setting, such as
+/// speeds, share one icon and go without it.
+bool menuIconsDiffer(List<ContextMenuAction> actions) =>
+    !actions.any((action) => action.checked) ||
+    actions.any((action) => action.icon != actions.first.icon);
+
 /// The expressive Material context menu: the M3E menu popup that More
 /// buttons open (`AppMenuButton`), anchored at [position], so right-click
 /// and More menus share one skin and one spring. It grows from the pointer
@@ -155,8 +287,9 @@ Future<bool> showContextMenu(
 Future<bool> _showExpressiveContextMenu(
   BuildContext context,
   Offset position,
-  List<List<ContextMenuAction>> groups,
-) {
+  List<List<ContextMenuAction>> groups, {
+  bool aboveEnd = false,
+}) {
   final overlay = Overlay.of(context, rootOverlay: true);
   final overlayBox = overlay.context.findRenderObject();
   final point = overlayBox is RenderBox
@@ -165,11 +298,13 @@ Future<bool> _showExpressiveContextMenu(
   final themes = InheritedTheme.capture(from: context, to: overlay.context);
   final route = ModalRoute.of(context);
   final actions = groups.expand((group) => group).toList(growable: false);
+  final icons = menuIconsDiffer(actions);
   final result = Completer<bool>();
   void finish(bool chosen) {
     if (!result.isCompleted) result.complete(chosen);
   }
 
+  final wide = materialWideLayout(context);
   var index = 0;
   // One surface, as a menu is one object: a divider sets the groups apart.
   final children = <M3EMenuNode>[
@@ -180,7 +315,10 @@ Future<bool> _showExpressiveContextMenu(
           M3EMenuSelectable(
             label: action.label,
             value: index++,
-            leading: AppIcon(action.icon, size: 20),
+            leading: icons ? AppIcon(action.icon, size: 20) : null,
+            // A wide menu also marks the choice at the row's end, as a
+            // phone picker does.
+            trailing: wide ? const AppIcon(Icons.check, size: 20) : null,
             selected: true,
             enabled: action.onSelected != null,
           )
@@ -188,7 +326,7 @@ Future<bool> _showExpressiveContextMenu(
           M3EMenuEntry(
             label: action.label,
             value: index++,
-            leading: AppIcon(action.icon, size: 20),
+            leading: icons ? AppIcon(action.icon, size: 20) : null,
             isDestructive: action.destructive,
             enabled: action.onSelected != null,
           ),
@@ -197,62 +335,390 @@ Future<bool> _showExpressiveContextMenu(
   final anchor = Rect.fromLTWH(point.dx, point.dy, 0, 0);
   // A point anchor gives the narrowest menu, which cuts longer labels.
   final fit = menuFittingLabels(context, [
-    for (final action in actions) (label: action.label, leading: true),
+    for (final action in actions) (label: action.label, leading: icons),
   ], anchor);
+  var width = fit.width;
+  var fitted = fit.theme;
+  final metrics =
+      fitted ??
+      M3ETheme.of(context).menuTheme.metricsFor(M3EMenuVariant.vertical);
+  // The package's width for a point anchor when every label fits.
+  final natural = 176.0.clamp(metrics.minWidth, metrics.maxWidth);
+  // A wide menu's checked row has a trailing check in a slot of its own.
+  if (wide && actions.any((action) => action.checked)) {
+    width = (width ?? natural) + metrics.iconSize + metrics.iconGap;
+    if (width > metrics.maxWidth) fitted = metrics.copyWith(maxWidth: width);
+  }
+  final menuTheme = wideMaterialMenuTheme(context, fitted);
+  final opening = wide
+      ? _pointerMenuOpening(
+          point,
+          overlayBox is RenderBox
+              ? overlayBox.size
+              : MediaQuery.sizeOf(context),
+          Size(width ?? natural, _wideMenuHeight(menuTheme!, children)),
+          menuTheme,
+          Directionality.of(context),
+          aboveEnd: aboveEnd,
+          topRow: menuWindowButtonRow(context),
+        )
+      : (position: M3EMenuAnchorPosition.bottomStart, anchor: point);
   late final OverlayEntry entry;
   // Once dismissed, the closing menu lets clicks through to the page.
   var closing = false;
   void close() {
+    if (closing) return;
     closing = true;
     entry.markNeedsBuild();
   }
 
+  void remove() {
+    entry.remove();
+    entry.dispose();
+    finish(false);
+  }
+
   entry = OverlayEntry(
-    builder: (context) => IgnorePointer(
-      ignoring: closing,
-      child: themes.wrap(
-        MaterialExpressiveScope(
-          // The popup draws its own scrollbar; the app's desktop scroll
-          // behavior would stack a second one beside it.
-          child: ScrollConfiguration(
-            behavior: ScrollConfiguration.of(
-              context,
-            ).copyWith(scrollbars: false),
-            child: M3EMenuPopup<int>(
-              anchor: anchor,
-              historyRoute: route,
-              position: M3EMenuAnchorPosition.bottomStart,
-              preferredWidth: fit.width,
-              themeOverride: fit.theme,
-              children: children,
-              onSelected: (value) {
-                close();
-                if (value is! int) return finish(false);
-                // As a menu item does, run the row once the popup has
-                // started closing and the frame has settled focus.
-                SchedulerBinding.instance.addPostFrameCallback((_) {
-                  FocusManager.instance.applyFocusChangesIfNeeded();
-                  actions[value].onSelected?.call();
-                  finish(true);
-                });
-              },
-              onDismiss: () {
-                close();
-                finish(false);
-              },
-              onRemove: () {
-                entry.remove();
-                entry.dispose();
-                finish(false);
-              },
-            ),
+    builder: (context) {
+      Widget popup = M3EMenuPopup<int>(
+        anchor: opening.anchor & Size.zero,
+        historyRoute: route,
+        position: opening.position,
+        preferredWidth: width,
+        themeOverride: menuTheme,
+        children: children,
+        onSelected: (value) {
+          close();
+          if (value is! int) return finish(false);
+          // As a menu item does, run the row once the popup has
+          // started closing and the frame has settled focus.
+          SchedulerBinding.instance.addPostFrameCallback((_) {
+            FocusManager.instance.applyFocusChangesIfNeeded();
+            actions[value].onSelected?.call();
+            finish(true);
+          });
+        },
+        onDismiss: () {
+          close();
+          finish(false);
+        },
+        // A wide menu leaves through its own fade before it is removed.
+        onRemove: wide ? close : remove,
+      );
+      if (wide) {
+        popup = WideMenuTransition(
+          origin: point,
+          closing: closing,
+          onClosed: remove,
+          child: popup,
+        );
+      }
+      return IgnorePointer(
+        ignoring: closing,
+        child: themes.wrap(
+          MaterialExpressiveScope(
+            child: menuScrollbar(context, popup, theme: menuTheme),
           ),
         ),
-      ),
-    ),
+      );
+    },
   );
   overlay.insert(entry);
   return result.future;
+}
+
+/// The row a menu leaves to the app's own window buttons, which stay above
+/// every menu.
+double menuWindowButtonRow(BuildContext context) =>
+    desktopOwnTitleBarFor(context) ? desktopTitleBarHeightFor(context) : 0;
+
+/// Height of a row of a Material menu on a computer, sized for a pointer.
+const double materialPointerMenuRowHeight = 36;
+
+/// The Material menu on a tablet or a computer: the raised tier the phone's
+/// menus take, an edge that shows over any background, and the tonal fill
+/// of a checked row. A computer adds pointer-sized rows that touch, room for
+/// the whole menu, and quick motion. [fitted] is a theme from
+/// [menuFittingLabels]; a phone, Mosix and TV get it back unchanged.
+M3EMenuTheme? wideMaterialMenuTheme(
+  BuildContext context, [
+  M3EMenuTheme? fitted,
+]) {
+  if (!materialWideLayout(context)) return fitted;
+  final base =
+      fitted ??
+      M3ETheme.of(context).menuTheme.metricsFor(M3EMenuVariant.vertical);
+  final tokens = context.tokens;
+  final pointer = isDesktopPlatform;
+  final edge = pointer ? tokens.gapSm : base.screenEdgePadding;
+  return _WideMenuTheme(
+    base.copyWith(
+      containerRadius: tokens.radiusControl,
+      containerBottomRadius: tokens.radiusControl,
+      itemRadius: tokens.radiusCover,
+      entryHeight: pointer ? materialPointerMenuRowHeight : null,
+      // Touching rows leave no gap for the pointer to fall into.
+      itemGap: pointer ? 0 : null,
+      dividerVerticalPadding: tokens.gapXs,
+      maxHeight: math.max(
+        base.maxHeight,
+        MediaQuery.sizeOf(context).height -
+            2 * edge -
+            menuWindowButtonRow(context),
+      ),
+      screenEdgePadding: edge,
+      // The package's own opening stretches the text; WideMenuTransition
+      // moves the menu instead.
+      openInstantly: true,
+    ),
+    edge: Theme.of(context).colorScheme.outlineVariant,
+  );
+}
+
+/// The entrance and exit of a menu popup that wears [wideMaterialMenuTheme]:
+/// it grows evenly out of [origin], the overlay point it hangs from, as it
+/// fades in, so its text never stretches. Once [closing], it fades out
+/// quickly and then calls [onClosed]. [child] fills the overlay.
+class WideMenuTransition extends StatefulWidget {
+  const WideMenuTransition({
+    super.key,
+    required this.origin,
+    required this.closing,
+    required this.onClosed,
+    required this.child,
+  });
+
+  final Offset origin;
+  final bool closing;
+  final VoidCallback onClosed;
+  final Widget child;
+
+  @override
+  State<WideMenuTransition> createState() => _WideMenuTransitionState();
+}
+
+class _WideMenuTransitionState extends State<WideMenuTransition>
+    with SingleTickerProviderStateMixin {
+  static const _still = AppMotionSpec(Duration.zero, Curves.linear);
+
+  /// How small the menu starts, as a share of its size.
+  static const _startScale = 0.9;
+
+  late final AnimationController _controller = AnimationController(vsync: this);
+  AppMotionSpec _grow = _still;
+  AppMotionSpec _fade = _still;
+  double _closedScale = 1;
+  double _closedOpacity = 1;
+  double _closedFrom = 1;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    // A pointer menu takes the fast spatial spring, a touch one the default.
+    _grow = isDesktopPlatform
+        ? AppMotion.spatialFast(context, _still)
+        : AppMotion.spatial(context, _still);
+    _fade = AppMotion.effectsFast(context, _still);
+    _controller
+      ..duration = _grow.duration
+      ..reverseDuration = _grow.duration == Duration.zero
+          ? Duration.zero
+          : MotionPace.duration(const Duration(milliseconds: 100));
+    _controller.forward();
+    if (widget.closing) _close();
+  }
+
+  @override
+  void didUpdateWidget(WideMenuTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.closing && !oldWidget.closing) _close();
+  }
+
+  void _close() {
+    _closedFrom = _controller.value;
+    _closedScale = _scale(_closedFrom);
+    _closedOpacity = _opacity(_closedFrom);
+    _controller.reverse().then((_) {
+      if (mounted) widget.onClosed();
+    });
+  }
+
+  double _scale(double t) =>
+      _startScale + (1 - _startScale) * _grow.curve.transform(t);
+
+  double _opacity(double t) {
+    final share = _grow.duration == Duration.zero
+        ? 1.0
+        : (_fade.duration.inMicroseconds / _grow.duration.inMicroseconds).clamp(
+            0.0,
+            1.0,
+          );
+    return share == 0 ? 1 : _fade.curve.transform((t / share).clamp(0.0, 1.0));
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _controller,
+    builder: (context, child) {
+      final t = _controller.value;
+      final double opacity;
+      final double scale;
+      if (widget.closing) {
+        // Leaving is a fade alone, fastest at the end, from where it stood.
+        opacity = _closedFrom <= 0
+            ? 0
+            : _closedOpacity *
+                  (1 -
+                      Easing.standardAccelerate.transform(
+                        (1 - t / _closedFrom).clamp(0.0, 1.0),
+                      ));
+        scale = _closedScale;
+      } else {
+        opacity = _opacity(t);
+        scale = _scale(t);
+      }
+      return Opacity(
+        opacity: opacity.clamp(0.0, 1.0),
+        child: Transform.scale(
+          scale: scale,
+          alignment: Alignment.topLeft,
+          origin: widget.origin,
+          child: child,
+        ),
+      );
+    },
+    child: widget.child,
+  );
+}
+
+/// Where a menu of [size] opened at [point] hangs, as a computer's own menus
+/// do: below the pointer, above it when only that fits, else moved up until
+/// its foot meets the window's edge. It hangs from its trailing corner when
+/// it would run past the window's trailing edge, or always with [aboveEnd],
+/// which puts it above whenever that fits.
+({M3EMenuAnchorPosition position, Offset anchor}) _pointerMenuOpening(
+  Offset point,
+  Size window,
+  Size size,
+  M3EMenuTheme theme,
+  TextDirection direction, {
+  bool aboveEnd = false,
+  double topRow = 0,
+}) {
+  final edge = theme.screenEdgePadding;
+  final top = topRow + edge;
+  final gap = theme.anchorOffset;
+  final fromEnd =
+      aboveEnd ||
+      (direction == TextDirection.rtl
+          ? point.dx - size.width < edge
+          : point.dx + size.width > window.width - edge);
+  var y = point.dy;
+  var above = false;
+  if (aboveEnd || point.dy + gap + size.height > window.height - edge) {
+    if (point.dy - gap - size.height >= top) {
+      above = true;
+    } else {
+      y = math.max(top - gap, window.height - edge - gap - size.height);
+    }
+  }
+  final position = switch ((above, fromEnd)) {
+    (true, true) => M3EMenuAnchorPosition.topEnd,
+    (true, false) => M3EMenuAnchorPosition.topStart,
+    (false, true) => M3EMenuAnchorPosition.bottomEnd,
+    (false, false) => M3EMenuAnchorPosition.bottomStart,
+  };
+  return (position: position, anchor: Offset(point.dx, y));
+}
+
+/// The height the popup lays [children] out at with [theme]: rows,
+/// dividers, gaps, the surface's padding and the room for its shadow.
+double _wideMenuHeight(M3EMenuTheme theme, List<M3EMenuNode> children) {
+  final dividers = children.whereType<M3EMenuDivider>().length;
+  final rows = children.length - dividers;
+  return 2 * (theme.elevation * 2 + theme.verticalPadding) +
+      rows * theme.entryHeight +
+      dividers * (2 * theme.dividerVerticalPadding + theme.dividerThickness) +
+      math.max(0, children.length - 1) * theme.itemGap;
+}
+
+/// The wide Material menu skin: an [edge] around the surface, the raised
+/// tier for its fill and the tonal selected container for a checked row.
+/// Build it last, as `copyWith` returns the plain theme.
+class _WideMenuTheme extends M3EMenuTheme {
+  _WideMenuTheme(M3EMenuTheme base, {required this.edge})
+    : super(
+        minWidth: base.minWidth,
+        maxWidth: base.maxWidth,
+        maxHeight: base.maxHeight,
+        verticalPadding: base.verticalPadding,
+        contentHorizontalPadding: base.contentHorizontalPadding,
+        anchorOffset: base.anchorOffset,
+        entryHeight: base.entryHeight,
+        entryHorizontalPadding: base.entryHorizontalPadding,
+        entryVerticalPadding: base.entryVerticalPadding,
+        iconSize: base.iconSize,
+        iconGap: base.iconGap,
+        groupSpacing: base.groupSpacing,
+        sectionGap: base.sectionGap,
+        groupLabelHorizontalPadding: base.groupLabelHorizontalPadding,
+        groupLabelVerticalPadding: base.groupLabelVerticalPadding,
+        groupLabelHeight: base.groupLabelHeight,
+        elevation: base.elevation,
+        disabledOpacity: base.disabledOpacity,
+        scrimAlpha: base.scrimAlpha,
+        screenEdgePadding: base.screenEdgePadding,
+        containerRadius: base.containerRadius,
+        containerBottomRadius: base.containerBottomRadius,
+        itemRadius: base.itemRadius,
+        stateLayerInset: base.stateLayerInset,
+        focusIndicatorWidth: base.focusIndicatorWidth,
+        focusIndicatorOffset: base.focusIndicatorOffset,
+        focusIndicatorColor: base.focusIndicatorColor,
+        backgroundColor: base.backgroundColor,
+        openMotion: base.openMotion,
+        closeMotion: base.closeMotion,
+        openInstantly: base.openInstantly,
+        itemGap: base.itemGap,
+        dividerThickness: base.dividerThickness,
+        dividerVerticalPadding: base.dividerVerticalPadding,
+      );
+
+  final Color edge;
+
+  @override
+  ShapeBorder get containerShape => RoundedRectangleBorder(
+    borderRadius: borderRadius,
+    side: BorderSide(color: edge),
+  );
+
+  @override
+  M3EMenuColors colors(
+    M3EColorScheme scheme, [
+    M3EMenuColorStyle style = M3EMenuColorStyle.standard,
+  ]) {
+    final colors = super.colors(scheme, style);
+    if (style != M3EMenuColorStyle.standard) return colors;
+    return M3EMenuColors(
+      container: backgroundColor ?? scheme.surfaceContainerHigh,
+      content: colors.content,
+      iconContent: colors.iconContent,
+      supportingContent: colors.supportingContent,
+      selectedContainer: scheme.secondaryContainer,
+      selectedContent: scheme.onSecondaryContainer,
+      stateLayer: colors.stateLayer,
+      divider: colors.divider,
+    );
+  }
 }
 
 /// The center of [context]'s render box, where keyboard-opened menus appear.
@@ -290,6 +756,28 @@ class DesktopContextMenuRegion extends StatefulWidget {
   final bool touch;
   final Widget child;
 
+  static (WeakReference<BuildContext>, Offset)? _asked;
+
+  /// Opens the menu of [row] at [position]. The page that builds the menu
+  /// often knows only the position: [showContextMenu] takes the cover from
+  /// the row remembered here.
+  static void open(
+    BuildContext row,
+    Offset position,
+    ValueChanged<Offset>? onContextMenu,
+  ) {
+    _asked = (WeakReference(row), position);
+    onContextMenu?.call(position);
+  }
+
+  /// The row whose menu was asked for at [position].
+  static BuildContext? _rowAt(Offset position) {
+    final asked = _asked;
+    if (asked == null || asked.$2 != position) return null;
+    final row = asked.$1.target;
+    return row != null && row.mounted ? row : null;
+  }
+
   @override
   State<DesktopContextMenuRegion> createState() =>
       _DesktopContextMenuRegionState();
@@ -300,8 +788,11 @@ class _DesktopContextMenuRegionState extends State<DesktopContextMenuRegion>
   @override
   void openContextMenuFromKeyboard() {
     final origin = contextMenuOriginOf(context);
-    if (origin != null) widget.onContextMenu?.call(origin);
+    if (origin != null) _open(origin);
   }
+
+  void _open(Offset position) =>
+      DesktopContextMenuRegion.open(context, position, widget.onContextMenu);
 
   /// The press a region nearer the pointer already opened a menu for.
   static int? _openedFor;
@@ -312,7 +803,11 @@ class _DesktopContextMenuRegionState extends State<DesktopContextMenuRegion>
         defaultTargetPlatform == TargetPlatform.macOS &&
         event.buttons == kPrimaryButton &&
         HardwareKeyboard.instance.isControlPressed;
-    if (controlClick) widget.onContextMenu?.call(event.position);
+    if (controlClick) {
+      // The release must not click the row as well.
+      GestureBinding.instance.cancelPointer(event.pointer);
+      _open(event.position);
+    }
     // As in the reference app, a Mosix menu opens on the right press
     // itself, from the innermost region under it.
     if (context.isMosix &&
@@ -320,19 +815,19 @@ class _DesktopContextMenuRegionState extends State<DesktopContextMenuRegion>
         event.buttons == kSecondaryButton &&
         _openedFor != event.pointer) {
       _openedFor = event.pointer;
-      widget.onContextMenu?.call(event.position);
+      _open(event.position);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final onContextMenu = widget.onContextMenu;
-    if ((!isDesktopPlatform && !isAndroidTv) || onContextMenu == null) {
-      if (!widget.touch || onContextMenu == null) return widget.child;
+    final active = widget.onContextMenu != null;
+    if ((!isDesktopPlatform && !isAndroidTv) || !active) {
+      if (!widget.touch || !active) return widget.child;
       return GestureDetector(
         onLongPressStart: (details) {
           HapticFeedback.mediumImpact();
-          onContextMenu(details.globalPosition);
+          _open(details.globalPosition);
         },
         child: widget.child,
       );
@@ -350,7 +845,7 @@ class _DesktopContextMenuRegionState extends State<DesktopContextMenuRegion>
         child: GestureDetector(
           onSecondaryTapUp: context.isMosix
               ? null
-              : (details) => onContextMenu(details.globalPosition),
+              : (details) => _open(details.globalPosition),
           child: widget.child,
         ),
       ),
@@ -458,22 +953,49 @@ class _MaterialContextMenuState extends State<_MaterialContextMenu> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    // A tablet or a computer wears the expressive menu's wide skin: the
+    // raised tier, an edge, the tonal checked row and pointer-sized rows.
+    final wide = materialWideLayout(context);
+    final rowSize = Size(
+      180,
+      wide && isDesktopPlatform ? materialPointerMenuRowHeight : 40,
+    );
+    final density = wide ? VisualDensity.standard : null;
     // The container, its radius and the item shape come from the app theme's
     // menu skin, shared with popup menus; rows keep the pointer density.
     final itemStyle = MenuItemButton.styleFrom(
-      minimumSize: const Size(180, 40),
+      minimumSize: rowSize,
       padding: const EdgeInsets.symmetric(horizontal: 12),
+      visualDensity: density,
     );
-    // A checked row takes the selected item fill of the M3 Expressive
-    // standard menu, as in M3EMenuPopup, and keeps its check.
+    // A checked row takes the selected item fill of the menu, as in
+    // M3EMenuPopup, and keeps its check.
+    final selected = wide
+        ? colorScheme.secondaryContainer
+        : colorScheme.tertiaryContainer;
+    final onSelected = wide
+        ? colorScheme.onSecondaryContainer
+        : colorScheme.onTertiaryContainer;
     final checkedStyle = MenuItemButton.styleFrom(
-      minimumSize: const Size(180, 40),
+      minimumSize: rowSize,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      backgroundColor: colorScheme.tertiaryContainer,
-      foregroundColor: colorScheme.onTertiaryContainer,
-      iconColor: colorScheme.onTertiaryContainer,
-      overlayColor: colorScheme.onTertiaryContainer,
+      visualDensity: density,
+      backgroundColor: selected,
+      foregroundColor: onSelected,
+      iconColor: onSelected,
+      overlayColor: onSelected,
     );
+    final menuStyle = wide
+        ? MenuStyle(
+            backgroundColor: WidgetStatePropertyAll(
+              colorScheme.surfaceContainerHigh,
+            ),
+            side: WidgetStatePropertyAll(
+              BorderSide(color: colorScheme.outlineVariant),
+            ),
+            visualDensity: VisualDensity.standard,
+          )
+        : null;
     // Focus the first enabled row so arrow keys and Escape work at once.
     final firstEnabled = widget.groups
         .expand((group) => group)
@@ -482,6 +1004,7 @@ class _MaterialContextMenuState extends State<_MaterialContextMenu> {
     return MenuAnchor(
       controller: _controller,
       onClose: _handleClose,
+      style: menuStyle,
       menuChildren: [
         for (var i = 0; i < widget.groups.length; i++) ...[
           if (i > 0) const Divider(height: 9, indent: 12, endIndent: 12),

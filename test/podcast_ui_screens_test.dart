@@ -1,4 +1,5 @@
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -15,17 +16,25 @@ import 'package:mosix/services/media_progress.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_refresh_indicator.dart';
 import 'package:mosix/widgets/app_search_field.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart' show ExplicitCutMark;
+import 'package:mosix/widgets/bar_back_button.dart';
+import 'package:mosix/widgets/collection_hero/hero_buttons.dart';
 import 'package:mosix/widgets/desktop/desktop_row_grid.dart';
 import 'package:mosix/widgets/error_card.dart';
 import 'package:mosix/widgets/podcasts/podcast_common.dart';
 import 'package:mosix/widgets/podcasts/podcast_episode_row.dart'
-    show PodcastEpisodeGridCell;
+    show PodcastEpisodeGridCell, PodcastEpisodeRow;
+import 'package:mosix/widgets/podcasts/podcast_shelves.dart';
 import 'package:mosix/widgets/podcasts/podcasts_view.dart';
+import 'package:mosix/widgets/podcasts/show_placeholder.dart';
+import 'package:mosix/widgets/radio/media_wall.dart';
+import 'package:mosix/widgets/spoken/spoken_parts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_settings.dart';
+import 'support/menu_flow.dart' show backButton, openSurfaces;
 import 'support/tooltip_finder.dart';
 
 String _feed(int n) => 'https://example.com/feeds/show-$n.xml';
@@ -87,6 +96,7 @@ class _Podcasts extends PodcastsNotifier {
   final followed = <String>[];
   final unfollowed = <String>[];
   final seen = <String>[];
+  final failures = <String, PodcastFeedException>{};
 
   @override
   PodcastsState build() => initial;
@@ -126,7 +136,7 @@ class _Podcasts extends PodcastsNotifier {
 
   @override
   Future<PodcastRefreshResult> refreshAll() async =>
-      const PodcastRefreshResult();
+      PodcastRefreshResult(failures: failures);
 
   @override
   Future<List<PodcastEpisode>> refresh(String showId) async => const [];
@@ -152,6 +162,7 @@ class _World {
     this.categoryCharts = const {},
     this.preview,
     this.previewError,
+    this.wait = Duration.zero,
   });
 
   final PodcastsState state;
@@ -159,6 +170,9 @@ class _World {
   final List<PodcastEpisodeView> inProgress;
   final List<PodcastEpisodeView> latest;
   final List<PodcastSearchResult> chart;
+
+  /// How long the started episodes and a feed take to come.
+  final Duration wait;
 
   /// The charts of single categories, by the directory's genre id.
   final Map<String, List<PodcastSearchResult>> categoryCharts;
@@ -171,6 +185,7 @@ class _World {
   late final podcasts = _Podcasts(state);
   _Player? player;
   int previewReads = 0;
+  int episodeReads = 0;
 
   List<Override> get overrides => [
     settingsProvider.overrideWith(
@@ -183,10 +198,16 @@ class _World {
     ),
     playbackStateProvider.overrideWith((_) => Stream.value(PlaybackState())),
     podcastsProvider.overrideWith(() => podcasts),
-    podcastEpisodesProvider.overrideWith(
-      (ref, showId) async => episodes[showId] ?? const [],
-    ),
-    podcastInProgressProvider.overrideWith((ref) async => inProgress),
+    podcastEpisodesProvider.overrideWith((ref, showId) async {
+      episodeReads++;
+      return episodes[showId] ?? const [];
+    }),
+    podcastInProgressProvider.overrideWith((ref) async {
+      if (inProgress.isNotEmpty && wait > Duration.zero) {
+        await Future<void>.delayed(wait);
+      }
+      return inProgress;
+    }),
     podcastLatestProvider.overrideWith((ref) async => latest),
     podcastChartProvider.overrideWith((ref, genre) async {
       askedCharts.add(genre);
@@ -195,6 +216,7 @@ class _World {
     podcastSearchProvider.overrideWith((ref, term) async => const []),
     podcastPreviewProvider.overrideWith((ref, url) async {
       previewReads++;
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
       if (previewError case final error?) throw error;
       return preview!;
     }),
@@ -211,12 +233,17 @@ class _World {
   ];
 }
 
+/// A phone wide enough for Play and Follow side by side in the test font,
+/// whose labels are wider than any real font's.
+const _showPhone = Size(480, 844);
+
 Future<void> _pump(
   WidgetTester tester,
   _World world, {
   required bool mosix,
   required Widget home,
   Size size = const Size(390, 844),
+  bool settle = true,
 }) async {
   SharedPreferences.setMockInitialValues({});
   tester.view.physicalSize = size;
@@ -233,7 +260,14 @@ Future<void> _pump(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
+}
+
+/// Long enough for a [_World.wait] and the fade after it.
+Future<void> _arrive(WidgetTester tester) async {
+  for (var i = 0; i < 12; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
 }
 
 Widget _mainView() => const Scaffold(body: PodcastsView());
@@ -242,6 +276,14 @@ Widget _showPage(int n) => PodcastShowScreen(feedUrl: _feed(n));
 
 double _top(WidgetTester tester, String text) =>
     tester.getTopLeft(find.text(text).first).dy;
+
+/// The show page's Play: a button with [label], which Material sets on the
+/// corner of the cover as a glyph.
+Finder _play(String label, {required bool mosix}) => mosix
+    ? find.text(label)
+    : find.byWidgetPredicate(
+        (widget) => widget is HeroMainButton && widget.label == label,
+      );
 
 Future<void> _openMenu(WidgetTester tester) async {
   await tester.tap(findByTooltip('Show menu').last);
@@ -258,19 +300,27 @@ void main() {
 
   for (final mosix in [false, true]) {
     group(mosix ? 'Mosix' : 'Material', () {
-      testWidgets('an empty main view points at search', (tester) async {
+      testWidgets('an empty main view starts with the popular shows', (
+        tester,
+      ) async {
         await _pump(tester, _World(), mosix: mosix, home: _mainView());
 
         expect(find.text('Podcasts'), findsWidgets);
-        expect(find.text('Search shows or paste a feed link'), findsOneWidget);
-        // One line of help, not a page of it: the shows to pick come next.
-        expect(find.byType(EmptyState), findsNothing);
+        // A Material phone's search waits behind its button.
         expect(
-          find.text(
-            'Search above or paste a feed link to find shows to follow.',
-          ),
-          findsOneWidget,
+          find.text('Search shows or paste a feed link'),
+          mosix ? findsOneWidget : findsNothing,
         );
+        if (!mosix) {
+          expect(
+            findByTooltip('Search shows or paste a feed link'),
+            findsOneWidget,
+          );
+        }
+        // No heading over nothing, and no box that says so.
+        expect(find.byType(EmptyState), findsNothing);
+        expect(find.text('Your shows'), findsNothing);
+        expect(find.text('No shows yet'), findsNothing);
         expect(find.text('Continue listening'), findsNothing);
         expect(find.text('New episodes'), findsNothing);
         expect(find.text('Browse categories'), findsOneWidget);
@@ -334,11 +384,10 @@ void main() {
         // The shelf scrolls sideways, so the last show is not built yet.
         expect(find.text('Show 6'), findsNothing);
 
-        if (mosix) {
-          await tester.tap(find.text('Your shows'));
-        } else {
-          await tester.tap(find.text('Show all').first);
-        }
+        // A Material phone's heading opens it too, with a chevron for
+        // Show all.
+        expect(find.text('Show all'), findsNothing);
+        await tester.tap(find.text('Your shows'));
         await tester.pumpAndSettle();
         expect(find.byType(PodcastShowsScreen), findsOneWidget);
         expect(find.text('Show 6'), findsOneWidget);
@@ -379,7 +428,130 @@ void main() {
         expect(find.text('Episode 2'), findsOneWidget);
         // Opening the show clears its new marks, which the page keeps.
         expect(world.podcasts.seen, [show.id]);
-        expect(find.textContaining('New ·'), findsOneWidget);
+        expect(find.textContaining(mosix ? 'New ·' : 'New  '), findsOneWidget);
+      });
+
+      testWidgets('the shelves wait for the episodes to go on with', (
+        tester,
+      ) async {
+        final show = _show(1);
+        final world = _World(
+          state: PodcastsState(
+            isLoaded: true,
+            shows: [PodcastShowSummary(show: show, episodes: 1)],
+          ),
+          inProgress: [_view(show, 1, position: const Duration(minutes: 10))],
+          wait: const Duration(milliseconds: 100),
+        );
+        await _pump(
+          tester,
+          world,
+          mosix: mosix,
+          home: _mainView(),
+          settle: false,
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text('Show 1'), findsNothing);
+        await _arrive(tester);
+        expect(find.text('Show 1'), findsWidgets);
+        expect(
+          _top(tester, 'Your shows'),
+          greaterThan(_top(tester, 'Continue listening')),
+        );
+      });
+
+      testWidgets('a press on a followed show reads its episodes', (
+        tester,
+      ) async {
+        final show = _show(1);
+        final world = _World(
+          state: PodcastsState(
+            isLoaded: true,
+            shows: [PodcastShowSummary(show: show, episodes: 1)],
+          ),
+          episodes: {
+            show.id: [_view(show, 1)],
+          },
+        );
+        await _pump(tester, world, mosix: mosix, home: _mainView());
+        expect(world.episodeReads, 0);
+        final finger = await tester.startGesture(
+          tester.getCenter(find.text('Show 1')),
+        );
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(world.episodeReads, 1);
+        await finger.up();
+        await tester.pumpAndSettle();
+        expect(find.byType(PodcastShowScreen), findsOneWidget);
+        expect(world.episodeReads, 1);
+      });
+
+      testWidgets('Unfollow and Follow keep the episodes in place', (
+        tester,
+      ) async {
+        final show = _show(1);
+        final feed = PodcastFeed(show: show, episodes: [_episode(show, 1)]);
+        final world = _World(
+          state: PodcastsState(
+            isLoaded: true,
+            shows: [PodcastShowSummary(show: show, episodes: 1)],
+          ),
+          episodes: {
+            show.id: [_view(show, 1)],
+          },
+          preview: feed,
+          wait: const Duration(milliseconds: 100),
+        );
+        await _pump(
+          tester,
+          world,
+          mosix: mosix,
+          home: _showPage(1),
+          size: _showPhone,
+        );
+        await world.podcasts.unfollow(show.id);
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 40));
+          expect(find.text('Episode 1'), findsOneWidget);
+        }
+        await _arrive(tester);
+        await world.podcasts.followFeed(feed);
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 40));
+          expect(find.text('Episode 1'), findsOneWidget);
+        }
+        await _arrive(tester);
+      });
+
+      testWidgets('a show found in a chart opens with what its row said', (
+        tester,
+      ) async {
+        final show = _show(5, followed: false);
+        final world = _World(
+          chart: [
+            PodcastSearchResult(
+              title: show.title,
+              author: show.author,
+              feedUrl: show.feedUrl,
+            ),
+          ],
+          preview: PodcastFeed(show: show, episodes: [_episode(show, 1)]),
+          wait: const Duration(seconds: 2),
+        );
+        await _pump(tester, world, mosix: mosix, home: _mainView());
+        await tester.tap(find.text('Show 5').first);
+        await _arrive(tester);
+        final page = find.byType(PodcastShowScreen);
+        for (final text in ['Show 5', 'Host 5']) {
+          expect(
+            find.descendant(of: page, matching: find.text(text)),
+            findsWidgets,
+          );
+        }
+        expect(find.text('Episode 1'), findsNothing);
+        await tester.pump(const Duration(seconds: 2));
+        await _arrive(tester);
+        expect(find.text('Episode 1'), findsOneWidget);
       });
 
       testWidgets('continue listening resumes the tapped episode', (
@@ -430,15 +602,26 @@ void main() {
             ],
           },
         );
-        await _pump(tester, world, mosix: mosix, home: _showPage(1));
+        await _pump(
+          tester,
+          world,
+          mosix: mosix,
+          home: _showPage(1),
+          size: _showPhone,
+        );
 
         expect(find.text('Show 1'), findsWidgets);
         expect(find.text('Host 1'), findsOneWidget);
-        expect(find.text('3 episodes'), findsOneWidget);
+        if (mosix) {
+          expect(find.text('3 episodes'), findsOneWidget);
+        } else {
+          expect(find.text('3'), findsOneWidget);
+          expect(find.text('episodes'), findsOneWidget);
+        }
         expect(find.text('Following'), findsOneWidget);
         expect(find.textContaining('Played'), findsOneWidget);
 
-        await tester.tap(find.text('Play'));
+        await tester.tap(_play('Play', mosix: mosix));
         await tester.pump();
         expect(world.player!.plays.single.$2, 1);
         expect(world.player!.plays.single.$1[1], _episode(show, 2).id);
@@ -460,7 +643,7 @@ void main() {
         );
         await _pump(tester, world, mosix: mosix, home: _showPage(1));
 
-        await tester.tap(find.text('Resume'));
+        await tester.tap(_play('Resume', mosix: mosix));
         await tester.pump();
         expect(world.player!.plays.single.$2, 1);
       });
@@ -475,7 +658,13 @@ void main() {
             episodes: [_episode(show, 2), _episode(show, 1)],
           ),
         );
-        await _pump(tester, world, mosix: mosix, home: _showPage(5));
+        await _pump(
+          tester,
+          world,
+          mosix: mosix,
+          home: _showPage(5),
+          size: _showPhone,
+        );
 
         expect(find.text('Follow'), findsOneWidget);
         expect(find.text('Episode 2'), findsOneWidget);
@@ -525,9 +714,123 @@ void main() {
         await _openMenu(tester);
         await tester.tap(find.text('Filter'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Downloaded'));
+        await tester.tap(find.text('Downloaded').last);
         await tester.pumpAndSettle();
-        expect(find.text('No downloaded episodes'), findsOneWidget);
+        expect(
+          find.text(
+            mosix
+                ? 'No downloaded episodes'
+                : 'Episodes you download show up here.',
+          ),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('Unfollow drops the filter, which the page no longer '
+          'offers', (tester) async {
+        final show = _show(1);
+        final world = _World(
+          state: PodcastsState(
+            isLoaded: true,
+            shows: [PodcastShowSummary(show: show, episodes: 1)],
+          ),
+          episodes: {
+            show.id: [_view(show, 1)],
+          },
+          preview: PodcastFeed(show: show, episodes: [_episode(show, 1)]),
+        );
+        await _pump(
+          tester,
+          world,
+          mosix: mosix,
+          home: _showPage(1),
+          size: _showPhone,
+        );
+        await _openMenu(tester);
+        await tester.tap(find.text('Filter'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Downloaded').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Episode 1'), findsNothing);
+        await tester.tap(find.text('Following'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Unfollow').last);
+        await tester.pumpAndSettle();
+        expect(find.text('Episode 1'), findsOneWidget);
+      });
+
+      testWidgets('episodes a refresh finds are new, then seen too', (
+        tester,
+      ) async {
+        final show = _show(1);
+        final episodes = {
+          show.id: [_view(show, 1, isNew: true)],
+        };
+        final world = _World(
+          state: PodcastsState(
+            isLoaded: true,
+            shows: [PodcastShowSummary(show: show, episodes: 1)],
+          ),
+          episodes: episodes,
+        );
+        await _pump(tester, world, mosix: mosix, home: _showPage(1));
+        expect(world.podcasts.seen, [show.id]);
+
+        episodes[show.id] = [_view(show, 2, isNew: true), _view(show, 1)];
+        ProviderScope.containerOf(
+          tester.element(find.byType(PodcastShowScreen)),
+        ).invalidate(podcastEpisodesProvider);
+        await tester.pumpAndSettle();
+        expect(find.textContaining(mosix ? 'New' : 'New  '), findsNWidgets(2));
+        expect(world.podcasts.seen, [show.id, show.id]);
+      });
+
+      testWidgets('a refresh of new episodes says which feeds failed', (
+        tester,
+      ) async {
+        final world = _World(latest: [_view(_show(1), 1)]);
+        world.podcasts.failures[_show(1).id] = const PodcastFeedException(
+          PodcastFeedError.network,
+        );
+        await _pump(
+          tester,
+          world,
+          mosix: mosix,
+          home: const PodcastLatestScreen(),
+        );
+        await tester
+            .widget<AppRefreshIndicator>(find.byType(AppRefreshIndicator))
+            .onRefresh();
+        await tester.pump();
+        expect(find.text("Couldn't refresh 1 show"), findsOneWidget);
+        await tester.pumpAndSettle(const Duration(seconds: 1));
+      });
+
+      testWidgets('Add by link opens the show of the link', (tester) async {
+        final show = _show(1);
+        final world = _World(
+          preview: PodcastFeed(show: show, episodes: [_episode(show, 1)]),
+        );
+        await _pump(tester, world, mosix: mosix, home: _mainView());
+
+        await _openMenu(tester);
+        await tester.tap(find.text('Add by link'));
+        await tester.pumpAndSettle();
+        expect(openSurfaces(), 1);
+        if (!mosix) {
+          await tester.tap(backButton());
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Add by link'));
+          await tester.pumpAndSettle();
+        }
+        await tester.enterText(find.byType(EditableText).last, _feed(1));
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<PodcastShowScreen>(find.byType(PodcastShowScreen)),
+          isA<PodcastShowScreen>().having((s) => s.feedUrl, 'link', _feed(1)),
+        );
+        expect(world.previewReads, 1);
       });
 
       testWidgets('Unfollow asks first and returns the page to Follow', (
@@ -544,7 +847,13 @@ void main() {
           },
           preview: PodcastFeed(show: show, episodes: [_episode(show, 1)]),
         );
-        await _pump(tester, world, mosix: mosix, home: _showPage(1));
+        await _pump(
+          tester,
+          world,
+          mosix: mosix,
+          home: _showPage(1),
+          size: _showPhone,
+        );
 
         await tester.tap(find.text('Following'));
         await tester.pumpAndSettle();
@@ -592,6 +901,7 @@ void main() {
             home: const PodcastShowScreen(
               feedUrl: 'https://example.org/episode/1',
             ),
+            size: _showPhone,
           );
           for (final followed in [false, true]) {
             if (followed) {
@@ -607,7 +917,7 @@ void main() {
               tester.getTopLeft(find.text('Episode 1')).dy,
               lessThan(tester.getTopLeft(find.text('Episode 2')).dy),
             );
-            await tester.tap(find.text('Play'));
+            await tester.tap(_play('Play', mosix: mosix));
             await tester.pump();
             final (queue, index) = world.player!.plays.last;
             expect(queue, [linked.id, _episode(show, 2).id]);
@@ -635,6 +945,7 @@ void main() {
           world,
           mosix: mosix,
           home: const PodcastShowScreen(feedUrl: 'https://example.org/show'),
+          size: _showPhone,
         );
         expect(find.text('Following'), findsOneWidget);
         expect(find.text('Episode 1'), findsOneWidget);
@@ -665,12 +976,20 @@ void main() {
   testWidgets('a link in the search field offers to open it', (tester) async {
     await _pump(tester, _World(), mosix: false, home: _mainView());
 
+    await tester.tap(findByTooltip('Search shows or paste a feed link'));
+    await tester.pumpAndSettle();
     await tester.enterText(
       find.byType(TextField),
       'https://example.com/feeds/show-5.xml',
     );
     await tester.pumpAndSettle();
     expect(find.text('Open this feed'), findsOneWidget);
+
+    // Back closes the field and brings the page back.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Open this feed'), findsNothing);
   });
 
   group('Mosix computer', () {
@@ -743,6 +1062,363 @@ void main() {
       final (queue, index) = world.player!.plays.single;
       expect(queue.length, 4);
       expect(index, 2);
+    });
+  });
+
+  group('Material wide', () {
+    _World world() {
+      final show = _show(1);
+      return _World(
+        state: PodcastsState(
+          isLoaded: true,
+          shows: [PodcastShowSummary(show: show, episodes: 8)],
+        ),
+        inProgress: [
+          for (var n = 11; n <= 15; n++)
+            _view(show, n, position: const Duration(minutes: 10)),
+        ],
+        latest: [for (var n = 8; n >= 1; n--) _view(show, n, isNew: n > 6)],
+      );
+    }
+
+    Finder row(String title) => find
+        .ancestor(
+          of: find.text(title),
+          matching: find.byType(PodcastEpisodeRow),
+        )
+        .first;
+
+    testWidgets('a tablet sets the episode runs in two columns, each list '
+        'filling them evenly', (tester) async {
+      await _pump(
+        tester,
+        world(),
+        mosix: false,
+        home: _mainView(),
+        size: const Size(1000, 1400),
+      );
+      // Four of the five started episodes, six of the eight new ones.
+      expect(find.text('Episode 15'), findsNothing);
+      expect(find.text('Episode 14'), findsOneWidget);
+      expect(find.text('Episode 2'), findsNothing);
+      expect(find.text('Episode 3'), findsOneWidget);
+      // Down the first column, then the second.
+      final first = tester.getRect(row('Episode 8'));
+      final second = tester.getRect(row('Episode 7'));
+      final fourth = tester.getRect(row('Episode 5'));
+      expect(second.left, first.left);
+      expect(second.top, greaterThan(first.top));
+      expect(fourth.top, first.top);
+      expect(fourth.left, greaterThan(first.center.dx));
+      // The phone's covers, show tiles and search row.
+      final cover = tester.getSize(
+        find.descendant(
+          of: row('Episode 8'),
+          matching: find.byType(PodcastArtwork),
+        ),
+      );
+      expect(cover, const Size.square(52));
+      await tester.tap(findByTooltip('Search shows or paste a feed link'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byType(AppSearchField)).width,
+        lessThanOrEqualTo(600),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a phone keeps one column and its counts', (tester) async {
+      await _pump(tester, world(), mosix: false, home: _mainView());
+      expect(find.text('Episode 13'), findsOneWidget);
+      expect(find.text('Episode 14'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('Episode 4'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Episode 3'), findsNothing);
+      final first = tester.getRect(row('Episode 8'));
+      final next = tester.getRect(row('Episode 7'));
+      expect(next.left, first.left);
+      expect(next.top, greaterThan(first.top));
+    });
+
+    testWidgets('a computer shows Play over an episode cover under the '
+        'pointer', (tester) async {
+      debugDesktopPlatformOverride = true;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      final podcasts = world();
+      await _pump(
+        tester,
+        podcasts,
+        mosix: false,
+        home: _mainView(),
+        size: const Size(1200, 1400),
+      );
+      final cover = find.descendant(
+        of: row('Episode 7'),
+        matching: find.byType(PodcastArtwork),
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(cover));
+      await tester.pumpAndSettle();
+      final play = find.descendant(
+        of: row('Episode 7'),
+        matching: findByTooltip('Play'),
+      );
+      expect(play, findsOneWidget);
+      await tester.tap(play);
+      await tester.pump();
+      final (queue, index) = podcasts.player!.plays.single;
+      expect(queue.length, 6);
+      expect(index, 1);
+    });
+  });
+
+  for (final mosix in [false, true]) {
+    group('${mosix ? 'Mosix' : 'Material'} computer wall', () {
+      setUp(() => debugDesktopPlatformOverride = true);
+      tearDown(() => debugDesktopPlatformOverride = null);
+
+      PodcastSearchResult result(int n) => PodcastSearchResult(
+        title: 'Chart $n',
+        author: 'Studio',
+        feedUrl: _feed(n),
+      );
+      Finder inColumn(String label) => find.descendant(
+        of: find.byKey(const ValueKey('media-wall-column')),
+        matching: find.text(label),
+      );
+      int tiles(WidgetTester tester) =>
+          tester.widgetList(find.byType(MediaWallTile)).length;
+
+      testWidgets('opens on the popular shows until one is followed', (
+        tester,
+      ) async {
+        final world = _World(
+          chart: [for (var n = 0; n < 5; n++) result(n)],
+          categoryCharts: {
+            PodcastCategory.values.first.genreId: [result(7), result(8)],
+          },
+        );
+        await _pump(
+          tester,
+          world,
+          mosix: mosix,
+          home: _mainView(),
+          size: const Size(1200, 900),
+        );
+        expect(world.askedCharts, [null]);
+        expect(tiles(tester), 5);
+        final l10n = tester.element(find.byType(PodcastsView)).l10n;
+        await tester.tap(inColumn(PodcastCategory.values.first.label(l10n)));
+        await tester.pumpAndSettle();
+        expect(tiles(tester), 2);
+        // Nothing followed: the listener's own page says how to.
+        await tester.tap(inColumn('Your shows'));
+        await tester.pumpAndSettle();
+        expect(tiles(tester), 0);
+        expect(find.byType(EmptyState), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('opens on the followed shows and marks new episodes', (
+        tester,
+      ) async {
+        final world = _World(
+          state: PodcastsState(
+            isLoaded: true,
+            shows: [
+              PodcastShowSummary(show: _show(1), newEpisodes: 3),
+              PodcastShowSummary(show: _show(2)),
+            ],
+          ),
+          chart: [for (var n = 0; n < 5; n++) result(n)],
+        );
+        await _pump(
+          tester,
+          world,
+          mosix: mosix,
+          home: _mainView(),
+          size: const Size(1200, 900),
+        );
+        expect(tiles(tester), 2);
+        expect(find.text('3 new'), findsOneWidget);
+        await tester.tap(inColumn('Popular'));
+        await tester.pumpAndSettle();
+        expect(tiles(tester), 5);
+        await tester.tap(find.byType(MediaWallTile).first);
+        await tester.pumpAndSettle();
+        expect(find.byType(PodcastShowScreen), findsOneWidget);
+      });
+    });
+  }
+
+  group('Material show page', () {
+    _World world({List<PodcastEpisodeView>? episodes}) {
+      final show = _show(1);
+      return _World(
+        state: PodcastsState(
+          isLoaded: true,
+          shows: [PodcastShowSummary(show: show, episodes: 3)],
+        ),
+        episodes: {
+          show.id:
+              episodes ??
+              [
+                _view(show, 3, isNew: true),
+                _view(show, 2, position: const Duration(minutes: 10)),
+                _view(show, 1, finished: true),
+              ],
+        },
+      );
+    }
+
+    testWidgets('Follow fits beside the cover of a small phone', (
+      tester,
+    ) async {
+      final show = _show(5, followed: false);
+      final world = _World(
+        preview: PodcastFeed(show: show, episodes: [_episode(show, 1)]),
+      );
+      // A small phone at a large Interface size.
+      await _pump(
+        tester,
+        world,
+        mosix: false,
+        home: _showPage(5),
+        size: const Size(300, 844),
+      );
+      // A show not followed has nothing new to choose.
+      expect(
+        find.byType(SpokenChips<(PodcastEpisodeFilter, bool)>),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('podcast-follow')));
+      await tester.pumpAndSettle();
+      expect(world.podcasts.followed, [show.feedUrl]);
+      expect(find.text('Following'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('opens with what is new, and New shows only that', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        world(),
+        mosix: false,
+        home: _showPage(1),
+        size: _showPhone,
+      );
+      expect(find.text('new episode'), findsOneWidget);
+      expect(find.text('January'), findsOneWidget);
+      expect(find.text('Episode 2'), findsOneWidget);
+
+      await tester.tap(find.text('New'));
+      await tester.pumpAndSettle();
+      expect(find.text('Episode 3'), findsOneWidget);
+      expect(find.text('Episode 2'), findsNothing);
+
+      await tester.tap(find.text('All'));
+      await tester.pumpAndSettle();
+      expect(find.text('Episode 2'), findsOneWidget);
+    });
+
+    testWidgets('New says when all of it was heard', (tester) async {
+      final show = _show(1);
+      await _pump(
+        tester,
+        world(episodes: [_view(show, 1, finished: true)]),
+        mosix: false,
+        home: _showPage(1),
+        size: _showPhone,
+      );
+      await tester.tap(find.text('New'));
+      await tester.pumpAndSettle();
+      expect(find.text('Nothing new. You have heard it all.'), findsOneWidget);
+    });
+
+    testWidgets('a tap on an episode opens its notes, its disc plays it', (
+      tester,
+    ) async {
+      final played = world();
+      await _pump(
+        tester,
+        played,
+        mosix: false,
+        home: _showPage(1),
+        size: _showPhone,
+      );
+      expect(find.text('Show notes'), findsNothing);
+
+      await tester.tap(find.text('Episode 3'));
+      await tester.pumpAndSettle();
+      expect(find.text('Show notes'), findsOneWidget);
+      expect(played.player?.plays ?? const [], isEmpty);
+
+      // One at a time.
+      await tester.tap(find.text('Episode 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Show notes'), findsOneWidget);
+      await tester.tap(find.text('Episode 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Show notes'), findsNothing);
+
+      final discs = find.byType(MinutesDisc);
+      expect(
+        [for (final disc in tester.widgetList<MinutesDisc>(discs)) disc.state],
+        [HeardState.fresh, HeardState.partly, HeardState.heard],
+      );
+      await tester.tap(discs.at(1));
+      await tester.pump();
+      expect(played.player!.plays.single.$2, 1);
+    });
+
+    testWidgets('it waits for its feed in the shape it opens in', (
+      tester,
+    ) async {
+      tester.view.physicalSize = _showPhone;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const ShowPlaceholder(),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      List<Rect> places() => [
+        tester.getRect(find.byType(BarBackButton)),
+        tester.getRect(find.byKey(const ValueKey('show-cover'))),
+      ];
+      final waiting = places();
+      await _pump(
+        tester,
+        world(),
+        mosix: false,
+        home: _showPage(1),
+        size: _showPhone,
+      );
+      expect(places(), waiting);
+    });
+
+    testWidgets('its line goes on with the episode Play would', (tester) async {
+      final played = world();
+      await _pump(
+        tester,
+        played,
+        mosix: false,
+        home: _showPage(1),
+        size: _showPhone,
+      );
+      await tester.tap(find.text('Go on with Episode 2', findRichText: true));
+      await tester.pump();
+      expect(played.player!.plays.single.$2, 1);
     });
   });
 }

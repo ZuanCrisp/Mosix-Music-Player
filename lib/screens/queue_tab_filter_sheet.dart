@@ -7,6 +7,14 @@ extension _QueueTabFilterSheet on _QueueTabState {
     String? tempFormat = _filterFormat;
     String? tempMetadata = _filterMetadata;
     String tempSortMode = _sortMode;
+    // Material's Albums page chooses albums or singles here.
+    final views =
+        _coverLibrary(context) &&
+        const [
+          'albums',
+          'singles',
+        ].contains(ref.read(settingsProvider).historyFilterMode);
+    bool tempSingles = views && _albumsShowSingles;
 
     _showLibraryOptionsSheet<void>(
       context,
@@ -17,15 +25,17 @@ extension _QueueTabFilterSheet on _QueueTabState {
               tempQuality != null ||
               tempFormat != null ||
               tempMetadata != null ||
+              tempSingles ||
               tempSortMode != 'latest';
           void reset() => setSheetState(() {
+            tempSingles = false;
             tempSource = null;
             tempQuality = null;
             tempFormat = null;
             tempMetadata = null;
             tempSortMode = 'latest';
           });
-          void apply() {
+          void applyChoices() {
             ref.read(librarySourceProvider.notifier).choose(tempSource);
             _setState(() {
               _filterQuality = tempQuality;
@@ -38,11 +48,24 @@ extension _QueueTabFilterSheet on _QueueTabState {
                   .read(settingsProvider.notifier)
                   .setHistorySortMode(tempSortMode);
             }
-            Navigator.pop(context);
-            if (widget.librarySection == null &&
-                isAlbumCompletenessFilter(tempMetadata)) {
-              _animateToFilterPage(_filterModes.indexOf('albums'));
+            if (views && tempSingles != _albumsShowSingles) {
+              _showAlbumsAs(singles: tempSingles);
             }
+          }
+
+          void apply() {
+            // Completeness is told of albums: that filter opens them.
+            final albums =
+                widget.librarySection == null &&
+                isAlbumCompletenessFilter(tempMetadata);
+            if (albums && !views) {
+              applyChoices();
+              Navigator.pop(context);
+              _animateToFilterPage(_filterModes.indexOf('albums'));
+              return;
+            }
+            Navigator.pop(context);
+            _restackCovers(expectsChange: true, applyChoices);
           }
 
           if (context.isMosix && isDesktopPlatform) {
@@ -68,153 +91,200 @@ extension _QueueTabFilterSheet on _QueueTabState {
               ),
             );
           }
+          final sections = <Widget>[
+            if (views) ...[
+              LibraryViewToggle(
+                labels: [
+                  context.l10n.historyFilterAlbums,
+                  context.l10n.historyFilterSingles,
+                ],
+                selected: tempSingles ? 1 : 0,
+                onChanged: (index) =>
+                    setSheetState(() => tempSingles = index == 1),
+              ),
+              const SizedBox(height: 16),
+            ],
+            Text(
+              context.l10n.libraryFilterSource,
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final option in _filterSourceOptions(context))
+                  AppChoiceChip(
+                    label: Text(librarySourceOptionText(context.l10n, option)),
+                    selected: tempSource == option.value,
+                    // A folder that is away has no songs to show.
+                    onSelected: option.available
+                        ? (_) => setSheetState(() => tempSource = option.value)
+                        : null,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            Text(
+              context.l10n.libraryFilterQuality,
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (value, label) in _filterQualityOptions(context))
+                  AppChoiceChip(
+                    label: Text(label),
+                    selected: tempQuality == value,
+                    onSelected: (_) => setSheetState(() => tempQuality = value),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            Text(
+              context.l10n.libraryFilterFormat,
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                AppChoiceChip(
+                  label: Text(context.l10n.libraryFilterAll),
+                  selected: tempFormat == null,
+                  onSelected: (_) => setSheetState(() => tempFormat = null),
+                ),
+                for (final format in libraryFormatFilterAliases.keys)
+                  AppChoiceChip(
+                    label: Text(_filterFormatLabel(format)),
+                    selected: tempFormat == format,
+                    onSelected: (_) => setSheetState(() => tempFormat = format),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            Text(
+              context.l10n.libraryFilterMetadata,
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (value, label) in _filterMetadataOptions(context))
+                  AppChoiceChip(
+                    label: Text(label),
+                    selected: tempMetadata == value,
+                    onSelected: (_) =>
+                        setSheetState(() => tempMetadata = value),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            Text(
+              context.l10n.libraryFilterSort,
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final mode in _availableLibrarySortModes)
+                  AppChoiceChip(
+                    label: Text(_sortLabel(context, mode)),
+                    selected: tempSortMode == mode,
+                    onSelected: (_) => setSheetState(() => tempSortMode = mode),
+                  ),
+              ],
+            ),
+          ];
+          final tokens = context.tokens;
+          final resetButton = ExpressiveButton(
+            text: true,
+            onPressed: canReset ? reset : null,
+            child: Text(context.l10n.libraryFilterReset),
+          );
+          if (materialRefreshedLayout(context)) {
+            return AppBottomSheet(
+              title: context.l10n.libraryFilterTitle,
+              titleTrailing: resetButton,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Flexible(
+                    child: SingleChildScrollView(
+                      controller: scrollController,
+                      padding: EdgeInsets.fromLTRB(
+                        tokens.gapXl,
+                        tokens.gapSm,
+                        tokens.gapXl,
+                        tokens.gapSm,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: sections,
+                      ),
+                    ),
+                  ),
+                  // Apply stays at the foot while the choices scroll.
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      tokens.gapLg,
+                      tokens.gapSm,
+                      tokens.gapLg,
+                      tokens.gapLg,
+                    ),
+                    child: ExpressiveButton(
+                      onPressed: apply,
+                      style: ButtonStyle(
+                        minimumSize: const WidgetStatePropertyAll(
+                          Size.fromHeight(56),
+                        ),
+                        textStyle: WidgetStatePropertyAll(
+                          Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      child: Text(context.l10n.libraryFilterApply),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
           return AppBottomSheet(
             title: context.l10n.libraryFilterTitle,
-            titleTrailing: ExpressiveButton(
-              text: true,
-              // Greyed while there is nothing to reset.
-              onPressed: canReset ? reset : null,
-              child: Text(context.l10n.libraryFilterReset),
-            ),
+            titleTrailing: resetButton,
             child: SingleChildScrollView(
               controller: scrollController,
               // The same start edge as the sheet's title.
-              padding: EdgeInsets.fromLTRB(
-                context.tokens.gapXl,
-                8,
-                context.tokens.gapXl,
-                16,
-              ),
+              padding: EdgeInsets.fromLTRB(tokens.gapXl, 8, tokens.gapXl, 16),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    context.l10n.libraryFilterSource,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final option in _filterSourceOptions(context))
-                        AppChoiceChip(
-                          label: Text(
-                            librarySourceOptionText(context.l10n, option),
-                          ),
-                          selected: tempSource == option.value,
-                          // A folder that is away has no songs to show.
-                          onSelected: option.available
-                              ? (_) => setSheetState(
-                                  () => tempSource = option.value,
-                                )
-                              : null,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  Text(
-                    context.l10n.libraryFilterQuality,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final (value, label) in _filterQualityOptions(
-                        context,
-                      ))
-                        AppChoiceChip(
-                          label: Text(label),
-                          selected: tempQuality == value,
-                          onSelected: (_) =>
-                              setSheetState(() => tempQuality = value),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  Text(
-                    context.l10n.libraryFilterFormat,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      AppChoiceChip(
-                        label: Text(context.l10n.libraryFilterAll),
-                        selected: tempFormat == null,
-                        onSelected: (_) =>
-                            setSheetState(() => tempFormat = null),
-                      ),
-                      for (final format in libraryFormatFilterAliases.keys)
-                        AppChoiceChip(
-                          label: Text(_filterFormatLabel(format)),
-                          selected: tempFormat == format,
-                          onSelected: (_) =>
-                              setSheetState(() => tempFormat = format),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  Text(
-                    context.l10n.libraryFilterMetadata,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final (value, label) in _filterMetadataOptions(
-                        context,
-                      ))
-                        AppChoiceChip(
-                          label: Text(label),
-                          selected: tempMetadata == value,
-                          onSelected: (_) =>
-                              setSheetState(() => tempMetadata = value),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  Text(
-                    context.l10n.libraryFilterSort,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final mode in _availableLibrarySortModes)
-                        AppChoiceChip(
-                          label: Text(_sortLabel(context, mode)),
-                          selected: tempSortMode == mode,
-                          onSelected: (_) =>
-                              setSheetState(() => tempSortMode = mode),
-                        ),
-                    ],
-                  ),
+                  ...sections,
                   const SizedBox(height: 24),
-
                   SizedBox(
                     width: double.infinity,
                     child: AppDialogAction(

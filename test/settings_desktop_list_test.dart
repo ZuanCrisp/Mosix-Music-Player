@@ -125,7 +125,6 @@ void main() {
     expect(boxRect.left - page.left, MosixSettingsTheme.desktopColumnEdge);
     expect(page.right - boxRect.right, MosixSettingsTheme.desktopColumnEdge);
 
-    // The switch is the desktop one.
     expect(
       tester.getSize(find.byType(AppSwitch)).height,
       AppSwitch.desktopHeight,

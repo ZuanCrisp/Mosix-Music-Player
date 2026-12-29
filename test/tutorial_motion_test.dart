@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/screens/tutorial_screen.dart';
+import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 
 Widget _tutorial({bool reduced = false}) => ProviderScope(
@@ -27,7 +28,11 @@ Finder _next(WidgetTester tester) => find.text(
 );
 
 void main() {
-  testWidgets('Next turns the page on a spring that stops at the page', (
+  // Phones and tablets show the tour as part of the first run.
+  setUp(() => debugAndroidTvOverride = true);
+  tearDown(() => debugAndroidTvOverride = null);
+
+  testWidgets('Next turns the page on the expressive slow spatial spring', (
     tester,
   ) async {
     await tester.pumpWidget(_tutorial());
@@ -45,8 +50,8 @@ void main() {
       highest = highest > _page(tester) ? highest : _page(tester);
     }
     expect(moved, isTrue);
-    // A page never travels past the next one.
-    expect(highest, lessThan(1.001));
+    // The expressive slow spring overshoots slightly before settling.
+    expect(highest, inInclusiveRange(1.01, 1.02));
     await tester.pumpAndSettle();
     expect(_page(tester), 1);
   });

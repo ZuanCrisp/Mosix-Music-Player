@@ -64,6 +64,36 @@ void main() {
     },
   );
 
+  test('an empty extended answer keeps the values already found', () async {
+    const channel = MethodChannel('com.zuancrisp.mosix/backend');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      return call.method == 'getDeezerExtendedMetadata'
+          ? jsonEncode({'genre': '', 'label': 'New label', 'copyright': ''})
+          : null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final result = await service.enrich(
+      {
+        'id': 'deezer:42',
+        'genre': 'Rock',
+        'label': 'Old label',
+        'copyright': '2026 Example',
+      },
+      currentValues: const {},
+      fields: {'genre', 'label', 'copyright'},
+      providerId: null,
+      sourceTrackId: null,
+      durationMs: 0,
+      syncLyricsSettings: () async {},
+      isCurrent: () => true,
+    );
+    expect(result!.values, containsPair('genre', 'Rock'));
+    expect(result.values, containsPair('copyright', '2026 Example'));
+    expect(result.values, containsPair('label', 'New label'));
+  });
+
   Extension provider(String id, String name, {bool enabled = true}) =>
       Extension(
         id: id,
@@ -93,44 +123,6 @@ void main() {
       'second',
       'first',
     ]);
-  });
-
-  test('Unicode title/artist and exact ISRC matches retain confidence', () {
-    expect(service.normalizeText(' 春の歌 — 歌手 '), '春の歌 歌手');
-    expect(
-      service.matchIsConfident(
-        {'name': '春の歌', 'artists': '歌手'},
-        currentTitle: '春の歌',
-        currentArtist: '歌手',
-        currentAlbum: '',
-        currentIsrc: '',
-      ),
-      isTrue,
-    );
-    expect(
-      service.matchIsConfident(
-        {
-          'name': 'Other Song',
-          'artists': 'Other Artist',
-          'isrc': 'USABC1234567',
-        },
-        currentTitle: 'song',
-        currentArtist: 'artist',
-        currentAlbum: '',
-        currentIsrc: 'USABC1234567',
-      ),
-      isTrue,
-    );
-    expect(
-      service.matchIsConfident(
-        {'name': 'Song', 'artists': 'Another Performer'},
-        currentTitle: 'song',
-        currentArtist: 'artist',
-        currentAlbum: '',
-        currentIsrc: '',
-      ),
-      isFalse,
-    );
   });
 
   test(

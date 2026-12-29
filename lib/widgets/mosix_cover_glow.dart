@@ -4,19 +4,19 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:mosix/services/cover_store.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/utils/raster_snapshots.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/mosix_artwork_contrast.dart'
     show mosixLabelBackgroundLuminance;
+import 'package:mosix/widgets/mosix_cover_effect.dart';
 import 'package:mosix/widgets/mosix_motion_glow.dart';
 import 'package:mosix/widgets/mosix_player_background.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 
 /// What a still cover in the Mosix player ends in, the look moving artwork
-/// has ([MosixMotionGlow]): the cover turns soft where it fades, then
-/// settles into one colour taken from its lower edge.
+/// has ([MosixMotionGlow]): the cover turns softer and softer where it
+/// fades, then settles into one colour taken from its lower edge.
 ///
 /// A cover does not change, so both are drawn once into a small image per
 /// cover and page size, and no filter runs on the frames after that. Every
@@ -34,6 +34,7 @@ class MosixCoverGlow extends StatefulWidget {
     super.key,
     required this.artUri,
     required this.visible,
+    this.preload = false,
     this.squareArtwork = true,
     this.artworkAspectRatio,
     this.fadeStart = 0.58,
@@ -45,6 +46,12 @@ class MosixCoverGlow extends StatefulWidget {
   /// False behind lyrics and the queue, and while the artwork is a video.
   /// The glow then keeps what it last drew until it is back.
   final bool visible;
+
+  /// Read the cover behind lyrics or Up Next so its glow is ready as the
+  /// panel closes. Card and video covers never need this readback.
+  final bool preload;
+
+  bool get _needsCover => visible || preload;
 
   final bool squareArtwork;
   final double? artworkAspectRatio;
@@ -69,11 +76,11 @@ class MosixCoverGlow extends StatefulWidget {
   State<MosixCoverGlow> createState() => _MosixCoverGlowState();
 }
 
-/// One drawn glow, where on the page it goes and what it was drawn from.
-typedef _Glow = ({ui.Image image, double top, double height, Object inputs});
+/// One drawn glow and where on the page it goes.
+typedef _Glow = ({ui.Image image, double top, double height});
 
-class _MosixCoverGlowState extends State<MosixCoverGlow>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+class _MosixCoverGlowState extends MosixCoverEffectState<MosixCoverGlow>
+    with SingleTickerProviderStateMixin {
   /// The lightest the one colour may be: the controls' full dark layer
   /// ([MosixControlsDim]) brings it down to the lightest background white
   /// labels sit on. Black at an opacity scales the encoded values, so the
@@ -81,24 +88,17 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
   static final _brightest =
       mosixLabelBackgroundLuminance / math.pow(1 - mosixControlsDimAlpha, 2.2);
 
-  late final _listener = ImageStreamListener(
-    _setArt,
-    onError: (_, _) => _setArt(null, false),
-  );
-  ImageStream? _stream;
-  ImageInfo? _art;
+  @override
+  String? get coverSource => widget._needsCover ? widget.artUri : null;
 
-  /// The pixels of [_art], read once to take the one colour from.
+  /// The pixels of [coverArt], read once to take the one colour from.
   ByteData? _pixels;
 
-  /// The glow of [_art], drawn while the glow is visible.
+  /// Only a page resize may stretch this glow. A change of cover, fade,
+  /// pixel density or artwork shape needs a new drawing immediately.
   _Glow? _glow;
-  ui.Image? _glowArt;
+  (ui.Image, double, double, bool, double?)? _drawnFor;
   Size? _glowPage;
-  double? _glowFadeStart;
-  double? _glowDpr;
-  // The artwork's shape inputs; a change redraws even without a resize.
-  (bool, double?)? _glowArtworkShape;
   Timer? _resizeSettle;
   static const _resizeSettleDelay = Duration(milliseconds: 150);
 
@@ -117,7 +117,7 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
 
   /// The previous cover's glow, which gives way to the new one ([_GlowChange]).
   _Glow? _outgoing;
-  late final _fade = AnimationController(vsync: this, value: 1)
+  late final _fade = MosixCoverFade(vsync: this)
     ..addStatusListener((status) {
       if (status.isCompleted && _outgoing != null && mounted) {
         setState(_dropOutgoing);
@@ -128,95 +128,57 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    RasterSnapshots.readiness.addListener(_snapshotsChanged);
-    _resolve();
+    resolveCover();
   }
 
-  bool _redrawOnSurface = false;
-
-  void _snapshotsChanged() {
-    if (!RasterSnapshots.ready || !mounted) return;
-    final redraw = _redrawOnSurface;
-    _redrawOnSurface = false;
+  @override
+  void surfaceReady({required bool redraw}) {
     setState(redraw ? _dropGlow : () {});
   }
 
   @override
   void didUpdateWidget(MosixCoverGlow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.artUri != widget.artUri) _resolve();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // A hidden surface may lose its GPU context. Draw the glow again, once a
-    // surface shows the app; until then the old glow stays.
-    if (state != AppLifecycleState.resumed || !mounted) return;
-    if (RasterSnapshots.ready) {
-      setState(_dropGlow);
-    } else {
-      _redrawOnSurface = true;
+    // Keep an existing glow through its fade. A skipped cover is requested
+    // if the player switches to still full-screen art on the same song.
+    if (oldWidget.artUri != widget.artUri ||
+        (!oldWidget._needsCover && widget._needsCover && !hasCoverStream)) {
+      resolveCover();
     }
   }
 
   void _dropGlow() {
-    _resizeSettle?.cancel();
     _dropOutgoing();
-    _glow?.image.dispose();
-    _glow = null;
-    _glowArt = null;
-    _glowPage = null;
-    _glowFadeStart = null;
-    _glowDpr = null;
+    _takeGlow()?.image.dispose();
   }
 
-  /// Requests the decode the mini player already holds: the glow shows
-  /// nothing finer than a blur. The previous cover's glow stays until the
-  /// next cover decodes. A cover that is still being fetched is asked for
-  /// once more when it is [stored].
-  void _resolve({bool stored = false}) {
-    final source = widget.artUri;
-    final provider = coverImageProvider(
-      source,
-      cacheWidth: PlayerArtwork.miniCacheWidth,
-    );
-    _stream?.removeListener(_listener);
-    _stream = provider == null
-        ? null
-        : (provider.resolve(ImageConfiguration.empty)..addListener(_listener));
-    if (provider != null) return;
-    _setArt(null, false);
-    if (stored || !CoverStore.fetches(source)) return;
-    unawaited(
-      CoverStore.instance.file(source!).then((path) {
-        if (path != null && mounted && widget.artUri == source) {
-          _resolve(stored: true);
-        }
-      }),
-    );
+  _Glow? _takeGlow() {
+    _resizeSettle?.cancel();
+    final glow = _glow;
+    _glow = null;
+    _drawnFor = null;
+    _glowPage = null;
+    return glow;
   }
 
   /// Keeps the previous glow on screen until the next cover's pixels are
   /// read; a cover that is gone fades its glow out at once.
-  void _setArt(ImageInfo? art, bool _) {
-    if (!mounted || (art == null && _art == null)) {
-      art?.dispose();
-      return;
-    }
-    _art?.dispose();
-    _art = art;
+  @override
+  void coverChanged(ImageInfo? art) {
     _pixels = null;
     if (art == null) {
       setState(_replaceGlow);
       return;
     }
     final image = art.image.clone();
+    // Before the sharp cover changes, the new glow would show its edge.
+    final sharp = _glow == null || !widget.visible ? null : _sharpCover();
     unawaited(
       image
           .toByteData(format: ui.ImageByteFormat.rawRgba)
-          .then((pixels) {
-            if (pixels == null || !mounted || !identical(_art, art)) return;
+          .then((pixels) async {
+            await sharp;
+            if (pixels == null || !mounted || !identical(coverArt, art)) return;
             setState(() {
               _pixels = pixels;
               _replaceGlow();
@@ -226,15 +188,20 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
     );
   }
 
+  /// Completes once the page's own decode of the cover is there, or failed.
+  Future<void>? _sharpCover() {
+    final cover = coverImageProvider(
+      widget.artUri,
+      cacheWidth: PlayerArtwork.transitionCacheWidth(context),
+    );
+    return cover == null
+        ? null
+        : precacheImage(cover, context, onError: (_, _) {});
+  }
+
   /// Makes the shown glow the outgoing one, which the next one replaces.
   void _replaceGlow() {
-    _resizeSettle?.cancel();
-    final previous = _glow;
-    _glow = null;
-    _glowArt = null;
-    _glowPage = null;
-    _glowFadeStart = null;
-    _glowDpr = null;
+    final previous = _takeGlow();
     if (previous == null) return;
     _dropOutgoing();
     // Reduced motion swaps at once.
@@ -256,15 +223,18 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    RasterSnapshots.readiness.removeListener(_snapshotsChanged);
-    _resizeSettle?.cancel();
-    _stream?.removeListener(_listener);
     _fade.dispose();
-    _art?.dispose();
-    _glow?.image.dispose();
-    _outgoing?.image.dispose();
+    _dropGlow();
     super.dispose();
+  }
+
+  /// The part of a [width] by [height] cover that fills [artwork].
+  static Rect _shownPart(int width, int height, Size artwork) {
+    final size = Size(width.toDouble(), height.toDouble());
+    return Alignment.center.inscribe(
+      applyBoxFit(BoxFit.cover, size, artwork).source,
+      Offset.zero & size,
+    );
   }
 
   /// The average of the cover's lower edge as it shows on the page, shaded
@@ -275,11 +245,7 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
     required int height,
     required Size artwork,
   }) {
-    final size = Size(width.toDouble(), height.toDouble());
-    final shown = Alignment.center.inscribe(
-      applyBoxFit(BoxFit.cover, size, artwork).source,
-      Offset.zero & size,
-    );
+    final shown = _shownPart(width, height, artwork);
     final left = shown.left.floor().clamp(0, width);
     final right = shown.right.ceil().clamp(left, width);
     final bottom = shown.bottom.ceil().clamp(0, height);
@@ -312,6 +278,23 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
     return colour();
   }
 
+  /// The copies of the cover that grow softer down the page: how far each is
+  /// blurred, in logical pixels, and where in the fade it comes in over the
+  /// one before it. One strong blur over the sharp cover would show as a
+  /// band; from copy to copy the change is too small to see.
+  static const _copies = [
+    (sigma: 3.0, from: 0.0, to: 0.4),
+    (sigma: 10.0, from: 0.15, to: 0.65),
+    (sigma: 28.0, from: 0.35, to: 0.9),
+    (sigma: 80.0, from: 0.6, to: 1.2),
+  ];
+
+  /// How far below the cover's edge the copies run into the one colour, as a
+  /// share of the fade. The lowest strip of the cover ([_edgeStrip] of its
+  /// height) is stretched over it, so nothing of the picture shows twice.
+  static const _reach = 0.9;
+  static const _edgeStrip = 0.05;
+
   /// Draws the glow of [art] for a page of [page], from [fadeTop] to the end
   /// of the page, at a quarter of the physical resolution: nothing in it is
   /// finer than the blur. This canvas has no transform, so every length and
@@ -327,69 +310,76 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
     final scale = dpr / 4;
     final width = math.max(1, (page.width * scale).ceil());
     final height = math.max(1, ((page.height - fadeTop) * scale).ceil());
+    final bounds = Offset.zero & Size(width.toDouble(), height.toDouble());
+    // Whole pixels: a last row covered in part would show as a line.
+    final fade = math.max(
+      1.0,
+      ((artworkHeight - fadeTop) * scale).roundToDouble(),
+    );
     // The cover laid out as the sharp one, which starts above this image.
-    final artwork = Rect.fromLTWH(
+    final artwork = Rect.fromLTRB(0, -fadeTop * scale, bounds.right, fade);
+    final soft = Rect.fromLTRB(
       0,
-      -fadeTop * scale,
-      width.toDouble(),
-      artworkHeight * scale,
+      0,
+      bounds.right,
+      math.min(bounds.bottom, (fade * (1 + _reach)).ceilToDouble()),
     );
-    // Whole pixels: a last row the box covered in part would keep part of
-    // the soft copy under the mask and show as a line at the cover's edge.
-    final soft = Rect.fromLTWH(
-      0,
-      0,
-      width.toDouble(),
-      math.max(1, ((artworkHeight - fadeTop) * scale).roundToDouble()),
-    );
-    // Starts under the part of the soft copy that hides the cover, so its
-    // upper edge is never seen.
-    final oneColour = Rect.fromLTRB(
-      0,
-      soft.height * MosixMotionGlow.colourStart,
-      width.toDouble(),
-      height.toDouble(),
-    );
-    final sigma = MosixMotionGlow.softSigma * scale;
+    Shader eased(Color from, Color to, double start, double end) =>
+        mosixEasedGradient(from, to).createShader(
+          Rect.fromLTRB(0, start, bounds.right, math.max(start + 1, end)),
+        );
     final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder)
-      ..drawRect(oneColour, Paint()..color = colour)
-      // The soft copy comes in over the sharp cover and leaves again over
-      // the one colour.
-      ..saveLayer(soft, Paint())
-      ..clipRect(soft)
-      ..saveLayer(
-        soft,
-        Paint()
-          ..imageFilter = ui.ImageFilter.blur(
-            sigmaX: sigma,
-            sigmaY: sigma,
-            tileMode: TileMode.clamp,
-          ),
-      )
-      ..clipRect(soft);
-    paintImage(
-      canvas: canvas,
-      rect: artwork,
-      image: art,
-      fit: BoxFit.cover,
-      filterQuality: FilterQuality.low,
+    final canvas = Canvas(recorder);
+    final shown = _shownPart(art.width, art.height, artwork.size);
+    final paint = Paint()..filterQuality = FilterQuality.low;
+    final strip = Rect.fromLTRB(
+      shown.left,
+      shown.bottom - shown.height * _edgeStrip,
+      shown.right,
+      shown.bottom,
     );
-    canvas
-      ..restore()
-      ..drawRect(
-        soft,
-        Paint()
-          ..blendMode = BlendMode.dstIn
-          ..shader = MosixMotionGlow.softMask.createShader(soft),
-      )
-      ..restore();
-    final picture = recorder.endRecording();
-    try {
-      return picture.toImageSync(width, height);
-    } finally {
-      picture.dispose();
+    final reflection = Rect.fromLTRB(0, 0, bounds.right, soft.bottom - fade);
+    void draw() {
+      canvas.drawImageRect(art, shown, artwork, paint);
+      // Turned over, so the strip goes on from the cover's last row.
+      if (!reflection.isEmpty) {
+        canvas
+          ..save()
+          ..translate(0, soft.bottom)
+          ..scale(1, -1)
+          ..drawImageRect(art, strip, reflection, paint)
+          ..restore();
+      }
     }
+
+    for (final copy in _copies) {
+      final sigma = copy.sigma * scale;
+      paintCoverBlur(
+        canvas,
+        soft,
+        sigmaX: sigma,
+        sigmaY: sigma,
+        mask: eased(
+          Colors.white.withValues(alpha: 0),
+          Colors.white,
+          fade * copy.from,
+          fade * copy.to,
+        ),
+        draw: draw,
+      );
+    }
+    // Then the one colour, whole where the copies end.
+    canvas.drawRect(
+      bounds,
+      Paint()
+        ..shader = eased(
+          colour.withValues(alpha: 0),
+          colour,
+          fade * MosixMotionGlow.colourStart,
+          soft.bottom,
+        ),
+    );
+    return finishCoverImage(recorder, width, height);
   }
 
   static Widget _layer(_Glow glow, [Animation<double>? opacity]) => Positioned(
@@ -415,7 +405,7 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
       aspectRatio: widget.artworkAspectRatio,
     );
     final fadeTop = artworkHeight * widget.fadeStart;
-    final art = _art?.image;
+    final art = coverArt?.image;
     final pixels = _pixels;
     if (art != null &&
         pixels != null &&
@@ -423,19 +413,20 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
         artworkHeight > fadeTop &&
         page.height > fadeTop) {
       final dpr = MediaQuery.devicePixelRatioOf(context);
-      final inputs = (art, page, artworkHeight, fadeTop, dpr);
+      final inputs = (
+        art,
+        widget.fadeStart,
+        dpr,
+        widget.squareArtwork,
+        widget.artworkAspectRatio,
+      );
       final drawnPage = _glowPage;
-      final artworkShape = (widget.squareArtwork, widget.artworkAspectRatio);
       final needsRender =
-          _glow == null ||
-          _glowArt != art ||
-          _glowFadeStart != widget.fadeStart ||
-          _glowDpr != dpr ||
-          _glowArtworkShape != artworkShape ||
+          _drawnFor != inputs ||
           drawnPage == null ||
           !_stretches(drawnPage, page);
       if (needsRender && !RasterSnapshots.ready) {
-        // Drawn when the surface shows the app again (_snapshotsChanged).
+        // Drawn when the surface shows the app again (surfaceReady).
       } else if (needsRender) {
         _resizeSettle?.cancel();
         _glow?.image.dispose();
@@ -455,13 +446,9 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
           ),
           top: fadeTop,
           height: page.height - fadeTop,
-          inputs: inputs,
         );
-        _glowArt = art;
+        _drawnFor = inputs;
         _glowPage = page;
-        _glowFadeStart = widget.fadeStart;
-        _glowDpr = dpr;
-        _glowArtworkShape = artworkShape;
       } else if (drawnPage != page) {
         _resizeSettle?.cancel();
         _resizeSettle = Timer(_resizeSettleDelay, _settleResize);
@@ -469,7 +456,6 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
           image: _glow!.image,
           top: fadeTop,
           height: page.height - fadeTop,
-          inputs: _glow!.inputs,
         );
       } else {
         _resizeSettle?.cancel();
@@ -477,7 +463,7 @@ class _MosixCoverGlowState extends State<MosixCoverGlow>
     }
     final glow = _glow;
     final outgoing = _outgoing;
-    final fade = _fade.drive(CurveTween(curve: _motion.curve));
+    final fade = _fade.progress(_motion.curve);
     return IgnorePointer(
       child: AnimatedOpacity(
         opacity: widget.visible && (glow != null || outgoing != null) ? 1 : 0,

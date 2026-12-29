@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/models/track.dart';
@@ -56,7 +57,11 @@ void main() {
         candidate(name: 'Song (Remix)', album: 'Remixes'),
         candidate(name: 'Song (Live)', album: 'On Tour'),
         candidate(artist: 'Other Artist'),
+<<<<<<< HEAD
         candidate(duration: 300, album: 'Other'),
+=======
+        candidate(duration: 300),
+>>>>>>> theirs
       ]),
       isNull,
     );
@@ -66,6 +71,7 @@ void main() {
     );
   });
 
+<<<<<<< HEAD
   test('prefers the same album and falls back to another release', () {
     Track release(String album, String cover) => Track(
       id: 'catalog:$album',
@@ -128,11 +134,36 @@ void main() {
       discordMatchedArtwork(local.copyWith(album: 'Elsewhere'), [
         found("We Don't Talk Anymore (Remix)", 'Charlie Puth'),
         found("We Don't Talk Anymore", 'Selena Gomez'),
+=======
+  test('another album lends its cover only for the same length', () {
+    Track release(String album, {int duration = 240}) => Track(
+      id: album,
+      name: 'Song',
+      artistName: 'Artist',
+      albumName: album,
+      duration: duration,
+      coverUrl: 'https://example.com/${album.toLowerCase()}.jpg',
+    );
+    expect(
+      discordMatchedArtwork(item, [release('Single'), release('Deluxe')]),
+      'https://example.com/single.jpg',
+    );
+    expect(
+      discordMatchedArtwork(item, [release('Single'), release('Album')]),
+      'https://example.com/album.jpg',
+      reason: 'its own album comes first, wherever it stands',
+    );
+    expect(
+      discordMatchedArtwork(item, [
+        release('Live', duration: 244),
+        release('Unknown', duration: 0),
+>>>>>>> theirs
       ]),
       isNull,
     );
   });
 
+<<<<<<< HEAD
   test('a title keeps its words and loses only guests and editions', () async {
     final queries = <String>[];
     for (final (title, expected) in [
@@ -223,12 +254,60 @@ void main() {
     expect(discordPublicArtwork('https://example.com/${'a' * 300}'), isNull);
   });
 
+=======
+  test('knows the same artists behind another separator', () {
+    final duet = item.copyWith(artist: 'Ana; Ben');
+    expect(discordMatchedArtwork(duet, [candidate(artist: 'Ana')]), isNull);
+    expect(
+      discordMatchedArtwork(duet, [candidate(artist: 'Ana, Ben')]),
+      'https://example.com/cover.jpg',
+    );
+  });
+
+>>>>>>> theirs
   test('uses original public history cover without catalog requests', () async {
     final resolver = DiscordArtworkResolver(
       historyCover: (_) async => 'https://example.com/original.jpg',
-      search: (_) async => throw StateError('Should not search'),
+      providers: () async => ['one'],
+      search: (_, _) async => throw StateError('Should not search'),
     );
     expect(await resolver.resolve(item), 'https://example.com/original.jpg');
+  });
+
+  test('stops at the first provider that names the song', () async {
+    final asked = <String>[];
+    final resolver = DiscordArtworkResolver(
+      historyCover: (_) async => null,
+      providers: () async => ['failing', 'other', 'right', 'later'],
+      search: (provider, _) async {
+        asked.add(provider);
+        return switch (provider) {
+          'failing' => throw StateError('Needs a sign-in'),
+          'other' => [candidate(name: 'Song (Live)')],
+          _ => [candidate()],
+        };
+      },
+    );
+    expect(await resolver.resolve(item), 'https://example.com/cover.jpg');
+    expect(asked, ['failing', 'other', 'right']);
+  });
+
+  test('a provider that never answers leaves time for the next', () {
+    fakeAsync((async) {
+      final resolver = DiscordArtworkResolver(
+        historyCover: (_) async => null,
+        providers: () async => ['silent', 'right'],
+        search: (provider, _) => provider == 'silent'
+            ? Completer<List<Track>>().future
+            : Future.value([candidate()]),
+      );
+      String? cover;
+      unawaited(resolver.resolve(item).then((url) => cover = url));
+      async.elapse(const Duration(seconds: 5));
+      expect(cover, isNull);
+      async.elapse(const Duration(seconds: 5));
+      expect(cover, 'https://example.com/cover.jpg');
+    });
   });
 
   test('default catalog searches enabled metadata extensions', () async {
@@ -236,8 +315,9 @@ void main() {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'searchTracksWithMetadataProviders');
-      expect((call.arguments as Map)['include_extensions'], isTrue);
+      if (call.method == 'getMetadataProviderPriority') return ['catalog'];
+      expect(call.method, 'searchTracksWithMetadataProvider');
+      expect((call.arguments as Map)['extension_id'], 'catalog');
       return [
         {
           'id': 'catalog:1',
@@ -259,7 +339,8 @@ void main() {
     final response = Completer<List<Track>>();
     final resolver = DiscordArtworkResolver(
       historyCover: (_) async => null,
-      search: (query) {
+      providers: () async => ['one'],
+      search: (_, query) {
         lookups++;
         expect(query, 'Song Artist');
         return response.future;
@@ -278,7 +359,8 @@ void main() {
     var lookups = 0;
     final resolver = DiscordArtworkResolver(
       historyCover: (_) async => throw StateError('Storage offline'),
-      search: (_) async {
+      providers: () async => ['one'],
+      search: (_, _) async {
         lookups++;
         throw StateError('Network offline');
       },

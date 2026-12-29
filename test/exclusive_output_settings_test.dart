@@ -20,19 +20,25 @@ import 'package:mosix/widgets/settings_group.dart';
 
 import 'support/tooltip_finder.dart';
 
+/// Playback, or one of its parts as Material shows it at every size; a
+/// given [container] keeps the settings of an earlier part.
 Future<ProviderContainer> _pumpPage(
   WidgetTester tester, {
   required bool mosix,
   AppSettings settings = const AppSettings(autoMix: true),
+  PlaybackSettingsSection? section,
+  ProviderContainer? container,
 }) async {
   SharedPreferences.setMockInitialValues({});
   tester.view.physicalSize = const Size(1200, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final container = ProviderContainer(
-    overrides: [initialSettingsProvider.overrideWithValue(settings)],
-  );
-  addTearDown(container.dispose);
+  if (container == null) {
+    container = ProviderContainer(
+      overrides: [initialSettingsProvider.overrideWithValue(settings)],
+    );
+    addTearDown(container.dispose);
+  }
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
@@ -43,7 +49,7 @@ Future<ProviderContainer> _pumpPage(
         locale: const Locale('en'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: const PlaybackSettingsPage(),
+        home: PlaybackSettingsPage(key: ValueKey(section), section: section),
       ),
     ),
   );
@@ -79,9 +85,26 @@ void main() {
       'Windows offers WASAPI exclusive mode ($mosix)',
       variant: TargetPlatformVariant.only(TargetPlatform.windows),
       (tester) async {
-        final container = await _pumpPage(tester, mosix: mosix);
+        final container = await _pumpPage(
+          tester,
+          mosix: mosix,
+          section: mosix ? null : PlaybackSettingsSection.upNext,
+        );
+        // Material has the output rows in Output and AutoMix in Up next.
+        Future<void> part(PlaybackSettingsSection section) async {
+          if (mosix) return;
+          await _pumpPage(
+            tester,
+            mosix: false,
+            section: section,
+            container: container,
+          );
+        }
+
         expect(_switch(tester, 'AutoMix').enabled, isTrue);
-        const title = 'WASAPI exclusive mode';
+        await part(PlaybackSettingsSection.output);
+        // Mosix has a switch, Material one choice of output.
+        final title = mosix ? 'WASAPI exclusive mode' : 'Exclusive';
         await _scrollTo(tester, find.text(title), 300);
         await tester.tap(find.text(title));
         await tester.pumpAndSettle();
@@ -100,12 +123,19 @@ void main() {
         );
 
         // AutoMix needs a second deck, which the held device refuses.
+        await part(PlaybackSettingsSection.upNext);
         await _scrollTo(tester, find.text('AutoMix'), -300);
         expect(_switch(tester, 'AutoMix').enabled, isFalse);
         expect(_switch(tester, 'AutoMix').value, isFalse);
+        // A note follows the description: a paragraph in Mosix, a line in
+        // Material.
         expect(
           _switch(tester, 'AutoMix').subtitle,
-          endsWith('\n\nOff while exclusive output is on.'),
+          endsWith(
+            mosix
+                ? '\n\nOff while exclusive output is on.'
+                : '\nOff while exclusive output is on.',
+          ),
         );
         expect(
           _switch(tester, 'Gapless playback').subtitle,
@@ -153,8 +183,12 @@ void main() {
     'Linux offers direct ALSA output with a device choice',
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
     (tester) async {
-      final container = await _pumpPage(tester, mosix: false);
-      const title = 'Direct ALSA output';
+      final container = await _pumpPage(
+        tester,
+        mosix: false,
+        section: PlaybackSettingsSection.output,
+      );
+      const title = 'Exclusive';
       await _scrollTo(tester, find.text(title), 300);
       expect(find.text('Output device'), findsNothing);
       await tester.tap(find.text(title));
@@ -169,7 +203,11 @@ void main() {
     'Windows offers Dolby Atmos through Windows',
     variant: TargetPlatformVariant.only(TargetPlatform.windows),
     (tester) async {
-      final container = await _pumpPage(tester, mosix: false);
+      final container = await _pumpPage(
+        tester,
+        mosix: false,
+        section: PlaybackSettingsSection.output,
+      );
       const title = 'Dolby Atmos through Windows';
       await _scrollTo(tester, find.text(title), 300);
       expect(_switch(tester, title).value, isTrue);

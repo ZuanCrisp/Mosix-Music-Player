@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:material_ui/material_ui.dart';
+import 'package:mosix/controllers/clickable_metadata.dart'
+    show openLibraryArtist;
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/library_counts_provider.dart';
@@ -12,6 +14,8 @@ import 'package:mosix/providers/profile_overview_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/user_profile_provider.dart';
 import 'package:mosix/screens/listening_statistics_screen.dart';
+import 'package:mosix/screens/settings/profile/profile_page.dart';
+import 'package:mosix/screens/settings/profile/profile_route.dart';
 import 'package:mosix/screens/settings/profile_edit_page.dart';
 import 'package:mosix/screens/settings/profile_share_screen.dart';
 import 'package:mosix/services/listening_rewind.dart';
@@ -27,24 +31,33 @@ import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/app_shape.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/hires_report_view.dart' show HiResSongColors;
+import 'package:mosix/widgets/loaded_sliver_fade_in.dart';
 import 'package:mosix/widgets/now_playing_indicator.dart';
+import 'package:mosix/widgets/played_songs_actions.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/profile_avatar.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/settings_reveal_group.dart';
+import 'package:mosix/widgets/tv_navigation.dart' show TvTapTarget;
 
 part 'profile_sections.dart';
 
 /// The listener's profile: who they are, what is playing, and what the
 /// listening record and the Library say about their taste. The name and
-/// photo are changed on [ProfileEditPage].
+/// photo are changed on [ProfileEditPage]. The refreshed Material look has
+/// its own, [ProfilePage].
 class ProfileSettingsPage extends ConsumerWidget {
-  const ProfileSettingsPage({super.key, required this.profile});
+  const ProfileSettingsPage({super.key, required this.profile, this.route});
 
   /// Shown until the stored profile has loaded.
   final UserProfile profile;
+  final ProfileRoute? route;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (materialRefreshedLayout(context)) {
+      return ProfilePage(profile: this.profile, route: route);
+    }
     final l10n = context.l10n;
     final profile = ref.watch(userProfileProvider).value ?? this.profile;
     // The listening record belongs to the built-in player; with another app
@@ -71,60 +84,67 @@ class ProfileSettingsPage extends ConsumerWidget {
                       : const [],
                 ),
                 const _NowPlaying(),
-                if (!player)
-                  const SizedBox.shrink()
-                else if (!recording)
-                  SettingsInfoCard(
-                    message: l10n.profileListeningOff,
-                    icon: Icons.insights_outlined,
-                  )
-                else if (data == null)
-                  overview!.hasError
-                      ? SettingsInfoCard(message: l10n.listeningStatsLoadError)
-                      : const Padding(
-                          padding: EdgeInsets.all(32),
-                          child: Center(child: AppLoadingIndicator()),
-                        )
-                else if (!heard)
-                  SettingsInfoCard(
-                    message: l10n.listeningStatsEmpty,
-                    icon: Icons.insights_outlined,
-                  )
-                else
-                  ..._listening(context, data),
-                SettingsSectionHeader(title: l10n.profileCollection),
-                const _Collection(),
-                if (player) const SizedBox(height: 16),
-                if (player)
-                  SettingsGroup(
-                    children: [
-                      SettingsItem(
-                        icon: Icons.insights_outlined,
-                        title: l10n.listeningStats,
-                        trailing: const AppIcon.adaptive(Icons.chevron_right),
-                        onTap: () => Navigator.of(context).push(
-                          slidePageRoute<void>(
-                            page: const ListeningStatisticsScreen(),
-                          ),
-                        ),
-                        showDivider: heard,
-                      ),
-                      if (heard)
-                        SettingsItem(
-                          icon: Icons.ios_share,
-                          title: l10n.profileShare,
-                          trailing: const AppIcon.adaptive(Icons.chevron_right),
-                          onTap: () => openProfileShare(
-                            context,
-                            profile: profile,
-                            overview: data,
-                            rhythm: ref.read(profileRhythmProvider).value,
-                          ),
-                          showDivider: false,
-                        ),
-                    ],
-                  ),
               ],
+            ),
+            LoadedSliverFadeIn(
+              loading: recording && data == null && !overview!.hasError,
+              sliver: SliverList.list(
+                children: [
+                  if (!player)
+                    const SizedBox.shrink()
+                  else if (!recording)
+                    SettingsInfoCard(
+                      message: l10n.profileListeningOff,
+                      icon: Icons.insights_outlined,
+                    )
+                  else if (data == null)
+                    overview!.hasError
+                        ? SettingsInfoCard(
+                            message: l10n.listeningStatsLoadError,
+                          )
+                        : const Padding(
+                            padding: EdgeInsets.all(32),
+                            child: Center(child: AppLoadingIndicator()),
+                          )
+                  else if (!heard)
+                    SettingsInfoCard(
+                      message: l10n.listeningStatsEmpty,
+                      icon: Icons.insights_outlined,
+                    )
+                  else
+                    ..._listening(context, ref, data),
+                  SettingsSectionHeader(title: l10n.profileCollection),
+                  const _Collection(),
+                  if (player) const SizedBox(height: 16),
+                  if (player)
+                    SettingsGroup(
+                      children: [
+                        SettingsItem(
+                          icon: Icons.insights_outlined,
+                          title: l10n.listeningStats,
+                          onTap: () => Navigator.of(context).push(
+                            slidePageRoute<void>(
+                              page: const ListeningStatisticsScreen(),
+                            ),
+                          ),
+                          showDivider: heard,
+                        ),
+                        if (heard)
+                          SettingsItem(
+                            icon: Icons.ios_share,
+                            title: l10n.profileShare,
+                            onTap: () => openProfileShare(
+                              context,
+                              profile: profile,
+                              overview: data,
+                              rhythm: ref.read(profileRhythmProvider).value,
+                            ),
+                            showDivider: false,
+                          ),
+                      ],
+                    ),
+                ],
+              ),
             ),
             const NavBarSliverSpacer(),
           ],
@@ -133,10 +153,15 @@ class ProfileSettingsPage extends ConsumerWidget {
     );
   }
 
-  List<Widget> _listening(BuildContext context, ProfileOverview data) {
+  List<Widget> _listening(
+    BuildContext context,
+    WidgetRef ref,
+    ProfileOverview data,
+  ) {
     final l10n = context.l10n;
     final all = data.allTime;
     final summary = data.summary;
+    final songs = PlayedSongsList.watch(ref, summary.tracks.take(5).toList());
     return [
       SettingsSectionHeader(title: l10n.profileAllTime),
       _StatGrid(
@@ -182,6 +207,7 @@ class ProfileSettingsPage extends ConsumerWidget {
                     artwork: artistArtwork[artist.key],
                     title: artist.key,
                     detail: _duration(context, artist.value),
+                    onTap: () => openLibraryArtist(context, artist.key),
                   ),
               ],
             );
@@ -211,15 +237,27 @@ class ProfileSettingsPage extends ConsumerWidget {
                 detail: album.artist.trim().isEmpty
                     ? _duration(context, album.milliseconds)
                     : album.artist,
+                onTap: null,
               ),
           ],
         ),
       ],
       SettingsSectionHeader(title: l10n.listeningStatsTopTracks),
+      if (songs.offered)
+        _Inset(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: PlayedSongsButtons(
+              songs: songs,
+              playlistName: l10n.listeningStatsTopTracks,
+            ),
+          ),
+        ),
       SettingsGroup(
         children: [
-          for (final total in summary.tracks.take(5))
+          for (final total in songs.shown)
             ListTile(
+              onTap: songs.playFrom(total.track),
               leading: _Cover(artwork: total.track.artwork, size: 48),
               title: Text(
                 total.track.title,
@@ -334,44 +372,63 @@ class _Header extends StatelessWidget {
                 fontWeight: FontWeight.w700,
               ),
             ),
-            if (type != null) ...[
-              const SizedBox(height: 4),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AppIcon(
-                    profileTraitIcon(traits.first.trait),
-                    size: 16,
-                    color: theme.colorScheme.primary,
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      type,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: theme.colorScheme.primary,
+            // What was heard is read while the page is already up.
+            SettingsRevealSlot(
+              child: type == null
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          AppIcon(
+                            profileTraitIcon(traits.first.trait),
+                            size: 16,
+                            color: theme.colorScheme.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              type,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: theme.colorScheme.primary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ],
-            if (taste != null) ...[
-              const SizedBox(height: 4),
-              Text(taste, textAlign: TextAlign.center, style: muted),
-            ],
-            if (since != null) ...[
-              const SizedBox(height: 2),
-              Text(
-                l10n.profileListeningSince(
-                  DateFormat.yMMMM(_locale(context)).format(since),
-                ),
-                textAlign: TextAlign.center,
-                style: muted,
-              ),
-            ],
+            ),
+            SettingsRevealSlot(
+              child: taste == null && since == null
+                  ? null
+                  : Column(
+                      // The slot starts at the side; the lines are centered.
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (taste != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            taste,
+                            textAlign: TextAlign.center,
+                            style: muted,
+                          ),
+                        ],
+                        if (since != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            l10n.profileListeningSince(
+                              DateFormat.yMMMM(_locale(context)).format(since),
+                            ),
+                            textAlign: TextAlign.center,
+                            style: muted,
+                          ),
+                        ],
+                      ],
+                    ),
+            ),
             const SizedBox(height: 16),
             AppActionButton(
               onPressed: () => Navigator.of(context).push(
@@ -474,13 +531,18 @@ class _NowPlayingProgress extends ConsumerWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final length = duration ?? Duration.zero;
-    final position = TickerMode.valuesOf(context).enabled
-        ? ref.watch(playbackPositionProvider)
-        : ref.read(playbackPositionProvider);
-    final shown = length > Duration.zero && position > length
-        ? length
-        : position;
-    final elapsed = formatClock(shown.inSeconds);
+    // Only the bar follows subsecond ticks. The labels and their spoken
+    // description change together when the clock advances.
+    final visible = TickerMode.valuesOf(context).enabled;
+    int seconds(Duration position) =>
+        length > Duration.zero && position > length
+        ? length.inSeconds
+        : position.inSeconds;
+    final elapsed = formatClock(
+      visible
+          ? ref.watch(playbackPositionProvider.select(seconds))
+          : seconds(ref.read(playbackPositionProvider)),
+    );
     final total = length > Duration.zero ? formatClock(length.inSeconds) : '';
     final style = theme.textTheme.labelMedium?.copyWith(
       color: colors.onSurfaceVariant,
@@ -499,16 +561,21 @@ class _NowPlayingProgress extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (length > Duration.zero)
-                  AppProgressIndicator.linear(
-                    value: (shown.inMilliseconds / length.inMilliseconds).clamp(
-                      0.0,
-                      1.0,
-                    ),
-                    minHeight: 4,
-                    wavy: false,
-                    color: colors.primary,
-                    trackColor: colors.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(2),
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final position = visible
+                          ? ref.watch(playbackPositionProvider)
+                          : ref.read(playbackPositionProvider);
+                      return AppProgressIndicator.linear(
+                        value: (position.inMilliseconds / length.inMilliseconds)
+                            .clamp(0.0, 1.0),
+                        minHeight: 4,
+                        wavy: false,
+                        color: colors.primary,
+                        trackColor: colors.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(2),
+                      );
+                    },
                   ),
                 const SizedBox(height: 6),
                 Row(
@@ -978,7 +1045,12 @@ class _HabitsCard extends StatelessWidget {
   }
 }
 
-typedef _ShelfTile = ({String? artwork, String title, String detail});
+typedef _ShelfTile = ({
+  String? artwork,
+  String title,
+  String detail,
+  VoidCallback? onTap,
+});
 
 /// Covers side by side with a name and a detail under each: as many of
 /// [tiles] as the width holds, three on a phone.
@@ -990,6 +1062,17 @@ class _Shelf extends StatelessWidget {
 
   final List<_ShelfTile> tiles;
   final bool round;
+
+  static Widget _tappable(VoidCallback? onTap, Widget child) => onTap == null
+      ? child
+      : Semantics(
+          button: true,
+          child: TvTapTarget(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: child,
+          ),
+        );
 
   @override
   Widget build(BuildContext context) {
@@ -1014,32 +1097,35 @@ class _Shelf extends StatelessWidget {
                 if (index > 0) const SizedBox(width: gap),
                 SizedBox(
                   width: size,
-                  child: Column(
-                    crossAxisAlignment: round
-                        ? CrossAxisAlignment.center
-                        : CrossAxisAlignment.start,
-                    children: [
-                      _Cover(artwork: tile.artwork, size: size, round: round),
-                      const SizedBox(height: 8),
-                      Text(
-                        tile.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: round ? TextAlign.center : TextAlign.start,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
+                  child: _tappable(
+                    tile.onTap,
+                    Column(
+                      crossAxisAlignment: round
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.start,
+                      children: [
+                        _Cover(artwork: tile.artwork, size: size, round: round),
+                        const SizedBox(height: 8),
+                        Text(
+                          tile.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: round ? TextAlign.center : TextAlign.start,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                      Text(
-                        tile.detail,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: round ? TextAlign.center : TextAlign.start,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+                        Text(
+                          tile.detail,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: round ? TextAlign.center : TextAlign.start,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ],

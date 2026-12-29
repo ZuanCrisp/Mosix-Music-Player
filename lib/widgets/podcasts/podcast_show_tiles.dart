@@ -1,5 +1,7 @@
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/controllers/clickable_metadata.dart';
+import 'package:mosix/providers/podcast_episode_sort_provider.dart';
 import 'package:mosix/providers/podcast_provider.dart';
 import 'package:mosix/screens/podcasts/podcast_show_screen.dart';
 import 'package:mosix/theme/app_tokens.dart';
@@ -9,13 +11,31 @@ import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/cover_caption.dart';
 import 'package:mosix/widgets/desktop/desktop_media_row.dart';
 import 'package:mosix/widgets/desktop/desktop_page_controls.dart';
+import 'package:mosix/widgets/expressive_pressable.dart';
 import 'package:mosix/widgets/podcasts/podcast_common.dart';
+import 'package:mosix/widgets/radio/radio_common.dart'
+    show mediaRowCoverRadius, mediaRowCoverSize, mediaRowStyle;
 import 'package:mosix/widgets/shelf_tile_ink.dart';
+import 'package:mosix/widgets/spoken/spoken_now.dart';
 import 'package:mosix/widgets/track_card.dart';
 
-/// Opens the show behind [feedUrl], followed or not.
-Future<void> openPodcastShow(BuildContext context, String feedUrl) =>
-    pushPage<void>(context, (_) => PodcastShowScreen(feedUrl: feedUrl));
+/// Opens the show behind [feedUrl], followed or not. [known] is what the
+/// row it opens from shows of it.
+Future<void> openPodcastShow(
+  BuildContext context,
+  String feedUrl, {
+  PodcastSearchResult? known,
+}) => pushPage<void>(
+  context,
+  (_) => PodcastShowScreen(feedUrl: feedUrl, known: known),
+);
+
+/// What the page of the followed show [showId] reads on this device.
+List<ProviderListenable<Object?>> podcastShowReads(String showId) => [
+  podcastEpisodesProvider(showId),
+  podcastEpisodeSortsProvider,
+  spokenSpeedProvider(showId),
+];
 
 /// A show found by a search or the chart: cover, title, author and genre.
 class PodcastShowRow extends StatelessWidget {
@@ -28,6 +48,7 @@ class PodcastShowRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void open() => openPodcastShow(context, result.feedUrl, known: result);
     final details = [
       if (result.author.trim().isNotEmpty) result.author.trim(),
       if (result.genre case final genre? when genre.trim().isNotEmpty)
@@ -51,7 +72,7 @@ class PodcastShowRow extends StatelessWidget {
           cover: artwork,
           subtitle: details.isEmpty ? null : Text(details.join(' · ')),
           rule: !last,
-          onTap: () => openPodcastShow(context, result.feedUrl),
+          onTap: open,
         );
       }
       // A chart reads as the desktop's other ranked lists.
@@ -59,7 +80,7 @@ class PodcastShowRow extends StatelessWidget {
         button: true,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => openPodcastShow(context, result.feedUrl),
+          onTap: open,
           child: DesktopRankRow(
             rank: rank,
             artwork: artwork,
@@ -71,11 +92,13 @@ class PodcastShowRow extends StatelessWidget {
       );
     }
     return TrackCard(
-      style: collectionTrackCardStyle(context),
+      style: mediaRowStyle(context),
       leadingArtwork: true,
+      leadingRadius: mediaRowCoverRadius(context),
       leading: PodcastArtwork(
         url: result.imageUrl,
-        size: context.tokens.coverList,
+        size: mediaRowCoverSize(context),
+        borderRadius: mediaRowCoverRadius(context),
       ),
       title: result.title,
       subtitle: details.isEmpty
@@ -85,14 +108,18 @@ class PodcastShowRow extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-      onTap: () => openPodcastShow(context, result.feedUrl),
+      onTap: open,
     );
   }
 }
 
 /// The corner radius of a show cover in a grid or shelf: 6 on a Mosix
-/// computer, as the reference app's station tiles.
-double podcastCoverRadius(BuildContext context) => !context.isMosix
+/// computer, as the reference app's station tiles, 16 in the refreshed
+/// Material look.
+double podcastCoverRadius(BuildContext context) =>
+    materialRefreshedLayout(context)
+    ? materialTileCoverRadius
+    : !context.isMosix
     ? context.tokens.radiusCover
     : isDesktopPlatform
     ? 6
@@ -133,49 +160,61 @@ class PodcastShowTile extends StatelessWidget {
       button: true,
       label: semanticLabel ?? '$title, $subtitle',
       excludeSemantics: true,
-      child: ShelfTileInk(
-        onTap: onTap,
-        borderRadius: radius,
-        child: SizedBox(
-          width: width,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AspectRatio(
-                aspectRatio: 1,
-                child: PodcastArtwork(url: imageUrl, borderRadius: radius),
-              ),
-              SizedBox(height: coverCaptionGap(context)),
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: coverCaptionStyle(
-                  context,
-                  theme.textTheme.labelLarge?.copyWith(
-                    color: colorScheme.onSurface,
-                    // Small regular type under a cover in Mosix, as on Home.
-                    fontSize: context.isMosix ? 13 : null,
-                    fontWeight: context.isMosix ? FontWeight.w400 : null,
+      child: PhonePressable(
+        builder: (_, pressed) => ShelfTileInk(
+          onHighlightChanged: pressed,
+          onTap: onTap,
+          borderRadius: radius,
+          child: SizedBox(
+            width: width,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AspectRatio(
+                  aspectRatio: 1,
+                  child: PodcastArtwork(url: imageUrl, borderRadius: radius),
+                ),
+                SizedBox(height: coverCaptionGap(context)),
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: coverCaptionStyle(
+                    context,
+                    materialRefreshedLayout(context)
+                        // Home's phone caption.
+                        ? theme.textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onSurface,
+                            fontWeight: FontWeight.w600,
+                          )
+                        : theme.textTheme.labelLarge?.copyWith(
+                            color: colorScheme.onSurface,
+                            // Small regular type under a cover in Mosix, as
+                            // on Home.
+                            fontSize: context.isMosix ? 13 : null,
+                            fontWeight: context.isMosix
+                                ? FontWeight.w400
+                                : null,
+                          ),
                   ),
                 ),
-              ),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: coverCaptionStyle(
-                  context,
-                  theme.textTheme.bodySmall?.copyWith(
-                    color: highlight
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant,
-                    fontWeight: highlight ? FontWeight.w600 : null,
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: coverCaptionStyle(
+                    context,
+                    theme.textTheme.bodySmall?.copyWith(
+                      color: highlight
+                          ? colorScheme.primary
+                          : colorScheme.onSurfaceVariant,
+                      fontWeight: highlight ? FontWeight.w600 : null,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

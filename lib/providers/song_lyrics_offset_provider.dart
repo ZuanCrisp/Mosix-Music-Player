@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/providers/lyrics_output_offset_provider.dart';
 import 'package:mosix/services/history_database.dart';
+import 'package:mosix/services/lyrics_output.dart';
 import 'package:mosix/utils/logger.dart';
 
 final _log = AppLogger('SongLyricsOffsets');
@@ -164,6 +165,7 @@ class SongLyricsOffsetsNotifier
       } else {
         await prefs.setString(kSongLyricsOffsetsKey, _encode(snapshot));
       }
+      lyricsTimingSaves.value++;
     } catch (error) {
       _log.w('Could not save song lyric offsets: $error');
     }

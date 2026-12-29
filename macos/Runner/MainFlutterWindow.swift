@@ -4,7 +4,28 @@ import CoreAudio
 import FlutterMacOS
 import QuartzCore
 
-class MainFlutterWindow: NSWindow {
+/// The app's current icon with a thin bar near its lower edge. The Dock takes
+/// a view in place of the icon, so it draws the icon too.
+private final class DockProgressView: NSView {
+  var fraction: CGFloat = 0
+  var color = NSColor.white
+
+  override func draw(_ dirtyRect: NSRect) {
+    NSApp.applicationIconImage?.draw(in: bounds)
+    let height = bounds.height * 0.055
+    let track = NSRect(
+      x: bounds.width * 0.2, y: bounds.height * 0.16,
+      width: bounds.width * 0.6, height: height)
+    NSColor.black.withAlphaComponent(0.6).setFill()
+    NSBezierPath(roundedRect: track, xRadius: height / 2, yRadius: height / 2).fill()
+    var bar = track.insetBy(dx: height * 0.18, dy: height * 0.18)
+    bar.size.width = max(bar.height, bar.width * fraction)
+    color.setFill()
+    NSBezierPath(roundedRect: bar, xRadius: bar.height / 2, yRadius: bar.height / 2).fill()
+  }
+}
+
+class MainFlutterWindow: NSWindow, NSWindowDelegate {
   /// Height of the title bar row the Flutter content leaves for the window
   /// controls. Keep in sync with `desktopTitleBarHeight` in
   /// lib/widgets/desktop/desktop_window.dart.
@@ -14,12 +35,157 @@ class MainFlutterWindow: NSWindow {
   private static let windowControlsInset: CGFloat = 20
 
   private var windowChannel: FlutterMethodChannel?
+  private var tray: TrayMenu?
+  private var hideOnClose = false
+  private(set) var hiddenInMenuBar = false
   private var hotKeys: [UInt32: EventHotKeyRef] = [:]
   private var hotKeyHandler: EventHandlerRef?
 
   deinit {
     for key in hotKeys.values { UnregisterEventHotKey(key) }
     if let hotKeyHandler { RemoveEventHandler(hotKeyHandler) }
+  }
+
+  // AppKit's traffic light and performClose (including Cmd-W and the
+  // borderless Flutter button) both consult the window delegate.
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    saveWindowFrame()
+    guard hideOnClose, tray != nil, attachedSheet == nil else { return true }
+    stopWindowResize()
+    hiddenInMenuBar = true
+    orderOut(nil)
+    return false
+  }
+
+  func restoreFromMenuBar() {
+    hiddenInMenuBar = false
+    if isMiniaturized { deminiaturize(nil) }
+    makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
+  private func setTrayMenu(_ args: [String: Any]) {
+    hideOnClose = args["hide"] as? Bool == true
+    guard args["show"] is String else {
+      if hiddenInMenuBar { restoreFromMenuBar() }
+      tray?.remove()
+      tray = nil
+      if delegate === self { delegate = nil }
+      return
+    }
+    if let tray {
+      tray.labels = args
+      return
+    }
+    delegate = self
+    tray = TrayMenu(
+      labels: args,
+      ask: { [weak self] scale, reply in
+        guard let channel = self?.windowChannel else { return reply(nil) }
+        channel.invokeMethod("trayCard", arguments: scale, result: reply)
+      },
+      run: { [weak self] in self?.runTrayAction($0, then: $1) })
+  }
+
+  /// Renders `logo.svg` as a monochrome macOS template image so the menu bar
+  /// automatically adapts it to Light and Dark Mode.
+  static func makeMenuBarIcon(accessibilityDescription: String) -> NSImage {
+    let size = NSSize(width: 18, height: 18)
+    let image = NSImage(size: size, flipped: true) { rect in
+      // logo.svg scales the paths by four, then translates by (-124, -92).
+      let srcW: CGFloat = 152
+      let srcH: CGFloat = 200
+      let scale = min(rect.width / srcW, rect.height / srcH) * 0.8
+      let offsetX = rect.midX - srcW * scale / 2
+      let offsetY = rect.midY - srcH * scale / 2
+
+      let transform = NSAffineTransform()
+      transform.translateX(by: offsetX - 124 * scale, yBy: offsetY - 92 * scale)
+      transform.scale(by: scale * 4)
+
+      let path = NSBezierPath()
+      path.move(to: NSPoint(x: 50, y: 27))
+      path.line(to: NSPoint(x: 50, y: 68))
+
+      path.move(to: NSPoint(x: 38, y: 57))
+      path.line(to: NSPoint(x: 50, y: 69))
+      path.line(to: NSPoint(x: 62, y: 57))
+
+      path.move(to: NSPoint(x: 35, y: 36))
+      path.line(to: NSPoint(x: 35, y: 46))
+
+      path.move(to: NSPoint(x: 65, y: 36))
+      path.line(to: NSPoint(x: 65, y: 46))
+
+      path.transform(using: transform as AffineTransform)
+      path.lineWidth = 8.2 * scale * 4
+      path.lineCapStyle = .round
+      path.lineJoinStyle = .round
+      NSColor.black.setStroke()
+      path.stroke()
+      return true
+    }
+    image.isTemplate = true
+    image.accessibilityDescription = accessibilityDescription
+    return image
+  }
+
+  private var dockProgress: DockProgressView?
+
+  /// Draws the download run on the Dock icon, or gives the plain icon back.
+  private func setDownloadProgress(_ args: [String: Any]) {
+    let tile = NSApp.dockTile
+    let color: NSColor
+    switch args["state"] as? String {
+    case "running": color = .white
+    case "paused": color = .systemGray
+    case "failing": color = .systemRed
+    default:
+      if dockProgress == nil { return }
+      dockProgress = nil
+      tile.contentView = nil
+      tile.display()
+      return
+    }
+    let view = dockProgress ?? DockProgressView(frame: NSRect(origin: .zero, size: tile.size))
+    let percent = (args["percent"] as? NSNumber)?.doubleValue ?? 0
+    view.fraction = CGFloat(min(max(percent / 100, 0), 1))
+    view.color = color
+    if dockProgress == nil {
+      dockProgress = view
+      tile.contentView = view
+    }
+    tile.display()
+  }
+
+  /// Labels of the player's controls in the Dock menu, by action. Empty
+  /// while nothing is loaded.
+  private var dockPlayback: [String: String] = [:]
+
+  func addDockPlayback(to menu: NSMenu) {
+    for key in ["previous", "playPause", "next"] {
+      guard let label = dockPlayback[key] else { continue }
+      let item = NSMenuItem(
+        title: label, action: #selector(handleTrayAction(_:)), keyEquivalent: "")
+      item.target = self
+      item.representedObject = key
+      menu.addItem(item)
+    }
+  }
+
+  @objc private func handleTrayAction(_ item: NSMenuItem) {
+    if let action = item.representedObject as? String { runTrayAction(action) {} }
+  }
+
+  private func runTrayAction(_ action: String, then done: @escaping () -> Void) {
+    if action == "quit" {
+      NSApp.terminate(nil)
+      return
+    }
+    if ["show", "downloads", "recognize"].contains(action) { restoreFromMenuBar() }
+    if action != "show" {
+      windowChannel?.invokeMethod("trayAction", arguments: action) { _ in done() }
+    }
   }
 
   private func setHotKey(_ arguments: Any?) -> Bool {
@@ -91,17 +257,41 @@ class MainFlutterWindow: NSWindow {
     return name?.takeRetainedValue() as String?
   }
 
-  /// The full window's frame and minimum size while the mini player shows.
   private var miniPlayerRestore: (frame: NSRect, minSize: NSSize)?
 
-  /// Where the mini player last sat, by its top-left corner.
   private static let miniPlayerOriginKey = "MosixMiniPlayerTopLeft"
+
+  private static let windowFrameKey = "MosixWindowFrame"
+
+  /// Keeps the full window's frame for the next launch, also while the mini
+  /// player or full screen shows.
+  private func saveWindowFrame() {
+    let full = miniPlayerRestore?.frame ?? fullScreenRestoreFrame ?? frame
+    UserDefaults.standard.set(NSStringFromRect(full), forKey: Self.windowFrameKey)
+  }
+
+  /// The frame of the last launch, or nil when its title bar would be out of
+  /// reach, for example on a screen that is gone.
+  private static func savedWindowFrame(minSize: NSSize) -> NSRect? {
+    guard let saved = UserDefaults.standard.string(forKey: windowFrameKey) else { return nil }
+    let frame = NSRectFromString(saved)
+    guard frame.width >= minSize.width, frame.height >= minSize.height else { return nil }
+    let titleBar = NSRect(
+      x: frame.minX, y: frame.maxY - titleBarHeight,
+      width: frame.width, height: titleBarHeight)
+    let reachable = NSScreen.screens.contains { screen in
+      let shown = screen.visibleFrame.intersection(titleBar)
+      return shown.width >= 160 && shown.height >= titleBarHeight / 2
+    }
+    return reachable ? frame : nil
+  }
 
   override func awakeFromNib() {
     let flutterViewController = MosixFlutterViewController()
     self.contentViewController = flutterViewController
     self.setContentSize(NSSize(width: 1280, height: 800))
-    self.contentMinSize = NSSize(width: 800, height: 600)
+    // A phone's width, and the height of the player alone.
+    self.contentMinSize = NSSize(width: 360, height: 180)
     self.center()
 
     // Extend the sidebar under the traffic lights and align content controls
@@ -109,6 +299,9 @@ class MainFlutterWindow: NSWindow {
     self.styleMask.insert(.fullSizeContentView)
     self.titlebarAppearsTransparent = true
     self.titleVisibility = .hidden
+    if let saved = Self.savedWindowFrame(minSize: contentMinSize) {
+      setFrame(saved, display: false)
+    }
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     FlutterMethodChannel(
@@ -124,6 +317,7 @@ class MainFlutterWindow: NSWindow {
     }
     registerWindowChannel(flutterViewController.engine.binaryMessenger)
     (NSApp.delegate as? AppDelegate)?.installAudioOpenChannel(flutterViewController.engine.binaryMessenger)
+    (NSApp.delegate as? AppDelegate)?.installAppActionChannel(flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
 
@@ -187,6 +381,7 @@ class MainFlutterWindow: NSWindow {
       object: nil,
       queue: .main
     ) { [weak self] _ in
+      self?.saveWindowFrame()
       self?.closeMiniPlayer(animate: false)
     }
   }
@@ -277,6 +472,7 @@ class MainFlutterWindow: NSWindow {
   @objc private func windowControlsNeedLayout(_ notification: Notification) {
     if notification.name == NSWindow.didResignKeyNotification {
       stopWindowResize()
+      saveWindowFrame()
     }
     layoutWindowControls()
   }
@@ -324,8 +520,30 @@ class MainFlutterWindow: NSWindow {
         return
       }
       switch call.method {
+      case "setTrayMenu":
+        self.setTrayMenu(call.arguments as? [String: Any] ?? [:])
+        result(nil)
+      case "setDockMenu":
+        self.dockPlayback = call.arguments as? [String: String] ?? [:]
+        result(nil)
       case "setHotKey":
         result(self.setHotKey(call.arguments))
+      case "setHolidayIcon":
+        // The Dock shows it while the app runs; nil brings the app's own back.
+        NSApp.applicationIconImage =
+          call.arguments as? Bool == true ? NSImage(named: "HolidayIcon") : nil
+        if self.dockProgress != nil { NSApp.dockTile.display() }
+        result(nil)
+      case "setDark":
+        // The window buttons are drawn for the page they stand on. AppKit
+        // puts them back in its own row here too.
+        self.appearance = NSAppearance(
+          named: call.arguments as? Bool == true ? .darkAqua : .aqua)
+        self.layoutWindowControls()
+        result(nil)
+      case "setDownloadProgress":
+        self.setDownloadProgress(call.arguments as? [String: Any] ?? [:])
+        result(nil)
       case "startDrag":
         if let event = self.currentEvent ?? NSApp.currentEvent {
           self.performDrag(with: event)
@@ -341,11 +559,17 @@ class MainFlutterWindow: NSWindow {
         result(nil)
       case "isFullScreen":
         result(self.styleMask.contains(.fullScreen))
+      case "conservePower":
+        let info = ProcessInfo.processInfo
+        result(info.isLowPowerModeEnabled || info.thermalState == .serious || info.thermalState == .critical)
       case "getWindowMode":
         result(self.windowMode)
       case "setWindowMode":
         let args = call.arguments as? [String: Any]
         result(self.setWindowMode(args?["mode"] as? String ?? ""))
+      case "showWindow":
+        self.restoreFromMenuBar()
+        result(nil)
       case "minimizeWindow":
         self.miniaturize(nil)
         result(nil)

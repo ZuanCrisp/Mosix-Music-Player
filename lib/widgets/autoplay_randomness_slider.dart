@@ -7,6 +7,7 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/slider_hold.dart' show SliderHoldScope;
 import 'package:mosix/widgets/slider_value_header.dart';
 
 class AutoplayRandomnessSlider extends ConsumerStatefulWidget {
@@ -92,6 +93,9 @@ class _AutoplayRandomnessSliderState
         ],
       ),
     );
-    return SettingsSearchTarget(label: l10n.autoplayRandomness, child: content);
+    return SettingsSearchTarget(
+      label: l10n.autoplayRandomness,
+      child: SliderHoldScope(child: content),
+    );
   }
 }

@@ -25,11 +25,14 @@ import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/widgets/audio_info_sheet.dart';
 import 'package:mosix/widgets/playback_tempo_sheet.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
+import 'package:mosix/widgets/playlist_pocket/playlist_pocket_sheet.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart';
 import 'package:mosix/widgets/download_service_picker.dart';
 import 'package:mosix/widgets/expressive_button.dart';
+import 'package:mosix/widgets/app_alert_dialog.dart' show AppDialogAction;
+import 'package:mosix/widgets/prompt_sheet.dart' show PromptProgress;
 
 import 'support/fixed_settings.dart';
 
@@ -80,8 +83,10 @@ Future<void> _pump(
   required void Function(BuildContext, WidgetRef) open,
   List<Object> overrides = const [],
   AppSettings settings = const AppSettings(),
+  Size size = const Size(1200, 800),
+  bool settle = true,
 }) async {
-  tester.view.physicalSize = const Size(1200, 800);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -109,7 +114,14 @@ Future<void> _pump(
     ),
   );
   await tester.tap(find.text('Open'));
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+    return;
+  }
+  // A running task's wave never settles: the sheet's entrance is waited out.
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
 }
 
 /// No filled tonal box may sit behind the sheet's contents. The panel's own
@@ -270,7 +282,8 @@ void main() {
       );
     });
 
-    testWidgets('Material keeps its full-width buttons', (tester) async {
+    testWidgets('a Material tablet says what it found in the prompt sheet, '
+        'Download first', (tester) async {
       await _pump(
         tester,
         mosix: false,
@@ -281,7 +294,43 @@ void main() {
         find.byKey(const ValueKey('album-gap-fill-desktop')),
         findsNothing,
       );
-      expect(find.byType(ExpressiveButton), findsNWidgets(2));
+      final prompt = find.byKey(const ValueKey('album-gap-fill-prompt'));
+      expect(prompt, findsOneWidget);
+      expect(find.text('3 missing songs in 2 albums'), findsOneWidget);
+      expect(find.byType(PromptProgress), findsNothing);
+      final actions = tester
+          .widgetList<AppDialogAction>(find.byType(AppDialogAction))
+          .toList();
+      expect(actions.map((action) => action.filled), [true, false]);
+      expect(find.text('Download 3 songs'), findsOneWidget);
+    });
+
+    testWidgets('a Material phone shows the search under way', (tester) async {
+      final searching = Completer<AlbumGapFill?>();
+      addTearDown(() => searching.complete(null));
+      await _pump(
+        tester,
+        mosix: false,
+        open: (context, ref) => unawaited(showAlbumGapFill(context, ref)),
+        overrides: [
+          albumGapFinderProvider.overrideWithValue(({
+            required onProgress,
+            required cancelled,
+          }) {
+            onProgress(1, 4);
+            return searching.future;
+          }),
+        ],
+        size: const Size(393, 852),
+        settle: false,
+      );
+      expect(find.text('Looking up album 2 of 4'), findsOneWidget);
+      final progress = tester.widget<PromptProgress>(
+        find.byType(PromptProgress),
+      );
+      expect(progress.value, 0.25);
+      expect(find.text('Cancel'), findsOneWidget);
+      expect(find.byType(AppDialogAction), findsOneWidget);
     });
   });
 
@@ -344,20 +393,31 @@ void main() {
       expect(done.accent, isTrue);
     });
 
-    testWidgets('Material keeps its list tiles', (tester) async {
+    testWidgets('Material shows its pockets', (tester) async {
       await _pump(
         tester,
         mosix: false,
         open: (context, ref) =>
             showAddTracksToPlaylistSheet(context, ref, [track]),
-        overrides: [summaries],
+        overrides: [
+          summaries,
+          playlistPocketSongsProvider.overrideWith((ref) async => const {}),
+        ],
       );
       expect(
         find.byKey(const ValueKey('playlist-picker-desktop')),
         findsNothing,
       );
       expect(find.byType(DesktopPushButton), findsNothing);
-      expect(find.byType(ListTile), findsWidgets);
+      expect(find.byType(PlaylistPocketSheet), findsOneWidget);
+      expect(
+        tester.getSemantics(find.text('Focus')),
+        isSemantics(isButton: true, isChecked: true, hasCheckedState: true),
+      );
+      expect(
+        tester.getSemantics(find.text('Evening')),
+        isSemantics(isButton: true, isChecked: false, hasCheckedState: true),
+      );
     });
   });
 
@@ -580,12 +640,18 @@ void main() {
           find.byType(DesktopPlainRow),
           mosix ? findsNWidgets(3) : findsNothing,
         );
-        for (final title in [
-          'Empty playlist',
-          'From a folder',
-          'Import playlist file',
-        ]) {
-          expect(find.text(title), findsOneWidget);
+        for (final source
+            in mosix
+                ? [
+                    find.text('Empty playlist'),
+                    find.text('From a folder'),
+                    find.text('Import playlist file'),
+                  ]
+                : [
+                    for (final source in ['empty', 'folder', 'file'])
+                      find.byKey(ValueKey('new-playlist-$source')),
+                  ]) {
+          expect(source, findsOneWidget);
         }
         if (mosix) {
           await tester.tap(find.widgetWithText(DesktopPushButton, 'Cancel'));

@@ -13,10 +13,13 @@ import 'package:mosix/screens/podcasts/podcast_show_screen.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/podcasts/podcast_common.dart';
 import 'package:mosix/widgets/selection_bottom_bar.dart';
+import 'package:mosix/widgets/spoken/spoken_parts.dart' show MinutesDisc;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/counting_list.dart';
 import 'support/fixed_settings.dart';
 import 'support/tooltip_finder.dart';
 
@@ -204,7 +207,56 @@ String _id(int show, int n) =>
     podcastEpisodeId(podcastShowId(_feed(show)), 'guid-$n');
 
 void main() {
+  testWidgets('selection reuses episode order and the Material backdrop', (
+    tester,
+  ) async {
+    final world = _followedWorld();
+    final show = _show(1);
+    final episodes = CountingList([
+      for (var i = 1000; i > 0; i--)
+        PodcastEpisodeView(episode: _episode(show, i), show: show),
+    ]);
+    world.episodes[show.id] = episodes;
+    await _pump(tester, world, mosix: false, show: 1);
+    final header = find.byType(AlbumDetailHeader);
+    final background = tester.widget<AlbumDetailHeader>(header).background;
+    await _selectFromMenu(tester, 'Episode 1000');
+    episodes.reads = 0;
+    await tester.tap(_row('Episode 999'));
+    await tester.pumpAndSettle();
+    expect(_barText('2 selected'), findsOneWidget);
+    expect(
+      episodes.reads,
+      lessThan(100),
+      reason: 'Only visible and selected rows should be read',
+    );
+    expect(
+      tester.widget<AlbumDetailHeader>(header).background,
+      same(background),
+    );
+
+    world.episodes[show.id] = [
+      for (final i in [999, 1])
+        PodcastEpisodeView(episode: _episode(show, i), show: show),
+    ];
+    final container = ProviderScope.containerOf(
+      tester.element(header),
+      listen: false,
+    );
+    container.invalidate(podcastEpisodesProvider(show.id));
+    await tester.pumpAndSettle();
+    expect(_barText('1 selected'), findsOneWidget);
+    await tester.tap(_barText('Download'));
+    await tester.pumpAndSettle();
+    expect(world.actions!.downloads, [_id(1, 999)]);
+  });
+
   for (final mosix in [false, true]) {
+    // The Material phone bar drops a count that repeats its title's and
+    // shows no hint line under the count.
+    String plain(String label) =>
+        mosix ? label : label.substring(0, label.indexOf(' ('));
+    Matcher hint = mosix ? findsOneWidget : findsNothing;
     group(mosix ? 'Mosix' : 'Material', () {
       testWidgets('Download queues the selected episodes not downloaded yet', (
         tester,
@@ -215,8 +267,8 @@ void main() {
 
         await _selectFromMenu(tester, 'Episode 2');
         expect(_barText('1 selected'), findsOneWidget);
-        expect(_barText('Download (1)'), findsOneWidget);
-        expect(_barText('Tap episodes to select'), findsOneWidget);
+        expect(_barText(plain('Download (1)')), findsOneWidget);
+        expect(_barText('Tap episodes to select'), hint);
 
         // A tap while selecting selects instead of playing.
         await tester.tap(_row('Episode 1'));
@@ -227,7 +279,7 @@ void main() {
         await tester.tap(_barText('Select All'));
         await tester.pumpAndSettle();
         expect(_barText('4 selected'), findsOneWidget);
-        expect(_barText('All episodes selected'), findsOneWidget);
+        expect(_barText('All episodes selected'), hint);
         // The downloading episode is left alone, the failed one tried again.
         expect(_barText('Download (2)'), findsOneWidget);
         expect(_barText('Remove download (1)'), findsOneWidget);
@@ -238,6 +290,50 @@ void main() {
         expect(world.actions!.removed, isEmpty);
         expect(find.byType(SelectionBottomBar), findsNothing);
         expect(find.text('Downloading 2 episodes'), findsOneWidget);
+      });
+
+      testWidgets('download bytes leave selection alone until completion', (
+        tester,
+      ) async {
+        final world = _followedWorld();
+        await _pump(tester, world, mosix: mosix, show: 1);
+        await _selectFromMenu(tester, 'Episode 3');
+        await tester.tap(_barText('Select All'));
+        await tester.pumpAndSettle();
+        final bar = find.byType(SelectionBottomBar);
+        final first = tester.widget(bar);
+        final container = ProviderScope.containerOf(
+          tester.element(bar),
+          listen: false,
+        );
+        final id = _id(1, 3);
+        Future<void> update(PodcastDownloadState state) async {
+          world.downloadStates[id] = state;
+          container.invalidate(podcastDownloadStateProvider(id));
+          await tester.pumpAndSettle();
+        }
+
+        var replacements = 0;
+        for (var received = 60; received <= 90; received += 10) {
+          await update(
+            PodcastDownloadState(
+              phase: PodcastDownloadPhase.running,
+              received: received,
+              total: 100,
+            ),
+          );
+          expect(
+            container.read(podcastDownloadStateProvider(id)).received,
+            received,
+          );
+          if (!identical(tester.widget(bar), first)) replacements++;
+        }
+        expect(replacements, 0);
+        expect(_barText('Remove download (1)'), findsOneWidget);
+        await update(
+          const PodcastDownloadState(phase: PodcastDownloadPhase.done),
+        );
+        expect(_barText('Remove download (2)'), findsOneWidget);
       });
 
       testWidgets('the show menu starts selecting, and removal asks first', (
@@ -251,7 +347,7 @@ void main() {
         await tester.tap(find.text('Select episodes'));
         await tester.pumpAndSettle();
         expect(_barText('0 selected'), findsOneWidget);
-        expect(_barText('Download (0)'), findsOneWidget);
+        expect(_barText(plain('Download (0)')), findsOneWidget);
         expect(_barText('Remove download (0)'), findsNothing);
 
         await tester.tap(_row('Episode 4'));
@@ -259,7 +355,7 @@ void main() {
         expect(_barText('1 selected'), findsOneWidget);
         expect(_barText('Download (0)'), findsOneWidget);
 
-        await tester.tap(_barText('Remove download (1)'));
+        await tester.tap(_barText(plain('Remove download (1)')));
         await tester.pumpAndSettle();
         expect(find.text('Remove the downloaded file of 1 episode?'), findsOne);
         await tester.tap(find.text('Remove'));
@@ -300,8 +396,8 @@ void main() {
 
     for (final mosix in [false, true]) {
       testWidgets(
-        '${mosix ? 'Mosix' : 'Material'}: a click plays, modifier clicks '
-        'select',
+        '${mosix ? 'Mosix: a click plays' : 'Material: a click opens notes'}, '
+        'modifier clicks select',
         (tester) async {
           final world = _followedWorld();
           await _pump(
@@ -314,6 +410,12 @@ void main() {
 
           await tester.tap(_row('Episode 2'));
           await tester.pumpAndSettle();
+          if (!mosix) {
+            expect(find.text('Show notes'), findsOneWidget);
+            expect(world.player?.plays ?? const [], isEmpty);
+            await tester.tap(find.byType(MinutesDisc).at(2));
+            await tester.pumpAndSettle();
+          }
           expect(world.player!.plays.single.$2, 2);
           expect(find.byType(SelectionBottomBar), findsNothing);
 

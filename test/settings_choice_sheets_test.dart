@@ -111,7 +111,11 @@ void main() {
   for (final mosix in [false, true]) {
     for (final (page, sheet) in [
       for (final sheet in _library) (const LibrarySettingsPage(), sheet),
-      (const LyricsSettingsPage(), _lyrics),
+      // Material keeps Lyrics Mode with where lyrics come from.
+      (
+        const LyricsSettingsPage(section: LyricsSettingsSection.sources),
+        _lyrics,
+      ),
     ]) {
       final (row, values, icons, setting) = sheet;
       final current = setting(_settings);

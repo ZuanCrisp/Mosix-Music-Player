@@ -9,6 +9,7 @@ import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
 
 class _Settings extends SettingsNotifier {
@@ -53,6 +54,9 @@ Future<void> _open(
   LibraryCollectionsNotifier Function()? collections,
   String? prefill,
 }) async {
+  // Of the Material devices only a television still shows this picker.
+  debugAndroidTvOverride = !mosix;
+  addTearDown(() => debugAndroidTvOverride = null);
   final theme = mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light();
   await tester.pumpWidget(
     ProviderScope(

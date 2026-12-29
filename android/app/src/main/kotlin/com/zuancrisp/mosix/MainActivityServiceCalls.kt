@@ -28,7 +28,15 @@ internal fun MainActivity.handleUpdateDownloadServiceProgress(call: MethodCall, 
     val total = (call.argument<Number>("total") ?: 0).toLong()
     val queueCount = (call.argument<Number>("queue_count") ?: 0).toInt()
     val status = call.argument<String>("status") ?: "downloading"
-    DownloadService.updateProgress(this@handleUpdateDownloadServiceProgress, trackName, artistName, progress, total, queueCount, status)
+    val run = RunProgress(
+        done = (call.argument<Number>("run_done") ?: 0).toInt(),
+        total = (call.argument<Number>("run_total") ?: 0).toInt(),
+        percent = (call.argument<Number>("run_percent") ?: 0).toInt(),
+    )
+    val songs = call.argument<List<*>>("songs")?.let { RunSongs.of(it) }
+    DownloadService.updateProgress(
+        this@handleUpdateDownloadServiceProgress, trackName, artistName, progress, total, queueCount, status, run, songs,
+    )
     result.success(null)
 }
 
@@ -39,6 +47,7 @@ internal fun MainActivity.handleStartBackgroundWork(call: MethodCall, result: Me
             call.argument<String>("kind") ?: "",
             call.argument<String>("title") ?: "",
             call.argument<String>("text") ?: "",
+            call.argument<Boolean>("cancellable") ?: false,
         ),
     )
 }
@@ -49,6 +58,11 @@ internal fun MainActivity.handleUpdateBackgroundWork(call: MethodCall, result: M
         call.argument<String>("title") ?: "",
         call.argument<String>("text") ?: "",
         call.argument<Int>("progress") ?: -1,
+        BackgroundWorkService.WorkStep(
+            cover = call.argument<String>("cover") ?: "",
+            done = call.argument<Int>("done") ?: 0,
+            total = call.argument<Int>("total") ?: 0,
+        ),
     )
     result.success(active)
 }

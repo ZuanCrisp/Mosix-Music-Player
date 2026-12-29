@@ -8,7 +8,9 @@ import 'package:mosix/services/listenbrainz/listenbrainz_service.dart';
 import 'package:mosix/services/scrobbling/scrobbler.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/widgets/account_logo.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
+import 'package:mosix/widgets/discord_presence_settings.dart';
 import 'package:mosix/widgets/lastfm_settings.dart';
 import 'package:mosix/widgets/scrobble_settings.dart';
 import 'package:mosix/widgets/settings_group.dart';
@@ -41,6 +43,111 @@ Future<void> _close(WidgetTester tester, Scrobbler service) async {
 }
 
 void main() {
+  for (final mosix in [false, true]) {
+    testWidgets('accounts show their logos in Material only ($mosix)', (
+      tester,
+    ) async {
+      final service = LastfmService(
+        api: FakeLastfmApi(),
+        store: MemoryLastfmStore(),
+        openBrowser: (_) async => true,
+      );
+      try {
+        await _pump(tester, LastfmSettings(service: service), mosix: mosix);
+        await tester.pumpAndSettle();
+        expect(
+          find.byType(AccountLogoTile),
+          mosix ? findsNothing : findsOneWidget,
+        );
+        if (mosix) return;
+        // The options under a connected account start where its name does.
+        expect(
+          tester.getTopLeft(find.text('Scrobbling')).dx,
+          tester.getTopLeft(find.text(lastfmTestSession.username)).dx,
+        );
+      } finally {
+        await _close(tester, service);
+      }
+    });
+  }
+
+  testWidgets('an account with a switch is as tall as one without', (
+    tester,
+  ) async {
+    final service = LastfmService(
+      api: FakeLastfmApi(),
+      store: MemoryLastfmStore()..session = null,
+      openBrowser: (_) async => true,
+    );
+    try {
+      await _pump(
+        tester,
+        Column(
+          children: [
+            const DiscordPresenceSettings(
+              brief: true,
+              run: (first: true, last: false),
+            ),
+            LastfmSettings(service: service, run: (first: false, last: true)),
+          ],
+        ),
+        mosix: false,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byType(SettingsSwitchItem)).height,
+        tester.getSize(find.byType(SettingsItem)).height,
+      );
+    } finally {
+      await _close(tester, service);
+    }
+  });
+
+  for (final (device, size) in [
+    ('phone', const Size(400, 900)),
+    ('tablet', const Size(1000, 900)),
+  ]) {
+    testWidgets('the form keeps its actions in order on a $device', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final service = ListenBrainzService(
+        api: FakeListenBrainzServer().api(),
+        store: MemoryScrobbleStore<ListenBrainzAccount>(enabled: false),
+      );
+      try {
+        await _pump(
+          tester,
+          ListenBrainzSettings(service: service),
+          mosix: false,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Connect ListenBrainz'));
+        await tester.pumpAndSettle();
+        Rect of(String label) =>
+            tester.getRect(find.widgetWithText(AppDialogAction, label));
+        final connect = of('Connect ListenBrainz');
+        final help = of('Open ListenBrainz settings');
+        final cancel = of('Cancel');
+        if (device == 'phone') {
+          // Stacked at full width, the safe one where the thumb rests.
+          expect(connect.width, 400 - 48);
+          expect(help.top, greaterThan(connect.bottom));
+          expect(cancel.top, greaterThan(help.bottom));
+        } else {
+          expect(cancel.left, greaterThan(help.right));
+          expect(cancel.center.dy, help.center.dy);
+          expect(connect.width, lessThan(400));
+        }
+        expect(tester.takeException(), isNull);
+      } finally {
+        await _close(tester, service);
+      }
+    });
+  }
+
   for (final mosix in [false, true]) {
     testWidgets('ListenBrainz signs in with a pasted token ($mosix)', (
       tester,

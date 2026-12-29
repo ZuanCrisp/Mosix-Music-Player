@@ -29,6 +29,7 @@ import 'package:mosix/utils/duplicate_cleanup_policy.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/sheet_pages.dart';
 
 final duplicateReviewGroupsLoaderProvider =
     Provider<Future<List<IsrcDuplicateGroup>> Function()>(
@@ -43,15 +44,30 @@ final _log = AppLogger('DuplicateReview');
 class DuplicateReviewSheet extends ConsumerStatefulWidget {
   const DuplicateReviewSheet({super.key});
 
+  /// Its questions are pages of the same sheet and lead back to the list.
   static Future<void> show(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return showAppBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      backgroundColor: colorScheme.surfaceContainerHigh,
-      title: context.l10n.duplicatesTitle,
-      maxHeightFactor: 0.85,
-      builder: (_) => const DuplicateReviewSheet(),
+    final title = context.l10n.duplicatesTitle;
+    const maxHeightFactor = 0.85;
+    return SheetFlow.run<void>(
+      context,
+      (flow) => flow
+          .step<void>(
+            (_) => AppBottomSheet(
+              title: title,
+              maxHeightFactor: maxHeightFactor,
+              child: const DuplicateReviewSheet(),
+            ),
+            otherwise: () => showAppBottomSheet<void>(
+              context: context,
+              useRootNavigator: true,
+              backgroundColor: colorScheme.surfaceContainerHigh,
+              title: title,
+              maxHeightFactor: maxHeightFactor,
+              builder: (_) => const DuplicateReviewSheet(),
+            ),
+          )
+          .ask(),
     );
   }
 
@@ -86,10 +102,17 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
     super.dispose();
   }
 
-  void _reload() {
+  /// The copies stay in view until the new list is there.
+  Future<void> _reload() async {
+    final groups = _loadGroups();
     setState(() {
-      _groupsFuture = _loadGroups();
+      _groupsFuture = groups;
     });
+    try {
+      await groups;
+    } catch (_) {
+      // The sheet shows the error with a way to try again.
+    }
   }
 
   Future<List<IsrcDuplicateGroup>> _loadGroups() async {
@@ -122,7 +145,7 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
     }
     final bitrate = entry.bitrate ?? 0;
     if (bitrate > 0) {
-      return '${(bitrate / 1000).round()}k${format.isEmpty ? '' : ' $format'}';
+      return '${bitrate}k${format.isEmpty ? '' : ' $format'}';
     }
     return format;
   }
@@ -140,58 +163,69 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
 
   Future<bool> _confirmDelete(String message, DuplicateCleanupPlan plan) async {
     final l10n = context.l10n;
-    final confirmed = await showAppConfirmDialog(
-      context,
-      title: l10n.dialogDeleteSelectedTitle,
-      content: SizedBox(
-        width: 400,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.45,
-          ),
-          child: ListView.builder(
-            shrinkWrap: true,
-            primary: false,
-            padding: EdgeInsets.zero,
-            itemCount: plan.groupCount + 1,
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return Text('$message\n\n${l10n.duplicatesVerificationNote}');
-              }
-              final group = plan.groups[index - 1];
-              return Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      group.retainedEntries.first.trackName,
-                      style: Theme.of(context).textTheme.titleSmall,
+    final content = SizedBox(
+      width: 400,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.45,
+        ),
+        child: ListView.builder(
+          shrinkWrap: true,
+          primary: false,
+          padding: EdgeInsets.zero,
+          itemCount: plan.groupCount + 1,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return Text('$message\n\n${l10n.duplicatesVerificationNote}');
+            }
+            final group = plan.groups[index - 1];
+            return Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    group.retainedEntries.first.trackName,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  Text(l10n.duplicatesKeep),
+                  for (final entry in group.retainedEntries)
+                    Text(_displayPath(entry.filePath)),
+                  const SizedBox(height: 8),
+                  Text(
+                    l10n.dialogDelete,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
                     ),
-                    Text(l10n.duplicatesKeep),
-                    for (final entry in group.retainedEntries)
-                      Text(_displayPath(entry.filePath)),
-                    const SizedBox(height: 8),
-                    Text(
-                      l10n.dialogDelete,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                    for (final entry in group.entriesToDelete)
-                      Text(_displayPath(entry.filePath)),
-                  ],
-                ),
-              );
-            },
-          ),
+                  ),
+                  for (final entry in group.entriesToDelete)
+                    Text(_displayPath(entry.filePath)),
+                ],
+              ),
+            );
+          },
         ),
       ),
-      confirmLabel: l10n.dialogDelete,
-      destructive: true,
-      errorConfirm: true,
     );
-    return confirmed && mounted;
+    final confirmed = await SheetFlow.choose<bool>(
+      context,
+      (_) => SheetQuestionPage(
+        title: l10n.dialogDeleteSelectedTitle,
+        content: content,
+        confirmLabel: l10n.dialogDelete,
+        cancelLabel: l10n.dialogCancel,
+        removes: true,
+      ),
+      otherwise: () => showAppConfirmDialog(
+        context,
+        title: l10n.dialogDeleteSelectedTitle,
+        content: content,
+        confirmLabel: l10n.dialogDelete,
+        destructive: true,
+        errorConfirm: true,
+      ),
+    );
+    return (confirmed ?? false) && mounted;
   }
 
   Future<void> _deleteEntries(DuplicateCleanupPlan plan) async {
@@ -205,10 +239,12 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
       l10n: l10n,
     );
     final delete = ref.read(songLeftoversProvider).deleteDuplicate;
-    final failed = await work.run(() async {
+    bool stopped() => work.cancelled || !mounted || route?.isActive == false;
+    var failed = 0;
+    await work.run(() async {
       final (:deleted, :skipped) = await deleteReviewedDuplicateCopies(
         plan: plan,
-        cancelled: () => work.cancelled || !mounted || route?.isActive == false,
+        cancelled: stopped,
         onProgress: (current, total) {
           work.update(current: current);
           setState(() {
@@ -216,7 +252,12 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
             _notice = context.l10n.duplicatesChecking(current, total);
           });
         },
-        deleteFile: delete,
+        deleteFile: (path, verify) async {
+          final removed = await delete(path, verify);
+          // Copies that Cancel left alone did not fail.
+          if (!removed && !stopped()) failed++;
+          return removed;
+        },
         removePhysicalFile: (path) async {
           // A download may also be indexed by a scan. Clear both references so
           // playlist resolution by ISRC finds the surviving file, not a ghost.
@@ -232,20 +273,18 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
           }
         },
       );
-      if (!mounted || route?.isActive == false) work.cancel();
-      final failed = plan.entriesToDelete.length - deleted;
+      if (stopped()) work.cancel();
       work.failed = deleted == 0 && failed > 0;
       work.summary = [
         if (deleted > 0 || failed == 0) l10n.snackbarDeletedTracks(deleted),
         if (failed > 0) l10n.duplicatesCopiesNotDeleted(failed),
         if (skipped > 0) l10n.duplicatesVerificationFailed,
       ].join('\n');
-      return failed;
     });
     if (!mounted) return;
     _notice = work.summary;
     _noticeIsError = failed > 0;
-    _reload();
+    await _reload();
   }
 
   Future<void> _confirmAndDelete({
@@ -263,7 +302,7 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
       if (mounted) {
         _notice = context.friendlyError(error);
         _noticeIsError = true;
-        _reload();
+        await _reload();
       }
     } finally {
       if (mounted) {
@@ -313,7 +352,8 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
         if (context.isMosix && isDesktopPlatform) {
           return _desktop(context, snapshot);
         }
-        if (snapshot.connectionState != ConnectionState.done) {
+        if (snapshot.connectionState != ConnectionState.done &&
+            !snapshot.hasData) {
           return const Padding(
             padding: EdgeInsets.all(32),
             child: Center(child: AppLoadingIndicator()),
@@ -390,7 +430,8 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
     final gutter = context.tokens.gapXl;
     final gray = desktopInfoNoteStyle(context);
     final groups = snapshot.data ?? const <IsrcDuplicateGroup>[];
-    final done = snapshot.connectionState == ConnectionState.done;
+    final done =
+        snapshot.connectionState == ConnectionState.done || snapshot.hasData;
     final notice = _notice;
     Widget quiet(String text) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 18),
@@ -605,23 +646,44 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ?_buildNotice(context, colorScheme),
-          ExpressiveButton(
-            onPressed: _deleteActionInProgress
-                ? null
-                : () => _keepBestAll(groups),
-            style: FilledButton.styleFrom(
-              backgroundColor: colorScheme.error,
-              foregroundColor: colorScheme.onError,
+          // A phone keeps the deleting action quiet: red outline and label.
+          if (materialPhoneLayout(context))
+            ExpressiveButton(
+              outlined: true,
+              onPressed: _deleteActionInProgress
+                  ? null
+                  : () => _keepBestAll(groups),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: colorScheme.error,
+                side: BorderSide(color: colorScheme.error),
+              ),
+              icon: _deleteActionInProgress
+                  ? AppLoadingIndicator(
+                      size: 18,
+                      strokeWidth: 2,
+                      color: colorScheme.error,
+                    )
+                  : const Icon(Icons.delete_sweep_outlined),
+              child: Text(context.l10n.duplicatesKeepBestAll),
+            )
+          else
+            ExpressiveButton(
+              onPressed: _deleteActionInProgress
+                  ? null
+                  : () => _keepBestAll(groups),
+              style: FilledButton.styleFrom(
+                backgroundColor: colorScheme.error,
+                foregroundColor: colorScheme.onError,
+              ),
+              icon: _deleteActionInProgress
+                  ? AppLoadingIndicator(
+                      size: 18,
+                      strokeWidth: 2,
+                      color: colorScheme.onError,
+                    )
+                  : const Icon(Icons.delete_sweep_outlined),
+              child: Text(context.l10n.duplicatesKeepBestAll),
             ),
-            icon: _deleteActionInProgress
-                ? AppLoadingIndicator(
-                    size: 18,
-                    strokeWidth: 2,
-                    color: colorScheme.onError,
-                  )
-                : const Icon(Icons.delete_sweep_outlined),
-            child: Text(context.l10n.duplicatesKeepBestAll),
-          ),
         ],
       ),
     );
@@ -654,7 +716,10 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${first.artistName} • ${group.isrc}',
+                      [
+                        if (first.artistName.isNotEmpty) first.artistName,
+                        group.isrc,
+                      ].join(' • '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -679,11 +744,11 @@ class _DuplicateReviewSheetState extends ConsumerState<DuplicateReviewSheet> {
             dense: true,
             title: Row(
               children: [
-                AudioQualityBadge(
-                  label: _qualityLabel(group.entries[i]),
-                  colorScheme: colorScheme,
-                ),
-                const SizedBox(width: 8),
+                if (_qualityLabel(group.entries[i]) case final label
+                    when label.isNotEmpty) ...[
+                  AudioQualityBadge(label: label, colorScheme: colorScheme),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
                   child: Text(
                     _displayPath(group.entries[i].filePath),

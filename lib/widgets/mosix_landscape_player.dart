@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/widgets/audio_output_button.dart';
+import 'package:mosix/widgets/lyrics_accessibility.dart';
 import 'package:mosix/widgets/player_fitted_pane.dart';
 import 'package:mosix/widgets/player_lyrics.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
@@ -74,7 +75,7 @@ class _MosixLandscapePlayerState extends State<MosixLandscapePlayer> {
   bool _audioOutputOpen = false;
 
   bool get _accessibilityBlocksAutoHide =>
-      MediaQuery.accessibleNavigationOf(context) &&
+      LyricsAccessibility.accessibleNavigationOf(context) &&
       !widget.autoHideLyricsControlsWithAccessibility;
 
   @override

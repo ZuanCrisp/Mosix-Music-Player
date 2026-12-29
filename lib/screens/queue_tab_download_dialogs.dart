@@ -1,35 +1,31 @@
 part of 'queue_tab.dart';
 
-extension _QueueTabDownloadDialogs on _QueueTabState {
-  Future<void> _confirmCancelDownload(
-    BuildContext context,
-    DownloadItem item,
-  ) async {
-    final confirmed = await showAppDialog<bool>(
+bool _downloadNeedsConfirmation(DownloadItem item) =>
+    item.status == DownloadStatus.queued ||
+    item.status == DownloadStatus.downloading ||
+    item.status == DownloadStatus.finalizing;
+
+Future<bool?> _confirmCancelDownload(BuildContext context, DownloadItem item) =>
+    showAppDialog<bool>(
       context: context,
-      builder: (ctx) => AppAlertDialog(
+      builder: (context) => AppAlertDialog(
         title: Text(context.l10n.cancelDownloadTitle),
         content: Text(context.l10n.cancelDownloadContent(item.track.name)),
         actions: [
           AppDialogAction(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () => Navigator.of(context).pop(false),
             child: Text(context.l10n.cancelDownloadKeep),
           ),
           AppDialogAction(
             isDestructive: true,
-            onPressed: () => Navigator.of(ctx).pop(true),
+            onPressed: () => Navigator.of(context).pop(true),
             child: Text(context.l10n.dialogCancel),
           ),
         ],
       ),
     );
-    if (confirmed == true) {
-      // cancelItem (not dismissItem): the item stays in the queue as
-      // cancelled so it can be retried without re-searching the track.
-      ref.read(downloadQueueProvider.notifier).cancelItem(item.id);
-    }
-  }
 
+extension _QueueTabDownloadDialogs on _QueueTabState {
   Future<void> _showDownloadErrorDialog(
     BuildContext context,
     DownloadItem item,
@@ -54,6 +50,12 @@ extension _QueueTabDownloadDialogs on _QueueTabState {
     final action = await showAppDialog<String>(
       context: context,
       builder: (ctx) => AppAlertDialog(
+        // Material opens the report with the prompt badge.
+        icon: !materialRefreshedLayout(context)
+            ? null
+            : isCancelled
+            ? const AppIcon(Icons.cancel_outlined)
+            : AppIcon(Icons.error_outline_rounded, color: colorScheme.error),
         title: Text(title),
         content: SingleChildScrollView(
           // Reads the theme under the dialog, whose text is smaller on a
@@ -120,6 +122,31 @@ extension _QueueTabDownloadDialogs on _QueueTabState {
   /// Reopen the platform folder picker to restore download folder access,
   /// then persist the new location. Returns true when a folder was saved.
   Future<bool> _reselectDownloadFolder() async {
+    if (isDesktopPlatform) {
+      String? picked;
+      final title = context.l10n.setupDownloadLocationTitle;
+      try {
+        picked = await pickDesktopDirectoryPath(
+          dialogTitle: title,
+          initialDirectory: await resolveDesktopPickerInitialDirectory(
+            ref.read(settingsProvider).downloadDirectory,
+          ),
+        );
+      } catch (e) {
+        if (mounted) {
+          showAppSnackBar(
+            context,
+            content: Text(
+              context.l10n.snackbarFolderPickerFailed(context.friendlyError(e)),
+            ),
+          );
+        }
+        return false;
+      }
+      if (picked == null || picked.isEmpty || !mounted) return false;
+      await ref.read(settingsProvider.notifier).useAppFolderStorage(picked);
+      return true;
+    }
     if (Platform.isAndroid) {
       return pickAndStoreSafDownloadTree(ref);
     }
@@ -139,17 +166,12 @@ extension _QueueTabDownloadDialogs on _QueueTabState {
         return false;
       }
       if (picked == null || !mounted) return false;
-      final validation = validateIosPath(
-        picked.path,
-        bookmark: picked.bookmark,
-      );
-      if (!validation.isValid) {
+      final problem = validateIosPath(picked.path, bookmark: picked.bookmark);
+      if (problem != null) {
         if (mounted) {
           showAppSnackBar(
             context,
-            content: Text(
-              validation.errorReason ?? context.l10n.setupIcloudNotSupported,
-            ),
+            content: Text(problem.message(context.l10n)),
           );
         }
         return false;

@@ -4,6 +4,7 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/slider_hold.dart' show SliderHoldScope;
 import 'package:mosix/widgets/slider_value_header.dart';
 
 /// A slider row for a factor shown as a percentage, with a label at each
@@ -114,6 +115,9 @@ class _SettingsPercentSliderState extends State<SettingsPercentSlider> {
         ],
       ),
     );
-    return SettingsSearchTarget(label: widget.title, child: content);
+    return SettingsSearchTarget(
+      label: widget.title,
+      child: SliderHoldScope(child: content),
+    );
   }
 }

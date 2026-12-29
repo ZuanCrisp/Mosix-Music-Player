@@ -18,6 +18,7 @@ import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/metadata_text_field.dart'
     show MetadataTextField, metadataEditorLabelWidth;
+import 'package:mosix/widgets/motion/fold_away.dart' show foldedPart;
 import 'package:mosix/widgets/radio/radio_services.dart';
 
 final _log = AppLogger('RadioView');
@@ -275,10 +276,14 @@ class _RadioAddStationFormState extends ConsumerState<RadioAddStationForm> {
               onSubmitted: (_) => canSave ? _save() : _check(),
             ),
           ),
-          if (probe != null) ...[
-            SizedBox(height: tokens.gapLg),
-            _result(context, probe),
-          ],
+          ...foldedPart(
+            context,
+            shown: probe != null,
+            part: () => Padding(
+              padding: EdgeInsets.only(top: tokens.gapLg),
+              child: _result(context, probe!),
+            ),
+          ),
           SizedBox(height: tokens.gapLg),
           Padding(
             padding: pad,
@@ -286,14 +291,18 @@ class _RadioAddStationFormState extends ConsumerState<RadioAddStationForm> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 primary,
-                if (mayAddAnyway) ...[
-                  SizedBox(height: tokens.gapSm),
-                  ExpressiveButton(
-                    text: true,
-                    onPressed: busy ? null : () => _save(anyway: true),
-                    child: Text(l10n.radioAddAnyway),
+                ...foldedPart(
+                  context,
+                  shown: mayAddAnyway,
+                  part: () => Padding(
+                    padding: EdgeInsets.only(top: tokens.gapSm),
+                    child: ExpressiveButton(
+                      text: true,
+                      onPressed: busy ? null : () => _save(anyway: true),
+                      child: Text(l10n.radioAddAnyway),
+                    ),
                   ),
-                ],
+                ),
               ],
             ),
           ),

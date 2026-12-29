@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -57,6 +58,29 @@ class _Extensions extends ExtensionNotifier {
   );
 }
 
+class _NumberExtensions extends _Extensions {
+  @override
+  ExtensionState build() {
+    final initial = super.build();
+    return initial.copyWith(
+      extensions: [
+        initial.extensions.single.copyWith(
+          settings: const [
+            ExtensionSetting(
+              key: 'delay',
+              label: 'Delay',
+              type: 'number',
+              defaultValue: 2,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  void removeAll() => state = state.copyWith(extensions: const []);
+}
+
 class _IconExtensions extends _Extensions {
   @override
   ExtensionState build() {
@@ -112,6 +136,7 @@ void main() {
             extensionProvider.overrideWith(_IconExtensions.new),
           ],
           child: MaterialApp(
+            theme: MosixTheme.build(Brightness.light),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             builder: (context, child) => MediaQuery(
@@ -276,37 +301,172 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('extension permissions read in the app language', (tester) async {
-    tester.view.physicalSize = const Size(800, 2400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+  Widget detailPage(ExtensionNotifier Function() extensions, {bool? mosix}) =>
+      ProviderScope(
+        overrides: [
+          settingsProvider.overrideWith(FixedSettingsNotifier.new),
+          extensionProvider.overrideWith(extensions),
+        ],
+        child: MaterialApp(
+          theme: mosix == true ? MosixTheme.build(Brightness.light) : null,
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const ExtensionDetailPage(extensionId: 'example.account'),
+        ),
+      );
+
+  testWidgets('leaving before the settings load is fine', (tester) async {
+    final settings = Completer<String>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          channel,
+          (call) async =>
+              call.method == 'getExtensionSettings' ? settings.future : null,
+        );
+    await tester.pumpWidget(detailPage(_Extensions.new));
+    await tester.pumpWidget(const SizedBox.shrink());
+    settings.complete('{}');
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a removed extension keeps its name while the page leaves', (
+    tester,
+  ) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           channel,
           (call) async => call.method == 'getExtensionSettings' ? '{}' : null,
         );
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          settingsProvider.overrideWith(FixedSettingsNotifier.new),
-          extensionProvider.overrideWith(_PermissionExtensions.new),
-        ],
-        child: const MaterialApp(
-          locale: Locale('id'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: ExtensionDetailPage(extensionId: 'example.account'),
-        ),
-      ),
+    final extensions = _NumberExtensions();
+    await tester.pumpWidget(detailPage(() => extensions));
+    await tester.pumpAndSettle();
+    extensions.removeAll();
+    await tester.pumpAndSettle();
+    expect(find.text('Example Music'), findsWidgets);
+    expect(find.text('Unknown'), findsNothing);
+  });
+
+  for (final mosix in [false, true]) {
+    testWidgets('a number takes a decimal comma and refuses text ($mosix)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final saved = <Object?>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'getExtensionSettings') return '{}';
+            if (call.method == 'setExtensionSettings') {
+              final args = call.arguments as Map;
+              final settings = jsonDecode(args['settings'] as String) as Map;
+              saved.add(settings['delay']);
+            }
+            return null;
+          });
+      await tester.pumpWidget(detailPage(_NumberExtensions.new, mosix: mosix));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delay'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText), 'soon');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a valid number.'), findsOneWidget);
+      expect(saved, isEmpty);
+      await tester.enterText(find.byType(EditableText), '1,5');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(saved, [1.5]);
+      expect(find.text('1.5'), findsOneWidget);
+    });
+  }
+
+  testWidgets('values a button returns that fail to save say so', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'getExtensionSettings') return '{}';
+          if (call.method == 'setExtensionSettings') {
+            throw PlatformException(code: 'failed', message: 'Disk is full');
+          }
+          if (call.method == 'invokeExtensionAction') {
+            return jsonEncode({
+              'success': true,
+              'setting_updates': {
+                'mode': 'Personal account with extended access',
+              },
+            });
+          }
+          return null;
+        });
+    await tester.pumpWidget(detailPage(_Extensions.new));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.text('Connect my music account and complete verification'),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Akses jaringan ke semua domain'), findsOneWidget);
-    expect(find.text('Koneksi HTTP tanpa enkripsi diizinkan'), findsOneWidget);
-    expect(find.text('Akses jaringan ke example.com'), findsOneWidget);
-    expect(find.text('Akses penyimpanan: cache'), findsOneWidget);
-    expect(find.textContaining('Network access'), findsNothing);
-    expect(tester.takeException(), isNull);
+    expect(find.textContaining("Couldn't save Download account"), findsOne);
+    expect(find.text('Shared account'), findsOneWidget);
   });
+
+  for (final mosix in [false, true]) {
+    testWidgets('extension permissions read in the app language ($mosix)', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            channel,
+            (call) async => call.method == 'getExtensionSettings' ? '{}' : null,
+          );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsProvider.overrideWith(FixedSettingsNotifier.new),
+            extensionProvider.overrideWith(_PermissionExtensions.new),
+          ],
+          child: MaterialApp(
+            theme: mosix ? MosixTheme.build(Brightness.light) : null,
+            locale: const Locale('id'),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: const ExtensionDetailPage(extensionId: 'example.account'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          mosix
+              ? 'Akses jaringan ke semua domain'
+              : 'Boleh mengakses semua alamat',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Koneksi HTTP tanpa enkripsi diizinkan'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          mosix
+              ? 'Akses jaringan ke example.com'
+              : 'Boleh mengakses example.com',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Akses penyimpanan: cache'), findsOneWidget);
+      expect(find.textContaining('Network access'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final page in [
     const ExtensionDetailPage(extensionId: 'example.account'),

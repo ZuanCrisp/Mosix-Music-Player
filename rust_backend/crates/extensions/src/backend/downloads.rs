@@ -42,6 +42,20 @@ use result::{asked, compact, failure, stopped, storage_failure, success};
 
 pub(super) type PreparedDownloads = BTreeMap<String, Prepared>;
 
+fn uses_download_tickets(manifest: &ExtensionManifest) -> bool {
+    manifest
+        .signed_session
+        .as_ref()
+        .is_some_and(|session| !session.endpoints.tickets.is_empty())
+}
+
+fn stop_resolution(manifest: &ExtensionManifest, kind: &str) -> bool {
+    matches!(
+        kind,
+        "server_busy" | "rate_limited" | "clock_skew" | "transfer_pending"
+    ) || (uses_download_tickets(manifest) && matches!(kind, "network" | "timeout"))
+}
+
 pub(super) struct Prepared {
     key: String,
     request: DownloadRequest,
@@ -98,7 +112,8 @@ impl Backend {
         let lease = Arc::new(
             state
                 .acquire(&request.item_id)
-                .map_err(|error| error.to_string())?,
+                .map_err(|error| error.to_string())?
+                .with_download_action(std::mem::take(&mut request.download_action)),
         );
         lease.check_active().map_err(|error| error.to_string())?;
         let item_id = request.item_id.clone();
@@ -308,6 +323,11 @@ impl Backend {
             if !manifest.has_type("download_provider") {
                 continue;
             }
+            // A direct source may also appear in the fallback order. Its
+            // signed operation already consumed the retry budget.
+            if tried.contains(&manifest.name) && uses_download_tickets(&manifest) {
+                continue;
+            }
             tried.insert(manifest.name.clone());
             let account_mode = self
                 .account_download_enabled(&id)
@@ -328,7 +348,12 @@ impl Backend {
                     Ok(value) => value,
                     Err(error) => {
                         let response = failure(&id, &error, "", 0);
-                        if account_mode {
+                        if account_mode
+                            || matches!(
+                                text(&response, "error_type"),
+                                "clock_skew" | "rate_limited" | "server_busy"
+                            )
+                        {
                             return Ok(asked(response, tried.len()));
                         }
                         if response["error_type"] == "verification_required" {
@@ -412,6 +437,9 @@ impl Backend {
             let message = text(&response, "error");
             let kind = text(&response, "error_type");
             let retry = response["retry_after_seconds"].as_i64().unwrap_or_default();
+            if stop_resolution(&manifest, kind) {
+                return Ok(asked(response, tried.len()));
+            }
             if account_mode
                 || self
                     .account_download_enabled(&id)
@@ -501,6 +529,11 @@ impl Backend {
         let Ok(manifest) = self.download_manifest(selected) else {
             return Ok(None);
         };
+        if request.use_fallback && uses_download_tickets(&manifest) {
+            // Run the ordinary plan once so catalog misses still reach other
+            // providers without a second direct request to the selected one.
+            return Ok(None);
+        }
         if !manifest.has_type("download_provider") {
             return Ok(None);
         }
@@ -514,9 +547,11 @@ impl Backend {
                 Ok(value) => value,
                 Err(error) => {
                     let response = failure(selected, &format!("Download failed: {error}"), "", 0);
-                    return Ok(
-                        (response["error_type"] == "verification_required").then_some(response)
-                    );
+                    return Ok(matches!(
+                        text(&response, "error_type"),
+                        "verification_required" | "clock_skew" | "rate_limited" | "server_busy"
+                    )
+                    .then_some(response));
                 }
             }
         };
@@ -552,6 +587,9 @@ impl Backend {
         let message = text(&response, "error");
         let kind = text(&response, "error_type");
         let retry = response["retry_after_seconds"].as_i64().unwrap_or_default();
+        if stop_resolution(&manifest, kind) {
+            return Ok(Some(response));
+        }
         if kind == "verification_required" || storage_failure(kind, message) {
             return Ok(Some(failure(
                 selected,
@@ -563,6 +601,11 @@ impl Backend {
                 },
                 retry,
             )));
+        }
+        if uses_download_tickets(&manifest) {
+            // Returning None here would immediately try the same provider
+            // again during normal planning, even after a terminal refusal.
+            return Ok(Some(response));
         }
         // Ordinary failures may recover after source enrichment supplies a
         // better native track ID. Preserve the normal strict/fallback path.
@@ -767,13 +810,20 @@ impl Backend {
                 }
             }
         }
-        if !request.allow_quality_variant
+        let existing = !request.allow_quality_variant
             && (request.album_folder_template.is_empty()
                 || !album_folder(request, &request.album_name).is_empty())
             && output
                 .metadata()
-                .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
-        {
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0);
+        // The queue uses .flac as a provisional name when only the provider
+        // knows the format. A lossless sibling cannot satisfy a lossy choice.
+        let provisional_flac = existing
+            && Path::new(&path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("flac"))
+            && manifest.is_lossy_quality(&request.quality);
+        if existing && !provisional_flac {
             let mut result = json!({"file_path":path});
             probe_result(&files, &mut result, false, &check)?;
             let mut response = success(request, &result, &path, true, manifest, &check)?;
@@ -828,7 +878,13 @@ impl Backend {
                 item_id: request.item_id.clone(),
                 prepared_context: Some(prepared),
             },
-            60_000,
+            manifest
+                .capabilities
+                .get("downloadResolutionTimeoutSeconds")
+                .and_then(Value::as_u64)
+                .unwrap_or(60)
+                .clamp(1, 120)
+                * 1000,
             Some(lease.clone()),
         );
         check()?;
@@ -988,7 +1044,8 @@ impl Backend {
             drop(guard);
             files.lock(&destination, &check)?
         };
-        if final_path != path && destination.metadata().is_ok() {
+        let publish_new = final_path != path || provisional_flac;
+        if publish_new && destination.metadata().is_ok() {
             return Ok(DownloadOutcome::Final(failure(
                 &manifest.name,
                 &format!("resolve album folder: open {final_path}: file exists"),
@@ -1065,7 +1122,7 @@ impl Backend {
                     .map_err(|error| error.to_string())?;
             }
         }
-        if final_path != path {
+        if publish_new {
             if let Err(error) = staged.publish_new(&check) {
                 check()?;
                 let message = if error.kind() == std::io::ErrorKind::AlreadyExists {

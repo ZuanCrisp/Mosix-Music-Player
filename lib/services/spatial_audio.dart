@@ -14,7 +14,6 @@ final _log = AppLogger('SpatialAudio');
 /// audio to the system, so they have none.
 enum SpatialAudioPlatform { android, ios, macos, none }
 
-/// Overrides [spatialAudioPlatform] in tests.
 @visibleForTesting
 SpatialAudioPlatform? debugSpatialAudioPlatformOverride;
 
@@ -126,7 +125,7 @@ SpatialAudioStatus? spatialAudioStatus({
       return on ? SpatialAudioStatus.outputOn : SpatialAudioStatus.outputOff;
     case SpatialAudioPlatform.android:
       if (usb?.reason == 'active') {
-        return usb?.driver == 'aaudio_exclusive'
+        return usb!.driver.startsWith('aaudio_')
             ? SpatialAudioStatus.directAAudio
             : SpatialAudioStatus.directUsb;
       }

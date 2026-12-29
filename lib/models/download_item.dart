@@ -45,6 +45,10 @@ String notFoundOnProvider(String name) => '$notFoundOnProviderPrefix$name';
 @JsonSerializable()
 class DownloadItem {
   final String id;
+
+  /// Local-only seed for one queue action. Legacy rows have no seed.
+  @JsonKey(includeIfNull: false)
+  final String? operationSeed;
   final Track track;
   final String service;
   final DownloadStatus status;
@@ -64,8 +68,13 @@ class DownloadItem {
   final bool preserveQualityVariant;
   final String networkDownloadFolder;
 
+  /// The gone file this download stands in for. Its Library entries leave
+  /// once the download is done.
+  final String replacesMissingFile;
+
   const DownloadItem({
     required this.id,
+    this.operationSeed,
     required this.track,
     required this.service,
     this.status = DownloadStatus.queued,
@@ -84,6 +93,7 @@ class DownloadItem {
     this.fromBatch = false,
     this.preserveQualityVariant = false,
     this.networkDownloadFolder = '',
+    this.replacesMissingFile = '',
   });
 
   DownloadItem copyWith({
@@ -106,9 +116,11 @@ class DownloadItem {
     bool? fromBatch,
     bool? preserveQualityVariant,
     String? networkDownloadFolder,
+    String? replacesMissingFile,
   }) {
     return DownloadItem(
       id: id ?? this.id,
+      operationSeed: operationSeed,
       track: track ?? this.track,
       service: service ?? this.service,
       status: status ?? this.status,
@@ -135,6 +147,7 @@ class DownloadItem {
           preserveQualityVariant ?? this.preserveQualityVariant,
       networkDownloadFolder:
           networkDownloadFolder ?? this.networkDownloadFolder,
+      replacesMissingFile: replacesMissingFile ?? this.replacesMissingFile,
     );
   }
 

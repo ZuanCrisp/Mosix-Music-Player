@@ -14,8 +14,10 @@ import 'package:mosix/screens/setup_screen.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/settings_group.dart' show SettingsChoiceMark;
 
 import 'support/app_icon_finder.dart';
+import 'support/pump_frames.dart';
 
 class _SetupSettings extends SettingsNotifier {
   @override
@@ -148,7 +150,14 @@ void main() {
         ),
         matching: mosix
             ? find.byIcon(mosixIconFor(Icons.check))
-            : findAppIcon(Icons.check),
+            // Material keeps a faded mark on every row; only the chosen
+            // one shows.
+            : find.descendant(
+                of: find.byWidgetPredicate(
+                  (widget) => widget is SettingsChoiceMark && widget.selected,
+                ),
+                matching: findAppIcon(Icons.check),
+              ),
       );
 
       await open(
@@ -204,7 +213,7 @@ void main() {
     );
     messenger.setMockMethodCallHandler(permissions, (_) async => 1);
     addTearDown(() => messenger.setMockMethodCallHandler(permissions, null));
-    await prefs.setString('setup_progress_v1', '{"step":3}');
+    await prefs.setString('setup_progress_v1', '{"page":"folder"}');
     tester.view.physicalSize = const Size(820, 1180);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -219,24 +228,22 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await pumpFrames(tester, 30);
     expect(find.text('Select Folder'), findsOneWidget);
     await tester.tap(find.text('Select Folder'));
-    // Setup keeps its loading indicator active while the options sheet is open.
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
+    // Setup never stands still.
+    await pumpFrames(tester);
     await tester.tap(find.text('Choose from Files'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     expect(pickerCalls, 1);
     const path =
         '/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Music';
     picker.complete({'path': path, 'bookmark': 'native-access-bookmark'});
-    await tester.pumpAndSettle();
+    await pumpFrames(tester);
     final draft = jsonDecode(prefs.getString('setup_progress_v1')!) as Map;
     expect(draft['directory'], path);
     expect(draft['bookmark'], 'native-access-bookmark');
-    expect(draft['step'], 3);
+    expect(draft['page'], 'folder');
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }

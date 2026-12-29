@@ -8,6 +8,7 @@
 
 #include <string>
 
+#include "app_actions.h"
 #include "app_links/app_links_plugin_c_api.h"
 #include "flutter_window.h"
 #include "utils.h"
@@ -17,17 +18,35 @@ namespace {
 // Per user session, so two signed-in users each get their own instance.
 constexpr wchar_t kSingleInstanceMutex[] = L"Local\\com.zuancrisp.mosix.instance";
 
-// Same ID as the installer's Start Menu shortcut (windows/installer), so the
-// taskbar groups the window with its pinned shortcut.
-constexpr wchar_t kAppUserModelId[] = L"com.zuancrisp.mosix";
-
-void ForwardAudioToInstance() {
+HWND FindInstanceWindow() {
   HWND window = nullptr;
   // A second file-manager launch can arrive before the first window exists.
   for (int attempt = 0; attempt < 50 && window == nullptr; ++attempt) {
     window = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Mosix");
     if (window == nullptr) ::Sleep(100);
   }
+  return window;
+}
+
+// Leaves it to the running app whether its window comes forward, which a
+// song that starts playing does not need.
+void ForwardActionToInstance(std::string action) {
+  const HWND window = FindInstanceWindow();
+  if (window == nullptr) return;
+  DWORD process = 0;
+  ::GetWindowThreadProcessId(window, &process);
+  ::AllowSetForegroundWindow(process);
+  COPYDATASTRUCT data = {};
+  data.dwData = FlutterWindow::kAppActionMessage;
+  data.cbData = static_cast<DWORD>(action.size());
+  data.lpData = action.data();
+  DWORD_PTR response = 0;
+  ::SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data),
+                        SMTO_ABORTIFHUNG, 5000, &response);
+}
+
+void ForwardAudioToInstance() {
+  const HWND window = FindInstanceWindow();
   if (window == nullptr) return;
   const auto* command = ::GetCommandLineW();
   COPYDATASTRUCT data = {};
@@ -37,7 +56,11 @@ void ForwardAudioToInstance() {
   DWORD_PTR response = 0;
   ::SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data),
                         SMTO_ABORTIFHUNG, 5000, &response);
-  if (::IsIconic(window)) ::ShowWindow(window, SW_RESTORE);
+  if (::IsIconic(window)) {
+    ::ShowWindow(window, SW_RESTORE);
+  } else if (!::IsWindowVisible(window)) {
+    ::ShowWindow(window, SW_SHOW);
+  }
   ::SetForegroundWindow(window);
 }
 
@@ -137,7 +160,21 @@ flutter::ImpellerSwitch ChosenImpellerSwitch() {
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+<<<<<<< HEAD
   // Single instance. A second launch (for example a mornye:// callback from
+=======
+  const std::vector<std::string> arguments = GetCommandLineArguments();
+  if (arguments.size() == 1 && arguments[0] == kRemoveJumpListArgument) {
+    if (SUCCEEDED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
+      RemoveJumpList();
+      ::CoUninitialize();
+    }
+    return EXIT_SUCCESS;
+  }
+  const auto action = AppActionArgument(arguments);
+
+  // Single instance. A second launch (for example a mosix:// callback from
+>>>>>>> theirs
   // the browser: the installer and RegisterUrlScheme register
   // `"mosix.exe" "%1"` under HKCU\Software\Classes\mosix) hands its URL
   // to the running window with WM_COPYDATA, raises that window and exits.
@@ -146,8 +183,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   HANDLE instance_mutex =
       ::CreateMutexW(nullptr, TRUE, kSingleInstanceMutex);
   if (instance_mutex != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
-    ForwardAudioToInstance();
-    SendAppLinkToInstance();
+    if (action) {
+      ForwardActionToInstance(*action);
+    } else {
+      ForwardAudioToInstance();
+      SendAppLinkToInstance();
+    }
     ::CloseHandle(instance_mutex);
     return EXIT_SUCCESS;
   }
@@ -170,10 +211,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   flutter::DartProject project(L"data");
 
-  std::vector<std::string> command_line_arguments =
-      GetCommandLineArguments();
-
-  project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
+  project.set_dart_entrypoint_arguments(arguments);
   project.set_impeller_switch(ChosenImpellerSwitch());
 
   FlutterWindow window(project);
@@ -183,7 +221,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
-  window.OpenAudioFiles(GetCommandLineArguments());
+  window.RestorePlacement();
+  window.OpenAudioFiles(arguments);
+  if (action) window.RunAppAction(*action);
 
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {

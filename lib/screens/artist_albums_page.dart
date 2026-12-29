@@ -1,5 +1,16 @@
 part of 'artist_screen.dart';
 
+/// Space between the covers of a Material phone shelf.
+const _materialShelfGap = 12.0;
+
+bool _isMaterialPhone(BuildContext context) =>
+    !context.isMosix && !isDesktopPlatform;
+
+/// Corner of an artist's album cover: the shelf card's 16 dp on a Material
+/// phone, 8 elsewhere.
+double _albumCoverRadius(BuildContext context) =>
+    _isMaterialPhone(context) ? 16 : 8;
+
 /// One artist shelf as a grid of covers. The list stays with the artist page,
 /// which keeps loading its pages here while this grid scrolls.
 class _ArtistAlbumsPage extends StatelessWidget {
@@ -95,7 +106,8 @@ class _ArtistAlbumsPage extends StatelessWidget {
   }
 }
 
-/// Mosix's shelf title: the title itself opens the grid, marked by a chevron.
+/// A shelf title that opens the grid itself, marked by a chevron after the
+/// text (Mosix, and Material phones).
 class _AlbumShelfChevronHeading extends StatelessWidget {
   const _AlbumShelfChevronHeading({
     required this.label,
@@ -115,19 +127,23 @@ class _AlbumShelfChevronHeading extends StatelessWidget {
     excludeSemantics: true,
     child: MouseRegion(
       cursor: SystemMouseCursors.click,
-      child: GestureDetector(
+      child: TvTapTarget(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
+          constraints: BoxConstraints(
+            minHeight: _isMaterialPhone(context) ? 48 : 44,
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            spacing: 4,
+            spacing: _isMaterialPhone(context) ? 2 : 4,
             children: [
               Flexible(child: child),
               Icon(
-                mosixArrowForward,
-                size: 15,
+                _isMaterialPhone(context)
+                    ? Icons.chevron_right_rounded
+                    : mosixArrowForward,
+                size: _isMaterialPhone(context) ? 24 : 15,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ],
@@ -153,35 +169,55 @@ class _ArtistAlbumCell extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => MosixZoomSource(
-    radius: 8,
-    child: Semantics(
-      button: true,
-      label: context.l10n.a11yOpenAlbum(album.name),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox.square(
-              dimension: coverSize,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  _ArtistAlbumCover(album: album, size: coverSize),
-                  DesktopCoverHover(borderRadius: BorderRadius.circular(8)),
-                  if (showTypeBadge) _ArtistAlbumTypeBadge(album: album),
-                ],
+  Widget build(BuildContext context) {
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox.square(
+          dimension: coverSize,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _ArtistAlbumCover(album: album, size: coverSize),
+              DesktopCoverHover(
+                borderRadius: BorderRadius.circular(_albumCoverRadius(context)),
               ),
-            ),
-            const SizedBox(height: 8),
-            Expanded(child: _ArtistAlbumCaption(album: album)),
-          ],
+              if (showTypeBadge && !_isMaterialPhone(context))
+                _ArtistAlbumTypeBadge(album: album),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: _ArtistAlbumCaption(album: album, showType: showTypeBadge),
+        ),
+      ],
+    );
+    return MosixZoomSource(
+      radius: _albumCoverRadius(context),
+      child: Semantics(
+        button: true,
+        label: context.l10n.a11yOpenAlbum(album.name),
+        // A phone's cell gives under a press, as Home's shelf tiles do.
+        child: PhonePressable(
+          builder: (context, pressed) => pressed == null
+              ? TvTapTarget(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onTap,
+                  child: body,
+                )
+              : ShelfTileInk(
+                  onTap: onTap,
+                  onHighlightChanged: pressed,
+                  borderRadius: BorderRadius.circular(
+                    _albumCoverRadius(context),
+                  ),
+                  child: body,
+                ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// The cover of a shelf or grid tile, which saves from its own menu.
@@ -210,14 +246,18 @@ class _ArtistAlbumCover extends StatelessWidget {
       child: SizedBox.square(
         dimension: size,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(_albumCoverRadius(context)),
           child: album.coverUrl != null
               ? CachedCoverImage(
                   imageUrl: album.coverUrl!,
                   fit: BoxFit.cover,
-                  placeholder: (context, url) => ShimmerLoading(
-                    child: Container(
-                      color: colorScheme.surfaceContainerHighest,
+                  // The shelf behind a grid has most covers at its own size.
+                  placeholder: (context, url) => CoverStandIn(
+                    [url],
+                    orElse: ShimmerLoading(
+                      child: Container(
+                        color: colorScheme.surfaceContainerHighest,
+                      ),
                     ),
                   ),
                   errorWidget: (context, url, error) => fallback,
@@ -258,16 +298,37 @@ class _ArtistAlbumTypeBadge extends StatelessWidget {
   );
 }
 
+/// The line under an album's name: its year with its type or song count.
+String _albumDetails(
+  BuildContext context,
+  ArtistAlbum album, {
+  bool showType = false,
+}) {
+  final date = album.releaseDate;
+  final year = date.length >= 4 ? date.substring(0, 4) : date;
+  return [
+    if (year.isNotEmpty) year,
+    if (showType)
+      album.albumType == 'ep'
+          ? context.l10n.releaseTypeEp
+          : context.l10n.releaseTypeSingle
+    else if (album.totalTracks > 0)
+      context.l10n.tracksCount(album.totalTracks),
+  ].join(' · ');
+}
+
 class _ArtistAlbumCaption extends StatelessWidget {
-  const _ArtistAlbumCaption({required this.album});
+  const _ArtistAlbumCaption({required this.album, this.showType = false});
 
   final ArtistAlbum album;
+
+  /// A Material phone names a single or EP here instead of on the cover.
+  final bool showType;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final date = album.releaseDate;
-    final year = date.length >= 4 ? date.substring(0, 4) : date;
+    final material = _isMaterialPhone(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -276,7 +337,7 @@ class _ArtistAlbumCaption extends StatelessWidget {
           child: Text(
             album.name,
             style: theme.textTheme.bodyMedium?.copyWith(
-              fontWeight: FontWeight.w500,
+              fontWeight: material ? FontWeight.w600 : FontWeight.w500,
             ),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -284,11 +345,7 @@ class _ArtistAlbumCaption extends StatelessWidget {
         ),
         const SizedBox(height: 2),
         Text(
-          [
-            if (year.isNotEmpty) year,
-            if (album.totalTracks > 0)
-              context.l10n.tracksCount(album.totalTracks),
-          ].join(' · '),
+          _albumDetails(context, album, showType: material && showType),
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),

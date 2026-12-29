@@ -44,6 +44,9 @@ AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => AppSettings(
       : playbackNormalizationModeFromJson(json['playbackNormalizationMode']),
   playbackNormalizationBoost:
       json['playbackNormalizationBoost'] as bool? ?? false,
+  playbackGain: json['playbackGain'] == null
+      ? 0
+      : playbackGainFromJson(json['playbackGain']),
   confirmLoudVolume: json['confirmLoudVolume'] as bool? ?? true,
   loudVolumeLevel: json['loudVolumeLevel'] == null
       ? 80
@@ -97,7 +100,7 @@ AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => AppSettings(
       ? 30
       : skipForwardSecondsFromJson(json['skipForwardSeconds']),
   resumeRewind: json['resumeRewind'] as bool? ?? true,
-  showRadioTab: json['showRadioTab'] as bool? ?? false,
+  showRadioTab: json['showRadioTab'] as bool? ?? true,
   podcastAutoRefresh: json['podcastAutoRefresh'] as bool? ?? true,
   podcastNewEpisodeNotice: json['podcastNewEpisodeNotice'] as bool? ?? false,
   podcastAutoDownload: json['podcastAutoDownload'] as bool? ?? false,
@@ -128,6 +131,9 @@ AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => AppSettings(
   queueLocked: json['queueLocked'] as bool? ?? false,
   exclusiveOutput: json['exclusiveOutput'] as bool? ?? false,
   exclusiveOutputDevice: json['exclusiveOutputDevice'] as String? ?? '',
+  outputTuning: json['outputTuning'] == null
+      ? const OutputTuning()
+      : OutputTuning.fromJson(json['outputTuning']),
   autoplay: json['autoplay'] as bool? ?? false,
   autoplayPersonalization: json['autoplayPersonalization'] as bool? ?? true,
   autoplayRandomness: json['autoplayRandomness'] == null
@@ -163,6 +169,8 @@ AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => AppSettings(
   checkForUpdates: json['checkForUpdates'] as bool? ?? true,
   updateChannel: json['updateChannel'] as String? ?? 'stable',
   hasSearchedBefore: json['hasSearchedBefore'] as bool? ?? false,
+  coverSearch: json['coverSearch'] as bool? ?? false,
+  searchStrokeHintSeen: json['searchStrokeHintSeen'] as bool? ?? false,
   folderOrganization: json['folderOrganization'] as String? ?? 'none',
   folderPathTemplate:
       json['folderPathTemplate'] as String? ?? '{artist}/{album}',
@@ -180,6 +188,13 @@ AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => AppSettings(
       ? 'a-z'
       : libraryAlbumSortModeFromJson(json['libraryAlbumSortMode']),
   libraryArtistShowsSongs: json['libraryArtistShowsSongs'] as bool? ?? false,
+  libraryArtistGrouping:
+      $enumDecodeNullable(
+        _$LibraryArtistGroupingEnumMap,
+        json['libraryArtistGrouping'],
+        unknownValue: LibraryArtistGrouping.album,
+      ) ??
+      LibraryArtistGrouping.album,
   defaultLibraryView: json['defaultLibraryView'] as String? ?? 'last',
   libraryQualityLabelMode:
       json['libraryQualityLabelMode'] as String? ??
@@ -217,9 +232,20 @@ AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => AppSettings(
   homeLayout: json['homeLayout'] == null
       ? const HomeLayout()
       : homeLayoutFromJson(json['homeLayout']),
+  outsideLook: json['outsideLook'] == null
+      ? const OutsideLook()
+      : outsideLookFromJson(json['outsideLook']),
+  lockPlayer: json['lockPlayer'] == null
+      ? const LockPlayerLook()
+      : lockPlayerFromJson(json['lockPlayer']),
   libraryLayout: json['libraryLayout'] == null
       ? const LibraryLayout()
       : libraryLayoutFromJson(json['libraryLayout']),
+  selectionBarOrder:
+      (json['selectionBarOrder'] as List<dynamic>?)
+          ?.map((e) => e as String)
+          .toList() ??
+      const [],
   separateSingles: json['separateSingles'] as bool? ?? false,
   singleFilenameFormat:
       json['singleFilenameFormat'] as String? ?? '{title} - {artist}',
@@ -235,9 +261,26 @@ AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => AppSettings(
   showExtensionStore: json['showExtensionStore'] as bool? ?? true,
   autoUpdateExtensions: json['autoUpdateExtensions'] as bool? ?? true,
   heroAnimationsEnabled: json['heroAnimationsEnabled'] as bool? ?? true,
+  performanceMode: json['performanceMode'] as bool? ?? true,
   forceBackdropBlur: json['forceBackdropBlur'] as bool? ?? false,
   hideStatusBar: json['hideStatusBar'] as bool? ?? false,
+  seasonalDecoration: json['seasonalDecoration'] as bool? ?? true,
   desktopSongsTable: json['desktopSongsTable'] as bool? ?? true,
+  desktopPlayerExpanded: json['desktopPlayerExpanded'] as bool? ?? false,
+  borderlessTitleBarAutoHide:
+      $enumDecodeNullable(
+        _$BorderlessTitleBarAutoHideEnumMap,
+        json['borderlessTitleBarAutoHide'],
+        unknownValue: BorderlessTitleBarAutoHide.nowPlaying,
+      ) ??
+      BorderlessTitleBarAutoHide.nowPlaying,
+  desktopCloseBehavior:
+      $enumDecodeNullable(
+        _$DesktopCloseBehaviorEnumMap,
+        json['desktopCloseBehavior'],
+        unknownValue: DesktopCloseBehavior.quit,
+      ) ??
+      DesktopCloseBehavior.quit,
   interfaceScale: json['interfaceScale'] == null
       ? 1
       : interfaceScaleFromJson(json['interfaceScale']),
@@ -308,14 +351,9 @@ AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => AppSettings(
           .toList() ??
       const ['apple_music', 'lrcred', 'mornye_lyrics', 'lyricsplus', 'lrclib'],
   lyricsPreferBestTiming: json['lyricsPreferBestTiming'] as bool? ?? true,
-  lyricsIncludeTranslationNetease:
-      json['lyricsIncludeTranslationNetease'] as bool? ?? false,
-  lyricsIncludeRomanizationNetease:
-      json['lyricsIncludeRomanizationNetease'] as bool? ?? false,
   lyricsMultiPersonWordByWord:
       json['lyricsMultiPersonWordByWord'] as bool? ?? true,
   lyricsAppleElrcWordSync: json['lyricsAppleElrcWordSync'] as bool? ?? true,
-  musixmatchLanguage: json['musixmatchLanguage'] as String? ?? '',
   lyricsAiProvider: json['lyricsAiProvider'] as String? ?? 'openai',
   lyricsAiBaseUrl: json['lyricsAiBaseUrl'] as String? ?? '',
   lyricsAiModel: json['lyricsAiModel'] as String? ?? '',
@@ -371,6 +409,7 @@ Map<String, dynamic> _$AppSettingsToJson(
   'playbackNormalizationPreamp': instance.playbackNormalizationPreamp,
   'playbackNormalizationMode': instance.playbackNormalizationMode,
   'playbackNormalizationBoost': instance.playbackNormalizationBoost,
+  'playbackGain': instance.playbackGain,
   'confirmLoudVolume': instance.confirmLoudVolume,
   'loudVolumeLevel': instance.loudVolumeLevel,
   'pauseOnMute': instance.pauseOnMute,
@@ -422,6 +461,7 @@ Map<String, dynamic> _$AppSettingsToJson(
   'queueLocked': instance.queueLocked,
   'exclusiveOutput': instance.exclusiveOutput,
   'exclusiveOutputDevice': instance.exclusiveOutputDevice,
+  'outputTuning': outputTuningToJson(instance.outputTuning),
   'autoplay': instance.autoplay,
   'autoplayPersonalization': instance.autoplayPersonalization,
   'autoplayRandomness': instance.autoplayRandomness,
@@ -444,6 +484,8 @@ Map<String, dynamic> _$AppSettingsToJson(
   'checkForUpdates': instance.checkForUpdates,
   'updateChannel': instance.updateChannel,
   'hasSearchedBefore': instance.hasSearchedBefore,
+  'coverSearch': instance.coverSearch,
+  'searchStrokeHintSeen': instance.searchStrokeHintSeen,
   'folderOrganization': instance.folderOrganization,
   'folderPathTemplate': instance.folderPathTemplate,
   'createPlaylistFolder': instance.createPlaylistFolder,
@@ -456,6 +498,8 @@ Map<String, dynamic> _$AppSettingsToJson(
   'historySortMode': instance.historySortMode,
   'libraryAlbumSortMode': instance.libraryAlbumSortMode,
   'libraryArtistShowsSongs': instance.libraryArtistShowsSongs,
+  'libraryArtistGrouping':
+      _$LibraryArtistGroupingEnumMap[instance.libraryArtistGrouping]!,
   'defaultLibraryView': instance.defaultLibraryView,
   'libraryQualityLabelMode': instance.libraryQualityLabelMode,
   'showAlbumTrackFormat': instance.showAlbumTrackFormat,
@@ -475,7 +519,10 @@ Map<String, dynamic> _$AppSettingsToJson(
   'homeContinueListening': instance.homeContinueListening,
   'homeRecommendations': instance.homeRecommendations,
   'homeLayout': instance.homeLayout.toJson(),
+  'outsideLook': instance.outsideLook.toJson(),
+  'lockPlayer': instance.lockPlayer.toJson(),
   'libraryLayout': instance.libraryLayout.toJson(),
+  'selectionBarOrder': instance.selectionBarOrder,
   'separateSingles': instance.separateSingles,
   'singleFilenameFormat': instance.singleFilenameFormat,
   'albumFolderStructure': instance.albumFolderStructure,
@@ -483,9 +530,16 @@ Map<String, dynamic> _$AppSettingsToJson(
   'showExtensionStore': instance.showExtensionStore,
   'autoUpdateExtensions': instance.autoUpdateExtensions,
   'heroAnimationsEnabled': instance.heroAnimationsEnabled,
+  'performanceMode': instance.performanceMode,
   'forceBackdropBlur': instance.forceBackdropBlur,
   'hideStatusBar': instance.hideStatusBar,
+  'seasonalDecoration': instance.seasonalDecoration,
   'desktopSongsTable': instance.desktopSongsTable,
+  'desktopPlayerExpanded': instance.desktopPlayerExpanded,
+  'borderlessTitleBarAutoHide':
+      _$BorderlessTitleBarAutoHideEnumMap[instance.borderlessTitleBarAutoHide]!,
+  'desktopCloseBehavior':
+      _$DesktopCloseBehaviorEnumMap[instance.desktopCloseBehavior]!,
   'interfaceScale': instance.interfaceScale,
   'animationSpeed': instance.animationSpeed,
   'extensionVerificationBrowserMode': instance.extensionVerificationBrowserMode,
@@ -531,11 +585,8 @@ Map<String, dynamic> _$AppSettingsToJson(
   'hasCompletedTutorial': instance.hasCompletedTutorial,
   'lyricsProviders': instance.lyricsProviders,
   'lyricsPreferBestTiming': instance.lyricsPreferBestTiming,
-  'lyricsIncludeTranslationNetease': instance.lyricsIncludeTranslationNetease,
-  'lyricsIncludeRomanizationNetease': instance.lyricsIncludeRomanizationNetease,
   'lyricsMultiPersonWordByWord': instance.lyricsMultiPersonWordByWord,
   'lyricsAppleElrcWordSync': instance.lyricsAppleElrcWordSync,
-  'musixmatchLanguage': instance.musixmatchLanguage,
   'lyricsAiProvider': instance.lyricsAiProvider,
   'lyricsAiBaseUrl': instance.lyricsAiBaseUrl,
   'lyricsAiModel': instance.lyricsAiModel,
@@ -577,6 +628,12 @@ const _$AutoMixMatchingEnumMap = {
   AutoMixMatching.most: 'most',
 };
 
+const _$LibraryArtistGroupingEnumMap = {
+  LibraryArtistGrouping.album: 'album',
+  LibraryArtistGrouping.track: 'track',
+  LibraryArtistGrouping.all: 'all',
+};
+
 const _$AlbumTrackTimeEnumMap = {
   AlbumTrackTime.compact: 'compact',
   AlbumTrackTime.padded: 'padded',
@@ -588,6 +645,18 @@ const _$StartupTabEnumMap = {
   StartupTab.search: 'search',
   StartupTab.library: 'library',
   StartupTab.radio: 'radio',
+};
+
+const _$BorderlessTitleBarAutoHideEnumMap = {
+  BorderlessTitleBarAutoHide.never: 'never',
+  BorderlessTitleBarAutoHide.nowPlaying: 'nowPlaying',
+  BorderlessTitleBarAutoHide.always: 'always',
+};
+
+const _$DesktopCloseBehaviorEnumMap = {
+  DesktopCloseBehavior.quit: 'quit',
+  DesktopCloseBehavior.whileActive: 'whileActive',
+  DesktopCloseBehavior.always: 'always',
 };
 
 const _$LockScreenLyricsPreferenceEnumMap = {

@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_content_card.dart';
+import 'package:mosix/widgets/motion/glyph_swap.dart';
 import 'package:mosix/widgets/app_crash_banner.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:flutter/services.dart';
@@ -11,9 +12,12 @@ import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart'
     show mosixGlassLevelProvider;
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
+import 'package:mosix/utils/user_facing_error.dart' show isRateLimitMessage;
 import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_form_choice.dart';
 import 'package:mosix/widgets/settings_group.dart';
@@ -24,6 +28,7 @@ import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/app_search_field.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/sliver_layout_info_builder.dart';
+import 'package:mosix/widgets/song_menu/menu_kind.dart' show MenuKind;
 import 'package:mosix/utils/ordered_range_selection.dart';
 
 part 'log_screen_widgets.dart';
@@ -117,7 +122,6 @@ class _LogScreenState extends State<LogScreen> {
   }
 
   Future<void> _scrollToLatest(int generation) async {
-    // A short follow of the newest row; reduced motion jumps to it.
     final jump = MediaQuery.disableAnimationsOf(context);
     await WidgetsBinding.instance.endOfFrame;
     while (mounted &&
@@ -401,13 +405,13 @@ class _LogScreenState extends State<LogScreen> {
                           tooltip: MaterialLocalizations.of(
                             context,
                           ).showMenuTooltip,
-                          onSelected: (value) {
+                          onSelected: (value) async {
                             switch (value) {
                               case 'share':
                                 _shareLogs();
                                 break;
                               case 'clear':
-                                _clearLogs();
+                                await _clearLogs();
                                 break;
                             }
                           },
@@ -423,6 +427,7 @@ class _LogScreenState extends State<LogScreen> {
                               leading: const AppIcon.adaptive(
                                 Icons.delete_outline,
                               ),
+                              kind: MenuKind.asks,
                             ),
                           ],
                         ),
@@ -456,7 +461,6 @@ class _LogScreenState extends State<LogScreen> {
                       ),
                       child: Row(
                         children: [
-                          // A computer's rows carry no leading glyph.
                           if (!MosixSettingsTheme.desktopList(context)) ...[
                             AppIcon(
                               Icons.filter_list,
@@ -486,24 +490,31 @@ class _LogScreenState extends State<LogScreen> {
                           ExpressiveButton(
                             tonal: true,
                             onPressed: () => _showLevelPicker(context),
-                            icon: const Icon(Icons.arrow_drop_down, size: 20),
                             style: FilledButton.styleFrom(
                               minimumSize: const Size(0, 40),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
+                              padding: const EdgeInsetsDirectional.only(
+                                start: 16,
+                                end: 10,
                               ),
                             ),
-                            child: Text(
-                              _levelLabel(context, _selectedLevel),
-                              style: TextStyle(
-                                color: _selectedLevel == 'ALL'
-                                    ? null
-                                    : _getLevelColor(
-                                        _selectedLevel,
-                                        colorScheme,
-                                      ),
-                                fontWeight: FontWeight.w600,
-                              ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              spacing: 4,
+                              children: [
+                                Text(
+                                  _levelLabel(context, _selectedLevel),
+                                  style: TextStyle(
+                                    color: _selectedLevel == 'ALL'
+                                        ? null
+                                        : _getLevelColor(
+                                            _selectedLevel,
+                                            colorScheme,
+                                          ),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const Icon(Icons.arrow_drop_down, size: 20),
+                              ],
                             ),
                           ),
                         ],
@@ -566,7 +577,10 @@ class _LogScreenState extends State<LogScreen> {
                       child: SettingsGroup(
                         children: [
                           Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 48),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 48,
+                            ),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -591,6 +605,7 @@ class _LogScreenState extends State<LogScreen> {
                                   const SizedBox(height: 4),
                                   Text(
                                     context.l10n.logNoLogsYetSubtitle,
+                                    textAlign: TextAlign.center,
                                     style: Theme.of(context)
                                         .textTheme
                                         .bodyMedium

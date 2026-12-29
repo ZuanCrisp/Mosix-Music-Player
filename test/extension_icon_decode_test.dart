@@ -17,6 +17,7 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/home_tab.dart';
 import 'package:mosix/screens/repo/extension_details_screen.dart';
 import 'package:mosix/screens/settings/extension_detail_page.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_menu_button.dart';
 import 'package:mosix/widgets/extension_icon_image.dart';
 
@@ -245,6 +246,7 @@ void main() {
             ProviderScope(
               overrides: [repoProvider.overrideWith(_Repo.new)],
               child: MaterialApp(
+                theme: MosixTheme.build(Brightness.light),
                 localizationsDelegates: AppLocalizations.localizationsDelegates,
                 supportedLocales: AppLocalizations.supportedLocales,
                 builder: (context, child) => MediaQuery(
@@ -328,6 +330,7 @@ void main() {
                   ],
                 ],
                 child: MaterialApp(
+                  theme: home ? null : MosixTheme.build(Brightness.light),
                   localizationsDelegates:
                       AppLocalizations.localizationsDelegates,
                   supportedLocales: AppLocalizations.supportedLocales,

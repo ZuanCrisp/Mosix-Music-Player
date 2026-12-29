@@ -13,6 +13,7 @@ import 'package:mosix/widgets/desktop/compact_menu.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
 import 'package:mosix/widgets/mosix_squircle_border.dart';
 import 'package:mosix/widgets/player_underlay.dart';
+import 'package:mosix/widgets/scroll_edge_fade.dart';
 
 /// Bounds of the tapped control or row: its top left on screen, its size in
 /// layout pixels.
@@ -1332,12 +1333,19 @@ class MosixContextMenu extends StatelessWidget {
         clear: clearGlass,
         child: LayoutBuilder(
           builder: (context, constraints) {
+            // A row that ends at the menu's edge hides that more follow.
+            Widget scroll(Widget child) => ScrollEdgeFade(
+              size: 36,
+              fadeContent: true,
+              leading: true,
+              child: SingleChildScrollView(child: child),
+            );
             // Let the entire menu scroll when pinning the shortcuts would
             // leave too little room for a row in landscape or large text.
             if (constraints.maxHeight < 360 ||
                 MediaQuery.textScalerOf(context).scale(17) > 28) {
-              return SingleChildScrollView(
-                child: Column(
+              return scroll(
+                Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [?shortcuts, actions],
                 ),
@@ -1347,7 +1355,7 @@ class MosixContextMenu extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 ?shortcuts,
-                Flexible(child: SingleChildScrollView(child: actions)),
+                Flexible(child: scroll(actions)),
               ],
             );
           },

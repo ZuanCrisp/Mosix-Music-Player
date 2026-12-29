@@ -7,7 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/album_track_time.dart';
+import 'package:mosix/providers/album_gap_fill_provider.dart';
 import 'package:mosix/providers/download_history_provider.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/downloaded_album_screen.dart';
@@ -15,7 +17,9 @@ import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/album_track_tile.dart';
+import 'package:mosix/widgets/desktop/desktop_selection.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
+import 'package:mosix/widgets/header_toolbar_actions.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/now_playing_indicator.dart';
@@ -25,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/app_icon_finder.dart';
 import 'support/re_enrich_settings.dart';
 import 'support/tooltip_finder.dart';
+import 'support/pump_frames.dart';
 
 class _History extends DownloadHistoryNotifier {
   @override
@@ -64,7 +69,13 @@ Future<void> _rowsFollowPlayback(
   SharedPreferences.setMockInitialValues({});
   debugDesktopPlatformOverride = desktop;
   addTearDown(() => debugDesktopPlatformOverride = null);
-  tester.view.physicalSize = Size(desktop ? 1200 : 430, 1200);
+  // Upright Material phones and tablets turn the current row into the player:
+  // row_player_test.dart. A phone on its side does not.
+  tester.view.physicalSize = desktop
+      ? const Size(1200, 1200)
+      : mosix
+      ? const Size(430, 1200)
+      : const Size(900, 430);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final cache = Directory.systemTemp.createTempSync('album_now_playing_');
@@ -86,6 +97,10 @@ Future<void> _rowsFollowPlayback(
         settingsProvider.overrideWith(ReEnrichTestSettings.new),
         librarySongTapPlaysProvider.overrideWithValue(tapPlays),
         downloadHistoryProvider.overrideWith(_History.new),
+        libraryAlbumGapProvider.overrideWith((_, _) async => null),
+        libraryCollectionsProvider.overrideWithBuild(
+          (_, _) => LibraryCollectionsState(isLoaded: true),
+        ),
         downloadedAlbumTracksProvider(
           const DownloadedAlbumTracksRequest(
             albumName: 'Album',
@@ -108,8 +123,10 @@ Future<void> _rowsFollowPlayback(
           ],
         ),
         currentMediaItemProvider.overrideWithBuild(
-          (ref, notifier) =>
-              Stream.value(const MediaItem(id: 'second', title: 'Second')),
+          // A computer's current row is the player too, without these columns.
+          (ref, notifier) => Stream.value(
+            desktop ? null : const MediaItem(id: 'second', title: 'Second'),
+          ),
         ),
         playbackPlayingProvider.overrideWith((ref) => true),
         playbackLoadingProvider.overrideWith((ref) => false),
@@ -143,9 +160,26 @@ Future<void> _rowsFollowPlayback(
     Finder text(String label) =>
         find.descendant(of: table, matching: find.text(label));
     expect(text('3:00'), findsNWidgets(2));
+    final toolbar = find.byType(HeaderToolbarActions);
+    final originalToolbar = tester.widget<HeaderToolbarActions>(toolbar);
+    final original = tester.widget<SliverTrackTable>(table);
+    const ids = ['first', 'second'];
+    original.onSelect('first', DesktopClick.replace, ids);
+    await tester.pump();
+    final selected = tester.widget<SliverTrackTable>(table);
+    expect(selected.selectedIds, {'first'});
+    expect(selected.rows, same(original.rows));
+    expect(tester.widget<HeaderToolbarActions>(toolbar), same(originalToolbar));
+    selected.onSelect('first', DesktopClick.toggle, ids);
+    await tester.pump();
+    expect(tester.widget<SliverTrackTable>(table).rows, same(original.rows));
     notifier.setAlbumTrackTime(AlbumTrackTime.padded);
     notifier.setShowAlbumTrackFormat(true);
     await tester.pump();
+    expect(
+      tester.widget<SliverTrackTable>(table).rows,
+      isNot(same(original.rows)),
+    );
     expect(text('03:00'), findsNWidgets(2));
     expect(text('Artist • FLAC'), findsNWidgets(2));
     notifier.setAlbumTrackTime(AlbumTrackTime.hidden);
@@ -163,9 +197,9 @@ Future<void> _rowsFollowPlayback(
   expect(row('Second'), findsOneWidget);
   Finder rowText(String value) =>
       find.descendant(of: row('Second'), matching: find.text(value));
-  // A Mosix phone row leaves out the album's own artist.
-  final credit = mosix ? 'FLAC' : 'Artist • FLAC';
-  expect(rowText('Artist'), mosix ? findsNothing : findsOneWidget);
+  // A phone row leaves out the album's own artist.
+  const credit = 'FLAC';
+  expect(rowText('Artist'), findsNothing);
   expect(rowText('3:00'), findsOneWidget);
   final settings = ProviderScope.containerOf(
     tester.element(row('Second')),
@@ -201,7 +235,7 @@ Future<void> _rowsFollowPlayback(
       of: row('Second'),
       matching: find.byType(NowPlayingIndicator),
     ),
-    mosix ? findsNothing : findsOneWidget,
+    findsOneWidget,
   );
   expect(
     find.descendant(
@@ -215,7 +249,7 @@ Future<void> _rowsFollowPlayback(
   await tester.tap(
     find.descendant(of: row('Second'), matching: findByTooltip('Show menu')),
   );
-  await tester.pumpAndSettle();
+  await pumpFrames(tester);
   final menu = find.byType(MosixContextMenu);
   expect(find.descendant(of: menu, matching: find.text('Pause')), findsOne);
   expect(find.descendant(of: menu, matching: find.text('Play')), findsNothing);

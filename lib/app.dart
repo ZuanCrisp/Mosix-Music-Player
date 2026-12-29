@@ -9,9 +9,13 @@ import 'package:mosix/screens/tutorial_screen.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/providers/equalizer_provider.dart';
+import 'package:mosix/providers/app_icon_provider.dart';
+import 'package:mosix/services/app_icon_service.dart';
 import 'package:mosix/services/app_navigation_service.dart';
 import 'package:mosix/services/app_orientation.dart';
 import 'package:mosix/services/app_status_bar.dart';
+import 'package:mosix/services/desktop_holiday_icon.dart';
+import 'package:mosix/services/frame_boost.dart';
 import 'package:mosix/services/link/client/link_client_controller.dart';
 import 'package:mosix/services/link/desktop/link_desktop_host.dart';
 import 'package:mosix/services/link/features/link_phone_features.dart';
@@ -23,6 +27,7 @@ import 'package:mosix/services/link/sync/link_sync_runner.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_scroll_physics.dart';
 import 'package:mosix/theme/dynamic_color_wrapper.dart';
+import 'package:mosix/theme/material_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/l10n/l10n.dart';
@@ -32,12 +37,25 @@ import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/android_keyboard_lifecycle.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
+import 'package:mosix/widgets/desktop/computer_scrollbar.dart';
+import 'package:mosix/widgets/desktop/desktop_idle_page.dart';
+import 'package:mosix/widgets/desktop/desktop_top_row.dart'
+    show DesktopScrollbarRoom;
+import 'package:mosix/widgets/desktop/desktop_window.dart'
+    show desktopOwnTitleBarPlatform, desktopSoftwareRendering;
 import 'package:mosix/widgets/desktop/desktop_shortcuts.dart';
+import 'package:mosix/widgets/desktop/desktop_tray.dart';
+import 'package:mosix/widgets/desktop/keyboard_focus_ring.dart';
 import 'package:mosix/widgets/desktop/library_drop_target.dart';
+import 'package:mosix/widgets/holiday_snow.dart';
 import 'package:mosix/widgets/link/link_actions.dart';
 import 'package:mosix/widgets/link/link_pair_request_dialog.dart';
+import 'package:mosix/widgets/link/link_refusal_notices.dart';
+import 'package:mosix/widgets/lyrics_accessibility.dart';
 import 'package:mosix/widgets/mosix_glass_preparation.dart';
+import 'package:mosix/widgets/opening/app_opening.dart';
 import 'package:mosix/widgets/playback_feedback.dart';
+import 'package:mosix/widgets/theme_reveal.dart';
 import 'package:mosix/widgets/tv_navigation.dart';
 
 String initialLocationForAppState({
@@ -101,20 +119,56 @@ class _FluidScrollBehavior extends _VerticalScrollbarBehavior {
       androidGlide != oldDelegate.androidGlide;
 }
 
-/// Desktop scrollbars mark long vertical content only. Rows that scroll
+/// Desktop scrollbars serve vertical content only. Rows that scroll
 /// sideways (carousels, shelves, recent cards) already show arrows and read
 /// cleaner without a bar.
 class _VerticalScrollbarBehavior extends MaterialScrollBehavior {
   const _VerticalScrollbarBehavior();
+
+  /// Holiday snow falls behind what a page scrolls, on phones and tablets.
+  /// A list inside another list is part of that page already.
+  static Widget _snowBehind(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    if (child is SnowBackdrop || isDesktopPlatform || isAndroidTv) return child;
+    if (axisDirectionToAxis(details.direction) == Axis.horizontal ||
+        Scrollable.maybeOf(context, axis: Axis.vertical) != null) {
+      return child;
+    }
+    return SnowBackdrop(child: child);
+  }
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => _snowBehind(
+    context,
+    super.buildOverscrollIndicator(context, child, details),
+    details,
+  );
 
   @override
   Widget buildScrollbar(
     BuildContext context,
     Widget child,
     ScrollableDetails details,
-  ) => axisDirectionToAxis(details.direction) == Axis.horizontal
-      ? child
-      : super.buildScrollbar(context, child, details);
+  ) {
+    // A list without overscroll effects comes here without its backdrop.
+    child = _snowBehind(context, child, details);
+    if (axisDirectionToAxis(details.direction) == Axis.horizontal) {
+      return child;
+    }
+    Widget scrollbar(BuildContext context, Widget child) => isDesktopPlatform
+        ? ComputerScrollbar(controller: details.controller, child: child)
+        : super.buildScrollbar(context, child, details);
+    return desktopOwnTitleBarPlatform
+        ? DesktopScrollbarRoom(scrollbar: scrollbar, child: child)
+        : scrollbar(context, child);
+  }
 }
 
 /// Mobile and macOS use the fluid bounce. Windows and Linux keep Material's
@@ -178,7 +232,9 @@ class _OrientationFadeState extends State<_OrientationFade>
         _lastWidth != null &&
         useNavigationRailForWidth(_lastWidth!) !=
             useNavigationRailForWidth(width);
-    if (orientationChanged || crossedRailBreakpoint) {
+    if (!MaterialMotionScope.allows(context, MaterialMotionTier.mid)) {
+      if (_controller.isAnimating) _controller.value = 1;
+    } else if (orientationChanged || crossedRailBreakpoint) {
       // The new layout fades in on the style's effects spring. It starts
       // from nothing on purpose: the layout under it has just changed.
       final fade = AppMotion.effects(
@@ -214,9 +270,13 @@ Widget buildAppContent(
   Widget? child, {
   required bool heroAnimationsEnabled,
 }) {
-  Widget appContent = AppScaffoldMessenger(
-    child: PlaybackFeedback(
-      child: DesktopLibraryDropTarget(child: child ?? const SizedBox.shrink()),
+  Widget appContent = ThemeReveal(
+    child: AppScaffoldMessenger(
+      child: PlaybackFeedback(
+        child: DesktopLibraryDropTarget(
+          child: child ?? const SizedBox.shrink(),
+        ),
+      ),
     ),
   );
   if (!isDesktopPlatform) {
@@ -234,7 +294,11 @@ Widget buildAppContent(
   // wrapper: remounting it would mount a second macOS menu bar before the
   // first is gone.
   if (isDesktopPlatform) {
-    appContent = DesktopShortcuts(child: appContent);
+    appContent = DesktopIdlePage(
+      child: DesktopTray(
+        child: KeyboardFocusRing(child: DesktopShortcuts(child: appContent)),
+      ),
+    );
   }
   if (isAndroidTv) {
     appContent = ColoredBox(
@@ -245,7 +309,35 @@ Widget buildAppContent(
       ),
     );
   }
-  return AndroidKeyboardLifecycle(child: _AppMediaQuery(child: appContent));
+  return _AppMaterialMotion(child: _AppMediaQuery(child: appContent));
+}
+
+// The Linux runner can answer after the first frame. Watch only the renderer
+// here, above the window scope, so title bar changes leave the app alone.
+final _motionCeiling = Provider<MaterialMotionTier>((ref) {
+  final renderer = desktopSoftwareRendering;
+  if (renderer != null) {
+    renderer.addListener(ref.invalidateSelf);
+    ref.onDispose(() => renderer.removeListener(ref.invalidateSelf));
+    if (renderer.value) return MaterialMotionTier.low;
+  }
+  return ref.watch(materialMotionTierProvider);
+});
+
+/// Keep the same wrapper when switching styles or moving a window. Rebuilding
+/// the budget must not remount a navigator, menu bar or active drag.
+class _AppMaterialMotion extends ConsumerWidget {
+  const _AppMaterialMotion({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tier = isAndroidTv || context.isMosix
+        ? MaterialMotionTier.flagship
+        : ref.watch(_motionCeiling);
+    return MaterialMotionScope(tier: tier, child: child);
+  }
 }
 
 /// Treats the display as one continuous surface so bottom sheets and dialogs
@@ -267,22 +359,47 @@ class _AppMediaQuery extends ConsumerWidget {
     return MediaQuery(
       data: mediaQuery.copyWith(
         displayFeatures: const [],
+        // Some platforms report only Reduce Motion. Let the opening, page
+        // transitions and controls that read disableAnimations agree.
+        disableAnimations:
+            mediaQuery.disableAnimations || mediaQuery.reduceMotion,
         navigationMode: isAndroidTv
             ? NavigationMode.directional
             : mediaQuery.navigationMode,
       ),
-      child: MosixGlassPreparation(
-        child: AdaptiveUiScaler(
-          userScale: interfaceScale,
-          child: PageScalePolicy(
-            lowEnd: ref.watch(lowEndDeviceProvider),
-            child: child,
+      child: AppOpening(
+        child: AndroidKeyboardLifecycle(
+          child: MosixGlassPreparation(
+            child: AdaptiveUiScaler(
+              userScale: interfaceScale,
+              child: PageScalePolicy(
+                lowEnd:
+                    ref.watch(lowEndDeviceProvider) ||
+                    MaterialMotionScope.of(context) == MaterialMotionTier.low,
+                child: LyricsAccessibility(child: HolidaySnow(child: child)),
+              ),
+            ),
           ),
         ),
       ),
     );
   }
 }
+
+/// A live subscription for each paired computer, independent of the player.
+/// Forgetting one drops only its subscriptions and their timers.
+final _linkPairedSyncProvider = Provider<void>((ref) {
+  final servers = ref.watch(
+    linkClientControllerProvider.select((state) => state.servers),
+  );
+  for (final server in servers) {
+    final id = server.serverId;
+    ref.listen(linkSyncRunnerForServerProvider(id), (_, _) {});
+    ref.listen(linkSoundSyncRunnerForServerProvider(id), (_, _) {});
+    ref.listen(linkProfileSyncRunnerForServerProvider(id), (_, _) {});
+    ref.listen(linkAppSettingsSyncRunnerForServerProvider(id), (_, _) {});
+  }
+});
 
 class MosixApp extends ConsumerWidget {
   final bool disableOverscrollEffects;
@@ -293,20 +410,26 @@ class MosixApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // Keeps the equalizer loaded for the app's lifetime without rebuilding.
     ref.listen(equalizerProvider, (_, _) {});
+    // The launcher icon follows the app's color when asked to.
+    if (AppIconService.platformOffers) ref.listen(appIconProvider, (_, _) {});
+    if (desktopHolidayIconOffered) {
+      ref.listen(desktopHolidayIconProvider, (_, _) {});
+    }
     // The status bar follows its setting from the first frame on.
     AppStatusBar.setAlwaysHidden(ref.read(settingsProvider).hideStatusBar);
     ref.listen(
       settingsProvider.select((s) => s.hideStatusBar),
       (_, hidden) => AppStatusBar.setAlwaysHidden(hidden),
     );
+    setFrameBoostWanted(ref.read(settingsProvider).performanceMode);
+    ref.listen(
+      settingsProvider.select((s) => s.performanceMode),
+      (_, on) => setFrameBoostWanted(on),
+    );
     // On phones, keeps the link to a paired computer, its sync and the
     // remote control features running.
     if (ref.read(linkClientSupportedProvider)) {
-      ref.listen(linkClientControllerProvider, (_, _) {});
-      ref.listen(linkSyncRunnerProvider, (_, _) {});
-      ref.listen(linkSoundSyncRunnerProvider, (_, _) {});
-      ref.listen(linkProfileSyncRunnerProvider, (_, _) {});
-      ref.listen(linkAppSettingsSyncRunnerProvider, (_, _) {});
+      ref.listen(_linkPairedSyncProvider, (_, _) {});
       ref.listen(linkPhoneFeaturesProvider, (_, _) {});
       ref.listen(linkTransferOfferNoticesProvider, (_, _) {});
       // Hides a computer's songs while it is not connected.
@@ -314,9 +437,11 @@ class MosixApp extends ConsumerWidget {
       // Shares this phone with other phones when the owner turned it on.
       if (!isDesktopPlatform) ref.listen(linkDesktopHostProvider, (_, _) {});
     }
-    // On computers, asks the owner about phones that pair without a PIN.
+    // On computers, asks the owner about phones that pair without a PIN and
+    // says what a phone did not allow.
     if (isDesktopPlatform) {
       ref.listen(linkPairRequestNoticesProvider, (_, _) {});
+      ref.listen(linkRefusalNoticesProvider, (_, _) {});
     }
     final router = ref.watch(_routerProvider);
     final localeString = ref.watch(settingsProvider.select((s) => s.locale));
@@ -328,12 +453,14 @@ class MosixApp extends ConsumerWidget {
       settingsProvider.select((s) => s.animationSpeed),
     );
     final locale = localeFromSetting(localeString);
+    // An animated Theme rebuilds every colour consumer on every tick.
+    final instantMaterial =
+        !isAndroidTv && ref.watch(_motionCeiling) == MaterialMotionTier.low;
 
     return DynamicColorWrapper(
       builder: (lightTheme, darkTheme, themeMode) {
         final isMosix = lightTheme.extension<MosixTheme>() != null;
-        final reduceMotion =
-            MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+        final reduceMotion = MaterialMotionScope.reduced(context);
         final themeMotion = isMosix
             ? MosixMotion.effects
             : AppMotionSpec(
@@ -350,7 +477,11 @@ class MosixApp extends ConsumerWidget {
             disableOverscrollEffects: disableOverscrollEffects,
             materialStyle: !isMosix,
           ),
-          themeAnimationDuration: reduceMotion
+          // Under a growing shape the new theme is there at once.
+          themeAnimationDuration:
+              reduceMotion ||
+                  ThemeReveal.isRunning.value ||
+                  (!isMosix && instantMaterial)
               ? Duration.zero
               : themeMotion.duration,
           themeAnimationCurve: themeMotion.curve,

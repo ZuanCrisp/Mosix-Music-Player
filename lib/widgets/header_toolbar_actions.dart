@@ -4,7 +4,10 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
+import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/collection_hero/hero_scope.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
+import 'package:mosix/widgets/settings_group.dart' show materialPhoneLayout;
 
 /// The most trailing controls a phone page toolbar shows.
 const headerToolbarLimit = 2;
@@ -77,22 +80,49 @@ class HeaderShareMore extends StatelessWidget {
 }
 
 /// Opens a toolbar button's menu under [button].
+///
+/// [choiceTitle] says the rows are one choice of several, such as a sort
+/// order: a Material phone asks it with the choice sheet under that title.
+/// [subject] is what the menu is about, over the rows on a Material phone.
 Future<bool> showHeaderMenu(
   BuildContext button, {
   required List<List<ContextMenuAction>> groups,
   List<ContextMenuAction> quickActions = const [],
-}) => showContextMenu(
-  button,
-  position:
-      contextMenuPositionBelow(button) ??
-      contextMenuOriginOf(button) ??
-      Offset.zero,
-  origin: contextMenuOriginOf(button),
-  // Round while it stands alone; a capsule's buttons are marked plain.
-  roundControl: true,
-  quickActions: quickActions,
-  groups: groups,
-);
+  String? choiceTitle,
+  MenuSubject? subject,
+}) async {
+  if (choiceTitle != null && materialPhoneLayout(button)) {
+    final choices = [for (final group in groups) ...group];
+    final icons = menuIconsDiffer(choices);
+    ContextMenuAction? picked;
+    await showAppChoiceSheet<ContextMenuAction?>(
+      context: button,
+      title: choiceTitle,
+      selected: choices.where((choice) => choice.checked).firstOrNull,
+      choices: [
+        for (final choice in choices)
+          AppChoice(choice, icons ? choice.icon : null, choice.label),
+      ],
+      onSelected: (choice) => picked = choice,
+    );
+    // After the sheet has gone, as a menu's row runs.
+    picked?.onSelected?.call();
+    return picked != null;
+  }
+  return showContextMenu(
+    button,
+    position:
+        contextMenuPositionBelow(button) ??
+        contextMenuOriginOf(button) ??
+        Offset.zero,
+    origin: contextMenuOriginOf(button),
+    // Round while it stands alone; a capsule's buttons are marked plain.
+    roundControl: true,
+    quickActions: quickActions,
+    groups: groups,
+    subject: subject,
+  );
+}
 
 /// Trailing toolbar controls that never touch: 8 dp apart in Material, in
 /// one glass capsule in Mosix. Desktop lays them out as before.
@@ -109,6 +139,16 @@ class HeaderToolbarGroup extends StatelessWidget {
       return Row(mainAxisSize: MainAxisSize.min, children: children);
     }
     if (context.isMosix) return MosixActionCapsule(children: children);
-    return Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: children);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 8,
+      children: [
+        // A wide cover's main button docks where the first ones were.
+        for (final (index, child) in children.indexed)
+          index == children.length - 1
+              ? child
+              : HeroScope.givesWay(context, child),
+      ],
+    );
   }
 }

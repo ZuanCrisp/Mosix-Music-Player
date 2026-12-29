@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/testing.dart';
 import 'package:mosix/services/media_kind.dart';
 import 'package:mosix/services/media_progress.dart';
 import 'package:mosix/services/podcasts/podcast_database.dart';
@@ -89,8 +90,7 @@ void main() {
       database: database,
       root: () async => root,
       progress: progress,
-      open: (url, {headers = const {}}) async =>
-          throw const SocketException('offline'),
+      client: MockClient((_) async => throw const SocketException('offline')),
       beginWork: (_) async {},
       endWork: () async {},
     );
@@ -412,11 +412,20 @@ void main() {
       web.page(feedUrl, _feed(['a', 'b']), headers: {'etag': '"x"'});
       final show = await repository.subscribe(feedUrl);
       await repository.refresh(show);
+      const place = Duration(minutes: 12);
+      await progress.save(
+        mediaId: 'episode:1',
+        kind: MediaKind.episode,
+        collectionId: show.id,
+        position: place,
+      );
       final backup = jsonEncode(await repository.exportJson());
 
       await repository.unsubscribe(show.id);
+      expect(await progress.read('episode:1'), isNull);
       expect(await repository.restoreFromBackup(backup), 1);
       expect(await repository.restoreFromBackup(backup), 0);
+      expect((await progress.read('episode:1'))?.position, place);
       final restored = (await database.show(show.id))!;
       expect(restored.title, 'Example Show');
       expect(restored.etag, isNull);

@@ -1,4 +1,306 @@
 {
+  "libraryLyricsSearchDescription": "Şarkılarınızdaki kayıtlı sözlerde arama yapın. İlk arama biraz zaman alabilir; işlemi durdurmak için filtreleri değiştirebilirsiniz.",
+  "libraryLyricsIndexing": "Şarkı sözü araması hazırlanıyor: {count} parça kontrol edildi",
+  "@libraryLyricsIndexing": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryLyricsSearchIncomplete": "Bazı parçalar okunamadı. Sonuçlar eksik olabilir.",
+  "libraryLyricsRefresh": "Şarkı sözü aramasını yenile",
+  "networkErrorListing": "Sunucu yanıt verdi ancak klasör listesi okunamadı. WebDAV için WebDAV uç noktasını kullanın. HTTP için dizin listesi veya doğrudan ses dosyası URL'si kullanın.",
+  "networkErrorStorage": "Sunucuya ulaşıldı ancak bu cihaz bağlantıyı kaydedemedi. Uygulama günlüğünü kontrol edip yeniden deneyin.",
+  "networkUpload": "Ağ depolamasına yükle",
+  "@networkUpload": {
+    "description": "Library song action that copies songs stored on this device to a NAS or WebDAV folder; also the title of the folder choice sheet"
+  },
+  "networkUploadChooseFolder": "Klasör seç",
+  "@networkUploadChooseFolder": {
+    "description": "Subtitle of a network connection in the upload sheet; opens its folders to pick the upload destination"
+  },
+  "networkUploadHere": "Bu klasöre yükle",
+  "@networkUploadHere": {
+    "description": "Action in the network folder browser that picks the current folder as the upload destination"
+  },
+  "networkUploadResult": "Yüklendi: {saved}, zaten mevcut: {skipped}, başarısız: {failed}",
+  "@networkUploadResult": {
+    "description": "Snackbar after uploading Library songs to network storage",
+    "placeholders": {
+      "saved": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "networkUploadCancelled": "Yükleme durduruldu",
+  "@networkUploadCancelled": {
+    "description": "Snackbar when the listener cancels uploading Library songs to network storage"
+  },
+  "networkUploadFailed": "Şarkılar yüklenemedi. Sunucu bağlantısını ve bu hesabın klasöre yazma iznini kontrol edin.",
+  "@networkUploadFailed": {
+    "description": "Snackbar when uploading Library songs to network storage fails as a whole"
+  },
+  "networkUploadReadOnly": "Bu bağlantı dosya yüklemeyi desteklemiyor. Bir SMB veya WebDAV klasörü seçin.",
+  "@networkUploadReadOnly": {
+    "description": "Snackbar when the chosen upload destination is a read-only connection or no longer exists"
+  },
+  "networkUploadNoSongs": "Bu seçimde cihazda depolanan şarkı yok.",
+  "@networkUploadNoSongs": {
+    "description": "Snackbar when the upload action is used on songs that already stream from a server"
+  },
+  "usbOutputReady": "USB ses çıkışı hazır. Etkinleştirmek için oynatmayı başlatın.",
+  "usbOutputPreparing": "USB ses çıkışı hazırlanıyor...",
+  "usbOutputCancelled": "USB hazırlığı iptal edildi. Yeniden denemek için bir parça seçin.",
+  "artistLatestRelease": "En Son Yayın",
+  "@artistLatestRelease": {
+    "description": "Artist page on desktop: heading above the newest album"
+  },
+  "artistTopSongs": "En Popüler Şarkılar",
+  "@artistTopSongs": {
+    "description": "Artist page on desktop: heading above the artist's best known songs"
+  },
+  "libraryFindMovedDownloads": "Taşınan İndirmeleri Bul",
+  "@libraryFindMovedDownloads": {
+    "description": "Library action that relinks downloads whose files were moved to the current download folder"
+  },
+  "libraryFindMovedDownloadsSubtitle": "Hiçbir şeyi kaldırmadan, mevcut indirme klasörüne taşıdığınız indirmelerin bağlantısını yeniden kurun",
+  "@libraryFindMovedDownloadsSubtitle": {
+    "description": "Subtitle for the Find Moved Downloads action"
+  },
+  "libraryFindMovedDownloadsResult": "{relinked, plural, =0{Taşınan indirme bulunamadı} =1{1 indirme yeniden bağlandı} other{{relinked} indirme yeniden bağlandı}}{missing, plural, =0{} =1{ · 1 dosya hâlâ eksik} other{ · {missing} dosya hâlâ eksik}}",
+  "@libraryFindMovedDownloadsResult": {
+    "description": "Snackbar after Find Moved Downloads: downloads relinked, then downloads whose files are still missing",
+    "placeholders": {
+      "relinked": {
+        "type": "int"
+      },
+      "missing": {
+        "type": "int"
+      }
+    }
+  },
+  "collectionDeleteFilesMessage": "{count} {count, plural, =1{ses dosyası} other{ses dosyası}} depolamadan kalıcı olarak silinsin mi? Bu işlem {count, plural, =1{bu dosyayı} other{bu dosyaları}} kullanan tüm çalma listelerini etkiler.",
+  "@collectionDeleteFilesMessage": {
+    "description": "Confirmation for physical file deletion from a collection selection, distinct from removing playlist entries",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "nowPlayingTranslateLyricsTo": "{language} diline çevir",
+  "@nowPlayingTranslateLyricsTo": {
+    "description": "Player lyrics menu action that translates the current lyrics with the user's AI provider into the language chosen in settings; language is that language's own name",
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "nowPlayingTranslateOtherLanguage": "Diğer Dil…",
+  "@nowPlayingTranslateOtherLanguage": {
+    "description": "Player lyrics menu action that opens a sheet to translate the current lyrics into a language other than the one in settings"
+  },
+  "lyricsAiMode": "Çeviri Modu",
+  "@lyricsAiMode": {
+    "description": "Select fast line translation or slower word-synced translation"
+  },
+  "lyricsAiModeFast": "Hızlı",
+  "lyricsAiModeFastDescription": "Sözcük zamanlaması olmadan satır satır çevirir. Daha az zaman ve çıktı gerektirir.",
+  "lyricsAiModeSynced": "Eşzamanlı",
+  "lyricsAiModeSyncedDescription": "Çevirileri ve Latin harfli yazımı söylenen sözcük ve ifadelere hizalar. Daha uzun sürer ve sözcük zamanlamalı şarkı sözleri gerektirir.",
+  "artistShuffleEmpty": "Arşivinizde henüz bu sanatçıya ait şarkı yok",
+  "@artistShuffleEmpty": {
+    "description": "Snackbar when shuffling an artist with no songs in the Library"
+  },
+  "trackOptionCopyLink": "{service} bağlantısını kopyala",
+  "@trackOptionCopyLink": {
+    "description": "Track menu action that copies the track's web link on its streaming service",
+    "placeholders": {
+      "service": {
+        "type": "String",
+        "description": "Streaming service name, such as Spotify"
+      }
+    }
+  },
+  "mosixGetInfo": "Bilgi Al",
+  "autoHideLyricsControls": "Şarkı sözlerini otomatik tam ekran yap",
+  "@autoHideLyricsControls": {
+    "description": "Playback switch that lets lyrics take more screen space after five idle seconds"
+  },
+  "queueAutoplay": "Otomatik Oynatma",
+  "homeRecentlyPlayed": "Son Çalınanlar",
+  "@homeRecentlyPlayed": {
+    "description": "Mosix Home: heading of the shelf of what was played lately"
+  },
+  "searchResults": "Arama Sonuçları",
+  "@searchResults": {
+    "description": "Heading of a mixed preview of search result types, without implying a relevance ranking"
+  },
+  "homeTopPicks": "Sizin İçin Önerilenler",
+  "@homeTopPicks": {
+    "description": "Mosix Home: heading of the first shelf, the day's mixes shown as banners"
+  },
+  "homeMadeForYou": "Sizin İçin Hazırlandı",
+  "@homeMadeForYou": {
+    "description": "Mosix Home: small label on a mix banner"
+  },
+  "snackbarPlaybackFormatUnsupported": "Bu biçim bu cihazda oynatılamıyor: {format}",
+  "@snackbarPlaybackFormatUnsupported": {
+    "description": "Shown when the player cannot decode a song and stops on it. format is a file format name such as APE or WavPack.",
+    "placeholders": {
+      "format": {
+        "type": "String"
+      }
+    }
+  },
+  "snackbarPlaybackFormatUnsupportedSkipped": "Bu biçim bu cihazda oynatılamıyor: {format}. Sonraki şarkı çalınıyor.",
+  "@snackbarPlaybackFormatUnsupportedSkipped": {
+    "description": "Shown when the player cannot decode a song and continues with the next one in the queue. format is a file format name such as APE or WavPack.",
+    "placeholders": {
+      "format": {
+        "type": "String"
+      }
+    }
+  },
+  "audioInfoBitPerfectUnverified": "Doğrulanmadı",
+  "audioInfoBitPerfectProcessed": "Hayır, ses işleme etkin",
+  "audioInfoBluetoothUnavailable": "Bu uygulama tarafından kullanılamıyor",
+  "audioInfoBluetoothUnavailableHint": "Android, etkin kodlayıcıyı Bluetooth ayarlarında gösterebilir ancak bu bilgiyi Mosix'ye sunmayabilir. Bu, şarkının dosya biçiminden ayrıdır.",
+  "audioAnalysisFileBitrate": "Ortalama dosya bit hızı",
+  "audioAnalysisFileBitrateHint": "Etiketler ve kapsayıcı ek yükü dahildir. Ses akışının bit hızından farklı olabilir ve Bluetooth bit hızı değildir.",
+  "desktopShortcutForward": "İleri",
+  "@desktopShortcutForward": {
+    "description": "Keyboard Shortcuts row and View menu item that returns to the destination left with Back"
+  },
+  "lastfmDescription": "Dinlediklerinizi takip edin ve o anda çalan parçayı Last.fm'de gösterin.",
+  "lastfmConnect": "Last.fm'e Bağlan",
+  "lastfmConnecting": "Last.fm'e bağlanılıyor...",
+  "lastfmFinishConnection": "Bağlantıyı tamamla",
+  "lastfmScrobbling": "Dinleme kaydı gönderimi",
+  "lastfmScrobblingDescription": "Yerleşik oynatıcıda dinlediğiniz şarkıları Last.fm'e gönderin.",
+  "lastfmNowPlaying": "Şu An Çalanı Göster",
+  "lastfmNowPlayingDescription": "Çalan şarkıyı Last.fm profilinizde gösterin.",
+  "lastfmDisconnect": "Last.fm Bağlantısını Kes",
+  "lastfmConnectionError": "Last.fm'e ulaşılamadı. Kaydedilen dinleme kayıtları otomatik olarak yeniden gönderilecek.",
+  "lastfmStorageError": "Last.fm ayarları kaydedilemedi. Bu cihazın güvenli depolamasına erişimi kontrol edip yeniden deneyin.",
+  "lastfmAuthorizationPending": "Erişim henüz onaylanmadı. Tarayıcınızda Mosix'ye yetki vermeyi tamamlayın.",
+  "lastfmAuthorizationExpired": "Bu bağlantı isteğinin süresi doldu. Devam etmek için yeniden bağlanın.",
+  "lastfmReauthenticate": "Last.fm bağlantınızın süresi doldu. Dinleme kaydı göndermeye devam etmek için yeniden bağlanın.",
+  "lastfmUnavailable": "Last.fm bu sürümde kullanılamıyor.",
+  "lastfmRejected": "Last.fm dinleme kaydını reddetti. Şarkının adını ve sanatçı etiketlerini kontrol edin.",
+  "lastfmPending": "{count, plural, =1{Eşzamanlanmayı bekleyen 1 dinleme kaydı} other{Eşzamanlanmayı bekleyen {count} dinleme kaydı}}",
+  "@lastfmPending": {
+    "description": "Number of saved Last.fm scrobbles awaiting submission",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "audioOutputSystem": "Bu cihaz ve Bluetooth",
+  "audioOutputCast": "Televizyona yayınla",
+  "audioOutputStopCasting": "Yayınlamayı durdur",
+  "audioOutputCastUnavailable": "Google Cast açılamadı. Google Play hizmetlerini ve yerel ağ erişimini kontrol edin.",
+  "audioOutputAirPlay": "AirPlay ve Bluetooth",
+  "@audioOutputAirPlay": {
+    "description": "iOS Audio output sheet row that opens the system picker for AirPlay, Bluetooth and this iPhone"
+  },
+  "audioOutputCastConnectFailed": "{device} cihazına bağlanılamadı",
+  "@audioOutputCastConnectFailed": {
+    "description": "Snackbar after connecting to a Google Cast receiver failed; device is the name the owner gave it",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "offlineSave": "Çevrimdışı kaydet",
+  "offlineOnDevice": "Bu cihazda",
+  "offlineOnIPhone": "iPhone'da",
+  "offlineOnPhone": "Telefonda",
+  "offlineServerOnly": "Sadece sunucu",
+  "offlineServerAndDevice": "Sunucu + cihaz",
+  "offlineDeviceOnly": "Sadece cihaz",
+  "offlineRemove": "Çevrimdışı kopyayı kaldır",
+  "offlineRemoveMessage": "Bu cihazdaki çevrimdışı kopya kaldırılsın mı? Sunucudaki dosya korunacak.",
+  "offlineDeleteServer": "Sunucudaki kopyayı sil",
+  "offlineServerReadOnly": "Bu sunucu bağlantısı dosya silmeyi desteklemiyor.",
+  "offlineDeleteServerMessage": "Sunucudaki özgün dosya silinsin mi? Bu cihazdaki çevrimdışı kopya korunacak.",
+  "offlineSaving": "Çevrimdışı kaydediliyor",
+  "offlineResult": "Kaydedildi: {saved}, zaten mevcut: {skipped}, başarısız: {failed}",
+  "@offlineResult": {
+    "placeholders": {
+      "saved": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "offlineFailed": "Çevrimdışı kopya kaydedilemedi. Sunucu bağlantısını ve indirme klasörüne erişimi kontrol edin.",
+  "offlineNoSongs": "Bu seçimde ağ Arşivi'ne ait şarkı yok.",
+  "offlineCopyUnavailable": "Çevrimdışı kopya kullanılamıyor. Sunucudaki kopyayı silmeden önce yeniden kaydedin.",
+  "offlinePlayingLocal": "Bu cihazdan çalınıyor",
+  "offlineStreaming": "{server} üzerinden aktarılıyor",
+  "@offlineStreaming": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "openAudio": "Ses dosyası aç",
+  "openAudioFiles": "Ses dosyalarını aç",
+  "openAudioFolder": "Klasörü çal",
+  "lyricsEditTitle": "Şarkı sözlerini düzenle",
+  "@lyricsEditTitle": {
+    "description": "Lyrics menu action and title of the lyrics editor, which edits lines and their times"
+  },
+  "lyricsEditWrite": "Şarkı sözlerini yaz",
+  "@lyricsEditWrite": {
+    "description": "Button under 'No lyrics' in the player that opens the lyrics editor with an empty line"
+  },
+  "lyricsEditSetTime": "Zamanı ayarla",
+  "@lyricsEditSetTime": {
+    "description": "Lyrics editor button that gives the selected line the current playback position, then selects the next line"
+  },
+  "lyricsEditSetTimeTooltip": "Seçili satıra geçerli zaman konumunu ata",
+  "lyricsEditEarlierTooltip": "0,1 sn geriye taşı",
+  "lyricsEditLaterTooltip": "0,1 sn ileriye taşı",
+  "lyricsEditNoTime": "Zaman yok",
+  "@lyricsEditNoTime": {
+    "description": "Shown for a lyric line that has no time yet"
+  },
+  "lyricsEditPlayFrom": "{time} konumundan çal",
+  "@lyricsEditPlayFrom": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "lyricsEditOutOfOrder": "Önceki satırdan daha erken",
+  "lyricsEditLineHint": "Şarkı sözü satırı",
+  "lyricsEditAddLine": "Satır ekle",
+  "lyricsEditInsertBelow": "Altına satır ekle",
+  "lyricsEditRemoveTime": "Zamanı kaldır",
+  "lyricsEditDeleteLine": "Satırı sil",
+  "lyricsEditLineActions": "Satır işlemleri",
+  "lyricsEditSaved": "Şarkı sözleri kaydedildi",
+  "lyricsEditSaveFailed": "Şarkı sözleri bu dosyaya kaydedilemedi",
+  "lyricsEditReadOnly": "Şarkı sözleri bu şarkının dosyasına kaydedilemiyor",
   "extensionsUnsecuredStorage": "Güvenli olmayan uzantı depolaması kullan",
   "extensionsUnsecuredStorageDescription": "Uzantıları Linux anahtarlığı olmadan çalıştırın. Anahtar yerel olarak kaydedilir, bu nedenle uygulama dosyalarınıza erişimi olan herkes uzantı kimlik bilgilerini okuyabilir. Kapalı seçeneği sistem anahtarlığını kullanır.",
   "extensionsStorageKeyringRequired": "Mevcut uzantı verileri özgün anahtarını gerektiriyor. Sistem anahtarlığının kilidini bir kez açın, ardından güvenli olmayan depolamayı yeniden etkinleştirin. Verileriniz korundu.",
@@ -553,7 +855,7 @@
   "@appearanceDynamicColorSubtitle": {
     "description": "Subtitle for dynamic color"
   },
-  "appearanceHistoryView": "Geçmiş Düzeni",
+  "appearanceHistoryView": "Kitaplık Düzeni",
   "@appearanceHistoryView": {
     "description": "Layout style for history"
   },
@@ -565,7 +867,7 @@
   "@appearanceHistoryViewGrid": {
     "description": "Grid layout option"
   },
-  "optionsPrimaryProvider": "Ana Kaynek",
+  "optionsPrimaryProvider": "Birincil Sağlayıcı",
   "@optionsPrimaryProvider": {
     "description": "Main search provider setting"
   },
@@ -1109,6 +1411,9 @@
   "@setupFolderDescription": {
     "description": "Explanation for folder selection"
   },
+  "setupRestoreBackup": "Yedeği geri yükle",
+  "setupBackupRestored": "Yedeğin geri yüklendi. Şimdi bu cihazı ayarla.",
+  "setupNoFolderPicked": "Klasör seçilmedi",
   "setupSelectFolder": "Klasör Seç",
   "@setupSelectFolder": {
     "description": "Button to select folder"
@@ -2130,6 +2435,13 @@
   "@trackArtist": {
     "description": "Metadata label - artist name"
   },
+  "libraryArtistGrouping": "Sanatçı gruplandırması",
+  "libraryTrackArtist": "Parça sanatçısı",
+  "libraryAllArtistCredits": "Tüm sanatçılar",
+  "albumQualityUpTo": "En fazla {quality}",
+  "albumMixedFormats": "Farklı biçimler",
+  "albumMixedQuality": "Farklı kaliteler",
+  "albumUnknownQuality": "Bilinmeyen kalite",
   "trackAlbumArtist": "Albüm sanatçısı",
   "@trackAlbumArtist": {
     "description": "Metadata label - album artist"
@@ -2698,6 +3010,8 @@
   "@appearanceHeroAnimationsSubtitle": {
     "description": "Subtitle for the Hero animations toggle"
   },
+  "appearancePerformanceMode": "Performans modu",
+  "appearancePerformanceModeSubtitle": "Bir şey hareket ederken cihazdan daha fazla hız ister. Pil Tasarrufu açıkken duraklar.",
   "appearanceForceBlur": "Her zaman bulanıklık efektlerini kullan",
   "@appearanceForceBlur": {
     "description": "Toggle that forces backdrop blur on even when the device profile disabled it"
@@ -3160,7 +3474,7 @@
   "@libraryAutoScan": {
     "description": "Setting for automatic library scanning"
   },
-  "libraryAutoScanSubtitle": "Kitaplığınızı yeni dosyalar için otomatik olarak tarayın",
+  "libraryAutoScanSubtitle": "Yeni şarkıları ekler ve dosyası artık olmayan şarkıları kaldırır",
   "@libraryAutoScanSubtitle": {
     "description": "Subtitle for auto scan setting"
   },
@@ -3320,19 +3634,19 @@
   "@libraryFilterAll": {
     "description": "Filter chip - show all library items"
   },
-  "libraryReEnrichAll": "Re-enrich All Tracks",
+  "libraryReEnrichAll": "Tüm Parçaların Meta Verilerini Yeniden Tamamla",
   "@libraryReEnrichAll": {
     "description": "Library settings action - re-enrich the metadata of every track in the Library"
   },
-  "libraryReEnrichAllSubtitle": "Look up and fill in metadata for every track in your Library, then review the changes",
+  "libraryReEnrichAllSubtitle": "Arşivinizdeki her parçanın meta verilerini bulup tamamlayın, ardından değişiklikleri gözden geçirin",
   "@libraryReEnrichAllSubtitle": {
     "description": "Subtitle for the Re-enrich All Tracks action"
   },
-  "libraryReEnrichAllEmpty": "No tracks to re-enrich. Tracks from network connections are not included.",
+  "libraryReEnrichAllEmpty": "Meta verileri yeniden tamamlanacak parça yok. Ağ bağlantılarından gelen parçalar dahil değildir.",
   "@libraryReEnrichAllEmpty": {
     "description": "Snackbar when the Library has no tracks Re-enrich can write to"
   },
-  "libraryReEnrichAllBusy": "Wait for the Library scan to finish, then try again.",
+  "libraryReEnrichAllBusy": "Arşiv taramasının bitmesini bekleyin, ardından yeniden deneyin.",
   "@libraryReEnrichAllBusy": {
     "description": "Snackbar when Re-enrich All is started during a Library scan"
   },
@@ -4277,6 +4591,12 @@
   "@collectionWishlist": {
     "description": "Custom folder for saved tracks to download later"
   },
+  "songMenuLove": "Sev",
+  "songMenuLoved": "Sevildi",
+  "songMenuTools": "Düzenle ve dönüştür",
+  "songMenuSend": "Gönder ve paylaş",
+  "convertSizeNow": "Şimdi",
+  "convertSizeAbout": "Yaklaşık {size}",
   "collectionLoved": "Sevilen",
   "@collectionLoved": {
     "description": "Custom folder for favorite tracks"
@@ -4297,6 +4617,15 @@
   "@collectionCreatePlaylist": {
     "description": "Action to create a new playlist"
   },
+  "playlistPocketNew": "Yeni çalma listesi",
+  "playlistPocketFind": "Çalma listesi ara",
+  "playlistPocketFindOrName": "Çalma listesi ara veya adlandır",
+  "playlistPocketHeld": "{total} şarkıdan {held} tanesi içinde",
+  "playlistSourceEmpty": "Boş",
+  "playlistSourceRules": "Kurallarla",
+  "playlistSourceFolder": "Bir klasör",
+  "playlistSourceFile": "Bir dosya",
+  "playlistSourceMoreFolders": "Diğer klasörler",
   "collectionNoPlaylistsYet": "Henüz çalma listesi yok",
   "@collectionNoPlaylistsYet": {
     "description": "Empty state title when user has no playlists"
@@ -4304,6 +4633,15 @@
   "collectionPlaylistTracks": "{count, plural, =1{1 parça} other{{count} parça}}",
   "@collectionPlaylistTracks": {
     "description": "Track count label for custom playlists",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "libraryGenreCount": "{count, plural, =1{1 tür} other{{count} tür}}",
+  "@libraryGenreCount": {
+    "description": "How many genres the Library has",
     "placeholders": {
       "count": {
         "type": "int"
@@ -4617,23 +4955,15 @@
   "@lyricsProviderLrclibDesc": {
     "description": "Description for LRCLIB provider"
   },
-  "lyricsProviderNeteaseDesc": "NetEase Cloud Music (Asya şarkıları için iyi)",
-  "@lyricsProviderNeteaseDesc": {
-    "description": "Description for Netease provider"
-  },
-  "lyricsProviderMusixmatchDesc": "En büyük şarkı sözü veritabanı (çok dilli)",
-  "@lyricsProviderMusixmatchDesc": {
-    "description": "Description for Musixmatch provider"
-  },
-  "lyricsProviderAppleMusicDesc": "Kelime kelime senkronize şarkı sözleri (proxy üzerinden)",
-  "@lyricsProviderAppleMusicDesc": {
-    "description": "Description for Apple Music provider"
+  "lyricsProviderPaxsenixDesc": "Paxsenix'ten kelime kelime Apple Music şarkı sözleri",
+  "@lyricsProviderPaxsenixDesc": {
+    "description": "Description for the Paxsenix provider, which sends Apple Music lyrics"
   },
   "lyricsProviderQqMusicDesc": "QQ Music (Çince şarkılar için iyi, doğrudan API)",
   "@lyricsProviderQqMusicDesc": {
     "description": "Description for QQ Music provider"
   },
-  "lyricsProviderLyricsPlusDesc": "Kelime kelime karaoke şarkı sözleri (Apple/Musixmatch/Spotify/QQ, proxy üzerinden)",
+  "lyricsProviderLyricsPlusDesc": "Kelime kelime karaoke şarkı sözleri (Apple/Musixmatch/Spotify/QQ)",
   "@lyricsProviderLyricsPlusDesc": {
     "description": "Description for LyricsPlus provider"
   },
@@ -5016,30 +5346,6 @@
   "@downloadEmbedLyricsDisabled": {
     "description": "Subtitle when lyrics embedding is blocked by metadata toggle"
   },
-  "downloadNeteaseIncludeTranslation": "Netease: Çeviriyi dahil et",
-  "@downloadNeteaseIncludeTranslation": {
-    "description": "Setting to include translated lyrics from Netease"
-  },
-  "downloadNeteaseIncludeTranslationEnabled": "Çince çeviri satırları dahil edilir",
-  "@downloadNeteaseIncludeTranslationEnabled": {
-    "description": "Subtitle when Netease translation is on"
-  },
-  "downloadNeteaseIncludeTranslationDisabled": "Yalnızca orijinal şarkı sözleri",
-  "@downloadNeteaseIncludeTranslationDisabled": {
-    "description": "Subtitle when Netease translation is off"
-  },
-  "downloadNeteaseIncludeRomanization": "Netease: Romanizasyonu dahil et",
-  "@downloadNeteaseIncludeRomanization": {
-    "description": "Setting to include romanized lyrics from Netease"
-  },
-  "downloadNeteaseIncludeRomanizationEnabled": "Romanizasyon satırları dahil edilir",
-  "@downloadNeteaseIncludeRomanizationEnabled": {
-    "description": "Subtitle when Netease romanization is on"
-  },
-  "downloadNeteaseIncludeRomanizationDisabled": "Romanizasyon yok",
-  "@downloadNeteaseIncludeRomanizationDisabled": {
-    "description": "Subtitle when Netease romanization is off"
-  },
   "downloadAppleQqMultiPerson": "Apple / QQ: Çok kişili şarkı sözleri",
   "@downloadAppleQqMultiPerson": {
     "description": "Setting for word-by-word multi-person lyrics from Apple Music and QQ Music"
@@ -5064,14 +5370,6 @@
   "@downloadAppleElrcWordSyncDisabled": {
     "description": "Subtitle when Apple Music eLRC word sync is disabled"
   },
-  "downloadMusixmatchLanguage": "Musixmatch dili",
-  "@downloadMusixmatchLanguage": {
-    "description": "Setting for Musixmatch lyrics translation language"
-  },
-  "downloadMusixmatchLanguageAuto": "Otomatik (orijinal dil)",
-  "@downloadMusixmatchLanguageAuto": {
-    "description": "Subtitle when no language is set"
-  },
   "downloadFilterContributing": "Katkıda bulunan sanatçıları filtrele",
   "@downloadFilterContributing": {
     "description": "Setting to strip contributing artists from Album Artist folder name"
@@ -5087,22 +5385,6 @@
   "downloadProvidersNoneEnabled": "Etkin sağlayıcı yok",
   "@downloadProvidersNoneEnabled": {
     "description": "Shown when no lyrics providers are active"
-  },
-  "downloadMusixmatchLanguageCode": "Dil kodu",
-  "@downloadMusixmatchLanguageCode": {
-    "description": "Label for Musixmatch language input field"
-  },
-  "downloadMusixmatchLanguageHint": "örn. en, de, ja",
-  "@downloadMusixmatchLanguageHint": {
-    "description": "Placeholder for Musixmatch language input"
-  },
-  "downloadMusixmatchLanguageDesc": "Musixmatch'ten çevrilmiş şarkı sözleri istemek için bir BCP-47 dil kodu girin (örn. en, de, ja).",
-  "@downloadMusixmatchLanguageDesc": {
-    "description": "Description in Musixmatch language picker"
-  },
-  "downloadMusixmatchAuto": "Otomatik",
-  "@downloadMusixmatchAuto": {
-    "description": "Button to clear Musixmatch language (use auto)"
   },
   "downloadNetworkAnySubtitle": "WiFi veya mobil veri kullan",
   "@downloadNetworkAnySubtitle": {
@@ -5985,7 +6267,7 @@
   "@searchTracks": {
     "description": "Search filter label - tracks"
   },
-  "homeSearchHintDefault": "Paste supported URL or search...",
+  "homeSearchHintDefault": "Search or paste a supported URL...",
   "@homeSearchHintDefault": {
     "description": "Default placeholder for the main search field on Home"
   },
@@ -6934,7 +7216,7 @@
   "@libraryExternalPlayer": {
     "description": "Setting option to use an external music player"
   },
-  "libraryExternalPlayerSubtitle": "Recommended for listening, best quality, gapless playback, EQ, and wider format support",
+  "libraryExternalPlayerSubtitle": "Open tracks in another music app on your device",
   "@libraryExternalPlayerSubtitle": {
     "description": "Subtitle for external player option"
   },
@@ -7038,6 +7320,31 @@
   "@nowPlayingSleepTimerCancelled": {
     "description": "Confirmation after cancelling the playback sleep timer"
   },
+  "nowPlayingSleepTimerEndOfSong": "Şarkının sonu",
+  "nowPlayingSleepTimerEndOfSongActive": "Bu şarkıdan sonra sona erer",
+  "nowPlayingSleepTimerEndOfSongSet": "Bu şarkı bitince oynatma duraklar",
+  "playerSleepEndOfEpisode": "Bölümün sonu",
+  "playerSleepEndOfPart": "Bu parçanın sonu",
+  "playerSleepEndOfChapter": "Kısmın sonu",
+  "playerSleepEndOfEpisodeActive": "Bu bölümden sonra sona erer",
+  "playerSleepEndOfPartActive": "Bu parçadan sonra sona erer",
+  "playerSleepEndOfChapterActive": "Bu kısımdan sonra sona erer",
+  "playerSleepEndOfEpisodeSet": "Bu bölüm bitince oynatma duraklar",
+  "playerSleepEndOfPartSet": "Bu parça bitince oynatma duraklar",
+  "playerSleepEndOfChapterSet": "Bu kısım bitince oynatma duraklar",
+  "nowPlayingSleepTimerTurnHint": "Çiçeği çevir ya da bir süre seç",
+  "nowPlayingSleepTimerWheelHint": "Çiçeğin üzerinde kaydır ya da dakikayı yaz",
+  "nowPlayingSleepTimerPreview": "{minutes} dk, bitiş {time}",
+  "nowPlayingSleepTimerMusicStopsAt": "Müzik saat {time} olunca durur",
+  "nowPlayingSleepTimerStopsAt": "Oynatma saat {time} olunca durur",
+  "nowPlayingSleepTimerShortMinutes": "{minutes} dk",
+  "nowPlayingSleepTimerAddMinutes": "+{minutes} dk",
+  "nowPlayingSleepTimerTurnOff": "Kapat",
+  "nowPlayingSleepTimerUnitMinutes": "{minutes, plural, other{dakika}}",
+  "nowPlayingSleepTimerUnitOff": "kapalı",
+  "nowPlayingSleepTimerUnitLeft": "kaldı",
+  "nowPlayingSleepTimerGoodNight": "İyi geceler",
+  "nowPlayingSleepTimerPaused": "Uyku zamanlayıcısı duraklattı",
   "nowPlayingOpenInExternalPlayer": "Harici oynatıcıda aç",
   "@nowPlayingOpenInExternalPlayer": {
     "description": "Menu item to open the current track in an external player"
@@ -7069,6 +7376,10 @@
   },
   "nowPlayingHidePronunciation": "Telaffuzu gizle",
   "nowPlayingShowPronunciation": "Telaffuzu göster",
+  "lyricsRomanizedMainLine": "Ana satırda romanizasyon",
+  "lyricsOriginalMainLine": "Ana satırda orijinal",
+  "nowPlayingHideOriginal": "Orijinali gizle",
+  "nowPlayingShowOriginal": "Orijinali göster",
   "nowPlayingHideTranslation": "Çeviriyi gizle",
   "nowPlayingShowTranslation": "Çeviriyi göster",
   "@nowPlayingNoLyrics": {
@@ -7734,10 +8045,6 @@
       }
     }
   },
-  "aboutPaxsenixSubtitle": "Musixmatch, Netease, Apple Music, QQ Music, Spotify, Deezer, YouTube, Kugou ve Genius için şarkı sözü proxy'si",
-  "@aboutPaxsenixSubtitle": {
-    "description": "Subtitle for Paxsenix special thanks entry on the about page"
-  },
   "snackbarPlayingNext": "Sırada çalınacak",
   "@snackbarPlayingNext": {
     "description": "Snackbar when a track is inserted as the next queue item"
@@ -7803,7 +8110,7 @@
   "@trackConvertDitherTriangular": {
     "description": "Lossless conversion triangular probability density function dither option"
   },
-  "trackConvertDitherTriangularHp": "Triangular HP",
+  "trackConvertDitherTriangularHp": "TPDF HP",
   "@trackConvertDitherTriangularHp": {
     "description": "Lossless conversion high-pass triangular dither option"
   },
@@ -8007,6 +8314,31 @@
   "@extensionVerificationOpenBrowser": {
     "description": "Button to open the extension verification URL in a browser"
   },
+  "settingsPartReading": "Okuma",
+  "settingsPartSpoken": "Podcast'ler ve kitaplar",
+  "settingsPartFiles": "Dosyalar",
+  "settingsPartTags": "Etiketler",
+  "settingsPartStorage": "Depolama",
+  "settingsPartGeneral": "Genel",
+  "settingsPartBackup": "Yedek",
+  "settingsPartAccounts": "Hesaplar",
+  "settingsFactThemeSystem": "Cihazla aynı",
+  "settingsFactWallpaper": "Duvar kâğıdı renkleri",
+  "settingsFactGapless": "Boşluksuz",
+  "settingsFactPause": "Şarkılar arasında ara var",
+  "settingsFactTranslated": "Çeviri: {language}",
+  "settingsFactRomanized": "Latin harfleriyle",
+  "settingsFactAsSung": "Söylendiği gibi",
+  "settingsFactNoSongs": "Henüz şarkı yok",
+  "settingsUseLight": "Açık temayı kullan",
+  "settingsUseDark": "Koyu temayı kullan",
+  "settingsSearchMostChanged": "En sık değiştirilenler",
+  "settingsPictureMixer": "Mikser",
+  "settingsPictureOutput": "Giriş {input} kHz, çıkış {output} kHz",
+  "settingsPictureSongSize": "{format}, şarkı başına {size} MB",
+  "settingsPictureAskedFirst": "Önce {name} sorulur",
+  "settingsPictureYourSongs": "şarkıların",
+  "settingsPictureNoBackup": "Henüz yedek yok",
   "settingsSearchHint": "Ayarlarda ara",
   "@settingsSearchHint": {
     "description": "Placeholder of the search field on the Settings tab"
@@ -8091,6 +8423,10 @@
   },
   "mosixFavorite": "Favorilere ekle",
   "mosixGoToArtist": "Sanatçıya git",
+  "artistInYourLibrary": "Kitaplığınızda",
+  "artistOnline": "Çevrimiçi",
+  "artistOnlineHint": "Tüm albümlere ve şarkılara bakın",
+  "artistOnlineSavedHint": "Sayfanın son gördüğünüz hâli",
   "@mosixFavorite": {
     "description": "Compact context menu action that adds a track to Loved"
   },
@@ -8716,6 +9052,19 @@
       }
     }
   },
+  "listeningRewindYearReady": "Müzikle geçen yılınız hazır",
+  "listeningRewindAgain": "Tekrar izle",
+  "listeningRewindMusicOn": "Müziği aç",
+  "listeningRewindMusicOff": "Müziği kapat",
+  "listeningRewindWeeksOfMusic": "haftalık müzik",
+  "listeningRewindReady": "Yeniden yaşamaya hazır",
+  "listeningRewindWeeksWord": "{weeks, plural, other{hafta}}",
+  "listeningRewindMonthsWord": "{months, plural, other{ay}}",
+  "listeningRewindYearWord": "bu yıl",
+  "listeningRewindYearHeadline": "Müzikle geçen yılınız",
+  "listeningRewindFullDays": "{days, plural, other{Gece gündüz yaklaşık {days} gün}}",
+  "listeningRewindRings": "Her çalma için bir halka",
+  "listeningRewindFavoriteDayTitle": "Sizin gününüz {day}",
   "listeningRewindYearOutroTitle": "{year} yılınız böyle geçti",
   "@listeningRewindYearOutroTitle": {
     "placeholders": {
@@ -8795,6 +9144,48 @@
   "equalizerRatio": "Oran",
   "equalizerAttack": "Atak",
   "equalizerRelease": "Bırakma",
+  "equalizerShapeHint": "Sesi değiştirmek için şekli çekin",
+  "equalizerCompare": "Karşılaştırmak için basılı tutun",
+  "equalizerWithout": "Ekolayzer olmadan",
+  "equalizerKeyWith": "Ekolayzerli",
+  "equalizerKeyWithout": "Ekolayzersiz",
+  "equalizerInput": "Giriş {gain}",
+  "equalizerUntouched": "Değiştirilmedi",
+  "equalizerZoneDeep": "Derin",
+  "equalizerZoneBass": "Bas",
+  "equalizerZoneWarmth": "Sıcaklık",
+  "equalizerZoneVoices": "Vokal",
+  "equalizerZoneClarity": "Netlik",
+  "equalizerZoneAir": "Hava",
+  "equalizerShapeEmpty": "Henüz filtre yok. Eklemek için şekle dokunun veya bir filtre listesi içe aktarın.",
+  "equalizerOutputEvery": "Tüm çıkışlarda",
+  "equalizerOutputThis": "Yalnızca bu çıkış",
+  "equalizerOutputOthers": "Diğer tüm çıkışlar",
+  "equalizerSavedSounds": "Kayıtlı sesler",
+  "equalizerDirectUsb": "Direct USB ekolayzerden geçmez",
+  "equalizerDirectUsbNote": "Direct USB müziği DAC’a olduğu gibi gönderir, bu yüzden ekolayzer dinleniyor. Başka bir çıkıştan çalmaya başladığınızda geri gelir.",
+  "headphonesTitle": "Kulaklığınıza uyarlayın",
+  "headphonesMatchThis": "Buna uyarla",
+  "headphonesMatch": "Kulaklığa uyarla",
+  "headphonesOnly": "Kulaklıklar için",
+  "headphonesRests": "Direct USB’de dinlenir",
+  "headphonesConnectFirst": "Önce kulaklığınızı bağlayın",
+  "headphonesSearch": "Marka veya model",
+  "headphonesConnected": "Şu anda bağlı",
+  "headphonesAll": "Tüm modeller",
+  "headphonesAnother": "Başka bir kulaklık",
+  "headphonesFound": "{count, plural, other{{count} model}}",
+  "headphonesNone": "“{query}” için henüz ölçüm yok. AutoEq yalnızca birinin ölçtüğü modelleri bilir.",
+  "headphonesMeasuredBy": "Ölçen",
+  "headphonesMeasuredByOne": "Ölçen: {source}",
+  "headphonesMeasuredByMore": "Ölçen: {source} ve {count} kaynak daha",
+  "headphonesEvened": "Dengelendi",
+  "headphonesEvenedFor": "{model} için dengelendi",
+  "headphonesSoundNow": "Şu anki sesi",
+  "headphonesOffline": "Model listesi için bir kez internet bağlantısı gerekir.",
+  "headphonesUnavailable": "AutoEq yanıt vermedi. Biraz sonra tekrar deneyin.",
+  "headphonesData": "Veriler AutoEq tarafından sağlanır",
+  "aboutAutoEqDesc": "Jaakko Pasanen’in kulaklık düzeltmeleri, MIT Lisansı; ölçümler oratory1990, crinacle, Rtings, Innerfidelity, Super Review ve diğerlerinden.",
   "equalizerPresets": "Ön ayarlar",
   "equalizerSavePreset": "Ön ayarı kaydet",
   "equalizerPresetName": "Ön ayar adı",
@@ -9109,6 +9500,23 @@
   "desktopWindowed": "Pencereli",
   "desktopWindowFullscreen": "Tam ekran",
   "desktopWindowBorderless": "Kenarlıksız",
+  "desktopTitleBarAutoHide": "Kenarlıksız pencerede başlık çubuğunu otomatik gizle",
+  "desktopTitleBarAutoHideHint": "Denetimleri göstermek için işaretçiyi pencerenin üst kenarına getirin.",
+  "desktopTitleBarNever": "Hiçbir zaman",
+  "desktopTitleBarNowPlaying": "Yalnızca Şimdi çalıyor ekranında",
+  "desktopTitleBarAlways": "Her zaman",
+  "desktopPlayerExpanded": "Oynatıcıyı her zaman geniş tut",
+  "desktopPlayerExpandedHint": "Alttaki oynatıcı, sayfayı kaydırırken de denetimlerini her zaman gösterir",
+  "librarySongsShowCovers": "Kapakları göster",
+  "librarySongsShowTable": "Tablo olarak göster",
+  "searchPasteLink": "Bağlantı yapıştır",
+  "searchImportList": "Liste içe aktar",
+  "searchTryProvider": "{name} ile dene",
+  "searchHoldToTake": "Birkaç şarkı almak için bir şarkıyı basılı tutup kaydırın",
+  "searchDragToTake": "Birkaç şarkı almak için şarkıların üzerinden sürükleyin",
+  "searchKeyChoose": "Seç",
+  "appearanceCoverSearch": "Kapaklarla arama",
+  "appearanceCoverSearchHint": "Arama sonuçlarını liste yerine kapak yığını olarak göster",
   "desktopExitFullscreen": "Tam ekrandan çık",
   "desktopMinimizeWindow": "Pencereyi küçült",
   "desktopZoomWindow": "Pencereyi büyüt veya geri yükle",
@@ -9191,6 +9599,15 @@
   "@linkDesktopSectionComputer": {
     "description": "Section of the phone link settings about this computer's name and address"
   },
+  "linkDesktopCouldNotStart": "Başlatılamadı",
+  "linkDesktopTurnOnSharing": "Paylaşımı aç",
+  "linkDesktopClickToPlay": "Burada çalmak için tıklayın",
+  "linkDesktopTogetherHint": "Birlikte çal telefonunuzdan başlatılır",
+  "linkDesktopRenameComputer": "Adı değiştir",
+  "linkDesktopTrustNetworkShort": "Bu ağdaki yeni telefonlar PIN istenmeden ve size sorulmadan eşleşir. Diğer ağlarda yine size sorulur.",
+  "linkDesktopWhatItMayDo": "Neler yapabilir",
+  "linkDesktopBackToDevices": "Cihazlar'a dön",
+  "linkDesktopPairCompareShapes": "Adresi {address} ve bu bilgisayarla eşleşmek istiyor. Yalnızca aynı şekilleri gösteriyorsa izin verin.",
   "linkDesktopDeviceName": "Ad",
   "@linkDesktopDeviceName": {
     "description": "Row and field label for the name phones see for this computer"
@@ -9531,23 +9948,23 @@
   "@desktopShortcutToggleSidebar": {
     "description": "Keyboard Shortcuts row for the shortcut that collapses or expands the desktop sidebar"
   },
-  "linkSettingsTitle": "Bilgisayarınızdaki Mosix",
+  "linkSettingsTitle": "Diğer cihazlardaki Mosix",
   "@linkSettingsTitle": {
     "description": "Phone Settings entry that pairs the phone with the Mosix desktop app on the local network"
   },
-  "linkSettingsSubtitle": "Bilgisayarınızın kitaplığını çalın ve denetleyin",
+  "linkSettingsSubtitle": "Bir bilgisayarın veya başka bir telefonun Kitaplığını çalın ve denetleyin",
   "@linkSettingsSubtitle": {
     "description": "Subtitle of the Mosix on your computer entry in phone Settings"
   },
-  "linkPageTitle": "Bilgisayarlar",
+  "linkPageTitle": "Cihazlar",
   "@linkPageTitle": {
     "description": "Title of the page listing computers running Mosix that the phone can pair with; kept short for the large title"
   },
-  "linkPageDescription": "Kitaplığını bu telefonda çalmak ve ne çaldığını denetlemek için bilgisayarınızdaki Mosix ile eşleştirin. Her iki cihaz da aynı ağda olmalıdır.",
+  "linkPageDescription": "Kitaplığını bu telefonda çalmak ve ne çaldığını denetlemek için bir bilgisayardaki veya başka bir telefondaki Mosix ile eşleştirin. Her iki cihaz da aynı ağda olmalıdır.",
   "@linkPageDescription": {
     "description": "Introduction at the top of the computers page"
   },
-  "linkPairedSection": "Eşleştirilmiş bilgisayarlar",
+  "linkPairedSection": "Eşleştirilmiş cihazlar",
   "@linkPairedSection": {
     "description": "Section header for computers this phone is paired with"
   },
@@ -9555,19 +9972,19 @@
   "@linkPhoneSection": {
     "description": "Section header for what this phone shares with and how it follows its paired computer"
   },
-  "linkShareSongsTitle": "Şarkıları bilgisayarda göster",
+  "linkShareSongsTitle": "Şarkıları diğer cihazda göster",
   "@linkShareSongsTitle": {
     "description": "Switch title: this phone's songs appear in the paired computer's Library"
   },
-  "linkShareSongsSubtitle": "Bu telefondaki şarkılar bilgisayarın Kitaplığında görünür ve bu telefon bağlıyken orada çalar",
+  "linkShareSongsSubtitle": "Bu telefondaki şarkılar diğer cihazın Kitaplığında görünür ve bu telefon bağlıyken orada çalar",
   "@linkShareSongsSubtitle": {
     "description": "Switch subtitle for showing this phone's songs on the computer"
   },
-  "linkFollowDesktopTitle": "Bilgisayarın oynatmasını izle",
+  "linkFollowDesktopTitle": "Diğer cihazın oynatmasını izle",
   "@linkFollowDesktopTitle": {
     "description": "Switch title: the phone's player shows the computer when the computer starts playing"
   },
-  "linkFollowDesktopSubtitle": "Bilgisayar çalmaya başladığında bu telefon onu gösterir ve denetler",
+  "linkFollowDesktopSubtitle": "Diğer cihaz çalmaya başladığında bu telefon onu gösterir ve denetler",
   "@linkFollowDesktopSubtitle": {
     "description": "Switch subtitle for following the computer's playback"
   },
@@ -9575,15 +9992,15 @@
   "@linkNearbySection": {
     "description": "Section header for computers running Mosix found on the local network"
   },
-  "linkSearching": "Bilgisayarlar aranıyor...",
+  "linkSearching": "Cihazlar aranıyor...",
   "@linkSearching": {
     "description": "Row shown while the phone searches the local network for computers"
   },
-  "linkNoneFoundTitle": "Bilgisayar bulunamadı",
+  "linkNoneFoundTitle": "Cihaz bulunamadı",
   "@linkNoneFoundTitle": {
     "description": "Row shown when the phone is not searching and found no computer"
   },
-  "linkNoneFound": "Bilgisayarınızda Mosix'yi açın ve ayarlarından Telefonunuzdaki Mosix ile paylaş seçeneğini açın.",
+  "linkNoneFound": "Diğer cihazda Mosix Link paylaşımını açın. Cihaz görünmüyorsa QR kodunu tarayın veya yerel adresini ve bağlantı noktasını girin.",
   "@linkNoneFound": {
     "description": "Hint under the search row when no computer was found yet; Share with Mosix on your phone is the name of the desktop setting"
   },
@@ -9591,7 +10008,7 @@
   "@linkAddManually": {
     "description": "Button and dialog title for pairing with a computer by typing its address and port"
   },
-  "linkManualHost": "Bilgisayar adresi",
+  "linkManualHost": "Cihaz adresi",
   "@linkManualHost": {
     "description": "Field label for the computer's IP address or host name"
   },
@@ -9599,7 +10016,7 @@
   "@linkManualPort": {
     "description": "Field label for the network port of the Mosix desktop server"
   },
-  "linkManualMessage": "Bilgisayarınızdaki Mosix, paylaşımı açtığınız yerde adresini ve bağlantı noktasını gösterir.",
+  "linkManualMessage": "Diğer cihazdaki Mosix, paylaşımı açtığınız yerde adresini ve bağlantı noktasını gösterir.",
   "@linkManualMessage": {
     "description": "Explains where to find the address and port to type"
   },
@@ -9618,14 +10035,6 @@
   "linkStateDisconnected": "Bağlı değil",
   "@linkStateDisconnected": {
     "description": "Status of the paired computer when it cannot be reached"
-  },
-  "linkStateInactive": "Bu bilgisayarı kullanmak için dokunun",
-  "@linkStateInactive": {
-    "description": "Status of a paired computer other than the one in use; tapping it makes it the one in use"
-  },
-  "linkActive": "Kullanımda",
-  "@linkActive": {
-    "description": "Label next to the paired computer the phone currently uses, shown when several are paired"
   },
   "linkForget": "Unut",
   "@linkForget": {
@@ -9657,7 +10066,7 @@
       }
     }
   },
-  "linkPinMessage": "Bilgisayarınızda gösterilen 6 haneli PIN'i girin.",
+  "linkPinMessage": "Diğer cihazda gösterilen 6 haneli PIN'i girin.",
   "@linkPinMessage": {
     "description": "Instruction in the pairing PIN dialog"
   },
@@ -9665,7 +10074,7 @@
   "@linkPinField": {
     "description": "Label of the pairing PIN field"
   },
-  "linkPinCode": "Bilgisayarınız PIN'in yanında {code} kodunu gösterir. Yalnızca eşleşiyorsa eşleştirin.",
+  "linkPinCode": "Diğer cihaz PIN'in yanında {code} kodunu gösterir. Yalnızca eşleşiyorsa eşleştirin.",
   "@linkPinCode": {
     "description": "Security check in the PIN dialog; the placeholder is 8 hexadecimal characters of the computer's certificate fingerprint, grouped as 'ab12 cd34'",
     "placeholders": {
@@ -9674,7 +10083,7 @@
       }
     }
   },
-  "linkPinNotOpen": "Eşleştirme henüz açık değil. PIN göstermek için bilgisayarınızdaki Mosix'de eşleştirmeyi başlatın.",
+  "linkPinNotOpen": "Eşleştirme henüz açık değil. PIN göstermek için diğer cihazdaki Mosix'de eşleştirmeyi başlatın.",
   "@linkPinNotOpen": {
     "description": "Note in the PIN dialog when the computer reports that no pairing window is open"
   },
@@ -9946,11 +10355,11 @@
       }
     }
   },
-  "linkErrorBadPin": "Bu PIN doğru değil. Bilgisayarınızdaki PIN'i kontrol edip tekrar deneyin.",
+  "linkErrorBadPin": "Bu PIN doğru değil. Diğer cihazdaki PIN'i kontrol edip tekrar deneyin.",
   "@linkErrorBadPin": {
     "description": "Pairing error when the PIN is wrong"
   },
-  "linkErrorPairingClosed": "Bilgisayarınızda eşleştirme açık değil. Orada eşleştirmeyi başlatın, sonra tekrar deneyin.",
+  "linkErrorPairingClosed": "Diğer cihazda eşleştirme açık değil. Orada eşleştirmeyi başlatın, sonra tekrar deneyin.",
   "@linkErrorPairingClosed": {
     "description": "Pairing error when the computer has no pairing window open"
   },
@@ -9958,23 +10367,23 @@
   "@linkErrorTooManyAttempts": {
     "description": "Pairing error when the computer rate limits pairing attempts"
   },
-  "linkErrorCertificateTitle": "Bilgisayar doğrulanmadı",
+  "linkErrorCertificateTitle": "Cihaz doğrulanmadı",
   "@linkErrorCertificateTitle": {
     "description": "Title of the warning shown when the computer's certificate does not match what it reported"
   },
-  "linkErrorCertificate": "Bilgisayarın güvenlik sertifikası bildirdiğiyle eşleşmiyor. Bu ağdaki biri bağlantıyı kesiyor olabilir, bu yüzden eşleştirme durduruldu.",
+  "linkErrorCertificate": "Cihazın güvenlik sertifikası bildirdiğiyle eşleşmiyor. Bu ağdaki biri bağlantıda araya giriyor olabilir, bu yüzden eşleştirme durduruldu.",
   "@linkErrorCertificate": {
     "description": "Warning shown when the certificate seen during the connection differs from the computer's reported fingerprint"
   },
-  "linkErrorIncompatible": "Bu bilgisayar, bu telefonla eşleşemeyen bir Mosix sürümü çalıştırıyor. Mosix'yi her iki cihazda da güncelleyin.",
+  "linkErrorIncompatible": "O cihaz, bu telefonla eşleşemeyen bir Mosix sürümü çalıştırıyor. Mosix'yi her iki cihazda da güncelleyin.",
   "@linkErrorIncompatible": {
     "description": "Pairing error when the computer is not a compatible Mosix desktop"
   },
-  "linkErrorUnreachable": "Bilgisayara ulaşılamadı. Mosix'nin açık olduğunu ve iki cihazın da aynı ağda olduğunu kontrol edin.",
+  "linkErrorUnreachable": "Cihaza ulaşılamadı. Orada Mosix'nin açık olduğunu ve iki cihazın da aynı ağda olduğunu kontrol edin.",
   "@linkErrorUnreachable": {
     "description": "Pairing error when the computer cannot be reached"
   },
-  "linkErrorTimeout": "Bilgisayar zamanında yanıt vermedi. Tekrar deneyin.",
+  "linkErrorTimeout": "Cihaz zamanında yanıt vermedi. Tekrar deneyin.",
   "@linkErrorTimeout": {
     "description": "Pairing error when the computer does not answer"
   },
@@ -9990,7 +10399,7 @@
   "@linkLocalNetworkTitle": {
     "description": "Title of the notice shown when the phone is not allowed to use the local network"
   },
-  "linkLocalNetworkMessage": "Mosix'nin bilgisayarınızı bulmak ve ona bağlanmak için yerel ağ erişimine ihtiyacı var.",
+  "linkLocalNetworkMessage": "Mosix'nin diğer cihazlarınızı bulmak ve onlara bağlanmak için yerel ağ erişimine ihtiyacı var.",
   "@linkLocalNetworkMessage": {
     "description": "Explains why local network access is needed"
   },
@@ -9998,11 +10407,11 @@
   "@linkLocalNetworkAllow": {
     "description": "Button that asks for local network access again"
   },
-  "linkWifiOffTitle": "Wi-Fi'de değilsiniz",
+  "linkWifiOffTitle": "Yerel ağ algılanmadı",
   "@linkWifiOffTitle": {
     "description": "Title of the notice shown when the phone is not connected to Wi-Fi or Ethernet"
   },
-  "linkWifiOffMessage": "Bu telefonu bilgisayarınızla aynı Wi-Fi ağına bağlayın.",
+  "linkWifiOffMessage": "İki cihazı aynı ağa bağlayın veya mobil erişim noktası ya da USB üzerinden internet paylaşımını kullanın.",
   "@linkWifiOffMessage": {
     "description": "Explains that the phone must join the computer's Wi-Fi network"
   },
@@ -10015,7 +10424,7 @@
       }
     }
   },
-  "linkIssueCertificate": "{name} farklı bir güvenlik sertifikası sundu. Yalnızca o bilgisayarda Mosix'yi yeniden yüklediyseniz veya sıfırladıysanız tekrar eşleştirin.",
+  "linkIssueCertificate": "{name} farklı bir güvenlik sertifikası sundu. Yalnızca o cihazda Mosix'yi yeniden yüklediyseniz veya sıfırladıysanız tekrar eşleştirin.",
   "@linkIssueCertificate": {
     "description": "Warning when a paired computer's certificate changed",
     "placeholders": {
@@ -10251,6 +10660,25 @@
   "@recognizeClearHistoryMessage": {
     "description": "Confirmation message before clearing the identification history"
   },
+  "recognizeCloserTitle": "Yaklaşın",
+  "recognizeCloserMessage": "Müzik buradan zor duyuluyor.",
+  "recognizeCloserThanks": "Çok daha iyi. Burada kalın.",
+  "recognizeStillListening": "Hâlâ dinleniyor…",
+  "recognizeStillListeningMessage": "Bu biraz daha uzun sürüyor.",
+  "recognizeKeptMessage": "Bu sayfa açık olduğu sürece ses saklanır. Yeniden çevrimiçi olduğunuzda tekrar gönderin.",
+  "recognizeSendAgain": "Tekrar Gönder",
+  "recognizeInLibrary": "Kitaplığınızda",
+  "recognizeNotInLibrary": "Henüz kitaplığınızda değil",
+  "recognizeSaved": "Son Tanımlananlar'a kaydedildi",
+  "recognizeComputerIdleMessage": "Müziği mikrofonunuzun duyabileceği bir yerde çalın.",
+  "recognizeComputerServiceNote": "Şarkıyı bulmak için Shazam'a bir ses parmak izi gönderilir. Kayıt bilgisayarınızda kalır.",
+  "recognizeComputerListeningMessage": "Müziği bilgisayarınızın yakınında çalmaya devam ettirin.",
+  "recognizeComputerNoMatchMessage": "Müzik daha yüksekken veya şarkının başka bir yerinde tekrar deneyin.",
+  "recognizeLouderTitle": "Sesi biraz açın",
+  "recognizeLouderThanks": "Çok daha iyi. Çalmaya devam etsin.",
+  "recognizeLouderMessage": "Müziğin sesini açıp tekrar deneyin.",
+  "recognizeMicrophonePathMac": "Sistem Ayarları › Gizlilik ve Güvenlik › Mikrofon",
+  "recognizeMicrophonePathWindows": "Ayarlar › Gizlilik ve güvenlik › Mikrofon",
   "collectionSuggestionsTitle": "Önerilen şarkılar",
   "@collectionSuggestionsTitle": {
     "description": "Heading of the songs suggested below an album, single or playlist"
@@ -10271,31 +10699,31 @@
   "@collectionSuggestionsAddHere": {
     "description": "Tooltip of the button that adds a suggested song to the user's playlist shown above"
   },
-  "sectionExistingDownloads": "Existing Files",
+  "sectionExistingDownloads": "Mevcut Dosyalar",
   "@sectionExistingDownloads": {
     "description": "Files settings section header for actions on already-downloaded files"
   },
-  "reorganizeLibraryTitle": "Apply Rules to Existing Files",
+  "reorganizeLibraryTitle": "Mevcut Dosyalara Kuralları Uygula",
   "@reorganizeLibraryTitle": {
     "description": "Files settings action that moves and renames already-downloaded tracks to match the current folder and filename rules"
   },
-  "reorganizeLibrarySubtitle": "Move and rename downloads and Local Library files in your download folder so they follow the folder and filename rules above",
+  "reorganizeLibrarySubtitle": "İndirme klasörünüzdeki indirilen ve Yerel Arşiv dosyalarını yukarıdaki klasör ve dosya adı kurallarına uymaları için taşıyıp yeniden adlandırın",
   "@reorganizeLibrarySubtitle": {
     "description": "Subtitle of the apply-rules-to-existing-files action"
   },
-  "reorganizeLibraryScanning": "Checking your files…",
+  "reorganizeLibraryScanning": "Dosyalarınız kontrol ediliyor…",
   "@reorganizeLibraryScanning": {
     "description": "Shown while Mosix works out which downloaded files need to move"
   },
-  "reorganizeLibraryBusy": "Wait for active downloads to finish before reorganizing files",
+  "reorganizeLibraryBusy": "Dosyaları yeniden düzenlemeden önce etkin indirmelerin bitmesini bekleyin",
   "@reorganizeLibraryBusy": {
     "description": "Snackbar when the user tries to reorganize files while downloads are running"
   },
-  "reorganizeLibraryNothingTitle": "Already Organized",
+  "reorganizeLibraryNothingTitle": "Zaten Düzenli",
   "@reorganizeLibraryNothingTitle": {
     "description": "Dialog title when every downloaded file already follows the rules"
   },
-  "reorganizeLibraryNothingMessage": "{count, plural, =0{There are no tracks in your download folder to reorganize. Files Mosix did not download are included once the folder is added and scanned in Local Library.} =1{The track in your download folder already follows the current rules.} other{All {count} tracks in your download folder already follow the current rules.}}",
+  "reorganizeLibraryNothingMessage": "{count, plural, =0{İndirme klasörünüzde yeniden düzenlenecek parça yok. Mosix tarafından indirilmeyen dosyalar, klasörleri Yerel Arşiv'e eklenip tarandıktan sonra dahil edilir.} =1{İndirme klasörünüzdeki parça zaten geçerli kurallara uyuyor.} other{İndirme klasörünüzdeki {count} parçanın tamamı zaten geçerli kurallara uyuyor.}}",
   "@reorganizeLibraryNothingMessage": {
     "description": "Dialog message when there is nothing to move",
     "placeholders": {
@@ -10304,7 +10732,7 @@
       }
     }
   },
-  "reorganizeLibraryConfirmTitle": "Reorganize {count} {count, plural, =1{file} other{files}}?",
+  "reorganizeLibraryConfirmTitle": "{count} {count, plural, =1{dosya} other{dosya}} yeniden düzenlensin mi?",
   "@reorganizeLibraryConfirmTitle": {
     "description": "Confirmation dialog title before moving files",
     "placeholders": {
@@ -10313,15 +10741,15 @@
       }
     }
   },
-  "reorganizeLibraryConfirmMessage": "These tracks will be moved or renamed to match your current Files settings, using their tags. Lyrics (.lrc) files next to them move too, and folders left empty are removed.",
+  "reorganizeLibraryConfirmMessage": "Bu parçalar etiketleri kullanılarak mevcut Dosyalar ayarlarınıza uygun şekilde taşınacak veya yeniden adlandırılacak. Yanlarındaki şarkı sözü (.lrc) dosyaları da taşınacak ve boş kalan klasörler kaldırılacak.",
   "@reorganizeLibraryConfirmMessage": {
     "description": "Confirmation dialog body before moving files"
   },
-  "reorganizeLibraryExamples": "For example:",
+  "reorganizeLibraryExamples": "Örneğin:",
   "@reorganizeLibraryExamples": {
     "description": "Label above a few sample moves in the reorganize confirmation dialog"
   },
-  "reorganizeLibraryMoreChanges": "…and {count} more",
+  "reorganizeLibraryMoreChanges": "…ve {count} değişiklik daha",
   "@reorganizeLibraryMoreChanges": {
     "description": "Shown under the sample moves when more files will be moved",
     "placeholders": {
@@ -10330,7 +10758,7 @@
       }
     }
   },
-  "reorganizeLibraryAlreadyOrganized": "{count} {count, plural, =1{track already matches} other{tracks already match}} and will stay where {count, plural, =1{it is} other{they are}}.",
+  "reorganizeLibraryAlreadyOrganized": "{count} {count, plural, =1{parça zaten kurallara uyuyor} other{parça zaten kurallara uyuyor}} ve {count, plural, =1{bulunduğu yerde kalacak} other{bulundukları yerde kalacak}}.",
   "@reorganizeLibraryAlreadyOrganized": {
     "description": "Note in the reorganize confirmation dialog",
     "placeholders": {
@@ -10339,7 +10767,7 @@
       }
     }
   },
-  "reorganizeLibraryOutsideFolder": "{count} {count, plural, =1{track is} other{tracks are}} stored outside the current download folder and will be left alone.",
+  "reorganizeLibraryOutsideFolder": "{count} {count, plural, =1{parça} other{parça}} mevcut indirme klasörünün dışında saklanıyor ve olduğu gibi bırakılacak.",
   "@reorganizeLibraryOutsideFolder": {
     "description": "Note in the reorganize confirmation dialog",
     "placeholders": {
@@ -10348,7 +10776,7 @@
       }
     }
   },
-  "reorganizeLibraryMissing": "{count} {count, plural, =1{file} other{files}} could not be found and will be skipped.",
+  "reorganizeLibraryMissing": "{count} {count, plural, =1{dosya} other{dosya}} bulunamadı ve atlanacak.",
   "@reorganizeLibraryMissing": {
     "description": "Note in the reorganize confirmation dialog",
     "placeholders": {
@@ -10357,7 +10785,7 @@
       }
     }
   },
-  "reorganizeLibraryUntagged": "{count} {count, plural, =1{file has} other{files have}} no artist tag and will be left alone.",
+  "reorganizeLibraryUntagged": "{count} {count, plural, =1{dosyanın} other{dosyanın}} sanatçı etiketi yok ve olduğu gibi bırakılacak.",
   "@reorganizeLibraryUntagged": {
     "description": "Note in the reorganize confirmation dialog about scanned files without tags",
     "placeholders": {
@@ -10366,31 +10794,31 @@
       }
     }
   },
-  "reorganizeLibraryScanHint": "Files Mosix did not download are only included after their folder is added and scanned in Local Library.",
+  "reorganizeLibraryScanHint": "Mosix'nin indirmediği dosyalar, yalnızca klasörleri Yerel Arşiv'e eklenip tarandıktan sonra dahil edilir.",
   "@reorganizeLibraryScanHint": {
     "description": "Hint in the reorganize confirmation dialog about which files are covered"
   },
-  "reorganizeLibraryKeepsPlaylistFolders": "Your folder rule uses the playlist name, which Mosix doesn't keep for past downloads, so files stay in their current folder and are only renamed.",
+  "reorganizeLibraryKeepsPlaylistFolders": "Klasör kuralınız çalma listesi adını kullanıyor, ancak Mosix eski indirmelerin hangi listeden geldiğini saklamıyor. Bu nedenle dosyalar geçerli klasörlerinde kalacak, yalnızca yeniden adlandırılacak.",
   "@reorganizeLibraryKeepsPlaylistFolders": {
     "description": "Warning in the reorganize confirmation dialog when the folder rule depends on the playlist"
   },
-  "reorganizeLibraryDropsPlaylistFolders": "Mosix doesn't keep which playlist a past download came from, so tracks inside playlist folders will be moved out of them.",
+  "reorganizeLibraryDropsPlaylistFolders": "Mosix geçmişte indirilen parçaların hangi çalma listesinden geldiğini saklamadığından, çalma listesi klasörlerindeki parçalar bu klasörlerin dışına taşınacak.",
   "@reorganizeLibraryDropsPlaylistFolders": {
     "description": "Warning in the reorganize confirmation dialog when playlist folders are enabled"
   },
-  "reorganizeLibrarySafNote": "Your download folder was picked through Android's folder picker, so each file is copied to its new place and then removed. This can take a while for a large library.",
+  "reorganizeLibrarySafNote": "İndirme klasörünüz Android'in klasör seçicisiyle belirlendiğinden her dosya önce yeni konumuna kopyalanıp ardından eski konumundan silinir. Büyük arşivlerde bu işlem zaman alabilir.",
   "@reorganizeLibrarySafNote": {
     "description": "Note in the reorganize confirmation dialog in Android SAF storage mode"
   },
-  "reorganizeLibraryConfirmAction": "Move Files",
+  "reorganizeLibraryConfirmAction": "Dosyaları Taşı",
   "@reorganizeLibraryConfirmAction": {
     "description": "Confirm button of the reorganize dialog"
   },
-  "reorganizeLibraryMoving": "Moving files",
+  "reorganizeLibraryMoving": "Dosyalar taşınıyor",
   "@reorganizeLibraryMoving": {
     "description": "Title of the progress dialog while files are moved"
   },
-  "reorganizeLibraryDone": "Moved {moved} of {total} {total, plural, =1{file} other{files}}",
+  "reorganizeLibraryDone": "{total} {total, plural, =1{dosyadan} other{dosyadan}} {moved} tanesi taşındı",
   "@reorganizeLibraryDone": {
     "description": "Snackbar after reorganizing files",
     "placeholders": {
@@ -10402,7 +10830,7 @@
       }
     }
   },
-  "reorganizeLibraryDoneWithFailures": "Moved {moved} of {total} {total, plural, =1{file} other{files}} · {failed} failed",
+  "reorganizeLibraryDoneWithFailures": "{total} {total, plural, =1{dosyadan} other{dosyadan}} {moved} tanesi taşındı · {failed} başarısız",
   "@reorganizeLibraryDoneWithFailures": {
     "description": "Snackbar after reorganizing files when some moves failed",
     "placeholders": {
@@ -10417,7 +10845,7 @@
       }
     }
   },
-  "reorganizeLibraryFailed": "Couldn't reorganize your files: {error}",
+  "reorganizeLibraryFailed": "Dosyalar yeniden düzenlenemedi: {error}",
   "@reorganizeLibraryFailed": {
     "description": "Snackbar when planning or applying the reorganization fails",
     "placeholders": {
@@ -10425,5 +10853,702 @@
         "type": "String"
       }
     }
-  }
+  },
+  "onboardingWelcomeTitle": "Mosix’ye\nhoş geldin",
+  "onboardingWelcomeMessage": "Müziğini hazırlayalım.",
+  "onboardingLanguageTitle": "Dilini seç",
+  "onboardingLanguageMessage": "Daha sonra Ayarlar’dan değiştirebilirsin.",
+  "onboardingPermissionsTitle": "{count, plural, =1{Yalnızca bir izin} =2{Yalnızca iki izin} other{Yalnızca üç izin}}",
+  "onboardingPermissionsMessage": "İzin vermek için bir bilete dokun.",
+  "onboardingTicketStorageNote": "Şarkıları telefona kaydet",
+  "onboardingTicketNotifications": "Bildirimler",
+  "onboardingTicketNotificationsNote": "Şarkı hazır olunca öğren",
+  "onboardingTicketNearbyNote": "Bilgisayarını veya TV’ni bul",
+  "onboardingTicketAllowed": "İzin verildi",
+  "onboardingFolderTitle": "Müziğine\nbir yuva ver",
+  "onboardingFolderMessage": "Buradaki şarkılar Kitaplığına eklenir.",
+  "onboardingFolderChosen": "Yeni şarkılar buraya gelir",
+  "onboardingExtensionsTitle": "İhtiyacın\nolanı ekle",
+  "onboardingExtensionsMessage": "Eklentiler arama, kaynak ve şarkı sözü getirir. {tab} bölümünden ekle.",
+  "onboardingExtensionSongInfo": "Şarkı bilgisi",
+  "onboardingExtensionSources": "Kaynaklar",
+  "onboardingFindTitle": "Bir şarkı\nbul",
+  "onboardingFindMessage": "Bir ad yaz ya da bağlantı yapıştır.",
+  "onboardingFindHint": "Şarkı veya bağlantı",
+  "onboardingSaveTitle": "Kaydet,\nher yerde dinle",
+  "onboardingSaveMessage": "Kaliteyi seç. İnternetsiz de çalar.",
+  "onboardingQualitySmall": "Küçük",
+  "onboardingPlaysOffline": "Çevrimdışı çalar",
+  "onboardingLibraryTitle": "Hepsi\nburada",
+  "onboardingLibraryMessage": "Şarkılar, albümler, sanatçılar ve çalma listeleri.",
+  "onboardingSongCount": "{count, plural, other{{count} şarkı}}",
+  "onboardingLookTitle": "Sana özel\nolsun",
+  "onboardingLookMessage": "Bir renk seç. Tüm uygulama ona uyar.",
+  "onboardingReadyTitle": "Sen hazırsan\nbaşlayalım",
+  "onboardingReadyMessage": "Her şey hazır.",
+  "onboardingOpenApp": "Mosix’yi aç",
+  "onboardingSkip": "Atla",
+  "onboardingFolderChange": "Değiştir",
+  "onboardingFolderDropHint": "Ya da bu pencereye bir klasör bırak.",
+  "onboardingFolderDrop": "Buraya bırak",
+  "onboardingFolderJoins": "Kitaplığına eklenir",
+  "onboardingFolderReady": "Şarkıların için hazır",
+  "onboardingFolderSongs": "{count, plural, other{{count} şarkı bulundu}}",
+  "onboardingSampleFolder": "Albümlerim",
+  "onboardingExtensionSearchNote": "Şarkı, albüm ve sanatçı bulur",
+  "onboardingExtensionSongInfoNote": "Adlar, kapaklar ve yıllar",
+  "onboardingExtensionSourcesNote": "Şarkının geldiği yer",
+  "onboardingExtensionLyricsNote": "Şarkıyı izleyen sözler",
+  "onboardingQualityHiResNote": "24 bit",
+  "onboardingQualityLosslessNote": "CD kalitesi",
+  "onboardingQualitySmallNote": "Daha çok sığar",
+  "onboardingKeyboardTitle": "Klavyeden\nçal",
+  "onboardingKeyboardMessage": "Boşluk tuşu çalar ve duraklatır. {key} basılıyken oklar şarkıyı ya da sesi değiştirir.",
+  "onboardingVolume": "Ses %{percent}",
+  "radioTitle": "Canlı radyo",
+  "podcastTitle": "Podcast’ler",
+  "audiobookTitle": "Sesli kitaplar",
+  "searchGetExtensions": "Eklenti al",
+  "homeNothingYetMessage": "Kitaplığına eklediğin veya çaldığın şarkılar burada görünür.",
+  "homeFirstTitle": "Müziğin burada başlıyor",
+  "homeFirstWayPhone": "Bu telefondaki şarkılar",
+  "homeFirstWayTablet": "Bu tabletteki şarkılar",
+  "homeFirstWayExtensions": "Eklentiyle arama",
+  "homeFirstWaySearch": "Şarkı ara",
+  "homeFirstWayComputer": "Bilgisayarındaki şarkılar",
+  "homeFirstWayServer": "Sunucundaki veya NAS’ındaki şarkılar",
+  "homeFirstWayThisComputer": "Bu bilgisayardaki şarkılar",
+  "homeFirstWayDevices": "Diğer cihazlarındaki şarkılar",
+  "homeFirstWayPlaylist": "Çalma listesi dosyası (M3U, CSV)",
+  "homeFirstAddFolder": "Klasör ekle",
+  "homeFirstPlayRadio": "Radyo çal",
+  "homeFirstFindSong": "Şarkı bul",
+  "homeFirstPlayedSong": "İlk şarkın",
+  "homeFirstPlayedStation": "İlk istasyonun",
+  "homeFirstPlayedPodcast": "İlk podcast’in",
+  "homeFirstPlayedBook": "İlk sesli kitabın",
+  "homeFirstTitleByArtist": "{title}, {artist}",
+  "homeFirstFillingUp": "Ana sayfan doluyor",
+  "homeFirstFilled": "{count}/{total}",
+  "homeFirstSongs": "{count, plural, other{{count} şarkı}}",
+  "homeFirstAddingFolder": "{folder} klasörün ekleniyor",
+  "homeFirstFromFolder": "{folder} klasöründen",
+  "homeFirstNoSongs": "{folder} klasöründe şarkı yok",
+  "homeFirstStartListening": "Dinlemeye başla",
+  "homeFirstAdding": "{count, plural, other{{count} şarkı ekleniyor}}",
+  "homeFirstAdded": "{count, plural, other{{count} şarkı eklendi}}",
+  "listeningStatsHoursMinutes": "{hours} sa {minutes} dk",
+  "listeningStatsChart": "Dinleme süresi",
+  "listeningStatsLastDays": "Son {days} gün",
+  "listeningStatsThisYear": "Bu yıl",
+  "listeningStatsSame": "Öncekiyle hemen hemen aynı",
+  "listeningStatsMoreDays": "Önceki {days} günden {time} daha fazla",
+  "listeningStatsLessDays": "Önceki {days} günden {time} daha az",
+  "listeningStatsMoreMonth": "Önceki aydan {time} daha fazla",
+  "listeningStatsLessMonth": "Önceki aydan {time} daha az",
+  "listeningStatsMoreMonthSoFar": "Geçen ayın bu gününe kadar olandan {time} daha fazla",
+  "listeningStatsLessMonthSoFar": "Geçen ayın bu gününe kadar olandan {time} daha az",
+  "listeningStatsMoreYear": "Önceki yıldan {time} daha fazla",
+  "listeningStatsLessYear": "Önceki yıldan {time} daha az",
+  "listeningStatsMoreYearSoFar": "Geçen yılın bu gününe kadar olandan {time} daha fazla",
+  "listeningStatsLessYearSoFar": "Geçen yılın bu gününe kadar olandan {time} daha az",
+  "listeningStatsNoMusic": "Müzik yok",
+  "listeningStatsMostly": "En çok: {title}, {artist}",
+  "listeningStatsFirstDay": "İlk günün",
+  "listeningStatsSeeMonth": "{month} ayını gör",
+  "listeningStatsWholePeriod": "Tüm dönemi göster",
+  "listeningStatsEarlier": "Önceki",
+  "listeningStatsLater": "Sonraki",
+  "listeningStatsShowLess": "Daha az göster",
+  "listeningStatsFirstBar": "Bir şarkı çal, bugün ilk çubuğunu alsın.",
+  "listeningStatsTurnOnHint": "Aç, bundan sonra çaldıkların burada görünsün.",
+  "listeningStatsTurnOn": "Kaydı aç",
+  "listeningStatsRange": "{from} - {to}",
+  "listeningStatsRangeToday": "{from} - bugün",
+  "listeningStatsPlaysOnDays": "{days, plural, =1{1 günde} other{{days} günde}} {plays, plural, =1{1 çalma} other{{plays} çalma}}",
+  "listeningStatsPlayToday": "Bugünü çal",
+  "listeningStatsPlayDay": "Bu günü çal",
+  "listeningStatsPlayDays": "Bu günleri çal",
+  "listeningStatsPlayMonth": "{month} ayını çal",
+  "listeningStatsPlayMonths": "Bu ayları çal",
+  "listeningStatsRewindHint": "Yılını bir hikâye olarak çal",
+  "listeningStatsRecordShort": "Yalnızca bu cihazda saklanır. Bir şarkı 30 saniye sonra sayılır.",
+  "linkPairFindTitle": "Diğer cihazınızı\nbulun",
+  "linkPairFindMessage": "Aynı yerel ağdaki iki cihazda da Mosix’yi açın.",
+  "linkPairTapDevice": "Bağlamak için bir cihaza dokunun.",
+  "linkPairFailedTitle": "Bu sefer\nolmadı",
+  "linkPairAskingTitle": "Bir\nsaniye",
+  "linkPairCompareTitle": "Kod ikisinde\nde aynı mı?",
+  "linkPairCompareDiffers": "Aynı değil",
+  "linkPairWaitingTitle": "Neredeyse\ntamam",
+  "linkPairDeniedTitle": "İzin\nverilmedi",
+  "linkPairDiffersTitle": "İyi ki\nbaktınız",
+  "linkPairDiffersMessage": "Başka kod, başka cihaz demek. Hiçbir şey paylaşılmadı.",
+  "linkPairPinTitle": "Oradaki PIN’i\nyazın",
+  "linkPairPinWrongTitle": "Bu\ndeğil",
+  "linkPairConnectedTitle": "Bağlandınız",
+  "linkPairSongs": "{count, plural, other{{count} şarkı Kitaplığınıza ekleniyor.}}",
+  "linkConnectDevice": "Cihaz bağla",
+  "linkConnectDeviceSubtitle": "Bilgisayar, telefon veya tablet",
+  "linkDevicePlaying": "Çalıyor",
+  "linkDevicePaused": "Duraklatıldı",
+  "linkDeviceTapToPlay": "Burada çalmak için dokunun",
+  "linkDeviceKindComputer": "Bilgisayar",
+  "linkDeviceKindPhone": "Telefon",
+  "linkErrorCodeExpired": "Bu kod artık geçerli değil. Diğer cihazda yeni bir kod gösterin ve onu tarayın.",
+  "linkErrorHostOutdated": "Eşleştirme için diğer cihazda Mosix’nin güncel sürümü gerekli. Orada güncelleyin, sonra tekrar deneyin.",
+  "linkPairCompareAsking": "{name} cihazına soruluyor...",
+  "linkPairCompareMatch": "Kodlar aynı",
+  "linkPairCompareMessage": "{name} cihazında da bu kodun göründüğünü kontrol edin, sonra orada bu telefona izin verin.",
+  "linkPairCompareWaiting": "Şimdi {name} cihazında bu telefona izin verin.",
+  "linkPairRequestCancelled": "İstek iptal edildi.",
+  "linkPairRequestDenied": "Diğer cihaz isteği reddetti.",
+  "linkPairRequestExpired": "İsteğin süresi doldu. Tekrar deneyin.",
+  "linkPairUncompared": "{name} bu telefonu sormadan kabul etti, bu yüzden kod karşılaştırılmadı. Yalnızca orada \"Bu ağa güven\" açıksa eşleştirin.",
+  "linkPairUsePin": "PIN kullan",
+  "linkPairedWithoutLibrary": "{name} ile eşleştirildi. Şarkıları Kitaplıkta gizli kalır.",
+  "linkPlayTogether": "Birlikte çal",
+  "linkScanCode": "Kodu tara",
+  "linkScanFailed": "Tarayıcı açılmadı. Tekrar deneyin veya PIN ile eşleştirin.",
+  "linkScanPermission": "Mosix kamerayı kullanamıyor. Sistem ayarlarından izin verin veya PIN ile eşleştirin.",
+  "linkScanUnknown": "Bu bir eşleştirme kodu değil ya da Mosix’nin başka bir sürümünden geliyor.",
+  "linkScanHint": "Kamerayı Mosix’nin diğer cihazda gösterdiği koda tutun",
+  "upNextSongCount": "{count} şarkı",
+  "upNextEndsAt": "{songs}, bitiş {time}",
+  "upNextStopsAt": "{songs}, duruş {time}",
+  "upNextThenRepeats": "{songs}, sonra baştan",
+  "upNextThenSimilar": "{songs}, sonra benzer şarkılar",
+  "upNextLastSong": "Son şarkı",
+  "upNextLastSongEndsAt": "Son şarkı, bitiş {time}",
+  "upNextMusicStopsAt": "Müziğin duracağı saat: {time}",
+  "upNextPlaysAt": "Çalacağı saat: {time}",
+  "upNextStartsIn": "{time} sonra",
+  "upNextSwipeHint": "Sırada ne olduğunu görmek için yukarı kaydırın",
+  "upNextPlayed": "Çalınanlar",
+  "upNextHidePlayed": "Gizle",
+  "upNextEmptyTitle": "Bu şarkıdan sonra bir şey yok",
+  "upNextEmptyMessage": "Şarkı bitince müzik durur.",
+  "upNextSimilarFollow": "Benzer şarkılar devam eder",
+  "upNextSimilarAfterLast": "Son şarkıdan sonra benzer şarkılar",
+  "upNextSimilarWaits": "Sıra tekrarlanırken bekler",
+  "upNextRemoved": "{title} kaldırıldı",
+  "upNextMovedNext": "Sırada {title} var",
+  "songSound": "Ses",
+  "songAbout": "Hakkında",
+  "songFile": "Dosya",
+  "songChecking": "Denetleniyor…",
+  "songChecked": "Denetlendi",
+  "songCheckAgain": "Yeniden denetle",
+  "songReaches": "{frequency} değerine kadar",
+  "songNothingAbove": "{frequency} üstünde ses yok",
+  "songNothingAboveReason": "Düşük bit hızları ve eski kayıtlar böyle duyulur.",
+  "songNormalFor": "{format} için normal",
+  "songLeavesOut": "{format}, {frequency} üstündeki sesleri atar.",
+  "songLoudness": "Ses yüksekliği",
+  "songDynamicRange": "Dinamik aralık",
+  "songHighestPeak": "En yüksek tepe",
+  "songNoClipping": "Yok",
+  "songClippedSamples": "{count, plural, =1{1 örnek} other{{count} örnek}}",
+  "songTruePeak": "True Peak",
+  "songAverageLevel": "Ortalama düzey (RMS)",
+  "songHighestSound": "En tiz ses",
+  "songHighestPossible": "Olabilecek en yüksek",
+  "songChannelPeaks": "Kanal başına tepe",
+  "songBitsInUse": "Kullanılan bit",
+  "songNumberOfTotal": "{number} / {total}",
+  "songIntact": "Sağlam",
+  "songMatchesChecksum": "Sağlama toplamıyla eşleşiyor",
+  "songAllNumbers": "Tüm sayılar",
+  "songFewerNumbers": "Daha az sayı",
+  "songSavePicture": "Resmi kaydet",
+  "songCompare": "Karşılaştır",
+  "songLyricsLookHint": "Mosix çevrimiçi arayabilir.",
+  "songLyricsLook": "Çevrimiçi ara",
+  "songLooking": "Aranıyor…",
+  "songNoWords": "Bu şarkının sözü yok.",
+  "songLyricsGone": "Şarkı sözleri dosyanın içindeydi",
+  "songLyricsGoneHint": "Dosyayla birlikte geri gelir ya da çevrimiçi arayın.",
+  "songLyricsInFile": "Dosyada",
+  "songLyricsSave": "Dosyaya kaydet",
+  "songPlaceOfTotal": "Şarkı {number} / {total}",
+  "songPlace": "Şarkı {number}",
+  "songTempo": "Tempo",
+  "songMissing": "Eksik: {details}",
+  "songFindDetails": "Bul",
+  "songDetailsAdded": "Bilgiler eklendi",
+  "songCopied": "Kopyalandı",
+  "songDownloadedFrom": "İndirildiği yer",
+  "songPageOnline": "Şarkının çevrimiçi sayfası",
+  "songFileGone": "Dosya artık burada değil",
+  "songFileGoneHint": "Taşınmış ya da silinmiş. Kapaktaki düğme onu yeniden indirir.",
+  "songDownloadingAgain": "Yeniden indiriliyor",
+  "songDownloadingAgainHint": "Bitince Kitaplığındaki yerini alır.",
+  "linkHideDisconnectedNeedsSongs": "Bunu kullanmak için \"Eşleştirilmiş cihazların şarkılarını göster\" seçeneğini açın.",
+  "linkForgotten": "{name} unutuldu",
+  "linkFileChangesUnavailable": "{name} cihazındaki şarkılar bu telefondan değiştirilemez.",
+  "linkFileJobNotAllowed": "İzin verilmiyor",
+  "dialogClose": "Kapat",
+  "selectionButtonLinkSend": "Eşleştirilmiş cihaza gönder",
+  "linkPartSharing": "Paylaşım ve senkronizasyon",
+  "linkPartSharingHint": "Gösterilecek ve paylaşılacak şarkılar ile senkronize kalacaklar",
+  "linkPartTheirSongs": "Diğer cihazlardaki şarkılar",
+  "linkPartYourSongs": "Diğer cihazlarda sizin şarkılarınız",
+  "linkPartKeepInSync": "Senkronize tut",
+  "linkShowComputerSongsHint": "Kapattığınızda bağlantı ve kaydedilen şarkılar kalır",
+  "linkDeviceKindBrowser": "Web tarayıcısı",
+  "linkDeviceKindSpeaker": "Hoparlör",
+  "linkDeviceKindCast": "Cast cihazı",
+  "linkDeviceUnnamed": "Adsız cihaz",
+  "linkDeviceCannotPlay": "Şu anda çalamıyor",
+  "linkDeviceMoveFailed": "Oynatma {name} cihazına taşınamadı.",
+  "linkDeviceWhyUpdate": "Uygulama güncellenmeli",
+  "linkDeviceWhyNotAllowed": "Denetime izin vermiyor",
+  "linkDeviceWhyOffHere": "{name} çalmasına izin vermiyor",
+  "linkDeviceWhyTogether": "Şu anda birlikte çalıyor",
+  "linkDeviceMoveWaiting": "Başlaması bekleniyor",
+  "linkDeviceMoveNoAnswer": "{name} yanıt vermedi, oynatma olduğu yerde kaldı.",
+  "linkDeviceMoveRefused": "{name} buna izin vermiyor. {name} cihazındaki Mosix Link'ten izin verilebilir.",
+  "linkDeviceMoveSourceRefused": "{name}, müziğinin taşınmasına izin vermiyor. {name} cihazındaki Mosix Link'ten izin verilebilir.",
+  "linkDeviceMoveLocked": "{name} cihazının kuyruğu kilitli, bu yüzden hiçbir şey taşınmadı.",
+  "linkDeviceMoveAway": "{name} şu anda bağlı değil.",
+  "linkDeviceTakesOver": "{name} cihazından devralır",
+  "linkDeviceMoveBusy": "Oynatma hâlâ başka bir cihaza taşınıyor. Biraz sonra tekrar deneyin.",
+  "linkDeviceMoveNothing": "Taşınacak bir şey çalmıyor.",
+  "linkDeviceMoveSkipped": "{count, plural, other{{name} üzerinde çalıyor. {count} şarkı orada olmadığı için atlandı.}}",
+  "linkPlayTogetherSubtitle": "Bu telefon ve {name}",
+  "linkDesktopPlayTogetherSubtitle": "Bu bilgisayar ve {name}",
+  "linkPlayTogetherTiming": "Telefonun zamanlaması",
+  "linkPlayTogetherEarlier": "Daha erken",
+  "linkPlayTogetherLater": "Daha geç",
+  "linkPlayTogetherTimingHint": "Bu telefonun sesi, örneğin Bluetooth'ta olduğu gibi geç geliyorsa daha erkene alın",
+  "linkPlayTogetherFailed": "{name} ile birlikte çalınamadı",
+  "linkPlayTogetherNeedsUpdate": "Birlikte çalmak için {name} cihazında Mosix'yi güncelleyin",
+  "linkRefusedPlayer": "{name}, oynatıcısının bu cihazdan denetlenmesine izin vermiyor. {name} cihazındaki Mosix Link'ten izin verebilirsiniz.",
+  "linkRefusedCatalog": "{name}, Kitaplığına bu cihazdan göz atılmasına izin vermiyor. {name} cihazındaki Mosix Link'ten izin verebilirsiniz.",
+  "linkRefusedStream": "{name}, şarkılarının bu cihazda çalınmasına izin vermiyor. {name} cihazındaki Mosix Link'ten izin verebilirsiniz.",
+  "linkRefusedTransfers": "{name}, bu cihazın şarkı kopyalamasına izin vermiyor. {name} cihazındaki Mosix Link'ten izin verebilirsiniz.",
+  "linkRefusedCollections": "{name}, bu cihazın çalma listelerini, sevilen şarkıları ve geçmişi senkronize etmesine izin vermiyor. {name} cihazındaki Mosix Link'ten izin verebilirsiniz.",
+  "linkRefusedSettings": "{name}, bu cihazın ayarları senkronize etmesine izin vermiyor. {name} cihazındaki Mosix Link'ten izin verebilirsiniz.",
+  "linkRefusedFiles": "{name}, dosyalarının bu cihazdan değiştirilmesine veya silinmesine izin vermiyor. {name} cihazındaki Mosix Link'ten izin verebilirsiniz.",
+  "linkRefusedOther": "{name}, bu cihazın bunu yapmasına izin vermiyor. {name} cihazındaki Mosix Link'ten izin verebilirsiniz.",
+  "linkRefusedHereTransfers": "Bu cihaz, {name} cihazının buraya şarkı kopyalamasına izin vermiyor. Mosix Link'te {name} sayfasından izin verebilirsiniz.",
+  "linkRefusedHereOther": "Bu cihaz, {name} cihazının bunu yapmasına izin vermiyor. Mosix Link'te {name} sayfasından izin verebilirsiniz.",
+  "linkKeepOnPhone": "Bu telefonda tut",
+  "linkKeepOnPhoneStop": "Artık bu telefonda tutma",
+  "linkKeptOnPhone": "Bu telefonda tutuluyor",
+  "homeLinkConnectedTo": "{name} cihazına bağlı",
+  "homeLinkConnectedDevices": "{count, plural, other{{count} cihaza bağlı}}",
+  "homeSectionLink": "Bağlı cihaz",
+  "homeSectionAboutLink": "Bu cihaza başka bir cihaz bağlıyken görünür",
+  "linkPermissionsIntro": "{name} cihazının burada yapabilecekleri. Değişiklikler, cihaz bağlıyken bile hemen geçerli olur.",
+  "linkPermissionsLimited": "Sınırlı erişim",
+  "linkPermissionsSubsonicOnly": "Subsonic uygulaması yalnızca buradaki müziğe erişir. Oynatıcıyı denetleme, şarkı kopyalama ve senkronizasyon yalnızca Mosix uygulamasında kullanılabilir.",
+  "linkPermissionsSectionPlayback": "Oynatma",
+  "linkPermissionsSectionLibrary": "Kitaplık",
+  "linkPermissionsSectionSync": "Senkronizasyon",
+  "linkPermissionsSectionFiles": "Dosyalar",
+  "linkPermissionPlayerTitle": "Oynatıcıyı denetle",
+  "linkPermissionPlayerSubtitle": "Burada ne çaldığını görme, çalma, duraklatma, atlama, kuyruğu değiştirme ve birlikte çalma",
+  "linkPermissionPlayQueueTitle": "Çalma kuyruğunu hatırla",
+  "linkPermissionPlayQueueSubtitle": "Uygulamanın kaldığı yeri kaydetme ve oradan devam etme",
+  "linkPermissionCatalogTitle": "Kitaplığa göz at",
+  "linkPermissionCatalogSubtitle": "Buradaki şarkılara kapakları ve sözleriyle birlikte göz atma ve arama yapma",
+  "linkPermissionStreamTitle": "Şarkıları çal",
+  "linkPermissionStreamSubtitle": "Buradaki şarkıları çalma ve indirme",
+  "linkPermissionCatalogDeviceSubtitle": "Buradaki şarkılara kapakları ve sözleriyle birlikte göz atma ve arama yapma. Kapatılırsa, yeniden açılana kadar cihazın kendi şarkıları da bu bilgisayarın Kitaplığından çıkar",
+  "linkPermissionStreamDeviceSubtitle": "Buradaki şarkıları çalma ve indirme. Kapatılırsa, yeniden açılana kadar cihazın kendi şarkıları da bu bilgisayarın Kitaplığından çıkar",
+  "linkPermissionTransfersTitle": "Şarkı kopyala",
+  "linkPermissionTransfersSubtitle": "Cihazlar arasında şarkı kopyalama, kendi şarkılarını burada gösterme ve indirilecek ya da açılacak bağlantıları buraya gönderme",
+  "linkPermissionTransfersPhoneSubtitle": "Cihazlar arasında şarkı kopyalama ve kendi şarkılarını burada gösterme",
+  "linkPermissionCollectionsTitle": "Çalma listeleri, sevilenler ve geçmiş",
+  "linkPermissionCollectionsSubtitle": "Çalma listelerini, sevilen şarkıları, favori sanatçıları ve dinleme geçmişini iki cihazda da aynı tutma",
+  "linkPermissionCollectionsAppSubtitle": "Çalma listelerini ve sevilen şarkıları görme ve değiştirme, çalınanları kaydetme",
+  "linkPermissionSettingsTitle": "Profil ve ayarlar",
+  "linkPermissionSettingsSubtitle": "Ad, fotoğraf, ses ve uygulama ayarlarını iki cihazda da aynı tutma",
+  "linkPermissionFilesTitle": "Dosyaları değiştir ve sil",
+  "linkPermissionFilesSubtitle": "Buradaki şarkı dosyalarının etiketlerini düzenleme, dosyaları dönüştürme, yeniden adlandırma ve silme",
+  "linkPermissionNeeds": "Önce \"{name}\" seçeneğini açın",
+  "linkComputerPermissionsTitle": "{name} neler yapabilir",
+  "linkComputerPermissionsSubtitle": "Bu telefonda neler yapabileceğini seçin",
+  "linkComputerPermissionsIntro": "{name} cihazının bu telefonda yapabilecekleri. Değişiklikler, cihaz bağlıyken bile hemen geçerli olur. Mosix Link sayfasındaki seçenekler geçerliliğini korur.",
+  "linkComputerPermissionsSectionSongs": "Bu telefondaki şarkılar",
+  "linkComputerPermissionsUnreadable": "{name} için yapılan seçimler okunamadı, bu yüzden bu telefonda hiçbir şey yapamaz. Seçimleri aşağıda yeniden yapın.",
+  "linkComputerPermissionsNotSaved": "Değişiklik kaydedilmedi. {name} için önceki izinler geçerli.",
+  "linkComputerPermissionPlayerTitle": "Bu telefonun oynatıcısını denetle",
+  "linkComputerPermissionPlayerSubtitle": "{name} cihazından burada çalma, duraklatma, atlama ve kuyruğu değiştirme",
+  "linkComputerPermissionRelayTitle": "Diğer telefonlar müziği taşıyabilsin",
+  "linkComputerPermissionRelaySubtitle": "{name} cihazına bağlı telefonlar bu telefonun oynatıcısını denetleyebilir, burada çalanı devralabilir ve buraya müzik taşıyabilir",
+  "linkPermissionRelaySubtitle": "Bağlı diğer telefonlar bu telefonun oynatıcısını denetleyebilir, burada çalanı devralabilir ve buraya müzik taşıyabilir",
+  "linkComputerPermissionCatalogTitle": "Bu telefondaki şarkıları göster",
+  "linkComputerPermissionCatalogSubtitle": "Bu telefondaki şarkıları sözleriyle birlikte {name} cihazının Kitaplığında listeleme",
+  "linkComputerPermissionStreamTitle": "Bu telefondaki şarkıları çal",
+  "linkComputerPermissionStreamSubtitle": "Orada çalınan şarkıyı {name} cihazına gönderme",
+  "linkComputerPermissionFilesTitle": "Bu telefondaki şarkıları sil",
+  "linkComputerPermissionFilesSubtitle": "Bu telefondaki şarkıları {name} cihazından silme",
+  "linkComputerPermissionTransfersTitle": "Buraya şarkı ve bağlantı gönder",
+  "linkComputerPermissionTransfersSubtitle": "{name} cihazındaki şarkıları bu telefona kaydetme ve gönderdiği bağlantıları açma",
+  "linkComputerPermissionCollectionsSubtitle": "Çalma listelerini, sevilen şarkıları, favori sanatçıları ve dinleme geçmişini bu telefonda ve {name} cihazında aynı tutma",
+  "linkComputerPermissionSettingsSubtitle": "Ad, fotoğraf, ses ve uygulama ayarlarını bu telefonda ve {name} cihazında aynı tutma",
+  "linkDesktopPairScan": "Ya da eşleştirmek istediğiniz telefonda Mosix Link'teki \"Kodu tara\" seçeneğine dokunun.",
+  "linkDesktopPairQrLabel": "Taranacak eşleştirme kodu",
+  "linkPhoneQueueChanged": "{name} cihazındaki kuyruk değişti. Tekrar deneyin.",
+  "linkPhoneNoAnswer": "{name} henüz yanıt vermedi",
+  "linkPhoneRefused": "{name} bu değişikliği yapamadı",
+  "linkPhoneAway": "{name} bağlı değil",
+  "linkPhoneSongsMissing": "{name} cihazında bulunamadı: {titles}",
+  "linkDesktopPhoneChosen": "Burada seçtiklerinizi çalar",
+  "linkDesktopPhoneMayNotPlay": "Bu telefonda çalmak için \"Oynatıcıyı denetle\" iznini açın",
+  "linkDesktopPhoneAwayWaiting": "Bağlı değil. Seçiminiz bekliyor",
+  "linkDesktopPhoneNoAnswerWaiting": "Henüz yanıt vermedi. Seçiminiz bekliyor",
+  "linkDesktopContinueHere": "Şarkıya burada devam et",
+  "linkDesktopTryAgain": "Tekrar dene",
+  "linkDesktopPlayHere": "Burada çal",
+  "linkCompressUploadsTitle": "Kayıpsız şarkıları küçülterek gönder",
+  "linkCompressUploadsSubtitle": "FLAC, ALAC, WAV ve AIFF şarkılar bilgisayara AAC 256 kbps kopyalar olarak gider: ses kalitesinden biraz ödün vererek daha küçük dosyalar ve daha az veri. Bu telefon şarkıyı dönüştürürken çalmaya başlaması daha uzun sürebilir",
+  "linkShowComputerSongsTitle": "Eşleştirilmiş cihazların şarkılarını göster",
+  "linkShowComputerSongsSubtitle": "Mosix Link bağlantısını kesmeden eşleştirilmiş cihazların şarkılarını gizleyin. Bu telefona kaydedilen şarkılar Kitaplıkta kalır.",
+  "linkHideDisconnectedTitle": "Bağlı değilken şarkıları gizle",
+  "linkHideDisconnectedSubtitle": "Eşleştirilmiş bir cihazın şarkıları, cihaz bağlı değilken Kitaplıktan çıkar ve bağlandığında geri gelir",
+  "linkSyncLibraryTitle": "Çalma listesi ve favori senkronizasyonu",
+  "linkSyncLibrarySubtitle": "Çalma listeleri, sevilen şarkılar, istek listesi, favori sanatçılar ve dinleme geçmişi için her zaman açık",
+  "linkSyncSoundTitle": "Ses ayarlarını senkronize et",
+  "linkSyncSoundSubtitle": "Ekolayzer ön ayarları, normalizasyon düzeyi ve mix geçişleri",
+  "linkSyncProfileTitle": "Profili senkronize et",
+  "linkSyncProfileSubtitle": "Adınız ve fotoğrafınız",
+  "linkSyncSettingsTitle": "Ayarları senkronize et",
+  "linkSyncSettingsSubtitle": "Dil, şarkı sözü çevirisi, atlama düğmeleri ve otomatik oynatma; ekran, depolama ve ses çıkışı hariç",
+  "linkTransfersReasonForbidden": "{name} cihazında izin verilmiyor",
+  "linkTransfersReasonForbiddenHere": "Bu cihazda izin verilmiyor",
+  "linkTransfersWaitingForConnection": "Bağlantı bekleniyor",
+  "linkTransfersReasonNoSpace": "Yeterli depolama alanı yok",
+  "linkTransfersRetryFailed": "Başarısız şarkıları tekrar dene",
+  "linkTransfersRetrySong": "Bu şarkıyı tekrar dene",
+  "linkTransfersRetryUnavailable": "Tekrar denemek için {name} cihazını bağlayın",
+  "linkTransfersRetryRefused": "{name} bu şarkıları kabul etmedi. Daha sonra tekrar deneyin.",
+  "linkTransfersRetryGone": "Bu aktarım artık tekrar denenemez",
+  "linkPlayTogetherNothingPlaying": "Önce iki cihazdan birinde bir şarkı çalın",
+  "dlnaLinkSubtitle": "Bir bilgisayara veya telefona bağlanın ya da indirilenleri TV ile paylaşın",
+  "linkPhoneHostSection": "Bu telefonu paylaş",
+  "linkPhoneHostTitle": "Diğer telefonlarla paylaş",
+  "linkPhoneHostSubtitle": "Mosix açıkken veya müzik çalarken diğer telefonlar şarkılarınıza göz atabilir ve onları çalabilir",
+  "linkPhoneHostAndroidSubtitle": "Bu telefonun ekranı kapalıyken bile eşleştirilmiş telefonlar şarkılarınıza göz atabilir ve onları çalabilir",
+  "linkPhoneHostActive": "Diğer telefonlarla paylaşılıyor",
+  "linkPhoneHostNameHint": "Diğer telefonlar bu telefonu bulduklarında bu adı gösterir",
+  "linkPhoneHostSecurityCodeHint": "Eşleştirirken diğer telefon aynı kodu gösterir",
+  "linkPhoneHostPairSubtitle": "Diğer telefonda gireceğiniz bir kod gösterin",
+  "linkPhoneHostPairInstructions": "Diğer telefonda Mosix'yi açın, bu telefonu seçin ve bu kodu girin.",
+  "linkPhoneHostPairCheckCode": "Diğer telefonun {code} güvenlik kodunu gösterdiğini kontrol edin.",
+  "linkPhoneHostRevokeMessage": "Bu telefona bağlanabilmesi için yeniden eşleştirilmesi gerekir.",
+  "linkMetadataUpdateTitle": "Meta verileri güncelle",
+  "linkKeepComputerDownloads": "{name} cihazındaki indirmeleri kaydet",
+  "linkKeepComputerDownloadsSubtitle": "Eksik olan tüm indirmeleri şimdi ve her bağlandığınızda bu telefona kopyalar. Çok fazla depolama alanı kullanabilir. Kapattığınızda kaydedilen şarkılar kalır.",
+  "linkCompareLyrics": "Gömülü şarkı sözlerini de karşılaştır",
+  "linkMetadataUpdateSubtitle": "{name} cihazındaki etiket ve söz değişikliklerini oradan kaydedilen şarkılara aktarın",
+  "linkMetadataUpdateDescription": "Bu telefona kaydedilmiş olup bilgileri {name} cihazında farklı olan şarkılar. Neleri aktaracağınızı seçin. Siz güncelleyene kadar hiçbir şey değişmez.",
+  "linkMetadataUpdateComparing": "{name} ile karşılaştırılıyor…",
+  "linkMetadataUpdateFailedTitle": "{name} ile karşılaştırılamadı",
+  "linkMetadataUpdateFailedMessage": "{name} cihazının hâlâ bağlı olduğunu kontrol edip tekrar deneyin.",
+  "linkMetadataUpdateNoneTitle": "Her şey aynı",
+  "linkMetadataUpdateNoneMessage": "{name} cihazından kaydedilen şarkıların bilgileri oradakilerle aynı.",
+  "linkMetadataUpdateDiffers": "{count, plural, other{{count} bilgi farklı}}",
+  "linkMetadataUpdateChosen": "{chosen} / {count} seçildi",
+  "linkMetadataUpdateApply": "{count, plural, other{{count} şarkıyı güncelle}}",
+  "linkMetadataUpdateUpdating": "Güncelleniyor: {done} / {total}…",
+  "linkMetadataUpdateResult": "{count, plural, =0{Hiçbir şarkı güncellenmedi} other{{count} şarkı güncellendi}}",
+  "linkMetadataUpdateResultFailed": "{count, plural, other{{count} şarkı güncellenemedi}}",
+  "linkMetadataUpdateSelectAll": "Tümünü seç",
+  "linkMetadataUpdateSelectNone": "Seçimi temizle",
+  "linkMetadataUpdateOnPhone": "Bu telefonda: {value}",
+  "linkMetadataUpdateOnHost": "{name} cihazında: {value}",
+  "linkMetadataUpdateEmpty": "Boş",
+  "linkMetadataFieldYear": "Yıl",
+  "linkPublicUrlTitle": "Genel adres",
+  "linkPublicUrlNotSet": "Ayarlanmadı",
+  "linkPublicUrlSuggested": "Diğer cihazın önerdiği: {url}",
+  "linkPublicUrlError": "https:// ile başlayan ve addan sonra başka bir şey içermeyen bir adres girin.",
+  "linkStateConnectedInternet": "İnternet üzerinden bağlı",
+  "linkPublicIdentityTitle": "Genel adres başka bir yere gidiyor",
+  "linkPublicIdentityMessage": "{name} cihazının genel adresi artık başka bir cihaza gidiyor, bu yüzden Mosix ev ağınızı kullanıyor. Adresi değiştirin veya kaldırın.",
+  "linkPublicUrlChange": "Adresi değiştir",
+  "linkDesktopTrustNetworkTitle": "Bu ağa güven",
+  "linkDesktopTrustNetworkSubtitle": "Bu ağdaki yeni telefonlar PIN istenmeden ve size sorulmadan eşleşir. Yalnızca bunu açtığınız anda bu bilgisayarın bağlı olduğu ağa güvenilir; diğer ağlarda size sorulur. Başka bir ağa güvenmek için kapatıp yeniden açın.",
+  "linkDesktopPairRequestTitle": "{name} için izin verilsin mi?",
+  "linkDesktopPairCompareMessage": "{name} ({address}) bu bilgisayarla eşleşmek istiyor. Yalnızca telefonunuz bu kodu gösteriyorsa izin verin.",
+  "linkDesktopPairRequestReplaces": "{name} zaten bu kimlikle eşleştirilmiş. İzin verirseniz eski eşleştirmenin yerini yenisi alır; bu istek başka bir cihazdan geliyorsa {name} cihazının yeniden eşleştirilmesi gerekir.",
+  "linkDesktopPairRequestAllow": "İzin ver",
+  "linkDesktopPairRequestDeny": "Reddet",
+  "linkDesktopPairRequestGone": "Bu istek artık beklemiyor.",
+  "audiobookTimeLong": "{time} sürüyor",
+  "audiobookTimeInAll": "Toplam {time}",
+  "audiobookChapterOf": "Bölüm {number} / {count}",
+  "audiobookChapterCount": "{count, plural, =1{1 bölüm} other{{count} bölüm}}",
+  "audiobookChaptersTo": "1 ile {number} arası bölümler",
+  "audiobookBackTo": "Geri dön: {time}",
+  "audiobookAuthorReads": "{author}, yazarın kendi sesinden",
+  "audiobookAuthorReadBy": "{author}, okuyan {name}",
+  "audiobookAlreadyMarked": "Burada zaten yer imi var",
+  "audiobookBookmarksHint": "Bu kitapta bir yeri saklamak için yer imi düğmesine dokunun.",
+  "podcastNewEpisodesCount": "{count, plural, =1{1 yeni bölüm} other{{count} yeni bölüm}}",
+  "podcastGoOnWith": "Devam et: {title}",
+  "podcastNextEpisode": "Sıradaki: {title}",
+  "podcastNothingNew": "Yeni bir şey yok. Hepsini dinlediniz.",
+  "podcastDownloadsHere": "İndirdiğiniz bölümler burada görünür.",
+  "libraryNewSongs": "{count, plural, other{{count} yeni şarkı}}",
+  "libraryNoNewSongs": "Yeni şarkı yok",
+  "profileFaceDay": "Gün",
+  "profileFaceWeek": "Hafta",
+  "profilePart": "{amount}, dinlemenin {percent} kadarı",
+  "profileQuietDay": "Sessiz bir gün",
+  "profileMostlyDecade": "Çoğunlukla {decade}",
+  "profileGoalTo": "hedef {goal}",
+  "profileGoalLeft": "{goal} için {left} kaldı",
+  "profileFirstSteps": "İlk adımların",
+  "profileHalfArtists": "{count, plural, =1{Yarısı 1 sanatçı} other{Yarısı {count} sanatçı}}",
+  "profileReturnTo": "Tekrar tekrar döndüğün şarkılar",
+  "profileNewTitle": "Tanıştığımıza memnun olduk",
+  "profileNewNote": "Halkan sen dinledikçe büyür",
+  "shelfTabSongs": "Şarkılar",
+  "shelfTabLyrics": "Sözler",
+  "shelfTabNewMusic": "Yeni müzik",
+  "shelfTabCovers": "Kapaklar",
+  "shelfTabPlaylists": "Listeler",
+  "shelfSongsLine": "Şarkıları bul ve indir",
+  "shelfLyricsLine": "Şarkı çalarken kelime kelime",
+  "shelfNewMusicLine": "Yeni çıkanlar ve herkesin dinledikleri",
+  "shelfCoversLine": "Her dosyada doğru ad ve kapak",
+  "shelfPlaylistsLine": "Çalma listelerin buraya taşınır",
+  "shelfSongsMissing": "Henüz şarkı bulan bir şey yok",
+  "shelfLyricsMissing": "Henüz söz getiren bir şey yok",
+  "shelfNewMusicMissing": "Henüz liste başlarını getiren bir şey yok",
+  "shelfCoversMissing": "Henüz adları ve kapakları düzelten bir şey yok",
+  "shelfPlaylistsMissing": "Henüz çalma listelerini taşıyan bir şey yok",
+  "shelfBringsDownloads": "Şarkıları bulur ve indirir",
+  "shelfBringsSongs": "Şarkıları bulur",
+  "shelfBringsLyrics": "Şarkılarının sözlerini getirir",
+  "shelfBringsNewMusic": "Yeni müzikleri ve liste başlarını gösterir",
+  "shelfBringsCovers": "Adları ve kapakları tamamlar",
+  "shelfBringsPlaylists": "Çalma listelerini taşır",
+  "shelfOnPhone": "Bu telefonda",
+  "shelfOnTablet": "Bu tablette",
+  "shelfOnComputer": "Bu bilgisayarda",
+  "shelfToAdd": "Eklenebilir",
+  "shelfUpdatesReady": "{count, plural, =1{1 güncelleme hazır} other{{count} güncelleme hazır}}",
+  "shelfUpdateAll": "Tümünü güncelle",
+  "shelfInstalledCount": "{count, plural, =1{1 eklenti kurulu} other{{count} eklenti kurulu}}",
+  "shelfPickFirst": "İlkini seç",
+  "shelfInstalling": "Kuruluyor",
+  "shelfUpdating": "Güncelleniyor",
+  "shelfGetting": "{version} sürümü alınıyor",
+  "shelfVersionReady": "{version} sürümü hazır",
+  "shelfVersionAndReady": "Sürüm {version}, {newest} hazır",
+  "shelfNotAnswering": "Yanıt vermiyor",
+  "shelfServiceSilent": "Hizmeti yanıt vermiyor",
+  "shelfAsking": "Hizmetine soruluyor",
+  "shelfCheck": "Denetle",
+  "shelfCheckAgain": "Yeniden denetle",
+  "shelfNotStarting": "Başlatılamadı",
+  "shelfNeedsApp": "Uygulamanın {version} sürümü gerekli",
+  "shelfUpdateTo": "{version} sürümüne güncelle",
+  "shelfWhatItBrings": "Neler getirir",
+  "shelfSongsFromHere": "{count, plural, =1{1 şarkı buradan geldi} other{{count} şarkı buradan geldi}}",
+  "shelfConnection": "Bağlantı",
+  "shelfAnswersIn": "{milliseconds} ms içinde yanıt veriyor",
+  "shelfSwitchedOff": "Kapalı",
+  "shelfMayReach": "{address} adresine erişebilir",
+  "shelfMayReachCount": "{count, plural, other{{count} adrese erişebilir}}",
+  "shelfMayReachAll": "Her adrese erişebilir",
+  "shelfMayKeepData": "Kendi verilerini saklayabilir",
+  "shelfMaySaveFiles": "Kendi klasörüne dosya kaydedebilir",
+  "shelfWorksWith": "Çalıştığı sürüm",
+  "shelfWorksWithVersion": "{version} ve üstü",
+  "shelfAdd": "Ekle",
+  "shelfRepoNote": "Eklentiler depolardan gelir. Güvendiğin bir deponun adresini yapıştır, sunduğu her şey burada görünür.",
+  "shelfOpen": "Aç",
+  "shelfNobodyBrings": "Depolarında bunun için henüz bir şey yok",
+  "downloadFromAddFirst": "İndirmek için bir eklenti ekle",
+  "downloadFromSilent": "{name} yanıt vermiyor",
+  "downloadFromNamed": "{name} üzerinden indir",
+  "downloadFromAdd": "Eklenti ekle",
+  "downloadFromAll": "Tüm eklentiler",
+  "settingsPodcastNotice": "Yeni bölümler",
+  "noticeVersionOut": "Mosix {version} çıktı",
+  "noticeVersionText": "Neyin değiştiğini görmek için aç",
+  "noticeVersionSkip": "Bunu atla",
+  "noticeNewEpisode": "Yeni bölüm",
+  "noticeMoreSongs": "{count, plural, other{Kitaplığında {count} yeni şarkı}}",
+  "liveActivityOf": "{done}/{total}",
+  "outsideTitle": "Bildirimler ve widget'lar",
+  "outsideSubtitle": "Nasıl göründükleri ve hangilerini aldığın",
+  "outsideShape": "Kapak şekli",
+  "outsideShapeShapes": "Şekiller",
+  "outsideShapeRounded": "Yuvarlatılmış",
+  "outsideShapeCircle": "Daire",
+  "outsideCoverColors": "Kapak renkleri",
+  "outsideCoverColorsSubtitle": "İlerleme, renklerini şarkılardan alır",
+  "outsidePictures": "Bildirimlerde kapaklar",
+  "outsidePicturesSubtitle": "Biten indirmeler neyi kaydettiklerini gösterir",
+  "outsideCount": "İndirirken sayaç",
+  "outsideCountStatusBar": "Durum çubuğunda, Android 16'dan itibaren",
+  "outsideCountIsland": "Dynamic Island'da",
+  "outsideCountPercent": "Yüzde",
+  "outsideNotices": "Bana şunları bildir",
+  "outsideNoticeDownloads": "Biten indirmeler",
+  "outsideNoticeLibrary": "Kitaplıktaki yeni şarkılar",
+  "outsideNoticeVersions": "Yeni Mosix sürümleri",
+  "outsideNoticeVersionsOff": "Önce “{setting}” ayarını aç",
+  "outsideWidgets": "Widget'lar",
+  "outsideDownloadsWidget": "İndirmeler widget'ını özelleştir",
+  "outsideDownloadsWidgetSubtitle": "Temayı, renkleri ve saydamlığı değiştir",
+  "updateYouHave": "Sizdeki sürüm {current}.",
+  "updateYouHaveSize": "Sizdeki sürüm {current}. İndirme boyutu {size} MB.",
+  "updateAllChanges": "{count, plural, =1{Değişikliği gör} other{{count} değişikliğin tümünü gör}}",
+  "updateVersionChanges": "{count, plural, other{{version}, {count} değişiklik}}",
+  "updateSkipVersion": "Bu sürümü atla",
+  "updateDownloadingVersion": "{version} indiriliyor",
+  "updateReceived": "{received} / {total} MB",
+  "updateReceivedLeft": "{received} / {total} MB, {left}",
+  "updateLeftMinutes": "{count, plural, other{yaklaşık {count} dakika kaldı}}",
+  "updateLeftSeconds": "{count, plural, other{yaklaşık {count} saniye kaldı}}",
+  "updateLeftMoment": "birkaç saniye kaldı",
+  "updateStoppedTitle": "İndirme durdu",
+  "updateStoppedKept": "Sonuna kadar gelemedi. {total} MB'ın {received} MB'ı şimdiden burada, sonraki deneme oradan devam eder.",
+  "updateStoppedAnew": "Sonuna kadar gelemedi. Sonraki deneme baştan başlar.",
+  "updateReadyTitle": "Yüklemeye hazır",
+  "updateReadyAndroid": "Android bir kez daha sorar. Şarkılarınız, çalma listeleriniz ve ayarlarınız olduğu gibi kalır.",
+  "updateReadyComputer": "Mosix kısa süreliğine kapanıp yeniden açılır. Şarkılarınız, çalma listeleriniz ve ayarlarınız olduğu gibi kalır.",
+  "updateReadyMac": "Mosix kapanır ve yeni sürümü ayrı bir pencerede gösterir. Orada Uygulamalar'a sürükleyin, sonra Mosix'yi yeniden açın.",
+  "updateCloseAndInstall": "Kapat ve yükle",
+  "updateNotInstalled": "Yükleme başlamadı. Bir kez daha deneyin.",
+  "updateCatchUpTitle": "Arayı kapatma zamanı",
+  "updateCatchUpText": "{count, plural, other{Mosix {current} artık desteklenmiyor. Tek bir güncelleme sizi {count} sürüm ileri taşır, şarkılarınız ve çalma listeleriniz olduğu gibi kalır.}}",
+  "updateNewIn": "{version} sürümündeki yenilikler",
+  "updateMissed": "Kaçırdıklarınız",
+  "updateMore": "Devamı",
+  "folderLostTitle": "Klasörünüze ulaşılamıyor",
+  "folderLostText": "Mosix artık {folder} klasörüne kaydedemiyor. Klasörü yeniden seçin ya da Mosix kendi klasörünü kullansın.",
+  "folderChoose": "Klasörü seç",
+  "folderLetChoose": "Mosix seçsin",
+  "folderBackTitle": "Yine yerinde",
+  "folderBackText": "İndirilenler {folder} klasörüne gider.",
+  "folderAgainTitle": "Klasörünüzü bir kez daha seçin",
+  "folderAgainText": "Android, Mosix'nin hangi klasörü kullanabileceğini sizden duymak istiyor. Müzik klasörünüzü bir kez seçin, indirmeler çalışmaya devam etsin.",
+  "folderAgainDone": "Hepsi bu kadardı",
+  "announcementGotIt": "Anladım",
+  "verificationTitle": "Tarayıcınızda tamamlayın",
+  "verificationText": "{extension} robot olmadığınızı bilmek istiyor. Sayfa tarayıcınızda açık, Mosix burada bekliyor.",
+  "verificationTextClosed": "{extension} robot olmadığınızı bilmek istiyor. Sayfa kendiliğinden açılmadı; buradan açın ya da bağlantısını kopyalayın.",
+  "verificationPaste": "Tarayıcıdaki yanıtı yapıştır",
+  "verificationOpen": "Sayfayı aç",
+  "verificationAgain": "Sayfayı yeniden aç",
+  "verificationDoneTitle": "Onaylandı",
+  "verificationDoneText": "Mosix kendiliğinden devam eder.",
+  "batchAllDone": "Hepsi tamam",
+  "batchRunInBackground": "Arka planda sürdür",
+  "updateInstall": "Yükle",
+  "extensionVerificationFailed": "Doğrulama başarısız oldu",
+  "offlineAlreadySaving": "Başka bir kayıt hâlâ sürüyor. Bitince bu şarkıları kaydedin.",
+  "outputPlayThrough": "Şununla çal",
+  "outputAutomatic": "Otomatik",
+  "outputAutomaticHint": "Android’in paylaşılan mikseri (AudioTrack), her çıkış için",
+  "outputAutomaticComputerHint": "Sistem mikseri, diğer uygulamalarla paylaşılır",
+  "outputUsbDac": "USB DAC",
+  "outputUsbDacHint": "Android’in bit-perfect mikser modu: yeniden örnekleme ve karıştırma yok",
+  "outputUsbDacNeedsAndroid": "Android 14 veya sonrası gerekir",
+  "outputUsbDirect": "USB DAC, doğrudan",
+  "outputUsbDirectHint": "Mosix’nin kendi USB sürücüsü: PCM, DoP ve yerel DSD",
+  "outputHiResPlayer": "Hi-res oynatıcı",
+  "outputHiResPlayerHint": "AAudio, her şarkının kendi örnekleme hızında açılır",
+  "outputConnected": "{name} bağlı",
+  "outputRests": "Bu çıkışta ekolayzer, AutoMix ve ses seviyesi normalizasyonu atlanır.",
+  "outputExclusive": "Özel",
+  "outputExclusiveHint": "{driver} özel modda, her şarkının kendi hızında. Diğer uygulamalar sessiz kalır.",
+  "outputExclusiveRests": "AutoMix ve önizlemeler kapalıdır. Bit-perfect ses için sesi sonuna kadar açın, ekolayzeri ve normalizasyonu kapatın.",
+  "outputHeadphones": "Kulaklıklar ve hoparlörler",
+  "outputVolumeTitle": "Önce sesi kısın",
+  "outputVolumeMessage": "DAC telefonunuzdan çok daha yüksek ses verebilir ve telefonun tuşları onu etkilemeyebilir.",
+  "outputVolumeDown": "Kıstım",
+  "outputNotNow": "Şimdi değil",
+  "settingsPicturePlugIn": "DAC’ınızı takın",
+  "outputBitDepthHint": "DAC’a gönderilen en küçük örnek boyutu. Şarkılar tamamlanır, asla kırpılmaz.",
+  "outputAtLeastBits": "En az {bits} bit",
+  "outputSampleFormat": "Örnek biçimi",
+  "outputTrackFormatHint": "Otomatik, 16 bite kadar şarkıları 16 bit, üstünü 32 bit kayan noktalı gönderir.",
+  "outputAaudioFormatHint": "Otomatik, şarkının sığdığı en küçüğünü kullanır. Fazla küçük biçim atlanır.",
+  "outputBuffer": "Arabellek",
+  "outputBufferHint": "Uzunu meşgul cihaza dayanır, kısası daha çabuk tepki verir.",
+  "outputBursts": "Arabellek (burst olarak)",
+  "outputBurstsHint": "Burst, ses donanımının bir seferde aldığı miktardır.",
+  "outputSharing": "Paylaşım modu",
+  "outputSharingExclusiveHint": "Android mikserini atlar. Cihaz yapamıyorsa reddedilir.",
+  "outputShared": "Paylaşımlı",
+  "outputSharedHint": "Android mikserinden geçer, yani bit-perfect değildir. Her cihazda çalışır.",
+  "outputPerformance": "Performans modu",
+  "outputPerformanceLow": "Düşük gecikme",
+  "outputPerformanceNone": "Yok",
+  "outputPerformancePower": "Güç tasarrufu",
+  "outputFilter": "Yeniden örnekleme filtresi",
+  "outputFilterHint": "Yalnızca DAC’ın kendi hızında kabul etmediği şarkılar için.",
+  "outputFilterSharp": "Keskin",
+  "outputFilterSharpHint": "44,1 kHz’de 20 kHz’e kadar düz",
+  "outputFilterGentle": "Yumuşak",
+  "outputFilterGentleHint": "44,1 kHz’de 17,6 kHz’e kadar düz, daha az çınlama",
+  "outputUsbTransfers": "USB veri yolundaki ses",
+  "outputUsbTransfersHint": "Önceden verilir. Ses çıtırdıyorsa artırın.",
+  "outputRateHint": "Sabit hız, hızı farklı olan her şarkıyı yeniden örnekler.",
+  "outputFilterLength": "Yeniden örnekleme filtresi uzunluğu",
+  "outputFilterLengthHint": "Katsayı sayısı. Uzunu daha temizdir ve işlemciyi daha çok kullanır.",
+  "outputDeviceBuffer": "Aygıt arabelleği",
+  "outputDeviceBufferHint": "{driver} üzerinden ses kartından istenir.",
+  "outputNextSong": "Biçim, hız ve arabellekler sonraki şarkıdan itibaren geçerli olur.",
+  "outputReset": "Elle yapılan ayarları sıfırla",
+  "outputResetHint": "Elle ayarlanan her şey Otomatik’e döner.",
+  "outputBitPerfectModes": "Bit-perfect biçimler",
+  "outputThisDevice": "Bu cihaz",
+  "outputPerformanceHint": "Android’in akışı neye göre ayarladığı.",
+  "outputFormat16Loss": "Hi-res şarkılar fazladan bitlerini kaybeder",
+  "outputComputerFormatHint": "Otomatik, her şarkının kendi biçimini korur.",
+  "playbackGainTitle": "Kazanç",
+  "playbackGainDescription": "Sessiz şarkıları daha yüksek, yüksek olanları daha kısık çal",
+  "playbackGainRememberDescription": "Kapalıyken her şey için ayarlanan kazanç kullanılır",
+  "playbackGainPeaksNote": "0 dB üzerinde en yüksek anlar sıkışık duyulabilir veya bozulabilir.",
+  "playbackGainLowerOnly": "Bu çıkışta kazanç şarkıları yalnızca kısabilir.",
+  "playbackGainUnavailable": "Bu çıkış şarkıları değiştirmeden çalar, örneğin yayınlarken, doğrudan USB’de veya bit-perfect modunda. Bu yüzden kazanç burada etkisizdir.",
+  "playbackTempoRememberSong": "Bu şarkı için hatırla",
+  "playbackTempoRememberShow": "Bu program için hatırla",
+  "playbackTempoRememberBook": "Bu kitap için hatırla",
+  "playbackTempoReset": "Sıfırla",
+  "playbackBpmSong": "Bu şarkı {bpm} BPM",
+  "playbackBpmFinding": "Ritim aranıyor…",
+  "playbackBpmUnknown": "Düzenli bir ritim bulunamadı. Ayarlamak için ritme göre dokunun.",
+  "playbackBpmRange": "Bu şarkı {slowest} ile {fastest} BPM arasında çalabilir",
+  "playbackBpmTap": "Ritme dokun",
+  "playbackBpmKeepTapping": "Dokunmaya devam et",
+  "playbackBpmSlower": "1 BPM daha yavaş",
+  "playbackBpmFaster": "1 BPM daha hızlı",
+  "playbackBpmHalve": "Şarkının BPM değerini yarıya indir",
+  "playbackBpmDouble": "Şarkının BPM değerini ikiye katla",
+  "lockPlayerTitle": "Kilit ekranı",
+  "lockPlayerSubtitle": "Çalan şarkı kilit ekranının üzerinde",
+  "lockPlayerShow": "Kilit ekranında göster",
+  "lockPlayerShowSubtitle": "Kilidi açmak için yukarı, telefonun kendi kilit ekranı için aşağı kaydır",
+  "lockPlayerLook": "Görünüm",
+  "lockPlayerLookClock": "Saat",
+  "lockPlayerLookCover": "Kapak",
+  "lockPlayerMovingCovers": "Hareketli kapaklar",
+  "lockPlayerMovingCoversSubtitle": "Kapak görünümü, varsa kapağın videosunu oynatır",
+  "lockPlayerWhilePaused": "Duraklatılmışken de göster",
+  "lockPlayerSwipe": "Kaydırarak şarkı değiştir",
+  "lockPlayerUnlock": "Kilidi aç",
+  "lockPlayerAllowTitle": "Mosix kilit ekranında gösterilsin mi?",
+  "lockPlayerAllowMessage": "Android bir izin istiyor: “Diğer uygulamaların üzerinde göster”. Sonraki sayfada Mosix'yi bul ve izni aç. Mosix bunu yalnızca bu oynatıcı için kullanır.",
+  "lockPlayerNotAllowed": "İzin gerekli",
+  "lockPlayerNotAllowedMessage": "Mosix için “Diğer uygulamaların üzerinde göster” iznini aç. O zamana kadar oynatıcı kilit ekranında görünmez.",
+  "lockPlayerMaker": "Görünmüyor mu?",
+  "lockPlayerMakerAllow": "“Kilit ekranında göster” iznini ver",
+  "lockPlayerMakerAllowSubtitle": "Bu telefonda bunun için bir izin daha var, uygulamanın izinleri arasında",
+  "lockPlayerIdleTitle": "Boşta ekranı",
+  "lockPlayerIdleSubtitle": "Kimse bilgisayarı kullanmazken çalan şarkı",
+  "lockPlayerIdleShow": "Bilgisayar boştayken göster",
+  "lockPlayerIdleShowSubtitle": "Mosix penceresinde bir şarkı çalarken. Herhangi bir hareket kapatır.",
+  "lockPlayerIdleAfter": "Şu süre sonra göster"
 }

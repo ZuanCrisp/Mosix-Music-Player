@@ -3,9 +3,13 @@ part of 'network_storage_service.dart';
 /// One cancellable, original-file download. HTTP connections and SMB leases
 /// belong to this transfer, so cancellation never interrupts another reader.
 class NetworkFileDownload {
-  NetworkFileDownload(this.storage);
+  NetworkFileDownload(this.storage, {this.playback = false});
 
   final NetworkStorageService storage;
+
+  /// A whole file needed to start playback uses the same SMB session as a
+  /// stream, so it does not queue behind library scans and offline saves.
+  final bool playback;
   HttpClient? _http;
   NetworkSmbClient? _smb;
   bool _closed = false;
@@ -59,6 +63,7 @@ class NetworkFileDownload {
             connection,
             networkTarget(connection, path),
             shared: true,
+            playback: playback,
           );
           _smb = smb;
           _check();
@@ -75,7 +80,7 @@ class NetworkFileDownload {
             client.close();
           }
         case NetworkProtocol.webdav || NetworkProtocol.http:
-          final client = storage._client();
+          final client = storage._client(connection);
           _http = client;
           final response = await storage._request(
             client,
@@ -129,13 +134,14 @@ class NetworkFileDownload {
           connection,
           networkTarget(connection, path),
           shared: true,
+          playback: playback,
         );
         _smb = smb;
         _check();
         total = await smb.readSize().timeout(NetworkStorageService.timeout);
         bytes = smb.read(0, total).timeout(NetworkStorageService.timeout);
       } else {
-        final client = storage._client();
+        final client = storage._client(connection);
         _http = client;
         final subsonic = connection.protocol == NetworkProtocol.subsonic;
         final target = subsonic
@@ -179,9 +185,13 @@ class NetworkFileDownload {
         if (received == 0 || (total != null && received != total)) {
           throw const HttpException('Audio download ended early');
         }
-      } finally {
-        await writer.close();
+      } on Object {
+        // addStream may already have closed the file. Keep the original
+        // read error so playback can distinguish a disconnect from disk I/O.
+        await writer.close().catchError((Object _) => null);
+        rethrow;
       }
+      await writer.close();
     } on HttpException catch (error) {
       // Request URLs can contain credentials. Never forward those URLs.
       throw HttpException(error.message);

@@ -1,18 +1,22 @@
 package com.zuancrisp.mosix
 
+import android.media.audiofx.AudioEffect
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import io.flutter.embedding.engine.plugins.FlutterPlugin.FlutterPluginBinding
 import io.flutter.plugin.common.BinaryMessenger
@@ -35,6 +39,26 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+
+/** Both engines use a real session effect. Inspect that session only. */
+internal fun awaitSessionEffect(session: Int, expected: Boolean) {
+    val deadline = SystemClock.elapsedRealtime() + 2000
+    val effectType = AudioEffect.EFFECT_TYPE_DYNAMICS_PROCESSING.toString()
+    val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    do {
+        val output = automation.executeShellCommand("dumpsys media.audio_flinger")
+        val dump = ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().use { it.readText() }
+        var inSession = false
+        val present = dump.lineSequence().any { line ->
+            if ("effects for session" in line) inSession = line.trimEnd().endsWith(" $session")
+            if (line.startsWith("Output thread")) inSession = false
+            inSession && line.contains(effectType, ignoreCase = true)
+        }
+        if (present == expected) return
+        Thread.sleep(40)
+    } while (SystemClock.elapsedRealtime() < deadline)
+    fail("Expected session $session to have dynamics processing: $expected")
+}
 
 /** Drives the media3 channel the way the Dart deck does, with real audio. */
 @RunWith(AndroidJUnit4::class)
@@ -244,13 +268,7 @@ class Media3PlayerPluginTest {
         val arguments = InstrumentationRegistry.getArguments()
         val sample = arguments.getString("dolbySample")
         val file = if (sample != null) File(context.cacheDir, sample) else {
-            val encoded = File(files, "surround.m4a")
-            val result = NativeDownloadFinalizer.runFFmpegArguments(arrayOf(
-                "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
-                "-t", "2", "-ac", "6", "-c:a", "eac3", "-f", "mp4", "-y", encoded.path,
-            ))
-            assertTrue(result.second, result.first)
-            encoded
+            encodeDolby("surround.m4a", "-f", "mp4", seconds = 2)
         }
         create()
         setSource(file)
@@ -263,6 +281,74 @@ class Media3PlayerPluginTest {
         arguments.getString("expectedOutputChannels")?.let { count ->
             assertTrue(messenger.outputTrace, messenger.outputTrace.contains(", $count ch,"))
         }
+    }
+
+    @Test fun rawDolbySeeksWhilePlayingAndPaused() {
+        val sample = InstrumentationRegistry.getArguments().getString("dolbySeekSample")
+        val file = if (sample != null) File(context.cacheDir, sample) else {
+            encodeDolby("surround.eac3", "-f", "eac3")
+        }
+        create()
+        call("setVolume", mapOf("volume" to 0.0)).success()
+        setSource(file)
+        checkDolbySeeks()
+    }
+
+    @Test fun unindexedDolbyFragmentsSeekThroughDescriptor() {
+        val file = encodeDolby(
+            "surround.m4a", "-f", "mp4", "-movflags", "+delay_moov+default_base_moof+skip_trailer",
+            "-frag_duration", "2000000",
+        )
+        create()
+        call("setVolume", mapOf("volume" to 0.0)).success()
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { lease ->
+            call("setSource", mapOf("uri" to "/proc/self/fd/${lease.fd}", "isLocal" to true)).success()
+        }
+        checkDolbySeeks()
+    }
+
+    @Test fun dolbySeeksPastTheFirstSegmentIndexes() {
+        val file = encodeDolby(
+            "segments.m4a", "-f", "mp4", "-movflags", "+delay_moov+default_base_moof+dash+skip_trailer",
+            "-frag_duration", "2000000",
+        )
+        create()
+        call("setVolume", mapOf("volume" to 0.0)).success()
+        setSource(file)
+        checkDolbySeeks()
+    }
+
+    private fun encodeDolby(name: String, vararg muxer: String, seconds: Int = 90): File {
+        val encoded = File(files, name)
+        val result = NativeDownloadFinalizer.runFFmpegArguments(arrayOf(
+            "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-t", seconds.toString(), "-ac", "6", "-c:a", "eac3", *muxer, "-y", encoded.path,
+        ))
+        assertTrue(result.second, result.first)
+        return encoded
+    }
+
+    private fun checkDolbySeeks() {
+        fun expectPlaybackAfter(target: Long) {
+            // Wait past the player's one second position extrapolation.
+            val deadline = SystemClock.elapsedRealtime() + 5000
+            while (position() < target + 1200 && SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
+            val heard = position()
+            assertTrue("Seek to $target ms landed at $heard ms", heard in target + 1000..target + 6500)
+        }
+
+        call("play").success()
+        awaitState("playing")
+        expectPlaybackAfter(0)
+        // Beyond the local player's 50 second buffer.
+        call("seek", mapOf("positionMs" to 75000)).success()
+        expectPlaybackAfter(75000)
+        call("pause").success()
+        call("seek", mapOf("positionMs" to 8000)).success()
+        Thread.sleep(350)
+        assertEquals(8000.0, position().toDouble(), 180.0)
+        call("play").success()
+        expectPlaybackAfter(8000)
     }
 
     @Test fun bundledAlacDecoderPlaysAndSeeks() {
@@ -394,6 +480,85 @@ class Media3PlayerPluginTest {
         }
         assertEquals("superseded", third.failure().first)
         clear.success()
+    }
+
+    @SdkSuppress(minSdkVersion = 28)
+    @Test fun media3KeepsThePreampWhileRewindingAndReopeningTheOutput() {
+        val session = create()
+        fun field(owner: Any, name: String) =
+            owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)
+        val worker = field(plugin, "worker") as Handler
+        fun volume(): Float {
+            val read = FutureTask {
+                val players = field(plugin, "players") as Map<*, *>
+                (field(requireNotNull(players["a"]), "exo") as Player).volume
+            }
+            worker.post(read)
+            return read.get(2, TimeUnit.SECONDS)
+        }
+        val preset = mapOf(
+            "enabled" to true, "inputGain" to -24.0, "gains" to List(5) { 0.0 },
+            "frequencies" to listOf(63.0, 250.0, 1000.0, 4000.0, 16000.0),
+        )
+        fun configure(settings: Map<String, Any?>) {
+            call("setEqualizer", mapOf("configuration" to settings)).success()
+        }
+        call("setVolume", mapOf("volume" to 0.5)).success()
+        configure(preset)
+        val quiet = 0.5f * 0.06309573f
+        assertEquals(quiet, volume(), 0.000001f)
+        setSource(wav("rewind.wav", 8.0))
+        call("play").success()
+        awaitState("playing")
+        awaitSessionEffect(session, false)
+        call("seek", mapOf("positionMs" to 3000)).success()
+        configure(preset + ("gains" to listOf(1.0, -2.0, 0.0, 0.0, 0.0)))
+        awaitSessionEffect(session, true)
+        for (target in listOf(2700, 2400, 2100)) {
+            call("seek", mapOf("positionMs" to target)).success()
+            assertEquals(quiet, volume(), 0.000001f)
+        }
+        call("pause").success()
+        call("seek", mapOf("positionMs" to 1800)).success()
+        call("play").success()
+        awaitState("playing")
+        assertEquals(quiet, volume(), 0.000001f)
+        call("setVolume", mapOf("volume" to 0.25)).success()
+        assertEquals(quiet / 2, volume(), 0.000001f)
+        configure(mapOf("enabled" to false))
+        assertEquals(0.25f, volume(), 0f)
+    }
+
+    @SdkSuppress(minSdkVersion = 28)
+    @Test fun restoredEqualizerFollowsTheOutputAndFlatReleasesTheEffect() {
+        val session = create()
+        call("setVolume", mapOf("volume" to 0.0)).success()
+        val preset = mapOf(
+            "enabled" to true, "gains" to listOf(1.0, -2.0, 0.0, 0.0, 0.0),
+            "frequencies" to listOf(63.0, 250.0, 1000.0, 4000.0, 16000.0),
+        )
+        fun configure(settings: Map<String, Any?>) {
+            assertNull(call("setEqualizer", mapOf("configuration" to settings)).success())
+        }
+        fun awaitEffect(expected: Boolean) = awaitSessionEffect(session, expected)
+
+        configure(preset)
+        awaitEffect(false)
+        setSource(wav("saved-eq.wav", 10.0))
+        call("play").success()
+        awaitState("playing")
+        awaitEffect(true)
+        configure(preset + ("gains" to List(5) { 0.0 }))
+        awaitEffect(false)
+        configure(preset)
+        awaitEffect(true)
+        call("setSpatialAudio", mapOf("enabled" to false)).success()
+        setSource(wav("reopened-eq.wav", 5.0, rate = 48000, bits = 24))
+        call("play").success()
+        awaitState("playing")
+        awaitEffect(true)
+        configure(mapOf("enabled" to false))
+        awaitEffect(false)
     }
 
     @Test fun rateEqualizerAndHighResolutionOutput() {

@@ -13,7 +13,6 @@ import 'package:mosix/controllers/clickable_metadata.dart'
 import 'package:mosix/controllers/player_metadata_controller.dart';
 import 'package:mosix/controllers/player_track_navigation.dart';
 import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/lyrics_translation_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart'
@@ -35,6 +34,7 @@ import 'package:mosix/widgets/desktop/desktop_commands.dart';
 import 'package:mosix/widgets/desktop/desktop_inspector.dart';
 import 'package:mosix/widgets/desktop/desktop_player_bar.dart'
     show toggleDesktopMiniPlayer;
+import 'package:mosix/widgets/desktop/desktop_top_row.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart';
 import 'package:mosix/widgets/desktop/playing_song_file_actions.dart';
 import 'package:mosix/widgets/lyrics_options_button.dart';
@@ -47,6 +47,7 @@ import 'package:mosix/widgets/mosix_player_background.dart';
 import 'package:mosix/widgets/mosix_player_queue.dart';
 import 'package:mosix/widgets/no_scrollbars.dart';
 import 'package:mosix/widgets/player_artwork.dart';
+import 'package:mosix/widgets/player_collection_actions.dart';
 import 'package:mosix/widgets/player_details_sheet.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_actions.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
@@ -55,27 +56,146 @@ import 'package:mosix/widgets/player_kinds/player_sleep_timer.dart';
 import 'package:mosix/widgets/player_kinds/player_transcript.dart';
 import 'package:mosix/widgets/player_lyrics_section.dart';
 import 'package:mosix/widgets/player_metadata_title.dart';
+import 'package:mosix/widgets/player_next_artwork_prewarmer.dart';
 import 'package:mosix/widgets/playback_source_label.dart';
+import 'package:mosix/widgets/playback_gain_sheet.dart';
 import 'package:mosix/widgets/playback_tempo_sheet.dart';
 import 'package:mosix/widgets/player_playback_controls.dart';
 import 'package:mosix/widgets/player_track_crossfade.dart';
 import 'package:mosix/widgets/player_volume_control.dart';
-import 'package:mosix/widgets/playlist_picker_sheet.dart';
+import 'package:mosix/widgets/sleep_timer/desk/page_sleep_timer.dart';
+import 'package:mosix/widgets/sleep_timer/desk/sleep_timer_host.dart';
 import 'package:mosix/widgets/song_share_sheet.dart';
 
 /// Now Playing covers the desktop window: cover, title and transport on the
 /// leading side, lyrics or Up Next ([desktopInspectorPanel]) on the trailing
 /// side, the volume at the top and the panel toggles at the bottom. With no
-/// panel the cover column
-/// stands alone in the middle. Close or Escape return to the shell
-/// ([desktopNowPlayingOpen]).
+/// panel chosen, Material rests on the panel last shown (Up Next at first,
+/// lyrics only while the song has them) until Up Next is hidden, and
+/// Mosix's cover column stands alone in the middle. A Material window too
+/// small for both panes shows one at a time. Close or Escape return to the
+/// shell ([desktopNowPlayingOpen]).
 class DesktopNowPlaying extends ConsumerStatefulWidget {
   const DesktopNowPlaying({super.key, this.metadataControllerFactory});
 
   final PlayerMetadataController Function()? metadataControllerFactory;
 
+  static const _controlsStart = 20.0;
+  static double _volumeEnd(bool mosix) => mosix ? 8.5 : 20;
+  static double _volumeWidth(bool mosix) => mosix ? 179 : 260;
+
+  /// Center the floating controls until they would overlap the volume.
+  /// At the smallest sizes, fit them between the two player controls.
+  static EdgeInsetsDirectional windowControlInsets(
+    BuildContext context,
+    double width,
+  ) {
+    final mosix = context.isMosix;
+    final start = _controlsStart + (mosix ? 75 : 48);
+    final end = _volumeEnd(mosix) + _volumeWidth(mosix);
+    final remaining = MediaQuery.sizeOf(context).width - width - end;
+    return EdgeInsetsDirectional.only(
+      start: remaining.clamp(start, end),
+      end: end,
+    );
+  }
+
+  /// Forgets the panel last shown, for tests.
+  @visibleForTesting
+  static void debugResetRestingPanel() {
+    _restingPanel.value = DesktopInspectorPanel.upNext;
+    _upNextHidden.value = false;
+    _previousPanel = desktopInspectorPanel.value;
+    desktopShownPanel.value = null;
+  }
+
   @override
   ConsumerState<DesktopNowPlaying> createState() => _DesktopNowPlayingState();
+}
+
+/// The panel a Material page rests on while none is chosen: the one last
+/// shown, or Up next once the lyrics were hidden.
+final _restingPanel = ValueNotifier(DesktopInspectorPanel.upNext);
+DesktopInspectorPanel? _previousPanel;
+bool _restingPanelBound = false;
+
+/// Whether the person hid the Up Next a Material page rests on. It stays
+/// hidden for the run until Up Next opens again; lyrics give it back.
+final _upNextHidden = ValueNotifier(false);
+
+/// Whether the open page rests on a panel while none is chosen: Material in
+/// a window that holds both panes.
+bool _pageRests = false;
+
+void _bindRestingPanel() {
+  if (_restingPanelBound) return;
+  _restingPanelBound = true;
+  _previousPanel = desktopInspectorPanel.value;
+  if (_previousPanel case final panel?) _restingPanel.value = panel;
+  desktopInspectorPanel.addListener(_followInspectorPanel);
+}
+
+/// The panel open Now Playing shows beside its player, chosen or rested on;
+/// null while it shows none.
+final desktopShownPanel = ValueNotifier<DesktopInspectorPanel?>(null);
+
+/// The panel on screen: open Now Playing's, otherwise the inspector's.
+DesktopInspectorPanel? desktopPanelOnScreen() => desktopNowPlayingOpen.value
+    ? desktopShownPanel.value
+    : desktopInspectorPanel.value;
+
+/// Shows or hides [panel] as its button does, against what is on screen.
+void toggleDesktopPanel(DesktopInspectorPanel panel) {
+  if (!desktopNowPlayingOpen.value) {
+    toggleDesktopInspector(panel);
+  } else if (panel == DesktopInspectorPanel.lyrics) {
+    _toggleLyrics(desktopShownPanel.value);
+  } else {
+    _toggleUpNext(desktopShownPanel.value);
+  }
+}
+
+/// Up Next on the page hides as it shows. A chosen one closes the inspector
+/// as it always did; a resting one hides and returns on the page alone.
+void _toggleUpNext(DesktopInspectorPanel? shown) {
+  final chosen = desktopInspectorPanel.value;
+  if (shown == DesktopInspectorPanel.upNext) {
+    if (chosen == DesktopInspectorPanel.upNext) {
+      desktopInspectorPanel.value = null;
+    }
+    if (_pageRests) _upNextHidden.value = true;
+  } else if (_pageRests && chosen == null && _upNextHidden.value) {
+    _upNextHidden.value = false;
+  } else {
+    toggleDesktopInspector(DesktopInspectorPanel.upNext);
+  }
+}
+
+/// Lyrics the page rests on hide as chosen ones do, leaving the stored
+/// choice alone.
+void _toggleLyrics(DesktopInspectorPanel? shown) {
+  if (shown == DesktopInspectorPanel.lyrics &&
+      desktopInspectorPanel.value == null) {
+    _restingPanel.value = DesktopInspectorPanel.upNext;
+  } else {
+    toggleDesktopInspector(DesktopInspectorPanel.lyrics);
+  }
+}
+
+void _followInspectorPanel() {
+  final panel = desktopInspectorPanel.value;
+  final hidLyrics =
+      panel == null && _previousPanel == DesktopInspectorPanel.lyrics;
+  _previousPanel = panel;
+  if (panel == DesktopInspectorPanel.upNext) _upNextHidden.value = false;
+  if (panel != null) {
+    _restingPanel.value = panel;
+  } else if (hidLyrics &&
+      (desktopNowPlayingOpen.value || !desktopWindowFullScreen.value)) {
+    // Closing the page in full screen drops the lyrics with it; only that
+    // keeps them for the next opening.
+    _restingPanel.value = DesktopInspectorPanel.upNext;
+  }
 }
 
 class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
@@ -93,14 +213,80 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
 
   _PlayerColumn? _column;
 
+  /// Whether the song may have lyrics: true until its lyrics have loaded
+  /// empty, so a page resting on lyrics does not leave them while they load.
+  final _songMayHaveLyrics = ValueNotifier(true);
+
+  /// Whether the running sleep timer's pill stands beside the buttons.
+  final _sleepPillUp = ValueNotifier(false);
+
+  /// The chosen panel and what the resting panel depends on.
+  late final _panelChanges = Listenable.merge([
+    desktopInspectorPanel,
+    _restingPanel,
+    _upNextHidden,
+    _songMayHaveLyrics,
+  ]);
+
+  void _lyricsChanged() => _songMayHaveLyrics.value =
+      _metadata.loading ||
+      _metadata.searchingOnline ||
+      !_metadata.lyrics.isEmpty;
+
+  /// The panel a Material page rests on while none is chosen, if its window
+  /// holds both panes.
+  DesktopInspectorPanel? _restingFor(
+    BuildContext context,
+    MediaItem? mediaItem,
+  ) {
+    if (context.isMosix) return null;
+    if (_restingPanel.value == DesktopInspectorPanel.lyrics &&
+        mediaKindOf(mediaItem).isSong &&
+        _songMayHaveLyrics.value) {
+      return DesktopInspectorPanel.lyrics;
+    }
+    return _upNextHidden.value ? null : DesktopInspectorPanel.upNext;
+  }
+
+  /// The panel on show in a window of [window]: the chosen one, or the
+  /// resting one while both panes fit.
+  DesktopInspectorPanel? _shownPanel(
+    BuildContext context,
+    MediaItem? mediaItem,
+    Size window,
+  ) =>
+      desktopInspectorPanel.value ??
+      (_holdsBothPanes(window) ? _restingFor(context, mediaItem) : null);
+
+  /// Tells the shortcuts and the local player API which panel shows, after
+  /// the frame that lays it out.
+  void _publishShown(DesktopInspectorPanel? panel) {
+    _shownToPublish = panel;
+    if (_publishing || desktopShownPanel.value == panel) return;
+    _publishing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _publishing = false;
+      if (mounted) desktopShownPanel.value = _shownToPublish;
+    });
+  }
+
+  DesktopInspectorPanel? _shownToPublish;
+  bool _publishing = false;
+
   @override
   void initState() {
     super.initState();
+    _bindRestingPanel();
+    _metadata.addListener(_lyricsChanged);
     _lyricsTranslation = ref.read(lyricsTranslationProvider.notifier);
     _mediaItemSub = ref.listenManual<AsyncValue<MediaItem?>>(
       currentMediaItemProvider,
       (previous, next) {
-        if (previous?.value?.id != next.value?.id) _seekPreview.reset();
+        if (previous?.value?.id != next.value?.id) {
+          // Even the same item returning in one frame needs a fresh slider.
+          _column = null;
+          _seekPreview.reset();
+        }
         if (previous?.value?.id == next.value?.id && previous != null) return;
         // A station or talk has no tags, lyrics or format to read.
         final item = next.value;
@@ -119,14 +305,48 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
   void dispose() {
     _mediaItemSub?.close();
     _lyricsTranslation.cancel(owner: this);
+    _metadata.removeListener(_lyricsChanged);
+    _songMayHaveLyrics.dispose();
+    _sleepPillUp.dispose();
     _metadata.dispose();
     _seekPreview.dispose();
+    desktopShownPanel.value = null;
+    _pageRests = false;
     super.dispose();
   }
 
   /// Centers the top buttons on the traffic lights' row.
   static double _controlsTop(BuildContext context) =>
       (desktopTitleBarHeightFor(context) - 36) / 2;
+
+  /// Where a control starts at an end of the row: [edge] from the window's
+  /// edge, or past the window buttons where they take [room].
+  static double _besideWindowButtons(double room, double edge) =>
+      room > 0 ? room + 8 : edge;
+
+  static double _volumeEnd(BuildContext context) => _besideWindowButtons(
+    DesktopWindowButtonRoom.trailingOf(context),
+    DesktopNowPlaying._volumeEnd(context.isMosix),
+  );
+
+  /// The volume's width: what a narrow window leaves of it beside the close
+  /// button, or 0 where the slider would be too short to set.
+  static double _volumeWidth(BuildContext context) {
+    final mosix = context.isMosix;
+    final start =
+        (desktopTitleBarInContentFor(context)
+            ? desktopWindowControlsWidthFor(context) + 23
+            : _besideWindowButtons(
+                DesktopWindowButtonRoom.leadingOf(context),
+                DesktopNowPlaying._controlsStart,
+              )) +
+        (mosix ? 75 : 48);
+    final room =
+        MediaQuery.sizeOf(context).width - start - 12 - _volumeEnd(context);
+    return room < (mosix ? 120 : 190)
+        ? 0
+        : math.min(room, DesktopNowPlaying._volumeWidth(mosix));
+  }
 
   static Widget _closeButton(BuildContext context, bool mosix) => _RoundButton(
     key: const ValueKey('desktop-now-playing-close'),
@@ -144,10 +364,11 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
     final mediaItem = ref.watch(currentMediaItemProvider).value;
     if (context.isMosix) {
       final player = _buildPlayer(context, mediaItem);
-      if (!desktopNativeTitleBarColored) return player;
-      // A native title bar takes the color the page's gradient starts on.
+      if (!desktopTitleBarColorFollowed) return player;
+      // The top of the window takes the color the page's gradient starts on.
       return CoverSourceColorBuilder(
         imageSource: mediaItem?.artUri?.toString(),
+        keepsLast: true,
         builder: (context, sourceColor) => DesktopTitleBarColor(
           layer: 2,
           color: mosixPlayerGradient(
@@ -180,6 +401,8 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
         ? MosixTheme.fromContext(context, brightness: Brightness.dark)
         : Theme.of(context);
     final colorScheme = theme.colorScheme;
+    DesktopInspectorPanel? shownPanel(BuildContext context) =>
+        _shownPanel(context, mediaItem, MediaQuery.sizeOf(context));
     return Theme(
       data: theme,
       child: Material(
@@ -207,16 +430,21 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                       ),
               ),
             ] else if (mediaItem != null)
-              MaterialPlayerBackdrop(
-                mediaItem: mediaItem,
-                colorScheme: colorScheme,
-                showArtwork: false,
+              Consumer(
+                builder: (context, ref, _) => MaterialPlayerBackdrop(
+                  mediaItem: mediaItem,
+                  colorScheme: colorScheme,
+                  showArtwork: false,
+                  movingBackground: ref.watch(
+                    settingsProvider.select((s) => s.playerMovingBackground),
+                  ),
+                ),
               )
             else
               PlayerArtworkSurface(surface: colorScheme.surface),
-            ValueListenableBuilder<DesktopInspectorPanel?>(
-              valueListenable: desktopInspectorPanel,
-              builder: (context, panel, _) => mediaItem == null
+            ListenableBuilder(
+              listenable: _panelChanges,
+              builder: (context, _) => mediaItem == null
                   ? Center(
                       child: Text(
                         context.l10n.nowPlayingNothingPlaying,
@@ -225,7 +453,13 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                         ),
                       ),
                     )
-                  : _layout(context, mediaItem, colorScheme, panel),
+                  : _layout(
+                      context,
+                      mediaItem,
+                      colorScheme,
+                      desktopInspectorPanel.value,
+                      _restingFor(context, mediaItem),
+                    ),
             ),
             // The player covers the title bar row, so it drags the window.
             Positioned(
@@ -242,8 +476,17 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
               builder: (context, fullScreen, button) => PositionedDirectional(
                 top: _controlsTop(context),
                 start: desktopTitleBarInContentFor(context) && !fullScreen
+<<<<<<< HEAD
                     ? desktopWindowControlsWidthFor(context) + (mosix ? 23 : 12)
                     : 20,
+=======
+                    ? desktopWindowControlsWidthFor(context) +
+                          (mosix ? 23 : 12)
+                    : _besideWindowButtons(
+                        DesktopWindowButtonRoom.leadingOf(context),
+                        DesktopNowPlaying._controlsStart,
+                      ),
+>>>>>>> theirs
                 child: button!,
               ),
               child: mosix
@@ -271,31 +514,61 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                     )
                   : _closeButton(context, mosix),
             ),
-            PositionedDirectional(
-              top: _controlsTop(context),
-              end: mosix ? 8.5 : 20,
-              width: mosix ? 179 : 260,
-              child: _Capsule(
-                child: PlayerVolumeControl(
-                  foreground: mosix ? Colors.white : colorScheme.onSurface,
-                  compact: mosix,
-                  // No room above the title bar row for the level.
-                  levelBelow: true,
-                ),
-              ),
+            // Reads the window's width on its own, so a resize leaves the
+            // rest of the page built.
+            Builder(
+              builder: (context) {
+                final width = _volumeWidth(context);
+                return PositionedDirectional(
+                  top: _controlsTop(context),
+                  end: _volumeEnd(context),
+                  width: width,
+                  child: width == 0
+                      ? const SizedBox.shrink()
+                      : _Capsule(
+                          child: PlayerVolumeControl(
+                            foreground: mosix
+                                ? Colors.white
+                                : colorScheme.onSurface,
+                            compact: mosix,
+                            // No room above the title bar row for the level.
+                            levelBelow: true,
+                          ),
+                        ),
+                );
+              },
             ),
             PositionedDirectional(
               bottom: mosix ? 11 : 20,
               end: mosix ? 10 : 20,
-              child: ValueListenableBuilder<DesktopInspectorPanel?>(
-                valueListenable: desktopInspectorPanel,
-                builder: (context, panel, _) => _Capsule(
+              child: ListenableBuilder(
+                listenable: _panelChanges,
+                builder: (context, _) => _withSleepTimer(
+                  context,
+                  mediaItem,
                   child: Consumer(
                     builder: (context, ref, upNext) {
                       final kind = ref.watch(playerMediaKindProvider);
+                      // The test [_shownPanel] makes, for the shortcuts.
+                      _pageRests =
+                          !mosix &&
+                          _holdsBothPanes(MediaQuery.sizeOf(context));
                       return Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (!mosix && mediaItem != null)
+                            PageSleepTimerButton(
+                              pillUp: _sleepPillUp,
+                              button: _RoundButton(
+                                key: const ValueKey(
+                                  'desktop-now-playing-sleep',
+                                ),
+                                tooltip: context.l10n.nowPlayingSleepTimer,
+                                icon: Icons.bedtime_outlined,
+                                onPressed: () => desktopSleepCard.value =
+                                    SleepCardOrigin.page,
+                              ),
+                            ),
                           // Mosix reaches Speed and pitch from its More
                           // menu; the Material player has no More menu. A
                           // station has no speed to set.
@@ -321,6 +594,23 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                             ),
                             const SizedBox(width: 4),
                           ],
+                          if (!mosix) ...[
+                            _RoundButton(
+                              key: const ValueKey('desktop-now-playing-gain'),
+                              tooltip: context.l10n.playbackGainTitle,
+                              icon: Icons.trending_up,
+                              // Also while the song keeps its own value.
+                              selected:
+                                  ref.watch(playerOwnGainProvider) != null ||
+                                  ref.watch(
+                                    settingsProvider.select(
+                                      (settings) => settings.playbackGain != 0,
+                                    ),
+                                  ),
+                              onPressed: () => showPlaybackGainSheet(context),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
                           if (!kind.isLive) ...[
                             _RoundButton(
                               tooltip: kind.isSong
@@ -337,10 +627,11 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                                   : mosix
                                   ? CupertinoIcons.quote_bubble
                                   : Icons.lyrics_outlined,
-                              selected: panel == DesktopInspectorPanel.lyrics,
-                              onPressed: () => toggleDesktopInspector(
-                                DesktopInspectorPanel.lyrics,
-                              ),
+                              selected:
+                                  shownPanel(context) ==
+                                  DesktopInspectorPanel.lyrics,
+                              onPressed: () =>
+                                  _toggleLyrics(shownPanel(context)),
                             ),
                             SizedBox(width: mosix ? 1.5 : 4),
                           ],
@@ -357,9 +648,9 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                       icon: mosix
                           ? CupertinoIcons.list_bullet
                           : Icons.queue_music,
-                      selected: panel == DesktopInspectorPanel.upNext,
-                      onPressed: () =>
-                          toggleDesktopInspector(DesktopInspectorPanel.upNext),
+                      selected:
+                          shownPanel(context) == DesktopInspectorPanel.upNext,
+                      onPressed: () => _toggleUpNext(shownPanel(context)),
                     ),
                   ),
                 ),
@@ -371,29 +662,72 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
     );
   }
 
+  /// The bottom row's [child] in its capsule, on a Material page with the
+  /// sleep timer.
+  Widget _withSleepTimer(
+    BuildContext context,
+    MediaItem? mediaItem, {
+    required Widget child,
+  }) {
+    final controls = _Capsule(child: child);
+    if (context.isMosix || mediaItem == null) return controls;
+    final window = MediaQuery.sizeOf(context);
+    // Beside a lone cover column the pill has no room next to the buttons.
+    final side =
+        (window.width -
+            _columnWidthFor(
+              BoxConstraints.tight(window),
+              _largestColumnWidth,
+            )) /
+        2;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: math.max(0, window.width - 40)),
+      child: PageSleepTimer(
+        pillUp: _sleepPillUp,
+        above:
+            !_holdsBothPanes(window) &&
+            side >= _panelButtonsWidth &&
+            side < _panelButtonsWidth + 190,
+        artUri: mediaItem.artUri?.toString(),
+        controls: controls,
+      ),
+    );
+  }
+
+  /// Places the player beside the [chosen] panel, or on a Material page the
+  /// [resting] one while the window holds both panes.
   Widget _layout(
     BuildContext context,
     MediaItem mediaItem,
     ColorScheme colorScheme,
-    DesktopInspectorPanel? panel,
+    DesktopInspectorPanel? chosen,
+    DesktopInspectorPanel? resting,
   ) {
-    if (panel != null) _lastPanel = panel;
+    final candidate = chosen ?? resting;
+    if (candidate != null) _lastPanel = candidate;
     final reduce = MediaQuery.disableAnimationsOf(context);
-    // Opening follows the inspector's motion; closing matches its exit
-    // (the same timed curve in Mosix, M3 accelerate in Material).
-    final motion = panel != null || context.isMosix
-        ? desktopInspectorMotion(context)
-        : AppMotionSpec(
-            MotionPace.duration(const Duration(milliseconds: 220)),
-            Easing.standardAccelerate,
-          );
+    final mosix = context.isMosix;
     final panels = _panels(
       context,
       colorScheme,
-      _panelProgress ?? (panel != null ? 1 : 0),
+      _panelProgress ?? (candidate != null ? 1 : 0),
     );
     return LayoutBuilder(
       builder: (context, constraints) {
+        // A window too small for both panes shows one at a time.
+        final single = mosix
+            ? constraints.maxWidth < desktopNarrowBreakpoint
+            : !_holdsBothPanes(constraints.biggest);
+        final panel = chosen ?? (single ? null : resting);
+        _publishShown(panel);
+        // Opening follows the inspector's motion; closing matches its exit
+        // (the same timed curve in Mosix, M3 accelerate in Material).
+        final motion = panel != null || mosix
+            ? desktopInspectorMotion(context)
+            : AppMotionSpec(
+                MotionPace.duration(const Duration(milliseconds: 220)),
+                Easing.standardAccelerate,
+              );
         final player = _playerColumn(
           mediaItem,
           colorScheme,
@@ -406,11 +740,20 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
           duration: reduce ? Duration.zero : motion.duration,
           curve: motion.curve,
           onEnd: () {
-            if (panel == null && mounted) setState(() => _lastPanel = null);
+            if (candidate == null && mounted) {
+              setState(() => _lastPanel = null);
+            }
           },
           builder: (context, progress, panels) {
             _panelProgress = progress;
-            return _sideLayout(context, constraints, player, panels!, progress);
+            return _sideLayout(
+              context,
+              constraints,
+              player,
+              panels!,
+              progress,
+              single: single,
+            );
           },
           child: panels,
         );
@@ -421,10 +764,33 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
   /// The widest the cover column gets, in any window.
   static const _largestColumnWidth = 520.0;
 
-  /// The cover column's width under [limit], leaving room for the title and
-  /// transport below.
+  /// The cover column's width under [limit], leaving room beside it and for
+  /// the title and transport below. It never drops under the transport's 48dp
+  /// targets.
   static double _columnWidthFor(BoxConstraints constraints, double limit) =>
-      math.max(240.0, math.min(limit, constraints.maxHeight - 340));
+      math.max(
+        _transportWidth,
+        math.min(
+          math.min(limit, constraints.maxWidth - 48),
+          constraints.maxHeight - _detailsHeight,
+        ),
+      );
+
+  /// The narrowest Material transport: three 48dp targets and the shuffle
+  /// and repeat beside them.
+  static const _transportWidth = 272.0;
+
+  /// The height the page keeps under and around a Material cover.
+  static const _detailsHeight = 340.0;
+
+  /// The Material panel buttons' card with its margins.
+  static const _panelButtonsWidth = 280.0;
+
+  /// Whether a Material window holds the player and a panel side by side; a
+  /// smaller one shows one at a time and rests on the player.
+  static bool _holdsBothPanes(Size window) =>
+      window.width * 6 / 11 - 48 >= 340 &&
+      window.height - _detailsHeight >= 160;
 
   /// The same column while its inputs stay the same, so the panel motion and
   /// a window resize do not build it again.
@@ -451,28 +817,52 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
 
   /// The cover column moves from the middle to the leading 5/11 of the
   /// window as [progress] goes from 0 to 1, while [panels] fade in on the
-  /// trailing 6/11. Both are built once and only placed here.
+  /// trailing 6/11. Both are built once and only placed here. A [single]
+  /// pane window fades the column out under panels that take the page.
   Widget _sideLayout(
     BuildContext context,
     BoxConstraints constraints,
     Widget player,
     Widget panels,
-    double progress,
-  ) {
+    double progress, {
+    required bool single,
+  }) {
     final width = constraints.maxWidth;
     final size = progress.clamp(0.0, 1.0);
     final mosix = context.isMosix;
     // Mosix keeps the reference app's column: 28% of the window, at least
-    // 360, beside a panel that takes the trailing half.
+    // 360, and beside the trailing half 20 in from each side of its own.
+    final mosixColumn = math.min(
+      math.max(360.0, width * 0.28),
+      math.max(0.0, width - 40),
+    );
+    final restingColumnWidth = _columnWidthFor(
+      constraints,
+      _largestColumnWidth,
+    );
+    final openColumnWidth = single
+        ? restingColumnWidth
+        : _columnWidthFor(constraints, math.min(440.0, width * 0.34));
     final columnWidth = mosix
-        ? math.max(360.0, width * 0.28)
-        : lerpDouble(
-            _columnWidthFor(constraints, _largestColumnWidth),
-            _columnWidthFor(constraints, math.min(440.0, width * 0.34)),
+        ? lerpDouble(
+            mosixColumn,
+            single ? mosixColumn : math.min(mosixColumn, width / 2 - 40),
             size,
-          )!;
-    final leading = mosix ? width / 2 : width * 5 / 11;
-    final centerX = lerpDouble(width / 2, leading / 2, progress)!;
+          )!
+        : lerpDouble(restingColumnWidth, openColumnWidth, size)!;
+    // A narrow window gives the panel less, never the column's margins.
+    final leading = single
+        ? (mosix ? 0.0 : 48.0)
+        : mosix
+        ? width / 2
+        : math.max(width * 5 / 11, openColumnWidth + 48);
+    final centerX = single
+        ? width / 2
+        : lerpDouble(width / 2, leading / 2, progress)!;
+    // Without room at its side the panel buttons stand under the transport,
+    // which moves up a little for them.
+    final overButtons =
+        !mosix && single && (width - columnWidth) / 2 < _panelButtonsWidth;
     final rtl = Directionality.of(context) == TextDirection.rtl;
     // Whole device pixels, so the fading lyrics never land between pixels
     // and shimmer as they slide.
@@ -483,11 +873,23 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
         Positioned.directional(
           textDirection: Directionality.of(context),
           start: centerX - columnWidth / 2,
-          top: 0,
-          bottom: 0,
+          top: overButtons ? 40 : 0,
+          // Clear of the buttons, except where a low window has no room for it.
+          bottom: overButtons
+              ? (constraints.maxHeight - 430).clamp(32.0, 52.0)
+              : 0,
           width: columnWidth,
-          child: Center(
-            child: SizedBox(width: columnWidth, child: player),
+          child: IgnorePointer(
+            ignoring: single && size >= 0.5,
+            child: ExcludeFocus(
+              excluding: single && size == 1,
+              child: Opacity(
+                opacity: single ? 1 - size : 1,
+                child: Center(
+                  child: SizedBox(width: columnWidth, child: player),
+                ),
+              ),
+            ),
           ),
         ),
         PositionedDirectional(
@@ -638,12 +1040,14 @@ class _PlayerColumn extends StatelessWidget {
   Widget build(BuildContext context) {
     final mosix = context.isMosix;
     final corners = BorderRadius.circular(mosix ? 12 : 28);
+    final coverWidth = (decodeSize * MediaQuery.devicePixelRatioOf(context))
+        .round();
     final artwork = PlayerArtwork(
       artUri: mediaItem.artUri?.toString(),
       trackAnimation: mediaItem.extras?['trackArtworkAnimation'] as String?,
       colorScheme: colorScheme,
       iconSize: 96,
-      cacheWidth: (decodeSize * MediaQuery.devicePixelRatioOf(context)).round(),
+      cacheWidth: coverWidth,
       crossfade: playerTrackChangeMotion(context),
     );
     final cover = DecoratedBox(
@@ -665,9 +1069,33 @@ class _PlayerColumn extends StatelessWidget {
     Widget column(Widget cover) => Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [cover, ...details],
+      children: [
+        cover,
+        PlayerNextArtworkPrewarmer(coverWidth: coverWidth),
+        ...details,
+      ],
     );
-    if (!mosix) return column(AspectRatio(aspectRatio: 1, child: cover));
+    if (!mosix) {
+      // A short window shrinks the cover inside the column, which keeps the
+      // transport's width, on the title's leading edge.
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final side = math.min(
+            constraints.maxWidth,
+            math.max(
+              120.0,
+              constraints.maxHeight - _DesktopNowPlayingState._detailsHeight,
+            ),
+          );
+          return column(
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: SizedBox.square(dimension: side, child: cover),
+            ),
+          );
+        },
+      );
+    }
     final scaled = _MosixCoverScale(child: cover);
     // A short window shrinks the cover, not the column, keeping room for
     // the title and transport below. The rest is built once, outside.
@@ -772,8 +1200,8 @@ class _PlayerColumn extends StatelessWidget {
           ],
         ],
       ),
+      // Unkeyed, as in the phone player.
       PlayerPlaybackControls(
-        key: ValueKey(mediaItem.id),
         mediaId: mediaItem.id,
         duration: mediaItem.duration ?? Duration.zero,
         seekPreview: seekPreview,
@@ -921,9 +1349,7 @@ Future<void> showDesktopPlayerMoreMenu(
   List<DesktopPlayerMenuExtra> extras = const [],
 }) async {
   final l10n = context.l10n;
-  final track = ref.read(playerCollectionTrackProvider(mediaItem)).value;
-  final loved =
-      track != null && ref.read(libraryCollectionsProvider).isLoved(track);
+  final loved = readPlayerItemLoved(ref, mediaItem);
   BuildContext? menu;
   MosixMenuAction row(
     BuildContext menuContext,
@@ -968,12 +1394,23 @@ Future<void> showDesktopPlayerMoreMenu(
         ),
       );
   final player = ref.read(musicPlayerControllerProvider);
+  final sleepAvailable = ref.read(sleepTimerAvailableProvider);
   // The sleep timer, with when it stops playback while one runs.
   MosixMenuAction sleepRow(BuildContext menuContext) => row(
     menuContext,
     'sleep',
     l10n.nowPlayingSleepTimer,
     subtitle: playerSleepTimerSubtitle(context, player, kind: kind),
+  );
+  MosixMenuAction gainRow(BuildContext menuContext) => row(
+    menuContext,
+    'gain',
+    l10n.playbackGainTitle,
+    subtitle: playbackGainSummary(
+      l10n,
+      ref.read(settingsProvider),
+      own: ref.read(playerOwnGainProvider),
+    ),
   );
   List<MosixMenuAction> extraGroup(BuildContext menuContext) => [
     for (final (index, extra) in extras.indexed)
@@ -1001,7 +1438,7 @@ Future<void> showDesktopPlayerMoreMenu(
     ],
     [
       row(menuContext, 'equalizer', l10n.equalizerTitle),
-      sleepRow(menuContext),
+      if (sleepAvailable) sleepRow(menuContext),
       if (kind.isSpoken)
         row(
           menuContext,
@@ -1012,6 +1449,7 @@ Future<void> showDesktopPlayerMoreMenu(
             support: playbackTempoSupport.value,
           ),
         ),
+      gainRow(menuContext),
     ],
     if (extras.isNotEmpty) extraGroup(menuContext),
   ];
@@ -1055,7 +1493,8 @@ Future<void> showDesktopPlayerMoreMenu(
                     own: ref.read(playerSongTempoProvider),
                   ),
                 ),
-                sleepRow(menuContext),
+                gainRow(menuContext),
+                if (sleepAvailable) sleepRow(menuContext),
               ],
               [
                 if ((mediaItem.album ?? '').trim().isNotEmpty)
@@ -1112,13 +1551,10 @@ Future<void> showDesktopPlayerMoreMenu(
       await openPlayerShow(context, ref, mediaItem);
     case 'book':
       openPlayerBook(context, ref, mediaItem);
-    case 'playlist' || 'favorite':
-      await _updatePlayerCollection(
-        context,
-        ref,
-        mediaItem,
-        favorite: action == 'favorite',
-      );
+    case 'playlist':
+      await addPlayerItemToPlaylist(context, ref, mediaItem);
+    case 'favorite':
+      await togglePlayerItemLoved(context, ref, mediaItem);
     case 'details':
       unawaited(
         showPlayerDetailsSheet(
@@ -1135,6 +1571,8 @@ Future<void> showDesktopPlayerMoreMenu(
       pushViaPreferredNavigator(context, (_) => const EqualizerScreen());
     case 'tempo':
       await showPlaybackTempoSheet(context);
+    case 'gain':
+      await showPlaybackGainSheet(context);
     case 'sleep':
       await showPlayerSleepTimerSheet(
         context,
@@ -1168,31 +1606,6 @@ Future<void> showDesktopPlayerMoreMenu(
       if (songFile != null) {
         await deletePlayingSong(context, mediaItem, songFile);
       }
-  }
-}
-
-Future<void> _updatePlayerCollection(
-  BuildContext context,
-  WidgetRef ref,
-  MediaItem mediaItem, {
-  required bool favorite,
-}) async {
-  try {
-    final provider = playerCollectionTrackProvider(mediaItem);
-    if (ref.read(provider).hasError) ref.invalidate(provider);
-    final track = await ref.read(provider.future);
-    if (!context.mounted) return;
-    if (favorite) {
-      await ref.read(libraryCollectionsProvider.notifier).toggleLoved(track);
-    } else {
-      await showAddTrackToPlaylistSheet(context, ref, track);
-    }
-  } catch (error) {
-    if (!context.mounted) return;
-    showAppSnackBar(
-      context,
-      content: Text(context.l10n.snackbarError(context.friendlyError(error))),
-    );
   }
 }
 

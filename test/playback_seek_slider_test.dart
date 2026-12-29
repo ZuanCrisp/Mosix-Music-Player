@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
 import 'package:mosix/widgets/playback_seek_slider.dart';
@@ -15,6 +16,8 @@ void main() {
     addTearDown(sharedPreview.dispose);
     final completion = Completer<void>();
     Widget app(Duration position) => MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: PlaybackSeekSlider(
           preview: sharedPreview,
@@ -68,6 +71,8 @@ void main() {
     addTearDown(sharedPreview.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: PlaybackSeekSlider(
             preview: sharedPreview,
@@ -114,6 +119,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: MosixTheme.build(Brightness.dark),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: PlaybackSeekSlider(
             preview: preview,
@@ -142,6 +149,8 @@ void main() {
     addTearDown(preview.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: PlaybackSeekSlider(
             preview: preview,
@@ -180,6 +189,8 @@ void main() {
     final seeks = <Duration>[];
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: PlaybackSeekSlider(
             position: const Duration(minutes: 2),
@@ -195,4 +206,33 @@ void main() {
     await tester.tap(find.byType(Slider));
     expect(seeks, isEmpty);
   });
+
+  for (final mosix in [false, true]) {
+    testWidgets('a screen reader hears what the bar is (mosix: $mosix)', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: mosix ? MosixTheme.build(Brightness.dark) : null,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: PlaybackSeekSlider(
+              position: const Duration(minutes: 1),
+              duration: const Duration(minutes: 2),
+              onSeek: (_) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final data = tester
+          .getSemantics(find.bySemanticsLabel('Playback position'))
+          .getSemanticsData();
+      expect(data.flagsCollection.isSlider, isTrue);
+      expect(data.value, '50%');
+      semantics.dispose();
+    });
+  }
 }

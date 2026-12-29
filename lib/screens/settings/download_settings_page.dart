@@ -4,11 +4,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/settings.dart' show AppSettings;
 import 'package:mosix/utils/audio_conversion_utils.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/screens/settings/download_fallback_extensions_page.dart';
 import 'package:mosix/services/local_network_access.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart' show MosixSettingsTheme;
 import 'package:mosix/utils/audio_format_utils.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
@@ -19,6 +21,8 @@ import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_form_choice.dart';
 import 'package:mosix/widgets/settings_choice_item.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/settings_page_frame.dart';
+import 'package:mosix/widgets/settings_reveal_group.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/app_search_field.dart';
@@ -34,18 +38,21 @@ class DownloadSettingsPage extends ConsumerStatefulWidget {
 }
 
 class _DownloadSettingsPageState extends ConsumerState<DownloadSettingsPage> {
-  @override
-  Widget build(BuildContext context) {
-    final settings = ref.watch(settingsProvider);
-    final extensionState = ref.watch(extensionProvider);
-    final hasDownloadExtensions = extensionState.extensions.any(
-      (extension) => extension.enabled && extension.hasDownloadProvider,
-    );
+  /// The settings and extensions of the current build. Rows read them, and
+  /// so do their callbacks, which run outside build.
+  late AppSettings _settings;
+  late ExtensionState _extensionState;
+  AppSettings get settings => _settings;
+  SettingsNotifier get _notifier => ref.read(settingsProvider.notifier);
+  bool get hasDownloadExtensions => _extensionState.extensions.any(
+    (extension) => extension.enabled && extension.hasDownloadProvider,
+  );
+  List<QualityOption> get qualityOptions {
     final selectedDownloadService = resolveEffectiveDownloadService(
       settings.defaultService,
-      extensionState,
+      _extensionState,
     );
-    final selectedDownloadExtension = extensionState.extensions
+    final selectedDownloadExtension = _extensionState.extensions
         .where(
           (extension) =>
               extension.enabled &&
@@ -53,10 +60,24 @@ class _DownloadSettingsPageState extends ConsumerState<DownloadSettingsPage> {
               extension.id == selectedDownloadService,
         )
         .firstOrNull;
-    final qualityOptions =
-        selectedDownloadExtension?.qualityOptions ?? const <QualityOption>[];
-    final canSelectQuality = qualityOptions.isNotEmpty;
-    final nativeWorkerAvailable = Platform.isAndroid && hasDownloadExtensions;
+    return selectedDownloadExtension?.qualityOptions ?? const <QualityOption>[];
+  }
+
+  bool get canSelectQuality => qualityOptions.isNotEmpty;
+  bool get nativeWorkerAvailable => Platform.isAndroid && hasDownloadExtensions;
+  bool get losslessTarget =>
+      isLosslessAutoConvertFormat(settings.autoConvertFormat);
+
+  @override
+  Widget build(BuildContext context) {
+    _settings = ref.watch(settingsProvider);
+    _extensionState = ref.watch(extensionProvider);
+    if (materialRefreshedLayout(context)) {
+      return SettingsPageFrame(
+        title: context.l10n.settingsDownload,
+        slivers: _partSlivers(),
+      );
+    }
 
     return PopScope(
       canPop: true,
@@ -64,365 +85,7 @@ class _DownloadSettingsPageState extends ConsumerState<DownloadSettingsPage> {
         body: CustomScrollView(
           slivers: [
             AppSliverHeader.page(title: context.l10n.settingsDownload),
-
-            ...settingsSectionSlivers(
-              title: context.l10n.sectionService,
-              connected: true,
-              children: [
-                _ServiceSelector(
-                  currentService: settings.defaultService,
-                  onChanged: (service) => ref
-                      .read(settingsProvider.notifier)
-                      .setDefaultService(service),
-                ),
-              ],
-            ),
-
-            ...settingsSectionSlivers(
-              title: context.l10n.sectionAudioQuality,
-              connected: true,
-              children: [
-                SettingsSwitchItem(
-                  icon: Icons.tune,
-                  title: context.l10n.downloadAskBeforeDownload,
-                  subtitle: !hasDownloadExtensions
-                      ? context.l10n.extensionsNoDownloadProvider
-                      : canSelectQuality
-                      ? context.l10n.downloadAskQualitySubtitle
-                      : context.l10n.downloadSelectServiceToEnable,
-                  value: settings.askQualityBeforeDownload,
-                  enabled: hasDownloadExtensions && canSelectQuality,
-                  onChanged: (value) => ref
-                      .read(settingsProvider.notifier)
-                      .setAskQualityBeforeDownload(value),
-                ),
-                if (!settings.askQualityBeforeDownload && canSelectQuality)
-                  for (final quality in qualityOptions)
-                    if (qualityOptionDisplay(context, quality)
-                        case final display)
-                      _QualityOption(
-                        title: display.label,
-                        subtitle: display.description,
-                        icon: display.icon,
-                        isSelected: settings.audioQuality == quality.id,
-                        onTap: () => ref
-                            .read(settingsProvider.notifier)
-                            .setAudioQuality(quality.id),
-                        showDivider: true,
-                      ),
-                SettingsSwitchItem(
-                  icon: Icons.verified_outlined,
-                  title: context.l10n.downloadRedownloadFakeHiRes,
-                  subtitle: context.l10n.downloadRedownloadFakeHiResSubtitle,
-                  value: settings.redownloadFakeHiRes,
-                  onChanged: (value) => ref
-                      .read(settingsProvider.notifier)
-                      .setRedownloadFakeHiRes(value),
-                ),
-                SettingsSwitchItem(
-                  icon: Icons.auto_fix_high_outlined,
-                  title: context.l10n.downloadAutoConvert,
-                  subtitle: context.l10n.downloadAutoConvertAllFormatsSubtitle,
-                  value: settings.autoConvertDownloads,
-                  onChanged: (value) => ref
-                      .read(settingsProvider.notifier)
-                      .setAutoConvertDownloads(value),
-                  showDivider: settings.autoConvertDownloads,
-                ),
-                if (settings.autoConvertDownloads) ...[
-                  SettingsChoiceItem<String>(
-                    icon: Icons.audio_file_outlined,
-                    title: context.l10n.downloadAutoConvertFormat,
-                    description: context.l10n.downloadAutoConvertOutputSubtitle,
-                    subtitle: autoConvertFormatLabel(
-                      settings.autoConvertFormat,
-                    ),
-                    selected: normalizeAutoConvertFormat(
-                      settings.autoConvertFormat,
-                    ),
-                    choices: _autoConvertFormatChoices(context),
-                    bottomSpacing: 8,
-                    onSelected: ref
-                        .read(settingsProvider.notifier)
-                        .setAutoConvertFormat,
-                  ),
-                  if (isLosslessAutoConvertFormat(
-                    settings.autoConvertFormat,
-                  )) ...[
-                    SettingsChoiceItem<int>(
-                      icon: Icons.high_quality_outlined,
-                      title: context.l10n.downloadAutoConvertMaxBitDepth,
-                      description:
-                          context.l10n.downloadAutoConvertFlacLimitsSubtitle,
-                      subtitle: losslessBitDepthLabel(
-                        settings.autoConvertMaxBitDepth == 0
-                            ? null
-                            : settings.autoConvertMaxBitDepth,
-                        originalLabel: context.l10n.trackConvertOriginal,
-                      ),
-                      selected: settings.autoConvertMaxBitDepth,
-                      choices: [
-                        for (final depth in [
-                          0,
-                          ...losslessConversionBitDepthOptions,
-                        ])
-                          AppChoice(
-                            depth,
-                            Icons.high_quality_outlined,
-                            losslessBitDepthLabel(
-                              depth == 0 ? null : depth,
-                              originalLabel: context.l10n.trackConvertOriginal,
-                            ),
-                          ),
-                      ],
-                      onSelected: ref
-                          .read(settingsProvider.notifier)
-                          .setAutoConvertMaxBitDepth,
-                    ),
-                    SettingsChoiceItem<int>(
-                      icon: Icons.graphic_eq,
-                      title: context.l10n.downloadAutoConvertMaxSampleRate,
-                      description:
-                          context.l10n.downloadAutoConvertFlacLimitsSubtitle,
-                      subtitle: losslessSampleRateLabel(
-                        settings.autoConvertMaxSampleRate == 0
-                            ? null
-                            : settings.autoConvertMaxSampleRate,
-                        originalLabel: context.l10n.trackConvertOriginal,
-                      ),
-                      selected: settings.autoConvertMaxSampleRate,
-                      choices: [
-                        for (final rate in [
-                          0,
-                          ...losslessConversionSampleRateOptions,
-                        ])
-                          AppChoice(
-                            rate,
-                            Icons.graphic_eq,
-                            losslessSampleRateLabel(
-                              rate == 0 ? null : rate,
-                              originalLabel: context.l10n.trackConvertOriginal,
-                            ),
-                          ),
-                      ],
-                      onSelected: ref
-                          .read(settingsProvider.notifier)
-                          .setAutoConvertMaxSampleRate,
-                    ),
-                    SettingsSwitchItem(
-                      icon: Icons.auto_fix_high_outlined,
-                      title: context.l10n.downloadAutoConvertSmartDither,
-                      subtitle: context.l10n.trackConvertDitherSmartDescription,
-                      value: settings.autoConvertSmartDither,
-                      onChanged: (value) => ref
-                          .read(settingsProvider.notifier)
-                          .setAutoConvertSmartDither(value),
-                    ),
-                    DitherTypeChoice(
-                      title: context.l10n.trackConvertDitherSmartType,
-                      plainDescription:
-                          context.l10n.trackConvertDitherPlainDescription,
-                      highPassDescription:
-                          context.l10n.trackConvertDitherHighPassDescription,
-                      highPass: settings.autoConvertSmartDitherHighPass,
-                      enabled: settings.autoConvertSmartDither,
-                      onChanged: (value) => ref
-                          .read(settingsProvider.notifier)
-                          .setAutoConvertSmartDitherHighPass(value),
-                    ),
-                  ] else
-                    SettingsChoiceItem<String>(
-                      icon: Icons.speed_outlined,
-                      title: context.l10n.downloadAutoConvertBitrate,
-                      description:
-                          context.l10n.downloadAutoConvertBitrateSubtitle,
-                      selected: normalizeAutoConvertBitrate(
-                        settings.autoConvertBitrate,
-                      ),
-                      choices: [
-                        for (final bitrate in autoConvertBitrates)
-                          AppChoice(
-                            bitrate,
-                            Icons.speed_outlined,
-                            bitrate.replaceAll('k', ' kbps'),
-                          ),
-                      ],
-                      bottomSpacing: 8,
-                      onSelected: ref
-                          .read(settingsProvider.notifier)
-                          .setAutoConvertBitrate,
-                      showDivider: false,
-                    ),
-                ],
-              ],
-            ),
-
-            ...settingsSectionSlivers(
-              title: context.l10n.sectionPerformance,
-              children: [
-                SettingsChoiceItem<String>(
-                  icon: Icons.wifi,
-                  title: context.l10n.settingsDownloadNetwork,
-                  description: context.l10n.settingsDownloadNetworkSubtitle,
-                  subtitle: settings.downloadNetworkMode == 'wifi_only'
-                      ? context.l10n.settingsDownloadNetworkWifiOnly
-                      : context.l10n.settingsDownloadNetworkAny,
-                  selected: settings.downloadNetworkMode == 'wifi_only'
-                      ? 'wifi_only'
-                      : 'any',
-                  choices: [
-                    AppChoice(
-                      'any',
-                      Icons.signal_cellular_alt,
-                      context.l10n.settingsDownloadNetworkAny,
-                      subtitle: context.l10n.downloadNetworkAnySubtitle,
-                    ),
-                    AppChoice(
-                      'wifi_only',
-                      Icons.wifi,
-                      context.l10n.settingsDownloadNetworkWifiOnly,
-                      subtitle: context.l10n.downloadNetworkWifiOnlySubtitle,
-                    ),
-                  ],
-                  onSelected: ref
-                      .read(settingsProvider.notifier)
-                      .setDownloadNetworkMode,
-                ),
-                SettingsChoiceItem<int>(
-                  icon: Icons.dynamic_feed_outlined,
-                  title: context.l10n.settingsConcurrentDownloads,
-                  description: context.l10n.settingsConcurrentDownloadsSubtitle,
-                  subtitle: settings.concurrentDownloads <= 1
-                      ? context.l10n.concurrentDownloadsOne
-                      : context.l10n.concurrentDownloadsCount(
-                          settings.concurrentDownloads,
-                        ),
-                  selected: settings.concurrentDownloads,
-                  choices: [
-                    for (final count in const [1, 2, 3])
-                      AppChoice(
-                        count,
-                        switch (count) {
-                          1 => Icons.looks_one_outlined,
-                          2 => Icons.looks_two_outlined,
-                          _ => Icons.looks_3_outlined,
-                        },
-                        count == 1
-                            ? context.l10n.concurrentDownloadsOne
-                            : context.l10n.concurrentDownloadsCount(count),
-                      ),
-                  ],
-                  onSelected: ref
-                      .read(settingsProvider.notifier)
-                      .setConcurrentDownloads,
-                ),
-                if (Platform.isAndroid)
-                  SettingsSwitchItem(
-                    icon: Icons.downloading_outlined,
-                    title: context.l10n.downloadNativeWorker,
-                    subtitle: hasDownloadExtensions
-                        ? context.l10n.downloadNativeWorkerSubtitle
-                        : context.l10n.extensionsNoDownloadProvider,
-                    value:
-                        settings.nativeDownloadWorkerEnabled &&
-                        nativeWorkerAvailable,
-                    enabled: nativeWorkerAvailable,
-                    onChanged: (value) => ref
-                        .read(settingsProvider.notifier)
-                        .setNativeDownloadWorkerEnabled(value),
-                  ),
-                SettingsSwitchItem(
-                  icon: Icons.security_outlined,
-                  title: context.l10n.downloadNetworkCompatibilityMode,
-                  subtitle: settings.networkCompatibilityMode
-                      ? context.l10n.downloadNetworkCompatibilityModeEnabled
-                      : context.l10n.downloadNetworkCompatibilityModeDisabled,
-                  value: settings.networkCompatibilityMode,
-                  onChanged: (value) => ref
-                      .read(settingsProvider.notifier)
-                      .setNetworkCompatibilityMode(value),
-                ),
-                SettingsSwitchItem(
-                  icon: Icons.lan_outlined,
-                  title: context.l10n.downloadAllowLocalNetwork,
-                  subtitle: settings.allowLocalNetwork
-                      ? context.l10n.downloadAllowLocalNetworkEnabled
-                      : context.l10n.downloadAllowLocalNetworkDisabled,
-                  value: settings.allowLocalNetwork,
-                  onChanged: (value) {
-                    ref
-                        .read(settingsProvider.notifier)
-                        .setAllowLocalNetwork(value);
-                    // Android 17 also gates extension sockets to LAN hosts.
-                    if (value) {
-                      LocalNetworkAccess.instance.ensureGranted().ignore();
-                    }
-                  },
-                  showDivider: false,
-                ),
-              ],
-            ),
-
-            ...settingsSectionSlivers(
-              title: context.l10n.sectionSearchSource,
-              connected: true,
-              children: [
-                const _MetadataSourceSelector(),
-                const _DefaultSearchTabSelector(),
-                SettingsSwitchItem(
-                  icon: Icons.sync,
-                  title: context.l10n.optionsAutoFallback,
-                  subtitle: context.l10n.optionsAutoFallbackSubtitle,
-                  value: settings.autoFallback,
-                  onChanged: (v) =>
-                      ref.read(settingsProvider.notifier).setAutoFallback(v),
-                ),
-                SettingsItem(
-                  icon: Icons.extension_outlined,
-                  title: context.l10n.downloadFallbackExtensions,
-                  subtitle: [
-                    context.l10n.downloadFallbackExtensionsSubtitle,
-                    if (!settings.autoFallback)
-                      context.l10n.downloadFallbackNeedsAutoFallback,
-                  ].join('\n\n'),
-                  onTap: () => pushPage<void>(
-                    context,
-                    (_) => const DownloadFallbackExtensionsPage(),
-                  ),
-                  showDivider: false,
-                ),
-              ],
-            ),
-
-            ...settingsSectionSlivers(
-              title: context.l10n.sectionDownload,
-              children: [
-                SettingsItem(
-                  icon: Icons.public,
-                  title: context.l10n.downloadSongLinkRegion,
-                  subtitle: _getSongLinkRegionLabel(
-                    context,
-                    settings.songLinkRegion,
-                  ),
-                  onTap: () => _showSongLinkRegionPicker(
-                    context,
-                    ref,
-                    settings.songLinkRegion,
-                  ),
-                ),
-                SettingsSwitchItem(
-                  icon: Icons.file_download_outlined,
-                  title: context.l10n.settingsAutoExportFailed,
-                  subtitle: context.l10n.settingsAutoExportFailedSubtitle,
-                  value: settings.autoExportFailedDownloads,
-                  onChanged: (value) => ref
-                      .read(settingsProvider.notifier)
-                      .setAutoExportFailedDownloads(value),
-                  showDivider: false,
-                ),
-              ],
-            ),
-
+            ..._allSlivers(),
             const SliverToBoxAdapter(child: SizedBox(height: 32)),
             const NavBarSliverSpacer(),
           ],
@@ -430,6 +93,496 @@ class _DownloadSettingsPageState extends ConsumerState<DownloadSettingsPage> {
       ),
     );
   }
+
+  /// Every part in one list, as in Mosix and on a TV.
+  List<Widget> _allSlivers() => [
+    ...settingsSectionSlivers(
+      title: context.l10n.sectionService,
+      connected: true,
+      children: [_serviceRow()],
+    ),
+
+    ...settingsSectionSlivers(
+      title: context.l10n.sectionAudioQuality,
+      connected: true,
+      children: [
+        _askRow(),
+        if (!settings.askQualityBeforeDownload && canSelectQuality)
+          for (final quality in qualityOptions) _qualityRow(quality),
+        _fakeHiResRow(),
+        _findsHiddenConvertRows(_autoConvertRow()),
+        if (settings.autoConvertDownloads) ...[
+          _convertFormatRow(),
+          if (losslessTarget) ...[
+            _bitDepthRow(),
+            _sampleRateRow(),
+            _smartDitherRow(),
+            _ditherTypeRow(),
+          ] else
+            _bitrateRow(),
+        ],
+      ],
+    ),
+
+    ...settingsSectionSlivers(
+      title: context.l10n.sectionPerformance,
+      children: [
+        _networkRow(),
+        _concurrentRow(),
+        if (Platform.isAndroid) _nativeWorkerRow(),
+        _compatibilityRow(),
+        _localNetworkRow(),
+      ],
+    ),
+
+    ...settingsSectionSlivers(
+      title: context.l10n.sectionSearchSource,
+      connected: true,
+      children: [
+        const _MetadataSourceSelector(),
+        const _DefaultSearchTabSelector(),
+        _autoFallbackRow(),
+        _fallbackExtensionsRow(),
+      ],
+    ),
+
+    ...settingsSectionSlivers(
+      title: context.l10n.sectionDownload,
+      children: [_regionRow(), _autoExportRow()],
+    ),
+  ];
+
+  /// The conversion rows this layout leaves out now; a search for one of
+  /// them lands on the Auto-convert switch that brings it.
+  Widget _findsHiddenConvertRows(Widget row) {
+    final l10n = context.l10n;
+    final on = settings.autoConvertDownloads;
+    final hidden = [
+      if (!on) l10n.downloadAutoConvertFormat,
+      if (!on || !losslessTarget) ...[
+        l10n.downloadAutoConvertMaxBitDepth,
+        l10n.downloadAutoConvertMaxSampleRate,
+        l10n.downloadAutoConvertSmartDither,
+        l10n.trackConvertDitherSmartType,
+      ],
+      if (!on || losslessTarget) l10n.downloadAutoConvertBitrate,
+    ];
+    return hidden.fold(
+      row,
+      (child, label) => SettingsSearchTarget(label: label, child: child),
+    );
+  }
+
+  /// Material's part: the service, the quality and the search source, then
+  /// what a finished file is converted to and how downloads use the network.
+  List<Widget> _partSlivers() {
+    final options = qualityOptions;
+    final ask = settings.askQualityBeforeDownload;
+    return [
+      ...settingsSectionSlivers(
+        title: context.l10n.sectionService,
+        connected: true,
+        children: [_serviceRow()],
+      ),
+      SliverToBoxAdapter(
+        child: SettingsSectionHeader(title: context.l10n.sectionAudioQuality),
+      ),
+      SliverToBoxAdapter(
+        child: SettingsRevealGroup(
+          children: [
+            _askRow(),
+            for (final quality in options)
+              SettingsReveal(
+                key: ValueKey('quality:${quality.id}'),
+                visible: !ask,
+                child: _qualityRow(quality),
+              ),
+          ],
+        ),
+      ),
+      ...settingsSectionSlivers(
+        title: context.l10n.sectionSearchSource,
+        connected: true,
+        children: const [
+          _MetadataSourceSelector(),
+          _DefaultSearchTabSelector(),
+        ],
+      ),
+      ..._convertingSlivers(),
+      ..._networkSlivers(),
+    ];
+  }
+
+  List<Widget> _convertingSlivers() {
+    final l10n = context.l10n;
+    final on = settings.autoConvertDownloads;
+    final lossless = losslessTarget;
+    return [
+      SliverToBoxAdapter(
+        child: SettingsSectionHeader(title: l10n.downloadPartConverting),
+      ),
+      SliverToBoxAdapter(
+        child: SettingsRevealGroup(
+          children: [
+            _autoConvertRow(),
+            SettingsReveal(
+              visible: on,
+              label: l10n.downloadAutoConvertFormat,
+              child: _convertFormatRow(),
+            ),
+            SettingsReveal(
+              visible: on && lossless,
+              label: l10n.downloadAutoConvertMaxBitDepth,
+              child: _bitDepthRow(),
+            ),
+            SettingsReveal(
+              visible: on && lossless,
+              label: l10n.downloadAutoConvertMaxSampleRate,
+              child: _sampleRateRow(),
+            ),
+            SettingsReveal(visible: on && lossless, child: _smartDitherRow()),
+            SettingsReveal(
+              visible: on && lossless && settings.autoConvertSmartDither,
+              label: l10n.trackConvertDitherSmartType,
+              child: _ditherTypeRow(),
+            ),
+            SettingsReveal(
+              visible: on && !lossless,
+              label: l10n.downloadAutoConvertBitrate,
+              child: _bitrateRow(),
+            ),
+            KeyedSubtree(
+              key: const ValueKey('fake-hi-res'),
+              child: _fakeHiResRow(),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  /// How downloads use the network and what happens when one fails, under
+  /// their own labels, with the rare fixes of both last.
+  List<Widget> _networkSlivers() => [
+    ...settingsSectionSlivers(
+      title: context.l10n.downloadPartNetwork,
+      connected: true,
+      children: [_networkRow(), _concurrentRow()],
+    ),
+    SliverToBoxAdapter(
+      child: SettingsSectionHeader(title: context.l10n.downloadPartFallback),
+    ),
+    SliverToBoxAdapter(
+      child: SettingsRevealGroup(
+        children: [
+          KeyedSubtree(
+            key: const ValueKey('auto-fallback'),
+            child: _autoFallbackRow(),
+          ),
+          SettingsReveal(
+            key: const ValueKey('fallback-extensions'),
+            visible: settings.autoFallback,
+            child: _fallbackExtensionsRow(),
+          ),
+          KeyedSubtree(
+            key: const ValueKey('auto-export'),
+            child: _autoExportRow(),
+          ),
+        ],
+      ),
+    ),
+    ...settingsSectionSlivers(
+      title: context.l10n.settingsTroubleshooting,
+      connected: true,
+      children: [
+        if (Platform.isAndroid) _nativeWorkerRow(),
+        _compatibilityRow(),
+        _localNetworkRow(),
+        _regionRow(),
+      ],
+    ),
+  ];
+
+  Widget _serviceRow() => _ServiceSelector(
+    currentService: settings.defaultService,
+    onChanged: (service) => _notifier.setDefaultService(service),
+  );
+
+  Widget _askRow() => SettingsSwitchItem(
+    icon: Icons.tune,
+    title: context.l10n.downloadAskBeforeDownload,
+    subtitle: !hasDownloadExtensions
+        ? context.l10n.extensionsNoDownloadProvider
+        : canSelectQuality
+        ? context.l10n.downloadAskQualitySubtitle
+        : context.l10n.downloadSelectServiceToEnable,
+    value: settings.askQualityBeforeDownload,
+    enabled: hasDownloadExtensions && canSelectQuality,
+    onChanged: (value) => _notifier.setAskQualityBeforeDownload(value),
+  );
+
+  Widget _qualityRow(QualityOption quality) {
+    final display = qualityOptionDisplay(context, quality);
+    return _QualityOption(
+      title: display.label,
+      subtitle: display.description,
+      icon: display.icon,
+      isSelected: settings.audioQuality == quality.id,
+      onTap: () => _notifier.setAudioQuality(quality.id),
+      showDivider: true,
+    );
+  }
+
+  Widget _fakeHiResRow() => SettingsSwitchItem(
+    icon: Icons.verified_outlined,
+    title: context.l10n.downloadRedownloadFakeHiRes,
+    // Material's drawing shows the check; one line keeps its promise.
+    subtitle: materialRefreshedLayout(context)
+        ? context.l10n.downloadRedownloadFakeHiResHint
+        : context.l10n.downloadRedownloadFakeHiResSubtitle,
+    value: settings.redownloadFakeHiRes,
+    onChanged: (value) => _notifier.setRedownloadFakeHiRes(value),
+  );
+
+  Widget _autoConvertRow() => SettingsSwitchItem(
+    icon: Icons.auto_fix_high_outlined,
+    title: context.l10n.downloadAutoConvert,
+    subtitle: materialRefreshedLayout(context)
+        ? context.l10n.downloadAutoConvertHint
+        : context.l10n.downloadAutoConvertAllFormatsSubtitle,
+    value: settings.autoConvertDownloads,
+    onChanged: (value) => _notifier.setAutoConvertDownloads(value),
+    showDivider: settings.autoConvertDownloads,
+  );
+
+  Widget _convertFormatRow() => SettingsChoiceItem<String>(
+    icon: Icons.audio_file_outlined,
+    title: context.l10n.downloadAutoConvertFormat,
+    description: context.l10n.downloadAutoConvertOutputSubtitle,
+    subtitle: autoConvertFormatLabel(settings.autoConvertFormat),
+    selected: normalizeAutoConvertFormat(settings.autoConvertFormat),
+    choices: _autoConvertFormatChoices(context),
+    bottomSpacing: 8,
+    onSelected: _notifier.setAutoConvertFormat,
+  );
+
+  Widget _bitDepthRow() => SettingsChoiceItem<int>(
+    icon: Icons.high_quality_outlined,
+    title: context.l10n.downloadAutoConvertMaxBitDepth,
+    description: context.l10n.downloadAutoConvertFlacLimitsSubtitle,
+    subtitle: losslessBitDepthLabel(
+      settings.autoConvertMaxBitDepth == 0
+          ? null
+          : settings.autoConvertMaxBitDepth,
+      originalLabel: context.l10n.trackConvertOriginal,
+    ),
+    selected: settings.autoConvertMaxBitDepth,
+    choices: [
+      for (final depth in [0, ...losslessConversionBitDepthOptions])
+        AppChoice(
+          depth,
+          Icons.high_quality_outlined,
+          losslessBitDepthLabel(
+            depth == 0 ? null : depth,
+            originalLabel: context.l10n.trackConvertOriginal,
+          ),
+        ),
+    ],
+    onSelected: _notifier.setAutoConvertMaxBitDepth,
+  );
+
+  Widget _sampleRateRow() => SettingsChoiceItem<int>(
+    icon: Icons.graphic_eq,
+    title: context.l10n.downloadAutoConvertMaxSampleRate,
+    description: context.l10n.downloadAutoConvertFlacLimitsSubtitle,
+    subtitle: losslessSampleRateLabel(
+      settings.autoConvertMaxSampleRate == 0
+          ? null
+          : settings.autoConvertMaxSampleRate,
+      originalLabel: context.l10n.trackConvertOriginal,
+    ),
+    selected: settings.autoConvertMaxSampleRate,
+    choices: [
+      for (final rate in [0, ...losslessConversionSampleRateOptions])
+        AppChoice(
+          rate,
+          Icons.graphic_eq,
+          losslessSampleRateLabel(
+            rate == 0 ? null : rate,
+            originalLabel: context.l10n.trackConvertOriginal,
+          ),
+        ),
+    ],
+    onSelected: _notifier.setAutoConvertMaxSampleRate,
+  );
+
+  Widget _smartDitherRow() => SettingsSwitchItem(
+    icon: Icons.auto_fix_high_outlined,
+    title: context.l10n.downloadAutoConvertSmartDither,
+    subtitle: context.l10n.trackConvertDitherSmartDescription,
+    value: settings.autoConvertSmartDither,
+    onChanged: (value) => _notifier.setAutoConvertSmartDither(value),
+  );
+
+  Widget _ditherTypeRow() => DitherTypeChoice(
+    title: context.l10n.trackConvertDitherSmartType,
+    plainDescription: context.l10n.trackConvertDitherPlainDescription,
+    highPassDescription: context.l10n.trackConvertDitherHighPassDescription,
+    highPass: settings.autoConvertSmartDitherHighPass,
+    enabled: settings.autoConvertSmartDither,
+    onChanged: (value) => _notifier.setAutoConvertSmartDitherHighPass(value),
+  );
+
+  Widget _bitrateRow() => SettingsChoiceItem<String>(
+    icon: Icons.speed_outlined,
+    title: context.l10n.downloadAutoConvertBitrate,
+    description: context.l10n.downloadAutoConvertBitrateSubtitle,
+    selected: normalizeAutoConvertBitrate(settings.autoConvertBitrate),
+    choices: [
+      for (final bitrate in autoConvertBitrates)
+        AppChoice(
+          bitrate,
+          Icons.speed_outlined,
+          bitrate.replaceAll('k', ' kbps'),
+        ),
+    ],
+    bottomSpacing: 8,
+    onSelected: _notifier.setAutoConvertBitrate,
+    showDivider: false,
+  );
+
+  Widget _networkRow() => SettingsChoiceItem<String>(
+    icon: Icons.wifi,
+    title: context.l10n.settingsDownloadNetwork,
+    description: context.l10n.settingsDownloadNetworkSubtitle,
+    subtitle: settings.downloadNetworkMode == 'wifi_only'
+        ? context.l10n.settingsDownloadNetworkWifiOnly
+        : context.l10n.settingsDownloadNetworkAny,
+    selected: settings.downloadNetworkMode == 'wifi_only' ? 'wifi_only' : 'any',
+    choices: [
+      AppChoice(
+        'any',
+        Icons.signal_cellular_alt,
+        context.l10n.settingsDownloadNetworkAny,
+        subtitle: context.l10n.downloadNetworkAnySubtitle,
+      ),
+      AppChoice(
+        'wifi_only',
+        Icons.wifi,
+        context.l10n.settingsDownloadNetworkWifiOnly,
+        subtitle: context.l10n.downloadNetworkWifiOnlySubtitle,
+      ),
+    ],
+    onSelected: _notifier.setDownloadNetworkMode,
+  );
+
+  Widget _concurrentRow() => SettingsChoiceItem<int>(
+    icon: Icons.dynamic_feed_outlined,
+    title: context.l10n.settingsConcurrentDownloads,
+    description: context.l10n.settingsConcurrentDownloadsSubtitle,
+    subtitle: settings.concurrentDownloads <= 1
+        ? context.l10n.concurrentDownloadsOne
+        : context.l10n.concurrentDownloadsCount(settings.concurrentDownloads),
+    selected: settings.concurrentDownloads,
+    choices: [
+      for (final count in const [1, 2, 3])
+        AppChoice(
+          count,
+          switch (count) {
+            1 => Icons.looks_one_outlined,
+            2 => Icons.looks_two_outlined,
+            _ => Icons.looks_3_outlined,
+          },
+          count == 1
+              ? context.l10n.concurrentDownloadsOne
+              : context.l10n.concurrentDownloadsCount(count),
+        ),
+    ],
+    onSelected: _notifier.setConcurrentDownloads,
+  );
+
+  Widget _nativeWorkerRow() => SettingsSwitchItem(
+    icon: Icons.downloading_outlined,
+    title: context.l10n.downloadNativeWorker,
+    subtitle: !hasDownloadExtensions
+        ? context.l10n.extensionsNoDownloadProvider
+        : materialRefreshedLayout(context)
+        ? context.l10n.downloadNativeWorkerHint
+        : context.l10n.downloadNativeWorkerSubtitle,
+    value: settings.nativeDownloadWorkerEnabled && nativeWorkerAvailable,
+    enabled: nativeWorkerAvailable,
+    onChanged: (value) => _notifier.setNativeDownloadWorkerEnabled(value),
+  );
+
+  Widget _compatibilityRow() => SettingsSwitchItem(
+    icon: Icons.security_outlined,
+    title: context.l10n.downloadNetworkCompatibilityMode,
+    // Material says when to turn it on; the switch shows the state.
+    subtitle: materialRefreshedLayout(context)
+        ? context.l10n.downloadNetworkCompatibilityModeHint
+        : settings.networkCompatibilityMode
+        ? context.l10n.downloadNetworkCompatibilityModeEnabled
+        : context.l10n.downloadNetworkCompatibilityModeDisabled,
+    value: settings.networkCompatibilityMode,
+    onChanged: (value) => _notifier.setNetworkCompatibilityMode(value),
+  );
+
+  Widget _localNetworkRow() => SettingsSwitchItem(
+    icon: Icons.lan_outlined,
+    title: context.l10n.downloadAllowLocalNetwork,
+    subtitle: materialRefreshedLayout(context)
+        ? context.l10n.downloadAllowLocalNetworkHint
+        : settings.allowLocalNetwork
+        ? context.l10n.downloadAllowLocalNetworkEnabled
+        : context.l10n.downloadAllowLocalNetworkDisabled,
+    value: settings.allowLocalNetwork,
+    onChanged: (value) {
+      _notifier.setAllowLocalNetwork(value);
+      // Android 17 also gates extension sockets to LAN hosts.
+      if (value) {
+        LocalNetworkAccess.instance.ensureGranted().ignore();
+      }
+    },
+    showDivider: false,
+  );
+
+  Widget _autoFallbackRow() => SettingsSwitchItem(
+    icon: Icons.sync,
+    title: context.l10n.optionsAutoFallback,
+    subtitle: context.l10n.optionsAutoFallbackSubtitle,
+    value: settings.autoFallback,
+    onChanged: (v) => _notifier.setAutoFallback(v),
+  );
+
+  Widget _fallbackExtensionsRow() => SettingsItem(
+    icon: Icons.extension_outlined,
+    title: context.l10n.downloadFallbackExtensions,
+    subtitle: [
+      context.l10n.downloadFallbackExtensionsSubtitle,
+      if (!settings.autoFallback)
+        context.l10n.downloadFallbackNeedsAutoFallback,
+    ].join('\n\n'),
+    onTap: () =>
+        pushPage<void>(context, (_) => const DownloadFallbackExtensionsPage()),
+    showDivider: false,
+  );
+
+  Widget _regionRow() => SettingsItem(
+    icon: Icons.public,
+    title: context.l10n.downloadSongLinkRegion,
+    subtitle: _getSongLinkRegionLabel(context, settings.songLinkRegion),
+    onTap: () =>
+        _showSongLinkRegionPicker(context, ref, settings.songLinkRegion),
+  );
+
+  Widget _autoExportRow() => SettingsSwitchItem(
+    icon: Icons.file_download_outlined,
+    title: context.l10n.settingsAutoExportFailed,
+    subtitle: context.l10n.settingsAutoExportFailedSubtitle,
+    value: settings.autoExportFailedDownloads,
+    onChanged: (value) => _notifier.setAutoExportFailedDownloads(value),
+    showDivider: false,
+  );
 
   String _regionCountryName(BuildContext context, String code) {
     final l10n = context.l10n;

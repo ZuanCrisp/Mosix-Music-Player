@@ -5,12 +5,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/app_localizations_en.dart';
 import 'package:mosix/services/batch_work.dart';
 import 'package:mosix/services/notification_service.dart';
+import 'package:mosix/services/outside/notice.dart';
 
 class _Notifications extends Fake implements NotificationService {
   final active = <String, VoidCallback>{};
   final events = <String>[];
   final results = <int, String>{};
   final updates = <int, String>{};
+  final details = <int, String?>{};
+  final steps = <WorkStep?>[];
+  final resultCovers = <int, List<String>>{};
   Completer<void>? writing;
   bool deny = false;
 
@@ -38,11 +42,15 @@ class _Notifications extends Fake implements NotificationService {
     required String title,
     required String body,
     required int progress,
+    String? detail,
+    WorkStep? step,
   }) async {
     if (deny) throw StateError('denied');
     await writing?.future;
     events.add('progress $progress');
     updates[id] = body;
+    details[id] = detail;
+    steps.add(step);
   }
 
   @override
@@ -50,10 +58,12 @@ class _Notifications extends Fake implements NotificationService {
     required int id,
     required String title,
     required String body,
+    List<String> covers = const [],
   }) async {
     events.add('result');
     if (deny) throw StateError('denied');
     results[id] = '$title\n$body';
+    resultCovers[id] = covers;
   }
 }
 
@@ -98,6 +108,7 @@ void main() {
         notifications.updates.values.single,
         contains('3 / 3  •  66%\nLast'),
       );
+      expect(notifications.details.values.single, '3/3 • Last');
       expect(
         notifications.results.keys.single,
         notifications.updates.keys.single,
@@ -170,6 +181,25 @@ void main() {
     );
     expect(notifications.events, ['begin', 'end true', 'result']);
   });
+
+  test(
+    'the notice has the cover of its song, the result the last three',
+    () async {
+      final work = batch(total: 5);
+      await work.run(() async {
+        for (final (index, cover) in ['a', 'b', 'a', 'c', 'd'].indexed) {
+          work.update(current: index + 1, cover: '$cover.jpg');
+        }
+      });
+      expect(notifications.steps.first, (cover: 'a.jpg', done: 0, total: 5));
+      expect(notifications.steps.last, (cover: 'd.jpg', done: 4, total: 5));
+      expect(notifications.resultCovers.values.single, [
+        'd.jpg',
+        'c.jpg',
+        'a.jpg',
+      ]);
+    },
+  );
 
   test('one quick lookup stays quiet', () async {
     final work = batch(total: 1);

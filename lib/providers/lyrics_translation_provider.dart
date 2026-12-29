@@ -72,16 +72,8 @@ final lyricsTranslationSongLanguagesProvider =
     );
 
 final pinyinDataLoaderProvider = Provider<PinyinDataLoader>(
-  (ref) => PinyinDataLoader(),
+  (ref) => PinyinDataLoader.shared,
 );
-
-/// The scripts of the app's language, or of the system's when the app
-/// follows it: the user reads them, so they are never romanized.
-Set<LyricsScript> lyricsReaderScriptsFor(AppSettings settings) =>
-    lyricsReaderScripts(
-      localeFromAppSetting(settings.locale) ??
-          PlatformDispatcher.instance.locale,
-    );
 
 /// Whether a translation of [lyrics] also asks for romanization: for the
 /// lines offline romanization cannot give, when the settings want both.
@@ -221,6 +213,7 @@ class LyricsTranslationController extends Notifier<LyricsTranslationState> {
   final _shown =
       Expando<(bool, bool, PinyinData?, Set<LyricsScript>, ParsedLyrics)>();
   bool _pinyinRequested = false;
+  ProviderSubscription<AsyncValue<String>>? _keySub;
 
   @override
   LyricsTranslationState build() {
@@ -256,6 +249,12 @@ class LyricsTranslationController extends Notifier<LyricsTranslationState> {
       (_, _) {
         _sharing.clearReceived();
         _lookedUp.clear();
+      },
+    );
+    ref.listen(
+      settingsProvider.select((settings) => settings.lyricsAutoTranslate),
+      (_, enabled) {
+        if (enabled) _lookAgain();
       },
     );
     ref.onDispose(() => _cancel?.cancel());
@@ -356,6 +355,12 @@ class LyricsTranslationController extends Notifier<LyricsTranslationState> {
     state = LyricsTranslationState(results: state.results, job: state.job);
   }
 
+  /// Has the lyrics on screen ask for their translation once more.
+  void _lookAgain() {
+    _lookedUp.clear();
+    state = LyricsTranslationState(results: {...state.results}, job: state.job);
+  }
+
   /// [lyrics] with the AI translation for the current settings, when one
   /// was made. Looks the cache up once per song and may start an automatic
   /// translation; both report back through the state.
@@ -376,6 +381,27 @@ class LyricsTranslationController extends Notifier<LyricsTranslationState> {
       }
       return lyrics;
     }
+    return _apply(lyrics, source, result);
+  }
+
+  /// [lyrics] with the AI translation already made for the current settings,
+  /// here or on a linked device. Unlike [display] it never starts one, so
+  /// the lock screen can ask for every song.
+  Future<ParsedLyrics> saved(ParsedLyrics lyrics) async {
+    final source = LyricsTranslationSource.cached(lyrics);
+    if (source.isEmpty) return lyrics;
+    // The song's own language is part of the key.
+    await _songLanguages.load();
+    if (!ref.mounted) return lyrics;
+    var result = _sharing.receivedFor(source.hash)?.result;
+    if (result == null) {
+      final key = _cacheKey(source, ref.read(settingsProvider));
+      if (key == null) return lyrics;
+      result =
+          state.results[key] ??
+          await ref.read(lyricsTranslationCacheProvider).read(key);
+    }
+    if (result == null || !ref.mounted) return lyrics;
     return _apply(lyrics, source, result);
   }
 
@@ -502,11 +528,15 @@ class LyricsTranslationController extends Notifier<LyricsTranslationState> {
     // plain lyrics translate when asked.
     if (!settings.lyricsAutoTranslate ||
         !lyrics.synced ||
-        state.job != null ||
-        lyricsHaveTranslation(lyrics) ||
-        !_autoAttempted.add(key)) {
+        lyricsHaveTranslation(lyrics)) {
       return;
     }
+    if (state.job != null) {
+      // Asked again once the running job ends.
+      _lookedUp.remove(key);
+      return;
+    }
+    if (!_autoAttempted.add(key)) return;
     // A song already in the target language has nothing to translate.
     if (_alreadyIn(source, _targetOf(source, settings).code)) {
       return;
@@ -514,14 +544,32 @@ class LyricsTranslationController extends Notifier<LyricsTranslationState> {
     final apiKey = await ref.read(
       lyricsAiKeyProvider(settings.lyricsAiProvider).future,
     );
-    if (!ref.mounted ||
-        !lyricsAiReady(settings, apiKey) ||
-        _sharing.receivedFor(source.hash) != null) {
+    if (!ref.mounted) return;
+    if (!lyricsAiReady(settings, apiKey)) {
+      _autoAttempted.remove(key);
+      _keySub?.close();
+      _keySub = ref.listen(lyricsAiKeyProvider(settings.lyricsAiProvider), (
+        _,
+        next,
+      ) {
+        if (next.value?.isNotEmpty ?? false) _lookAgain();
+      });
       return;
     }
+    if (_sharing.receivedFor(source.hash) != null) return;
+    final mediaId = ref.read(currentMediaItemProvider).value?.id;
     final outcome = await translate(lyrics);
     if (outcome.error != null) {
       _log.w('Automatic translation failed: ${outcome.error!.name}');
+    }
+    if (!ref.mounted) return;
+    // Ended by a skip, not by the listener: it runs when the song is back.
+    final skipped =
+        outcome.cancelled &&
+        ref.read(currentMediaItemProvider).value?.id != mediaId;
+    if (outcome.busy || skipped) {
+      _autoAttempted.remove(key);
+      _lookedUp.remove(key);
     }
   }
 

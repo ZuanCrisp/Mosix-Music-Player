@@ -6,16 +6,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/app.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/system_volume_provider.dart';
 import 'package:mosix/services/app_navigation_service.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/theme/app_theme.dart';
+import 'package:mosix/theme/material_motion.dart';
+import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/theme/page_transitions.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_player_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_shortcuts.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart';
+import 'package:mosix/widgets/opening/app_opening.dart';
 
 import 'support/fixed_settings.dart';
 
@@ -107,23 +112,30 @@ void main() {
     systemVolumeProvider.overrideWith((_) => Stream.value(0.5)),
   ];
 
-  Widget app({ThemeMode themeMode = ThemeMode.light, Locale? locale}) =>
-      ProviderScope(
-        overrides: overrides,
-        child: MaterialApp(
-          navigatorKey: AppNavigationService.rootNavigatorKey,
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
-          themeMode: themeMode,
-          themeAnimationDuration: const Duration(milliseconds: 300),
-          locale: locale,
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          builder: (context, child) =>
-              buildAppContent(context, child, heroAnimationsEnabled: true),
-          home: const Scaffold(body: Text('content')),
-        ),
-      );
+  Widget app({
+    ThemeMode themeMode = ThemeMode.light,
+    Locale? locale,
+    MaterialMotionTier? motion,
+    bool mosix = false,
+  }) => ProviderScope(
+    overrides: [
+      ...overrides,
+      if (motion != null) materialMotionTierProvider.overrideWithValue(motion),
+    ],
+    child: MaterialApp(
+      navigatorKey: AppNavigationService.rootNavigatorKey,
+      theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      themeMode: themeMode,
+      themeAnimationDuration: const Duration(milliseconds: 300),
+      locale: locale,
+      localizationsDelegates: appLocalizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) =>
+          buildAppContent(context, child, heroAnimationsEnabled: true),
+      home: const Scaffold(body: Text('content')),
+    ),
+  );
 
   Future<void> pumpApp(WidgetTester tester) async {
     tester.view.physicalSize = const Size(1200, 800);
@@ -169,6 +181,143 @@ void main() {
     );
     await tester.pump();
   }
+
+  testWidgets('every page in the View menu shows its key', (tester) async {
+    await pumpApp(tester);
+    final view = menuItems(tester).whereType<PlatformMenu>().singleWhere(
+      (menu) => menu.label == en.desktopMenuView,
+    );
+    final pages = (view.menus.first as PlatformMenuItemGroup).members;
+    expect(pages, hasLength(6));
+    expect(pages.map((page) => page.shortcut), everyElement(isNotNull));
+  }, variant: _macOS);
+
+  testWidgets('the macOS Controls menu shows shuffle and repeat keys', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final controls = menuItems(tester).whereType<PlatformMenu>().singleWhere(
+      (menu) => menu.label == en.desktopMenuControls,
+    );
+    final items = controls.menus.whereType<PlatformMenuItemGroup>().expand(
+      (group) => group.members,
+    );
+    void check(String label, SingleActivator expected) {
+      final key = items.singleWhere((item) => item.label == label).shortcut;
+      expect(
+        key?.serializeForMenu().toChannelRepresentation(),
+        expected.serializeForMenu().toChannelRepresentation(),
+      );
+    }
+
+    check(
+      en.actionShuffle,
+      const SingleActivator(LogicalKeyboardKey.keyS, meta: true),
+    );
+    check(
+      en.desktopRepeat,
+      const SingleActivator(LogicalKeyboardKey.keyR, meta: true, shift: true),
+    );
+  }, variant: _macOS);
+
+  testWidgets(
+    'a Material motion ceiling follows the style with the same menu and navigator',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      Future<void> show(MaterialMotionTier tier, {bool mosix = false}) async {
+        await tester.pumpWidget(app(motion: tier, mosix: mosix));
+        await tester.pumpAndSettle();
+        final context = tester.element(find.text('content'));
+        final active = mosix ? MaterialMotionTier.flagship : tier;
+        expect(MaterialMotionScope.of(context), active);
+        expect(
+          PageScalePolicy.filterFor(context),
+          active == MaterialMotionTier.low ? null : FilterQuality.low,
+        );
+      }
+
+      await show(MaterialMotionTier.low);
+      final navigator = AppNavigationService.rootNavigatorKey.currentState!;
+      final menu = tester.element(find.byType(PlatformMenuBar));
+      await show(MaterialMotionTier.high);
+      await show(MaterialMotionTier.low, mosix: true);
+      await show(MaterialMotionTier.low);
+      expect(
+        AppNavigationService.rootNavigatorKey.currentState,
+        same(navigator),
+      );
+      expect(tester.element(find.byType(PlatformMenuBar)), same(menu));
+    },
+    variant: _macOS,
+  );
+
+  testWidgets(
+    'Reduce Motion alone reaches the opening and page without replacing either',
+    (tester) async {
+      await pumpApp(tester);
+      final navigator = AppNavigationService.rootNavigatorKey.currentState!;
+      final page = tester.element(find.text('content'));
+      final opening = tester.element(find.byType(AppOpening));
+      final menu = tester.element(find.byType(PlatformMenuBar));
+      final dispatcher = tester.platformDispatcher;
+      addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+      for (final reduced in [true, false]) {
+        dispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(
+          reduceMotion: reduced,
+        );
+        await tester.pumpAndSettle();
+        expect(tester.element(find.byType(AppOpening)), same(opening));
+        expect(tester.element(find.text('content')), same(page));
+        expect(tester.element(find.byType(PlatformMenuBar)), same(menu));
+        expect(
+          AppNavigationService.rootNavigatorKey.currentState,
+          same(navigator),
+        );
+        for (final context in [opening, page]) {
+          expect(MediaQuery.reduceMotionOf(context), reduced);
+          expect(MediaQuery.disableAnimationsOf(context), reduced);
+        }
+      }
+    },
+    variant: _macOS,
+  );
+
+  testWidgets(
+    'a late Linux renderer report updates motion without replacing the page',
+    (tester) async {
+      await pumpApp(tester);
+      final navigator = AppNavigationService.rootNavigatorKey.currentState!;
+      final page = tester.element(find.text('content'));
+      expect(MaterialMotionScope.of(page), MaterialMotionTier.flagship);
+
+      Future<void> report(bool software) async {
+        messenger.setMockMethodCallHandler(
+          _window,
+          (call) async => call.method == 'getWindowFrame'
+              ? {'softwareRendering': software}
+              : null,
+        );
+        await loadDesktopWindowFrame();
+        await tester.pumpAndSettle();
+      }
+
+      await report(true);
+      final software = MaterialMotionScope.of(page);
+      final filter = PageScalePolicy.filterFor(page);
+      await report(false);
+      expect(software, MaterialMotionTier.low);
+      expect(filter, isNull);
+      expect(MaterialMotionScope.of(page), MaterialMotionTier.flagship);
+      expect(tester.element(find.text('content')), same(page));
+      expect(
+        AppNavigationService.rootNavigatorKey.currentState,
+        same(navigator),
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
 
   testWidgets('window resizes and the mini player keep the macOS menu bar', (
     tester,

@@ -11,6 +11,9 @@ import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/app_navigation_service.dart';
+import 'package:mosix/services/link/client/link_client_controller.dart';
+import 'package:mosix/services/link/features/link_connect_devices.dart';
+import 'package:mosix/services/link/features/link_desktop_remote.dart';
 import 'package:mosix/services/link/features/link_downloads.dart';
 import 'package:mosix/services/link/features/link_library_lookup.dart';
 import 'package:mosix/services/link/features/link_phone_features.dart';
@@ -21,14 +24,20 @@ import 'package:mosix/services/link/link_client_api.dart';
 import 'package:mosix/services/link/link_protocol.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_loading_indicator.dart';
+import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
+import 'package:mosix/widgets/download_state_switcher.dart';
+import 'package:mosix/widgets/link/link_permission_texts.dart';
 import 'package:mosix/widgets/link/link_transfers_view.dart';
 import 'package:mosix/widgets/selection_action_button.dart';
+import 'package:mosix/widgets/settings_group.dart' show materialRefreshedLayout;
 
 export 'package:mosix/services/link/features/link_phone_client.dart'
-    show linkDesktopName, linkPhoneClientProvider;
+    show linkDesktopName, linkPhoneClientProvider, linkServerName;
 
 final _log = AppLogger('LinkActions');
 
@@ -44,23 +53,93 @@ void _notify(BuildContext context, String message) {
   showAppSnackBar(context, content: Text(message));
 }
 
-void _failed(BuildContext context, LinkClientApi client, Object error) {
+void _failed(
+  BuildContext context,
+  LinkClientApi client,
+  Object error, {
+  String? name,
+}) {
   _log.w('Link request failed: $error');
   if (!context.mounted) return;
-  _notify(context, context.l10n.linkRequestFailed(linkDesktopName(client)));
+  final l10n = context.l10n;
+  final host = linkDesktopName(client);
+  _notify(
+    context,
+    linkDeviceMoveErrorText(l10n, error, name ?? host) ??
+        linkRefusedText(l10n, host, error) ??
+        l10n.linkRequestFailed(host),
+  );
+}
+
+/// The plain words for a refused move of playback to or from [name], or
+/// null when [error] is not one of the host's device refusals.
+String? linkDeviceMoveErrorText(
+  AppLocalizations l10n,
+  Object error,
+  String name, {
+  String? source,
+}) {
+  if (error is! LinkException) return null;
+  return switch (error.code) {
+    LinkDeviceErrors.noAnswer => l10n.linkDeviceMoveNoAnswer(name),
+    LinkDeviceErrors.refused => l10n.linkDeviceMoveRefused(name),
+    // [source] is the device that plays; the host's words name it too.
+    LinkDeviceErrors.sourceRefused => l10n.linkDeviceMoveSourceRefused(
+      source ?? name,
+    ),
+    LinkDeviceErrors.locked => l10n.linkDeviceMoveLocked(name),
+    LinkDeviceErrors.away => l10n.linkDeviceMoveAway(name),
+    LinkDeviceErrors.noneFound => l10n.linkHandoffNotFound(name),
+    LinkDeviceErrors.busy => l10n.linkDeviceMoveBusy,
+    LinkDeviceErrors.nothing => l10n.linkDeviceMoveNothing,
+    LinkDeviceErrors.cannotPlay ||
+    LinkDeviceErrors.failed => l10n.linkDeviceMoveFailed(name),
+    _ => null,
+  };
+}
+
+/// The busy mark of the Devices row that playback moves to.
+Widget linkDeviceMovingIndicator(BuildContext context) => context.isMosix
+    ? const AppLoadingIndicator(size: 20)
+    : const SizedBox.square(
+        dimension: 20,
+        child: AppProgressIndicator.circular(strokeWidth: 2, wavy: false),
+      );
+
+/// The name the connected host lists [target] under, else the host's own.
+String linkTargetName(
+  ProviderContainer ref,
+  LinkClientApi client,
+  String? target,
+) {
+  if (target != null) {
+    for (final device
+        in ref
+            .read(linkConnectDevicesProvider(client.server.serverId))
+            .devices) {
+      if (device.id == target && device.name.isNotEmpty) return device.name;
+    }
+  }
+  return linkDesktopName(client);
 }
 
 /// "Play on (desktop)": moves this phone's queue to the desktop, which then
-/// plays in the phone's place.
+/// plays in the phone's place. With [target], another device the host
+/// lists plays it; this phone shows the host's player only when that is
+/// where requests without a target go.
 Future<void> linkPlayOnDesktop(
   BuildContext context,
-  WidgetRef ref, {
+  ProviderContainer ref, {
   String? target,
 }) async {
   final handoff = ref.read(linkHandoffProvider);
   if (handoff == null) return;
   final playback = ref.read(linkPlaysOnDesktopProvider.notifier);
-  final name = linkDesktopName(handoff.client);
+  final name = linkTargetName(ref, handoff.client, target);
+  final routed = ref
+      .read(linkConnectDevicesProvider(handoff.client.server.serverId))
+      .targetId;
+  final showsHost = target == null || routed == null || target == routed;
   var sending = false;
   try {
     final result = await handoff.playOnDesktop(
@@ -71,7 +150,12 @@ Future<void> linkPlayOnDesktop(
         _notify(context, context.l10n.linkHandoffSending(name));
       },
     );
-    if (result != null && result.started) playback.set(true);
+    if (result != null &&
+        result.started &&
+        showsHost &&
+        identical(ref.read(linkPhoneClientProvider), handoff.client)) {
+      playback.set(true);
+    }
     if (!context.mounted) return;
     if (sending) ScaffoldMessenger.of(context).hideCurrentSnackBar();
     final l10n = context.l10n;
@@ -91,22 +175,26 @@ Future<void> linkPlayOnDesktop(
       _notify(context, l10n.linkHandoffStarted(name));
     }
   } on Object catch (error) {
-    if (context.mounted) _failed(context, handoff.client, error);
+    if (context.mounted) _failed(context, handoff.client, error, name: name);
   }
 }
 
 /// "Continue on this phone": takes over what the desktop plays.
 Future<void> linkContinueOnPhone(
   BuildContext context,
-  WidgetRef ref, {
+  ProviderContainer ref, {
   String? target,
 }) async {
   final handoff = ref.read(linkHandoffProvider);
   if (handoff == null) return;
   final playback = ref.read(linkPlaysOnDesktopProvider.notifier);
+  final name = linkTargetName(ref, handoff.client, target);
   try {
     final result = await handoff.continueOnPhone(target: target);
-    if (result.started) playback.set(false);
+    if (result.started &&
+        identical(ref.read(linkPhoneClientProvider), handoff.client)) {
+      playback.set(false);
+    }
     if (!context.mounted) return;
     final l10n = context.l10n;
     if (!result.started) {
@@ -120,27 +208,137 @@ Future<void> linkContinueOnPhone(
       );
     }
   } on Object catch (error) {
-    if (context.mounted) _failed(context, handoff.client, error);
+    if (context.mounted) _failed(context, handoff.client, error, name: name);
   }
 }
 
+/// Moves the music to this phone from whichever device plays it. With nothing
+/// to take over, the phone's own queue comes back.
+Future<void> linkPlayOnPhone(BuildContext context, ProviderContainer ref) {
+  final remote = ref.read(linkDesktopRemoteProvider);
+  if (remote.connection != LinkConnectionState.connected ||
+      remote.player?.track == null) {
+    ref.read(linkPlaysOnDesktopProvider.notifier).set(false);
+    return Future.value();
+  }
+  final source = ref.read(linkActiveConnectDevicesProvider);
+  final playing = source.devices
+      .where((device) => !device.self && device.id == source.activeId)
+      .firstOrNull;
+  return linkContinueOnPhone(context, ref, target: playing?.id);
+}
+
+/// Moves the music to a paired computer, handing off the phone queue when it
+/// is playing or the destination is empty. A playing desktop's queue goes
+/// through the phone when switching computers. With [target], one of the
+/// devices that computer lists plays instead of its default output.
+Future<void> linkSelectDesktop(
+  BuildContext context,
+  ProviderContainer ref,
+  String serverId, {
+  required bool handoff,
+  String? target,
+}) async {
+  final activeClient = ref.read(linkPhoneClientProvider);
+  final client =
+      ref.read(linkClientForServerProvider(serverId)) ??
+      (activeClient?.server.serverId == serverId ? activeClient : null);
+  if (client == null ||
+      client.connectionState != LinkConnectionState.connected) {
+    return;
+  }
+  bool stillSelected() =>
+      identical(ref.read(linkPhoneClientProvider), client) &&
+      client.connectionState == LinkConnectionState.connected;
+  final controller = ref.read(linkClientControllerProvider.notifier);
+  var shouldHandoff = handoff;
+  try {
+    if (ref.read(linkPlaysOnDesktopProvider) &&
+        ref.read(linkClientControllerProvider).activeServerId != serverId) {
+      final source = ref.read(linkActiveConnectDevicesProvider);
+      final playing = source.devices
+          .where((device) => !device.self && device.id == source.activeId)
+          .firstOrNull;
+      await linkContinueOnPhone(context, ref, target: playing?.id);
+      if (!context.mounted ||
+          !identical(ref.read(linkPhoneClientProvider), activeClient)) {
+        return;
+      }
+      if (ref.read(linkPlaysOnDesktopProvider)) return;
+      shouldHandoff = true;
+    }
+    if (client.connectionState != LinkConnectionState.connected) return;
+    await controller.setActive(serverId);
+    if (!context.mounted || !stillSelected()) return;
+    if (!shouldHandoff && ref.read(localMediaItemProvider).value != null) {
+      LinkPlayerState? destination;
+      try {
+        destination = LinkPlayerState.fromJson(await client.get(LinkOps.state));
+      } on Object {
+        destination = null;
+      }
+      shouldHandoff = destination != null && destination.track == null;
+    }
+  } on Object catch (error) {
+    if (context.mounted) _failed(context, client, error);
+    return;
+  }
+  // The user can select or forget a different computer during the state read.
+  if (!context.mounted || !stillSelected()) return;
+  if (shouldHandoff) {
+    await linkPlayOnDesktop(context, ref, target: target);
+    return;
+  }
+  // The computer already plays: what it plays moves to the chosen device.
+  final devices = ref.read(linkConnectDevicesProvider(serverId));
+  if (target != null && devices.enabled && devices.activeId != target) {
+    if (devices.transferring) return;
+    final name = linkTargetName(ref, client, target);
+    try {
+      final skipped = await ref
+          .read(linkConnectDevicesProvider(serverId).notifier)
+          .transferTo(target);
+      if (!stillSelected()) return;
+      if (skipped > 0 && context.mounted) {
+        _notify(context, context.l10n.linkDeviceMoveSkipped(skipped, name));
+      }
+    } on Object catch (error) {
+      if (context.mounted) _failed(context, client, error, name: name);
+      return;
+    }
+  }
+  ref
+      .read(linkPlaysOnDesktopProvider.notifier)
+      .set(
+        target == null ||
+            devices.targetId == null ||
+            target == devices.targetId,
+      );
+}
+
 /// Sends a `POST downloads` [body] and reports how many tracks the desktop
-/// queued.
+/// queued. [onReply] runs once the desktop answers, before the report.
 Future<void> linkDownloadOnDesktop(
   BuildContext context,
   WidgetRef ref,
-  Map<String, dynamic> body,
-) async {
+  Map<String, dynamic> body, {
+  VoidCallback? onReply,
+}) async {
   final client = ref.read(linkPhoneClientProvider);
-  if (client == null) return;
+  if (client == null) {
+    onReply?.call();
+    return;
+  }
   try {
     final queued = await linkQueueDesktopDownloads(client, body);
+    onReply?.call();
     if (!context.mounted) return;
     _notify(
       context,
       context.l10n.linkDownloadQueuedOnDesktop(queued, linkDesktopName(client)),
     );
   } on Object catch (error) {
+    onReply?.call();
     if (context.mounted) _failed(context, client, error);
   }
 }
@@ -165,16 +363,22 @@ Future<void> linkDownloadTracksOnDesktop(
   );
 }
 
-/// "Open on (desktop)" for a shared link.
+/// "Open on (desktop)" for a shared link. [onReply] runs once the desktop
+/// answers, before the report.
 Future<void> linkOpenUrlOnDesktop(
   BuildContext context,
   WidgetRef ref,
-  String url,
-) async {
+  String url, {
+  VoidCallback? onReply,
+}) async {
   final client = ref.read(linkPhoneClientProvider);
-  if (client == null) return;
+  if (client == null) {
+    onReply?.call();
+    return;
+  }
   try {
     await linkOpenOnDesktop(client, url);
+    onReply?.call();
     if (context.mounted) {
       _notify(
         context,
@@ -182,6 +386,7 @@ Future<void> linkOpenUrlOnDesktop(
       );
     }
   } on Object catch (error) {
+    onReply?.call();
     if (context.mounted) _failed(context, client, error);
   }
 }
@@ -208,34 +413,101 @@ Future<void> showLinkSharedUrlSheet(
     useRootNavigator: true,
     title: context.l10n.linkSendToDesktop(name),
     subtitle: url,
-    builder: (sheetContext) => Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        AppSheetOptions(
-          children: [
-            if (client.server.supports(LinkHostFeatures.open))
-              AppSheetOption(
-                leading: const AppIcon.adaptive(Icons.open_in_new),
-                title: Text(sheetContext.l10n.linkOpenOnDesktop(name)),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  linkOpenUrlOnDesktop(root, ref, url);
-                },
-              ),
-            if (client.server.supports(LinkHostFeatures.downloads))
-              AppSheetOption(
-                leading: const AppIcon.adaptive(Icons.download),
-                title: Text(sheetContext.l10n.linkDownloadOnDesktop(name)),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  linkDownloadOnDesktop(root, ref, linkDownloadUrlBody(url));
-                },
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-      ],
+    builder: (sheetContext) => _LinkSharedUrlOptions(
+      server: client.server,
+      name: name,
+      onOpen: (onReply) =>
+          linkOpenUrlOnDesktop(root, ref, url, onReply: onReply),
+      onDownload: (onReply) => linkDownloadOnDesktop(
+        root,
+        ref,
+        linkDownloadUrlBody(url),
+        onReply: onReply,
+      ),
     ),
+  );
+}
+
+/// The shared link's choices. In the refreshed Material look the chosen
+/// row spins until the desktop answers, then the sheet closes.
+class _LinkSharedUrlOptions extends StatefulWidget {
+  const _LinkSharedUrlOptions({
+    required this.server,
+    required this.name,
+    required this.onOpen,
+    required this.onDownload,
+  });
+
+  final LinkServerRecord server;
+  final String name;
+  final Future<void> Function(VoidCallback onReply) onOpen;
+  final Future<void> Function(VoidCallback onReply) onDownload;
+
+  @override
+  State<_LinkSharedUrlOptions> createState() => _LinkSharedUrlOptionsState();
+}
+
+class _LinkSharedUrlOptionsState extends State<_LinkSharedUrlOptions> {
+  /// The chosen option's title while the desktop has not answered.
+  String? _busy;
+
+  void _choose(String title, Future<void> Function(VoidCallback onReply) work) {
+    if (!materialRefreshedLayout(context)) {
+      Navigator.pop(context);
+      unawaited(work(() {}));
+      return;
+    }
+    setState(() => _busy = title);
+    unawaited(
+      work(() {
+        // The sheet may have been swiped away while the desktop answered.
+        if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+          Navigator.pop(context);
+        }
+      }),
+    );
+  }
+
+  AppSheetOption _option(
+    IconData icon,
+    String title,
+    Future<void> Function(VoidCallback onReply) work,
+  ) => AppSheetOption(
+    // The icon turns into the spinner, so a long title keeps its lines.
+    leading: materialRefreshedLayout(context)
+        ? DownloadStateSwitcher(
+            state: _busy == title,
+            child: _busy == title
+                ? const AppLoadingIndicator(size: 24)
+                : AppIcon.adaptive(icon),
+          )
+        : AppIcon.adaptive(icon),
+    title: Text(title),
+    onTap: _busy == null ? () => _choose(title, work) : null,
+  );
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      AppSheetOptions(
+        children: [
+          if (widget.server.supports(LinkHostFeatures.open))
+            _option(
+              Icons.open_in_new,
+              context.l10n.linkOpenOnDesktop(widget.name),
+              widget.onOpen,
+            ),
+          if (widget.server.supports(LinkHostFeatures.downloads))
+            _option(
+              Icons.download,
+              context.l10n.linkDownloadOnDesktop(widget.name),
+              widget.onDownload,
+            ),
+        ],
+      ),
+      const SizedBox(height: 8),
+    ],
   );
 }
 
@@ -395,12 +667,14 @@ List<ContextMenuAction> linkTransferActions(
       ContextMenuAction(
         icon: linkSendToHostIcon(client),
         label: context.l10n.linkSendToDesktop(linkDesktopName(client)),
+        kind: MenuKind.send,
         onSelected: () => linkSendSongsToDesktop(context, ref, phoneSongs),
       ),
     if (desktopSongs.isNotEmpty)
       ContextMenuAction(
         icon: Icons.phone_android,
         label: context.l10n.linkSaveToPhone,
+        kind: MenuKind.send,
         onSelected: () => linkSaveSongsToPhone(context, ref, desktopSongs),
       ),
   ];
@@ -422,8 +696,9 @@ ContextMenuAction? linkTrackTransferAction(
   return ContextMenuAction(
     icon: Icons.devices,
     label: context.l10n.linkTransferPhoneWith(linkDesktopName(client)),
-    onSelected: () =>
-        unawaited(_showTrackTransferSheet(context, ref, client, tracks)),
+    kind: MenuKind.send,
+    hosted: true,
+    onSelected: () => _showTrackTransferSheet(context, ref, client, tracks),
   );
 }
 
@@ -504,6 +779,7 @@ List<Widget> linkTransferSelectionActions(
   return [
     if (phoneSongs.isNotEmpty)
       SelectionActionButton(
+        id: SelectionActionId.linkSend,
         icon: linkSendToHostIcon(client),
         label: context.l10n.linkSendToDesktop(linkDesktopName(client)),
         colorScheme: colors,
@@ -515,6 +791,7 @@ List<Widget> linkTransferSelectionActions(
       ),
     if (desktopSongs.isNotEmpty)
       SelectionActionButton(
+        id: SelectionActionId.linkSave,
         icon: Icons.phone_android,
         label: context.l10n.linkSaveToPhone,
         colorScheme: colors,
@@ -573,10 +850,3 @@ linkTransferSongsOfPlaying(
     ]),
   );
 }
-
-/// Reports a request to the paired desktop that failed.
-void linkReportFailure(
-  BuildContext context,
-  LinkClientApi client,
-  Object error,
-) => _failed(context, client, error);

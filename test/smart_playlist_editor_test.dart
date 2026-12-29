@@ -18,6 +18,7 @@ import 'package:mosix/widgets/create_playlist_sheet.dart';
 import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/settings_form_choice.dart' show SettingsFormPopUp;
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/smart_rule_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/tooltip_finder.dart';
@@ -412,6 +413,48 @@ void main() {
     expect(find.text('10 songs match'), findsOneWidget);
   });
 
+  testWidgets('a Material phone boxes the rule choices under quiet labels', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(390, 844)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SmartRule? rule;
+    await tester.pumpWidget(
+      app(
+        null,
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async =>
+                  rule = await showSmartRuleSheet(context, fields: _fields),
+              child: const Text('Rule'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Rule'));
+    await tester.pumpAndSettle();
+    // The neutral chips need a group's fill to show on the sheet.
+    for (final chip in ['Genre', 'contains', 'Jazz']) {
+      expect(
+        find.ancestor(
+          of: find.widgetWithText(AppChoiceChip, chip),
+          matching: find.byType(SettingsGroup),
+        ),
+        findsOneWidget,
+      );
+    }
+    await tester.tap(find.widgetWithText(AppChoiceChip, 'Jazz'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(rule?.field, SmartRuleFields.genre);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('days come from a quick choice or the field', (tester) async {
     final backend = _Backend();
     await openEditor(tester, backend);
@@ -585,14 +628,15 @@ void main() {
     await tester.pumpWidget(app(null, home()));
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    expect(find.text('Empty playlist'), findsOneWidget);
-    expect(find.text('Smart playlist'), findsNothing);
+    final rules = find.byKey(const ValueKey('new-playlist-rules'));
+    expect(find.byKey(const ValueKey('new-playlist-empty')), findsOneWidget);
+    expect(rules, findsNothing);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(app(_Backend(), home()));
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Smart playlist'));
+    await tester.tap(rules);
     await tester.pumpAndSettle();
     expect(find.text('New smart playlist'), findsOneWidget);
     expect(find.byType(SettingsSegmentedChoice<SmartRuleMatch>), findsNothing);

@@ -7,6 +7,7 @@ import 'package:mosix/providers/theme_provider.dart';
 import 'package:mosix/theme/app_scroll_physics.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/desktop/computer_scrollbar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -141,7 +142,8 @@ void main() {
             ),
           ),
         );
-        expect(find.byType(Scrollbar), findsOneWidget);
+        // The Material style's own thumb, which grows under the pointer.
+        expect(find.byType(ComputerScrollbar), findsOneWidget);
       }
       debugDefaultTargetPlatformOverride = null;
     });

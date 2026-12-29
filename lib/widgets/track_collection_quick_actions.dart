@@ -5,8 +5,14 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:flutter/services.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/album_track_time.dart';
+import 'package:mosix/models/download_item.dart' show DownloadStatus;
 import 'package:mosix/models/track.dart';
+import 'package:mosix/providers/download_queue_provider.dart'
+    show downloadQueueLookupProvider;
+import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/cover_cache_manager.dart';
@@ -14,12 +20,15 @@ import 'package:mosix/services/link/link_protocol.dart';
 import 'package:mosix/services/suggestion_outcomes.dart' show SuggestionAction;
 import 'package:mosix/controllers/clickable_metadata.dart';
 import 'package:mosix/controllers/local_playback.dart';
+import 'package:mosix/utils/cover_art_utils.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/service_track_link.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/link/link_actions.dart';
 import 'package:mosix/widgets/playlist_picker_sheet.dart';
 import 'package:mosix/widgets/mosix_context_menu.dart';
+import 'package:mosix/widgets/song_action_sheet.dart';
+import 'package:mosix/widgets/song_menu/song_menu_sheet.dart';
 import 'package:mosix/widgets/song_share_sheet.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
@@ -30,6 +39,9 @@ import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/track_card.dart';
 import 'package:mosix/widgets/track_collection_action_policy.dart';
 import 'package:mosix/widgets/track_detail_actions.dart';
+
+export 'package:mosix/widgets/song_action_sheet.dart'
+    show SongActionSheet, SongSheetHeader;
 
 class TrackCollectionQuickActions extends ConsumerWidget {
   final Track track;
@@ -45,10 +57,12 @@ class TrackCollectionQuickActions extends ConsumerWidget {
     this.dense = false,
   });
 
-  /// Track options: a bottom sheet (Material) or popover (Mosix) on phones
-  /// and tablets, a context menu at [position] or under [context] on
-  /// desktop. [onAction] hears the options that show interest in the song.
-  /// [held] is for a long press: Mosix then shows the song over its menu.
+  /// Track options at [position] or on [context]: the song's menu
+  /// ([showSongMenu]) in Material, in Mosix a popover on phones and tablets
+  /// and a context menu on a computer. [onAction] hears the options that
+  /// show interest in the song. [held] is for a long press: Mosix then
+  /// shows the song over its menu. [onSaveCover] adds Save Cover Art on a
+  /// computer, for rows whose cover saves on a long press elsewhere.
   static void showTrackOptionsSheet(
     BuildContext context,
     WidgetRef ref,
@@ -57,23 +71,53 @@ class TrackCollectionQuickActions extends ConsumerWidget {
     Offset? position,
     bool held = false,
     ValueChanged<SuggestionAction>? onAction,
+    VoidCallback? onSaveCover,
   }) {
-    if (isDesktopPlatform) {
-      final origin =
-          position ??
-          contextMenuOriginOf(context) ??
-          MediaQuery.sizeOf(context).center(Offset.zero);
-      showContextMenu(
+    final origin =
+        position ??
+        contextMenuOriginOf(context) ??
+        MediaQuery.sizeOf(context).center(Offset.zero);
+    List<List<ContextMenuAction>> groups(
+      BuildContext context, [
+      WidgetRef? live,
+    ]) => [
+      ...trackOptionMenuGroups(
         context,
-        position: origin,
-        groups: trackOptionMenuGroups(
-          context,
-          ref,
-          track,
-          hasLocalPlaybackCandidate: hasLocalPlaybackCandidate,
-          onAction: onAction,
+        ref,
+        track,
+        hasLocalPlaybackCandidate: hasLocalPlaybackCandidate,
+        onAction: onAction,
+        live: live,
+      ),
+      if (onSaveCover != null && isDesktopPlatform)
+        [
+          ContextMenuAction(
+            icon: Icons.image_outlined,
+            label: context.l10n.trackSaveCoverArt,
+            kind: MenuKind.saveCover,
+            onSelected: onSaveCover,
+          ),
+        ],
+    ];
+    if (materialRefreshedLayout(context)) {
+      showSongMenu(
+        context,
+        at: origin,
+        menu: (menu, menuRef) => SongMenu(
+          subject: MenuSubject(
+            title: track.name,
+            subtitle: track.artistName,
+            note: AlbumTrackTime.compact.label(track.duration),
+            art: track.coverUrl,
+            explicit: track.explicit == true,
+          ),
+          groups: groups(menu, menuRef),
         ),
       );
+      return;
+    }
+    if (isDesktopPlatform) {
+      showContextMenu(context, position: origin, groups: groups(context));
       return;
     }
     if (context.isMosix) {
@@ -103,6 +147,7 @@ class TrackCollectionQuickActions extends ConsumerWidget {
       );
       return;
     }
+    // A television's sheet, which a remote walks row by row.
     showAppModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
@@ -160,26 +205,55 @@ void copyTrackText(BuildContext context, String text) {
   showAppSnackBar(context, content: Text(context.l10n.trackCopiedToClipboard));
 }
 
-/// The track options as desktop context menu groups: playback and download,
-/// collections, navigation, then copying. [onAction] hears the options that
-/// show interest in the song.
+/// The track options as menu groups: playback and download, collections,
+/// navigation, then copying. [onAction] hears the options that show interest
+/// in the song. [live] is the ref of an open song menu, which shows what it
+/// changes in place and has some more options.
 List<List<ContextMenuAction>> trackOptionMenuGroups(
   BuildContext context,
   WidgetRef ref,
   Track track, {
   bool hasLocalPlaybackCandidate = false,
   ValueChanged<SuggestionAction>? onAction,
+  WidgetRef? live,
 }) {
   final l10n = context.l10n;
   final root = Navigator.of(context, rootNavigator: true).context;
-  final collections = ref.read(libraryCollectionsProvider);
+  final phone = live != null;
+  T look<T>(ProviderListenable<T> provider) =>
+      live == null ? ref.read(provider) : live.watch(provider);
+  final collections = look(libraryCollectionsProvider);
   final isLoved = collections.isLoved(track);
   final isInWishlist = collections.isInWishlist(track);
+  final settings = look(settingsProvider);
+  final extensions = look(extensionProvider);
+  final download = phone
+      ? look(downloadQueueLookupProvider.select((l) => l.byTrackId[track.id]))
+      : null;
+  final downloaded = download?.status == DownloadStatus.completed;
   final qualityVariantAction = resolveQualityVariantMenuAction(
-    allowQualityVariants: ref.read(settingsProvider).allowQualityVariants,
-    hasLocalPlaybackCandidate: hasLocalPlaybackCandidate,
+    allowQualityVariants: settings.allowQualityVariants,
+    hasLocalPlaybackCandidate: hasLocalPlaybackCandidate || downloaded,
   );
-  final link = serviceTrackLinkFor(track);
+  final link = serviceTrackLinkFor(track, extensions: extensions.extensions);
+  final linkClient = phone ? look(linkPhoneClientProvider) : null;
+  // A failed one can be started again, as can one whose file is gone.
+  final underWay = switch (download?.status) {
+    DownloadStatus.queued ||
+    DownloadStatus.downloading ||
+    DownloadStatus.finalizing => download!.progress.clamp(0.0, 1.0),
+    _ => null,
+  };
+  // Without a question first, the menu stays and shows the download.
+  final downloadStays =
+      phone &&
+      !settings.askQualityBeforeDownload &&
+      resolveEffectiveDownloadService(
+        settings.defaultService,
+        extensions,
+      ).isNotEmpty;
+  final artist = track.artistName.trim();
+  final album = track.albumName.trim();
 
   void notify(String message) {
     if (!root.mounted) return;
@@ -196,7 +270,7 @@ List<List<ContextMenuAction>> trackOptionMenuGroups(
     final added = wishlist
         ? await notifier.toggleWishlist(track)
         : await notifier.toggleLoved(track);
-    if (!root.mounted) return;
+    if (phone || !root.mounted) return;
     final l10n = root.l10n;
     notify(
       wishlist
@@ -217,6 +291,7 @@ List<List<ContextMenuAction>> trackOptionMenuGroups(
         ContextMenuAction(
           icon: Icons.play_arrow_rounded,
           label: l10n.trackMetadataPlay,
+          kind: MenuKind.play,
           onSelected: () async {
             final played = await playLocalIfAvailable(root, ref, track);
             if (!played && root.mounted) {
@@ -225,21 +300,54 @@ List<List<ContextMenuAction>> trackOptionMenuGroups(
           },
         ),
       ContextMenuAction(
-        icon: Icons.download_outlined,
+        icon: downloaded ? Icons.check_rounded : Icons.download_outlined,
         label: l10n.dialogDownload,
-        onSelected: () {
-          onAction?.call(SuggestionAction.downloaded);
-          downloadSingleTrack(root, ref, track);
-        },
+        kind: MenuKind.download,
+        short: downloaded
+            ? l10n.trackDownloaded
+            : underWay == null
+            ? null
+            : '${(underWay * 100).round()}%',
+        progress: underWay,
+        stays: downloadStays,
+        hosted: !downloadStays,
+        onSelected: underWay != null
+            ? null
+            : () async {
+                onAction?.call(SuggestionAction.downloaded);
+                await downloadSingleTrack(
+                  root,
+                  ref,
+                  track,
+                  announce: !downloadStays,
+                );
+              },
       ),
       if (qualityVariantAction ==
           QualityVariantMenuAction.downloadAnotherQuality)
         ContextMenuAction(
           icon: Icons.high_quality_outlined,
           label: l10n.trackOptionDownloadQualityVariant,
+          hosted: true,
+          onSelected: () async {
+            onAction?.call(SuggestionAction.downloaded);
+            await downloadSingleTrack(
+              root,
+              ref,
+              track,
+              forceQualityPicker: true,
+            );
+          },
+        ),
+      // A phone host downloads nothing for other phones.
+      if (linkClient != null &&
+          linkClient.server.supports(LinkHostFeatures.downloads))
+        ContextMenuAction(
+          icon: Icons.computer,
+          label: l10n.linkDownloadOnDesktop(linkDesktopName(linkClient)),
           onSelected: () {
             onAction?.call(SuggestionAction.downloaded);
-            downloadSingleTrack(root, ref, track, forceQualityPicker: true);
+            linkDownloadTracksOnDesktop(root, ref, [track]);
           },
         ),
     ],
@@ -249,6 +357,9 @@ List<List<ContextMenuAction>> trackOptionMenuGroups(
         label: isLoved
             ? l10n.trackOptionRemoveFromLoved
             : l10n.trackOptionAddToLoved,
+        kind: MenuKind.love,
+        checked: phone && isLoved,
+        stays: true,
         onSelected: () => toggle(wishlist: false),
       ),
       ContextMenuAction(
@@ -258,14 +369,18 @@ List<List<ContextMenuAction>> trackOptionMenuGroups(
         label: isInWishlist
             ? l10n.trackOptionRemoveFromWishlist
             : l10n.trackOptionAddToWishlist,
+        kind: MenuKind.wishlist,
+        checked: phone && isInWishlist,
+        stays: true,
         onSelected: () => toggle(wishlist: true),
       ),
       ContextMenuAction(
         icon: Icons.playlist_add,
         label: l10n.collectionAddToPlaylist,
-        onSelected: () {
+        kind: MenuKind.addToPlaylist,
+        onSelected: () async {
           onAction?.call(SuggestionAction.playlisted);
-          showAddTrackToPlaylistSheet(root, ref, track);
+          await showAddTrackToPlaylistSheet(root, ref, track);
         },
       ),
     ],
@@ -273,36 +388,77 @@ List<List<ContextMenuAction>> trackOptionMenuGroups(
       ContextMenuAction(
         icon: Icons.album_outlined,
         label: l10n.homeGoToAlbum,
+        kind: MenuKind.album,
+        short: album.isEmpty ? null : album,
+        value: album.isEmpty ? null : l10n.trackAlbum,
+        art: track.coverUrl,
         onSelected: () {
           onAction?.call(SuggestionAction.opened);
           navigateToTrackAlbum(root, track);
         },
       ),
+      if (phone && artist.isNotEmpty)
+        ContextMenuAction(
+          icon: Icons.person_outline_rounded,
+          label: l10n.mosixGoToArtist,
+          kind: MenuKind.artist,
+          short: artist,
+          value: l10n.trackArtist,
+          onSelected: () {
+            onAction?.call(SuggestionAction.opened);
+            navigateToArtistCredits(
+              root,
+              artistNames: track.artistName,
+              artistIds: track.artistId,
+              extensionId: track.source,
+            );
+          },
+        ),
     ],
     [
+      if (phone)
+        ContextMenuAction(
+          icon: Icons.ios_share,
+          label: l10n.trackMetadataShare,
+          kind: MenuKind.share,
+          hosted: true,
+          onSelected: () =>
+              showSongShare(root, title: track.name, artist: track.artistName),
+        ),
       ContextMenuAction(
         icon: Icons.content_copy_rounded,
         label: l10n.trackOptionCopyTrackName,
+        kind: MenuKind.copy,
         onSelected: () => copy(track.name),
       ),
       ContextMenuAction(
         icon: Icons.person_outline_rounded,
         label: l10n.trackOptionCopyArtist,
+        kind: MenuKind.copy,
         onSelected: () => copy(track.artistName),
       ),
+      if (phone && album.isNotEmpty)
+        ContextMenuAction(
+          icon: Icons.album_outlined,
+          label: l10n.trackOptionCopyAlbum,
+          kind: MenuKind.copy,
+          onSelected: () => copy(album),
+        ),
       ContextMenuAction(
         icon: Icons.copy_all_rounded,
         label: l10n.trackOptionCopyTrackAndArtist,
+        kind: MenuKind.copy,
         onSelected: () => copy(trackAndArtistText(track)),
       ),
       if (link != null)
         ContextMenuAction(
           icon: Icons.link,
-          label: l10n.trackOptionCopyLink(link.serviceName),
+          label: l10n.shareSheetCopyLink,
+          kind: MenuKind.copy,
           onSelected: () {
             Clipboard.setData(ClipboardData(text: link.webUrl));
             if (root.mounted) {
-              notify(root.l10n.snackbarUrlCopied(link.serviceName));
+              notify(root.l10n.trackCopiedToClipboard);
             }
           },
         ),
@@ -328,7 +484,10 @@ class _TrackOptionsSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colorScheme = Theme.of(context).colorScheme;
-    final link = serviceTrackLinkFor(track);
+    final link = serviceTrackLinkFor(
+      track,
+      extensions: ref.watch(extensionProvider.select((s) => s.extensions)),
+    );
 
     final isLoved = ref.watch(
       libraryCollectionsProvider.select((state) => state.isLoved(track)),
@@ -448,7 +607,7 @@ class _TrackOptionsSheet extends ConsumerWidget {
             if (link != null)
               MosixMenuAction(
                 icon: CupertinoIcons.link,
-                label: l10n.trackOptionCopyLink(link.serviceName),
+                label: l10n.shareSheetCopyLink,
                 onPressed: () => _copyLink(context, link),
               ),
           ],
@@ -456,54 +615,147 @@ class _TrackOptionsSheet extends ConsumerWidget {
       );
     }
 
-    // The song stays in place above the rows, which are one connected group
-    // like the other menus.
-    return SafeArea(
-      top: false,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const AppSheetHandle(),
-          Padding(
+    // The song stays in place above the rows: what to do with it first, then
+    // collections, places to go, and Copy, each kind its own connected group.
+    const cover = 52.0;
+    final placeholder = Container(
+      width: cover,
+      height: cover,
+      color: colorScheme.surfaceContainerHighest,
+      child: AppIcon(Icons.music_note, color: colorScheme.onSurfaceVariant),
+    );
+    final groups = <List<Widget>>[
+      [
+        if (qualityVariantAction == QualityVariantMenuAction.playLocal)
+          SettingsItem(
+            icon: Icons.play_arrow_rounded,
+            title: context.l10n.trackMetadataPlay,
+            showChevron: false,
+            onTap: () => _playLocal(context, ref),
+          ),
+        SettingsItem(
+          icon: Icons.download_outlined,
+          title: context.l10n.dialogDownload,
+          showChevron: false,
+          onTap: () => _download(context, ref),
+        ),
+        if (qualityVariantAction ==
+            QualityVariantMenuAction.downloadAnotherQuality)
+          SettingsItem(
+            icon: Icons.high_quality_outlined,
+            title: context.l10n.trackOptionDownloadQualityVariant,
+            showChevron: false,
+            onTap: () => _downloadQualityVariant(context, ref),
+          ),
+        if (linkClient != null)
+          SettingsItem(
+            icon: Icons.computer,
+            title: context.l10n.linkDownloadOnDesktop(
+              linkDesktopName(linkClient),
+            ),
+            showChevron: false,
+            onTap: () => _downloadOnDesktop(context, ref),
+          ),
+      ],
+      [
+        SettingsItem(
+          icon: isLoved ? Icons.favorite : Icons.favorite_border,
+          iconColor: isLoved ? colorScheme.error : null,
+          title: isLoved
+              ? context.l10n.trackOptionRemoveFromLoved
+              : context.l10n.trackOptionAddToLoved,
+          showChevron: false,
+          onTap: () => _toggleCollection(context, ref, wishlist: false),
+        ),
+        SettingsItem(
+          icon: isInWishlist
+              ? Icons.playlist_add_check_circle
+              : Icons.add_circle_outline,
+          iconColor: isInWishlist ? colorScheme.primary : null,
+          title: isInWishlist
+              ? context.l10n.trackOptionRemoveFromWishlist
+              : context.l10n.trackOptionAddToWishlist,
+          showChevron: false,
+          onTap: () => _toggleCollection(context, ref, wishlist: true),
+        ),
+        SettingsItem(
+          icon: Icons.playlist_add,
+          title: context.l10n.collectionAddToPlaylist,
+          showChevron: false,
+          onTap: () {
+            final rootContext = Navigator.of(
+              context,
+              rootNavigator: true,
+            ).context;
+            Navigator.pop(context);
+            onAction?.call(SuggestionAction.playlisted);
+            showAddTrackToPlaylistSheet(rootContext, ref, track);
+          },
+        ),
+      ],
+      [
+        SettingsItem(
+          icon: Icons.album_outlined,
+          title: context.l10n.homeGoToAlbum,
+          showChevron: false,
+          onTap: () => _goToAlbum(context),
+        ),
+        if (track.artistName.trim().isNotEmpty)
+          SettingsItem(
+            icon: Icons.person_outline_rounded,
+            title: context.l10n.mosixGoToArtist,
+            showChevron: false,
+            onTap: () => _goToArtist(context),
+          ),
+      ],
+      [
+        SettingsItem(
+          key: const ValueKey('track-menu-copy'),
+          icon: Icons.content_copy_rounded,
+          title: context.l10n.trackOptionCopy,
+          onTap: () => _showCopyChoices(context, link),
+        ),
+      ],
+    ];
+    // The refreshed sheet shows the song as its other song sheets do: two
+    // lines of title with the explicit mark.
+    final header = materialRefreshedLayout(context)
+        ? SongSheetHeader(
+            title: track.name,
+            explicit: track.explicit == true,
+            coverUrl: track.coverUrl,
+            artist: ClickableArtistName(
+              artistName: track.artistName,
+              artistId: track.artistId,
+              coverUrl: track.coverUrl,
+              extensionId: track.source,
+            ),
+          )
+        : Padding(
             padding: const EdgeInsets.fromLTRB(
               connectedRunTitleInset,
-              12,
-              connectedRunTitleInset,
               8,
+              connectedRunTitleInset,
+              12,
             ),
             child: Row(
               children: [
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(10),
                   child: track.coverUrl != null && track.coverUrl!.isNotEmpty
                       ? CachedNetworkImage(
                           imageUrl: track.coverUrl!,
-                          width: 56,
-                          height: 56,
+                          cacheKey: coverCacheKey(track.coverUrl!, width: 112),
+                          width: cover,
+                          height: cover,
                           fit: BoxFit.cover,
                           memCacheWidth: 112,
                           cacheManager: CoverCacheManager.instance,
-                          errorWidget: (context, url, error) => Container(
-                            width: 56,
-                            height: 56,
-                            color: colorScheme.surfaceContainerHighest,
-                            child: AppIcon(
-                              Icons.music_note,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                          ),
+                          errorWidget: (context, url, error) => placeholder,
                         )
-                      : Container(
-                          width: 56,
-                          height: 56,
-                          color: colorScheme.surfaceContainerHighest,
-                          child: AppIcon(
-                            Icons.music_note,
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                        ),
+                      : placeholder,
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -511,7 +763,7 @@ class _TrackOptionsSheet extends ConsumerWidget {
                       Text(
                         track.name,
                         style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w600),
+                            ?.copyWith(fontWeight: FontWeight.w700),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -530,104 +782,89 @@ class _TrackOptionsSheet extends ConsumerWidget {
                 ),
               ],
             ),
-          ),
-          Flexible(
-            child: SingleChildScrollView(
-              controller: scrollController,
-              padding: EdgeInsets.only(bottom: context.tokens.gapLg),
-              child: SettingsGroup(
-                children: [
-                  if (qualityVariantAction ==
-                      QualityVariantMenuAction.playLocal)
-                    SettingsItem(
-                      icon: Icons.play_arrow_rounded,
-                      title: context.l10n.trackMetadataPlay,
-                      onTap: () => _playLocal(context, ref),
-                    )
-                  else if (qualityVariantAction ==
-                      QualityVariantMenuAction.downloadAnotherQuality)
-                    SettingsItem(
-                      icon: Icons.download_outlined,
-                      title: context.l10n.trackOptionDownloadQualityVariant,
-                      onTap: () => _downloadQualityVariant(context, ref),
-                    ),
-                  if (linkClient != null)
-                    SettingsItem(
-                      icon: Icons.computer,
-                      title: context.l10n.linkDownloadOnDesktop(
-                        linkDesktopName(linkClient),
-                      ),
-                      onTap: () => _downloadOnDesktop(context, ref),
-                    ),
+          );
+    return SongActionSheet(
+      header: header,
+      groups: groups,
+      scrollController: scrollController,
+    );
+  }
 
-                  SettingsItem(
-                    icon: Icons.content_copy_rounded,
-                    title: context.l10n.trackOptionCopyTrackName,
-                    onTap: () => _copyText(context, track.name),
-                  ),
-                  SettingsItem(
-                    icon: Icons.person_outline_rounded,
-                    title: context.l10n.trackOptionCopyArtist,
-                    onTap: () => _copyText(context, track.artistName),
-                  ),
-                  SettingsItem(
-                    icon: Icons.copy_all_rounded,
-                    title: context.l10n.trackOptionCopyTrackAndArtist,
-                    onTap: () => _copyText(context, trackAndArtistText(track)),
-                  ),
-                  if (link != null)
-                    SettingsItem(
-                      icon: Icons.link,
-                      title: context.l10n.trackOptionCopyLink(link.serviceName),
-                      onTap: () => _copyLink(context, link),
-                    ),
+  void _download(BuildContext context, WidgetRef ref) {
+    final rootContext = Navigator.of(context, rootNavigator: true).context;
+    Navigator.pop(context);
+    onAction?.call(SuggestionAction.downloaded);
+    downloadSingleTrack(rootContext, ref, track);
+  }
 
-                  SettingsItem(
-                    icon: Icons.album_outlined,
-                    title: context.l10n.homeGoToAlbum,
-                    onTap: () => _goToAlbum(context),
-                  ),
+  Future<void> _goToArtist(BuildContext context) async {
+    final navigationContext = Navigator.of(
+      context,
+      rootNavigator: true,
+    ).context;
+    Navigator.pop(context);
+    onAction?.call(SuggestionAction.opened);
+    await navigateToArtistCredits(
+      navigationContext,
+      artistNames: track.artistName,
+      artistIds: track.artistId,
+      extensionId: track.source,
+    );
+  }
 
-                  SettingsItem(
-                    icon: isLoved ? Icons.favorite : Icons.favorite_border,
-                    iconColor: isLoved ? colorScheme.error : null,
-                    title: isLoved
-                        ? context.l10n.trackOptionRemoveFromLoved
-                        : context.l10n.trackOptionAddToLoved,
-                    onTap: () =>
-                        _toggleCollection(context, ref, wishlist: false),
-                  ),
-                  SettingsItem(
-                    icon: isInWishlist
-                        ? Icons.playlist_add_check_circle
-                        : Icons.add_circle_outline,
-                    iconColor: isInWishlist ? colorScheme.primary : null,
-                    title: isInWishlist
-                        ? context.l10n.trackOptionRemoveFromWishlist
-                        : context.l10n.trackOptionAddToWishlist,
-                    onTap: () =>
-                        _toggleCollection(context, ref, wishlist: true),
-                  ),
-                  SettingsItem(
-                    icon: Icons.playlist_add,
-                    title: context.l10n.collectionAddToPlaylist,
-                    onTap: () {
-                      final rootContext = Navigator.of(
-                        context,
-                        rootNavigator: true,
-                      ).context;
-                      Navigator.pop(context);
-                      onAction?.call(SuggestionAction.playlisted);
-                      showAddTrackToPlaylistSheet(rootContext, ref, track);
-                    },
-                  ),
-                ],
+  /// The copy choices in a sheet over the menu; a choice closes both.
+  Future<void> _showCopyChoices(
+    BuildContext context,
+    ServiceTrackLink? link,
+  ) async {
+    final l10n = context.l10n;
+    final album = track.albumName.trim();
+    final choices = <(IconData, String, VoidCallback)>[
+      (
+        Icons.title_rounded,
+        l10n.trackOptionCopyTrackName,
+        () => _copyText(context, track.name),
+      ),
+      (
+        Icons.person_outline_rounded,
+        l10n.trackOptionCopyArtist,
+        () => _copyText(context, track.artistName),
+      ),
+      if (album.isNotEmpty)
+        (
+          Icons.album_outlined,
+          l10n.trackOptionCopyAlbum,
+          () => _copyText(context, album),
+        ),
+      (
+        Icons.copy_all_rounded,
+        l10n.trackOptionCopyTrackAndArtist,
+        () => _copyText(context, trackAndArtistText(track)),
+      ),
+      if (link != null)
+        (Icons.link, l10n.shareSheetCopyLink, () => _copyLink(context, link)),
+    ];
+    final picked = await showAppBottomSheet<VoidCallback>(
+      context: context,
+      useRootNavigator: true,
+      title: l10n.trackOptionCopy,
+      subtitle: track.name,
+      builder: (sheetContext) => SingleChildScrollView(
+        padding: EdgeInsets.only(bottom: sheetContext.tokens.gapLg),
+        child: AppSheetOptions(
+          children: [
+            for (final (icon, label, action) in choices)
+              AppSheetOption(
+                leading: AppIcon(icon),
+                title: Text(label),
+                onTap: () => Navigator.pop(sheetContext, action),
               ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
+    if (picked == null || !context.mounted) return;
+    picked();
   }
 
   void _downloadQualityVariant(BuildContext context, WidgetRef ref) {
@@ -688,7 +925,7 @@ class _TrackOptionsSheet extends ConsumerWidget {
     Clipboard.setData(ClipboardData(text: link.webUrl));
     showAppSnackBar(
       rootContext,
-      content: Text(rootContext.l10n.snackbarUrlCopied(link.serviceName)),
+      content: Text(rootContext.l10n.trackCopiedToClipboard),
     );
   }
 

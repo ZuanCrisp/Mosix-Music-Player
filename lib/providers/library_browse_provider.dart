@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mosix/models/library_artist_grouping.dart';
 import 'package:mosix/models/library_source.dart';
 import 'package:mosix/providers/download_history_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
@@ -25,6 +26,13 @@ class LibraryBrowseEntry {
   final String name;
   final String artist;
   final String? cover;
+
+  /// A few different covers of a genre, [cover] among them.
+  final List<String> covers;
+
+  /// Songs of a genre without [covers], one for each of a few albums: their
+  /// covers are only inside the files.
+  final List<String> coverFiles;
   final String samplePath;
   final int trackCount;
   final AlbumCompleteness? completeness;
@@ -42,6 +50,8 @@ class LibraryBrowseEntry {
     required this.name,
     required this.artist,
     this.cover,
+    this.covers = const [],
+    this.coverFiles = const [],
     required this.samplePath,
     required this.trackCount,
     this.completeness,
@@ -127,27 +137,35 @@ class LibraryBrowseState {
   });
 }
 
-QueueLibraryDbQuery libraryBrowseQuery(LibraryBrowsePageRequest request) =>
-    QueueLibraryDbQuery(
-      combineAlbumSources: true,
-      limit: request.browse.limit,
-      offset: request.offset,
-      cursor: request.cursor,
-      includeSingleTrackAlbums: true,
-      albumArtist: request.browse.artist,
-      searchQuery: request.browse.search,
-      source: LibrarySource.kind(request.browse.source),
-      sourceId: LibrarySource.folderId(request.browse.source),
-      sortMode: request.browse.sort,
-      includeLocal: request.includeLocal,
-      metadata: request.browse.completeness,
-    );
+QueueLibraryDbQuery libraryBrowseQuery(
+  LibraryBrowsePageRequest request, {
+  LibraryArtistGrouping artistGrouping = LibraryArtistGrouping.album,
+}) => QueueLibraryDbQuery(
+  combineAlbumSources: true,
+  limit: request.browse.limit,
+  offset: request.offset,
+  cursor: request.cursor,
+  includeSingleTrackAlbums: true,
+  albumArtist: request.browse.artist,
+  artistGrouping: artistGrouping,
+  searchQuery: request.browse.search,
+  source: LibrarySource.kind(request.browse.source),
+  sourceId: LibrarySource.folderId(request.browse.source),
+  sortMode: request.browse.sort,
+  includeLocal: request.includeLocal,
+  metadata: request.browse.completeness,
+);
 
 /// One bounded read; callers retain earlier pages instead of querying a prefix.
 final libraryBrowsePageLoaderProvider =
-    Provider<Future<LibraryBrowsePage> Function(LibraryBrowsePageRequest)>(
-      (ref) => (request) async {
-        final query = libraryBrowseQuery(request);
+    Provider<Future<LibraryBrowsePage> Function(LibraryBrowsePageRequest)>((
+      ref,
+    ) {
+      final grouping = ref.watch(
+        settingsProvider.select((s) => s.libraryArtistGrouping),
+      );
+      return (request) async {
+        final query = libraryBrowseQuery(request, artistGrouping: grouping);
         if (request.browse.artists) {
           return LibraryBrowsePage.fromRows(
             await LibraryDatabase.instance.getQueueArtistPage(query),
@@ -162,8 +180,8 @@ final libraryBrowsePageLoaderProvider =
           artists: false,
           nextCursor: page.nextCursor,
         );
-      },
-    );
+      };
+    });
 
 final libraryBrowseProvider = AsyncNotifierProvider.autoDispose
     .family<LibraryBrowseNotifier, LibraryBrowseState, LibraryBrowseRequest>(

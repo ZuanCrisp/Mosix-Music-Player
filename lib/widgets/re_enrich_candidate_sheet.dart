@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/services/batch_metadata_re_enrich.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
@@ -12,28 +13,61 @@ import 'package:mosix/widgets/desktop/desktop_page_controls.dart'
 import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart';
 import 'package:mosix/widgets/metadata_candidate_tile.dart';
 import 'package:mosix/widgets/metadata_editor_fields.dart';
+import 'package:mosix/widgets/motion/step_swap.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/sheet_pages.dart' show SheetFlow;
 
 /// Lets a person pick the online result a song is updated from. Results that
 /// fit come first; the rest stay folded under Other results, since a search
-/// for a common title also returns other songs.
+/// for a common title also returns other songs. Asked by a page of a sheet it
+/// is the next one.
 Future<Map<String, dynamic>?> showReEnrichCandidateSheet(
   BuildContext context, {
   required List<Map<String, dynamic>> candidates,
   required String title,
   String? subtitle,
   required String Function(String providerId) providerName,
-}) => showAppBottomSheet<Map<String, dynamic>>(
-  context: context,
-  useRootNavigator: true,
-  backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+}) => SheetFlow.choose<Map<String, dynamic>>(
+  context,
+  (_) => reEnrichCandidatePage(
+    candidates: candidates,
+    title: title,
+    subtitle: subtitle,
+    providerName: providerName,
+  ),
+  otherwise: () => showAppBottomSheet<Map<String, dynamic>>(
+    context: context,
+    useRootNavigator: true,
+    backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+    title: title,
+    subtitle: subtitle,
+    maxHeightFactor: 0.82,
+    builder: (_) =>
+        _candidateList(candidates: candidates, providerName: providerName),
+  ),
+);
+
+/// [showReEnrichCandidateSheet] as a step of a [SheetFlow].
+Widget reEnrichCandidatePage({
+  required List<Map<String, dynamic>> candidates,
+  required String title,
+  String? subtitle,
+  required String Function(String providerId) providerName,
+}) => AppBottomSheet(
   title: title,
   subtitle: subtitle,
   maxHeightFactor: 0.82,
-  builder: (sheetContext) => _CandidateList(
+  child: _candidateList(candidates: candidates, providerName: providerName),
+);
+
+Widget _candidateList({
+  required List<Map<String, dynamic>> candidates,
+  required String Function(String providerId) providerName,
+}) => Builder(
+  builder: (context) => _CandidateList(
     candidates: candidates,
     providerName: providerName,
-    onPick: (candidate) => Navigator.pop(sheetContext, candidate),
+    onPick: (candidate) => SheetFlow.answer(context, candidate),
   ),
 );
 
@@ -195,10 +229,58 @@ class _CandidateListState extends State<_CandidateList> {
   /// Where a row's title starts, past its 48 pt cover.
   static const double _desktopTextStart = 48 + 12;
 
+  /// The list in the refreshed Material look: every row a sheet option whose
+  /// box gives, and the other results unfolding in place as the sheet takes
+  /// their height, not in one frame.
+  Widget _refreshed(BuildContext context) {
+    final l10n = context.l10n;
+    final others = _showOthers
+        ? MetadataEditorOptions(children: _rows(_others))
+        : MetadataEditorOptions(
+            children: [
+              AppSheetOption(
+                leading: const Icon(Icons.expand_more),
+                title: Text(l10n.reEnrichShowOtherResults(_others.length)),
+                onTap: () => setState(() => _showOthers = true),
+              ),
+            ],
+          );
+    final swap = StepSwap(value: _showOthers, step: 0, child: others);
+    final size = AppMotion.surface(context);
+    return ListView(
+      // The sheet is as tall as its results, up to its cap.
+      shrinkWrap: true,
+      padding: const EdgeInsets.only(bottom: 16),
+      children: [
+        if (_likely.isNotEmpty) ...[
+          SettingsSectionHeader(title: l10n.reEnrichBestMatches),
+          MetadataEditorOptions(children: _rows(_likely)),
+        ],
+        if (_others.isNotEmpty) ...[
+          SettingsSectionHeader(
+            title: _likely.isEmpty
+                ? l10n.reEnrichNoCloseMatch
+                : l10n.reEnrichOtherResults,
+          ),
+          if (size.duration == Duration.zero)
+            swap
+          else
+            AnimatedSize(
+              duration: size.duration,
+              curve: size.curve,
+              alignment: Alignment.topCenter,
+              child: swap,
+            ),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     if (context.isMosix && isDesktopPlatform) return _desktop(context);
+    if (materialRefreshedLayout(context)) return _refreshed(context);
     return ListView(
       // The sheet is as tall as its results, up to its cap.
       shrinkWrap: true,

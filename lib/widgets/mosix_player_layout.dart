@@ -34,6 +34,9 @@ const _mosixContentInset = mosixLyricsContentInset;
 const _mosixHeaderButtonSize = 48.0;
 const _mosixCompactIconSize = 28.0;
 
+/// How far below the small cover the queue and the resting lyrics start.
+const _panelGap = 16.0;
+
 // The theme's body line height (1.43) would set the artist far from the title.
 const _mosixHeaderLineHeight = 1.2;
 
@@ -194,6 +197,19 @@ class MosixPlayerLayout extends ConsumerWidget {
             ),
           ),
         );
+        Widget artworkLayer({required bool expanded}) => KeyedSubtree(
+          key: ValueKey(
+            expanded ? 'full-player-artwork' : 'compact-player-artwork',
+          ),
+          child: PlayerArtworkDragRegion(
+            child: Hero(
+              tag: kNowPlayingArtworkHeroTag,
+              child: expanded ? expandedArtworkChild : compactArtworkChild,
+            ),
+          ),
+        );
+        late final expandedLayer = artworkLayer(expanded: true);
+        late final compactLayer = artworkLayer(expanded: false);
         Widget stage({
           bool artworkOnly = false,
           double progress = 0,
@@ -250,7 +266,7 @@ class MosixPlayerLayout extends ConsumerWidget {
                         ),
                 ),
                 Positioned.fill(
-                  top: 8 + compactHeaderHeight + 16,
+                  top: 8 + compactHeaderHeight,
                   child: IgnorePointer(
                     ignoring: !compact,
                     child: ExcludeSemantics(
@@ -295,13 +311,18 @@ class MosixPlayerLayout extends ConsumerWidget {
                             ? KeyedSubtree(
                                 key: ValueKey(page),
                                 child: showQueue
-                                    ? queuePanel
+                                    ? Padding(
+                                        padding: const EdgeInsets.only(
+                                          top: _panelGap,
+                                        ),
+                                        child: queuePanel,
+                                      )
                                     : _mosixLyricsViewport(
                                         context,
                                         lyricsPanel,
                                         visibleHeight:
                                             stage.minHeight -
-                                            (8 + compactHeaderHeight + 16),
+                                            (8 + compactHeaderHeight),
                                       ),
                               )
                             : null,
@@ -370,21 +391,7 @@ class MosixPlayerLayout extends ConsumerWidget {
                                 opacity: AlwaysStoppedAnimation(
                                   expanded ? 1 - progress : progress,
                                 ),
-                                child: KeyedSubtree(
-                                  key: ValueKey(
-                                    expanded
-                                        ? 'full-player-artwork'
-                                        : 'compact-player-artwork',
-                                  ),
-                                  child: PlayerArtworkDragRegion(
-                                    child: Hero(
-                                      tag: kNowPlayingArtworkHeroTag,
-                                      child: expanded
-                                          ? expandedArtworkChild
-                                          : compactArtworkChild,
-                                    ),
-                                  ),
-                                ),
+                                child: expanded ? expandedLayer : compactLayer,
                               ),
                             ),
                           ),
@@ -489,7 +496,9 @@ class MosixPlayerLayout extends ConsumerWidget {
           );
         }
 
-        final options = showLyrics ? lyricsOptions : null;
+        final options = showLyrics && lyricsOptions != null
+            ? hideControls(lyricsOptions!)
+            : null;
         Widget content() => TweenAnimationBuilder<double>(
           tween: Tween(begin: 0, end: compactStage || short ? 1 : 0),
           duration: motion.duration,
@@ -519,10 +528,19 @@ class MosixPlayerLayout extends ConsumerWidget {
                 ),
               ),
               LayoutId(id: _PlayerHeaderSlot.controls, child: controls!),
-              if (options != null)
+              if (lyricsOptions != null)
                 LayoutId(
                   id: _PlayerHeaderSlot.lyricsOptions,
-                  child: hideControls(options),
+                  // It comes and goes with the lyrics.
+                  child: IgnorePointer(
+                    ignoring: options == null,
+                    child: AnimatedSwitcher(
+                      duration: motion.duration,
+                      switchInCurve: motion.curve,
+                      switchOutCurve: motion.leaving,
+                      child: options ?? const SizedBox.shrink(key: ValueKey(0)),
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -667,12 +685,32 @@ class MosixPlayerLayout extends ConsumerWidget {
       iconSize: size,
       color: colorScheme.onSurface,
     );
+    Widget more(double size) => Builder(
+      builder: (buttonContext) => IconButton(
+        tooltip: MaterialLocalizations.of(buttonContext).moreButtonTooltip,
+        color: colorScheme.onSurface,
+        iconSize: size,
+        icon: const Icon(CupertinoIcons.ellipsis),
+        onPressed: () {
+          // Anchor the menu to the unscaled 48 pt target, even mid-morph.
+          final control = buttonContext
+              .findAncestorStateOfType<MosixMenuReturnState>();
+          onMoreActions(
+            buttonContext,
+            mediaItem,
+            mosixMenuAnchor(control?.context ?? buttonContext),
+          );
+        },
+      ),
+    );
     // Only the transforms and the preview's visible height change per frame.
     // Keep the current track's listeners, marquees and buttons as children.
     late final expandedTitle = titleLines(mediaItem, false);
     late final compactTitle = titleLines(mediaItem, true);
     late final expandedFavorite = favorite(24);
     late final compactFavorite = favorite(_mosixCompactIconSize);
+    late final expandedMore = more(24);
+    late final compactMore = more(_mosixCompactIconSize);
     late final preview = kind.isSong
         ? PlayerLyricPreview(
             metadata: metadata,
@@ -694,95 +732,76 @@ class MosixPlayerLayout extends ConsumerWidget {
       // every frame.
       // Both pairs keep the same 10:9 ratio, so the morph scales into them.
       final headerTextScale = transitioning ? (20 - 2 * progress) / 20 : 1.0;
-      final restingIconSize = settledCompact ? _mosixCompactIconSize : 24.0;
       final iconScale = transitioning ? actionSize / 24.0 : 1.0;
-      return Builder(
-        builder: (context) => Column(
-          // Centred on the compact cover, which is taller than the titles.
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: PlayerTrackSwipeTitles(
-                    current: mediaItem,
-                    builder: (item) => Builder(
-                      builder: (titleContext) {
-                        final headerText = Transform.scale(
-                          scale: headerTextScale,
-                          alignment: AlignmentDirectional.centerStart,
-                          filterQuality: transitioning
-                              ? FilterQuality.low
-                              : null,
-                          child: identical(item, mediaItem)
-                              ? (settledCompact ? compactTitle : expandedTitle)
-                              : titleLines(item, settledCompact),
-                        );
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          // A station's second line is what is on air, with
-                          // nowhere to go.
-                          onTap:
-                              mediaKindOf(item).isLive ||
-                                  (item.artist ?? '').trim().isEmpty &&
-                                      (item.album ?? '').trim().isEmpty
-                              ? null
-                              : () => onTrackNavigation(titleContext, item),
-                          child: headerText,
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                Transform.scale(
-                  scale: iconScale,
-                  filterQuality: transitioning ? FilterQuality.low : null,
-                  child: settledCompact ? compactFavorite : expandedFavorite,
-                ),
-                // The closing menu presses the bare glyph back into place.
-                MosixMenuReturn(
-                  child: Builder(
-                    builder: (buttonContext) => SizedBox.square(
-                      dimension: _mosixHeaderButtonSize,
-                      child: Transform.scale(
-                        scale: iconScale,
+      return Column(
+        // Centred on the compact cover, which is taller than the titles.
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: PlayerTrackSwipeTitles(
+                  current: mediaItem,
+                  builder: (item) => Builder(
+                    builder: (titleContext) {
+                      final headerText = Transform.scale(
+                        scale: headerTextScale,
+                        alignment: AlignmentDirectional.centerStart,
                         filterQuality: transitioning ? FilterQuality.low : null,
-                        child: IconButton(
-                          tooltip: MaterialLocalizations.of(
-                            context,
-                          ).moreButtonTooltip,
-                          color: colorScheme.onSurface,
-                          iconSize: restingIconSize,
-                          icon: const Icon(CupertinoIcons.ellipsis),
-                          onPressed: () => onMoreActions(
-                            buttonContext,
-                            mediaItem,
-                            mosixMenuAnchor(buttonContext),
-                          ),
-                        ),
-                      ),
-                    ),
+                        child: identical(item, mediaItem)
+                            ? (settledCompact ? compactTitle : expandedTitle)
+                            : titleLines(item, settledCompact),
+                      );
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        // A station's second line is what is on air, with
+                        // nowhere to go.
+                        onTap:
+                            mediaKindOf(item).isLive ||
+                                (item.artist ?? '').trim().isEmpty &&
+                                    (item.album ?? '').trim().isEmpty
+                            ? null
+                            : () => onTrackNavigation(titleContext, item),
+                        child: headerText,
+                      );
+                    },
                   ),
-                ),
-              ],
-            ),
-            // The landscape header has room for a spoken item's chapter.
-            if (kind.isSpoken && landscape) preview,
-            if (!landscape && progress < 1.0)
-              SizeTransition(
-                sizeFactor: AlwaysStoppedAnimation(1.0 - progress),
-                alignment: AlignmentDirectional.topStart,
-                child: FadeTransition(
-                  opacity: AlwaysStoppedAnimation(
-                    (1.0 - progress * 2.5).clamp(0.0, 1.0),
-                  ),
-                  child: preview,
                 ),
               ),
-          ],
-        ),
+              Transform.scale(
+                scale: iconScale,
+                filterQuality: transitioning ? FilterQuality.low : null,
+                child: settledCompact ? compactFavorite : expandedFavorite,
+              ),
+              // The closing menu presses the bare glyph back into place.
+              MosixMenuReturn(
+                child: SizedBox.square(
+                  dimension: _mosixHeaderButtonSize,
+                  child: Transform.scale(
+                    scale: iconScale,
+                    filterQuality: transitioning ? FilterQuality.low : null,
+                    child: settledCompact ? compactMore : expandedMore,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          // The landscape header has room for a spoken item's chapter.
+          if (kind.isSpoken && landscape) preview,
+          if (!landscape && progress < 1.0)
+            SizeTransition(
+              sizeFactor: AlwaysStoppedAnimation(1.0 - progress),
+              alignment: AlignmentDirectional.topStart,
+              child: FadeTransition(
+                opacity: AlwaysStoppedAnimation(
+                  (1.0 - progress * 2.5).clamp(0.0, 1.0),
+                ),
+                child: preview,
+              ),
+            ),
+        ],
       );
     };
   }
@@ -826,7 +845,13 @@ class MosixPlayerLayout extends ConsumerWidget {
                       ) *
                       (1 - reveal)
                 : 0,
-            child: child!,
+            // The lines pass right under the cover and title before they
+            // are gone, and rest as far below them as the queue does.
+            child: LyricsRoomAbove(
+              height: _panelGap,
+              fade: const (clear: 6, whole: 20),
+              child: child!,
+            ),
           ),
         ),
       ),

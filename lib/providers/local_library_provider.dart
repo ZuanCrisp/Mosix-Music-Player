@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show max, min;
 import 'package:mosix/utils/saf_display_path.dart';
 import 'package:flutter/painting.dart' show PaintingBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,13 +9,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as p;
 import 'package:mosix/models/library_scan_failure.dart';
 import 'package:mosix/models/track.dart';
+import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/library_album_artwork_provider.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/cover_store.dart';
+import 'package:mosix/services/downloaded_embedded_cover_resolver.dart';
 import 'package:mosix/services/library_cleanup.dart';
 import 'package:mosix/services/library_collections_database.dart';
 import 'package:mosix/services/library_database.dart';
+import 'package:mosix/services/library_scan_intake.dart';
 import 'package:mosix/services/network_library_scanner.dart';
 import 'package:mosix/services/network_storage_service.dart';
 import 'package:mosix/services/notification_service.dart';
@@ -178,6 +182,7 @@ class LocalLibraryNotifier extends Notifier<LocalLibraryState> {
   /// source keeps its state, so its indexed songs stay visible.
   NetworkSourceAvailability? _networkAvailability;
   final NotificationService _notificationService = NotificationService();
+  int _songsBeforeScan = 0;
   static const _progressPollingInterval = Duration(milliseconds: 350);
   static const _progressStreamBootstrapTimeout = Duration(milliseconds: 900);
   late final ProgressStreamPoller<Map<String, dynamic>> _progressPoller =
@@ -205,8 +210,14 @@ class LocalLibraryNotifier extends Notifier<LocalLibraryState> {
   bool _scanPauseRequested = false;
   bool _scanInProgress = false;
   bool _scanNotificationsEnabled = true;
+
+  /// New and changed files read since [checkForNewSongs] last began.
+  int _filesRead = 0;
   Future<void>? _scanCompletion;
   NetworkLibraryScanner? _networkScanner;
+
+  /// Stores a first scan's songs as they are found; null in later scans.
+  LibraryScanIntake? _scanIntake;
   String? _activeScanPath;
   String? _activeScanSourceId;
   String? _nativeLibraryRequestId;
@@ -587,6 +598,27 @@ class LocalLibraryNotifier extends Notifier<LocalLibraryState> {
     );
   }
 
+  /// Looks through every folder for new files and returns how many songs that
+  /// added. Null when it was cancelled or failed, or when files only changed.
+  Future<int?> checkForNewSongs() async {
+    await _ensureLoadedFromDatabase();
+    // A scan under way finds the same files, so count from where it began.
+    final before = state.totalCount;
+    _filesRead = 0;
+    final active = _scanCompletion;
+    if (active != null) await active;
+    if (!ref.mounted) return null;
+    await scanAllSources(notify: false);
+    if (!ref.mounted || state.scanWasCancelled) return null;
+    final added = state.totalCount - before;
+    if (added > 0) return added;
+    final failed = state.sources.any(
+      (source) =>
+          source.enabled && source.available && source.lastScanError != null,
+    );
+    return added == 0 && _filesRead == 0 && !failed ? 0 : null;
+  }
+
   /// Automatic callers can suppress result notices and wait for the current
   /// scan's cleanup, which can outlive the visible scanning state.
   Future<void> startSourceScan(
@@ -759,6 +791,25 @@ class LocalLibraryNotifier extends Notifier<LocalLibraryState> {
   }
 
   Future<int> cleanupMissingFiles({String? iosBookmark}) async {
+    final removed = await _visitMissingFiles();
+    if (removed > 0) await _refreshSummaryFromStorage();
+    return removed;
+  }
+
+  /// The songs [cleanupMissingFiles] would remove. Nothing changes.
+  Future<List<LocalLibraryItem>> findMissingFiles() async {
+    final ids = <String>[];
+    await _visitMissingFiles(onMissing: ids.addAll);
+    return [
+      for (final row in await _db.getByIds(ids)) LocalLibraryItem.fromJson(row),
+    ];
+  }
+
+  /// Removes the rows of files that are gone from every folder that can be
+  /// read, or only tells [onMissing] about them.
+  Future<int> _visitMissingFiles({
+    void Function(Iterable<String> ids)? onMissing,
+  }) async {
     await refreshSourceAvailability();
     var removed = 0;
     for (final source in state.sources) {
@@ -775,6 +826,7 @@ class LocalLibraryNotifier extends Notifier<LocalLibraryState> {
         }
         removed += await _db.cleanupMissingFiles(
           sourceId: source.id,
+          onMissing: onMissing,
           canDelete: () async {
             if (isContentUri(source.path)) {
               return await PlatformBridge.probeSafTreeReadAccess(source.path) ==
@@ -794,7 +846,6 @@ class LocalLibraryNotifier extends Notifier<LocalLibraryState> {
         }
       }
     }
-    if (removed > 0) await _refreshSummaryFromStorage();
     return removed;
   }
 

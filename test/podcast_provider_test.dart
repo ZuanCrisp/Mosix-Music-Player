@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/podcast_provider.dart';
@@ -41,6 +45,14 @@ class _Player extends MusicPlayerController {
   final queues = <List<PlayableMedia>>[];
   final starts = <int>[];
   final positions = <Duration?>[];
+  final marks = <(Set<String>, bool)>[];
+
+  @override
+  Future<void> followMark(
+    Set<String> ids, {
+    required bool finished,
+    bool pause = false,
+  }) async => marks.add((ids, finished));
 
   @override
   Future<void> playAll(
@@ -58,6 +70,13 @@ class _PodcastDatabase extends PodcastDatabase {
   _PodcastDatabase(super.database) : super.withDatabase();
 
   int episodeListReads = 0;
+  int countReads = 0;
+
+  @override
+  Future<Map<String, PodcastShowCounts>> counts() {
+    countReads++;
+    return super.counts();
+  }
 
   @override
   Future<List<PodcastEpisodeRecord>> episodesOf(
@@ -120,10 +139,12 @@ void main() {
       database: database,
       root: () async => root,
       progress: progress,
-      open: (url, {headers = const {}}) async => PodcastByteResponse(
-        status: 200,
-        headers: const {'content-length': '3', 'content-type': 'audio/mpeg'},
-        body: Stream.value(const [1, 2, 3]),
+      client: MockClient(
+        (_) async => http.Response.bytes(
+          const [1, 2, 3],
+          200,
+          headers: const {'content-length': '3', 'content-type': 'audio/mpeg'},
+        ),
       ),
       connectivity: () async => const [],
       beginWork: (_) async {},
@@ -165,6 +186,17 @@ void main() {
   });
 
   PodcastsNotifier notifier() => container.read(podcastsProvider.notifier);
+
+  test('the shelves of the page are kept while it is away', () async {
+    for (final provider in [podcastLatestProvider, podcastInProgressProvider]) {
+      final page = container.listen(provider.future, (_, _) {});
+      await page.read();
+      page.close();
+      await container.pump();
+      final back = container.listen(provider, (_, _) {});
+      expect(back.read().hasValue, isTrue);
+    }
+  });
 
   test(
     'Add by link reads and follows the feed supplied by an extension',
@@ -322,20 +354,22 @@ void main() {
     );
   });
 
-  Future<List<PodcastEpisodeView>> episodes(PodcastEpisodesQuery query) {
+  Future<List<PodcastEpisodeView>> episodes(PodcastEpisodesQuery query) async {
     final subscription = container.listen(
-      podcastEpisodeListProvider(query).future,
+      podcastEpisodesProvider(query.showId).future,
       (_, _) {},
     );
-    return subscription.read();
+    return query.arrange(await subscription.read());
   }
 
   test('follow, refresh and seen keep the per-show counts', () async {
     await notifier().reload();
     expect(container.read(podcastsProvider).isLoaded, isTrue);
     expect(container.read(podcastsProvider).shows, isEmpty);
+    expect(database.countReads, 0);
 
     final show = await notifier().follow(feedUrl);
+    expect(database.countReads, 1);
     var summary = container.read(podcastsProvider).byId(show.id)!;
     expect(summary.episodes, 2);
     expect(summary.newEpisodes, 0);
@@ -369,6 +403,8 @@ void main() {
 
     final actions = container.read(podcastActionsProvider);
     await actions.markPlayed(all.first.episode, true);
+    expect(player.marks.single.$1, {all.first.id});
+    expect(player.marks.single.$2, isTrue);
     await progress.save(
       mediaId: all.last.id,
       kind: MediaKind.episode,
@@ -402,9 +438,11 @@ void main() {
       ['b', 'a'],
     );
 
-    final inProgress = await container
-        .listen(podcastInProgressProvider.future, (_, _) {})
-        .read();
+    final started = container.listen(
+      podcastInProgressProvider.future,
+      (_, _) {},
+    );
+    final inProgress = await started.read();
     expect(inProgress.single.episode.guid, 'b');
     expect(inProgress.single.show.title, 'Example Show');
     final latest = await container
@@ -416,11 +454,13 @@ void main() {
       container.read(podcastDownloadStateProvider(all.last.id)).phase,
       PodcastDownloadPhase.done,
     );
+    expect((await started.read()).single.isDownloaded, isTrue);
     await actions.removeDownload(all.last.episode);
     expect(
       (await episodes(PodcastEpisodesQuery(show.id))).last.isDownloaded,
       isFalse,
     );
+    expect((await started.read()).single.isDownloaded, isFalse);
     expect(
       container.read(podcastDownloadStateProvider(all.last.id)).phase,
       PodcastDownloadPhase.none,
@@ -659,6 +699,47 @@ void main() {
       now = now.add(const Duration(hours: 4));
       await refresher.checkOnResume();
       expect(runs, 2);
+    });
+
+    test('checks again every few hours while the app stays open', () {
+      fakeAsync((async) {
+        var runs = 0;
+        final start = DateTime(2026, 11, 25, 9);
+        final refresher = PodcastRefresher(
+          refreshAll: () async {
+            runs++;
+            return const PodcastRefreshResult();
+          },
+          settings: () => (
+            autoRefresh: true,
+            newEpisodeNotice: false,
+            autoDownload: false,
+            removePlayedDownloads: false,
+          ),
+          notify: (_) async {},
+          download: (_) async {},
+          clock: () => start.add(async.elapsed),
+        );
+
+        async.elapse(const Duration(hours: 7));
+        expect(runs, 0);
+        unawaited(refresher.checkAfterStartup());
+        async.elapse(const Duration(hours: 2, minutes: 59));
+        expect(runs, 1);
+        async.elapse(const Duration(minutes: 1));
+        expect(runs, 2);
+
+        // A check on resume starts the wait anew.
+        async.elapse(const Duration(hours: 2));
+        unawaited(refresher.checkOnResume());
+        async.elapse(const Duration(hours: 1));
+        expect(runs, 3);
+
+        refresher.dispose();
+        expect(async.pendingTimers, isEmpty);
+        async.elapse(const Duration(hours: 9));
+        expect(runs, 3);
+      });
     });
 
     test('newestPerShow keeps the newest of each show', () {

@@ -19,11 +19,11 @@ import 'package:mosix/services/library_row_mapper.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/services/link/desktop/link_catalog_index.dart';
 import 'package:mosix/services/link/link_library_jobs.dart';
-import 'package:mosix/services/metadata_cover_resources.dart';
 import 'package:mosix/services/metadata_persistence_service.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/services/replaygain_service.dart';
 import 'package:mosix/services/source_deletion_events.dart';
+import 'package:mosix/services/song_lyrics_check.dart';
 import 'package:mosix/services/source_metadata_events.dart';
 import 'package:mosix/utils/artist_utils.dart';
 import 'package:mosix/utils/audio_conversion_utils.dart';
@@ -226,6 +226,11 @@ class LinkLibraryExecutor {
       case LinkLibraryAction.reEnrichPreview:
         final mode = ReEnrichBatchMode.values.asNameMap()[options['mode']];
         if (mode == null) return {'error': 'invalid_fields'};
+        // Find lyrics on the phone: a song that has them is left alone.
+        if (options['keepLyrics'] == true &&
+            await songHasLyrics(path, local: path)) {
+          return {'changes': const <Object?>[]};
+        }
         final selection = ReEnrichFieldSelection(
           mode: mode,
           fields: [
@@ -314,24 +319,17 @@ class LinkLibraryExecutor {
             )) {
           return {'error': 'invalid_fields'};
         }
-        final covers = MetadataCoverResources();
-        try {
-          final saved = await MetadataPersistenceService(covers: covers).save(
-            MetadataSaveRequest(
-              filePath: path,
-              metadata: metadata.map(
-                (key, value) => MapEntry(key, value as String),
-              ),
-              artistTagMode: artistTagModeForExistingTags(
-                settings.artistTagMode,
-              ),
-            ),
-          );
-          if (saved.failure != null) return {'error': 'metadata_failed'};
-        } finally {
-          await covers.dispose();
-        }
-        await _refreshMetadata(item);
+        final edits = metadata.cast<String, String>();
+        final saved = await MetadataPersistenceService.saveOnce(
+          MetadataSaveRequest(
+            filePath: path,
+            metadata: edits,
+            artistTagMode: artistTagModeForExistingTags(settings.artistTagMode),
+            preserveUnspecifiedTags: true,
+          ),
+        );
+        if (saved.failure != null) return {'error': 'metadata_failed'};
+        await _refreshMetadata(item, edits: edits);
       case LinkLibraryAction.saveCover:
       case LinkLibraryAction.saveLyrics:
         await container
@@ -378,11 +376,20 @@ class LinkLibraryExecutor {
     },
   );
 
-  Future<void> _refreshMetadata(UnifiedLibraryItem item) async {
+  Future<void> _refreshMetadata(
+    UnifiedLibraryItem item, {
+    Map<String, String> edits = const {},
+  }) async {
     final path = item.filePath;
     await DownloadedEmbeddedCoverResolver.invalidate(path);
-    final metadata = await PlatformBridge.readDisplayAudioMetadata(path);
-    if (metadata['error'] != null) return;
+    final readback = await PlatformBridge.readDisplayAudioMetadata(path);
+    if (readback['error'] != null) return;
+    final metadata = partialMetadataReadback(
+      readback,
+      stored:
+          item.localItem?.toJson() ?? item.historyItem?.toJson() ?? const {},
+      edits: edits,
+    );
     final title = metadata['title'] as String? ?? item.trackName;
     final artist = metadata['artist'] as String? ?? item.artistName;
     final album = metadata['album'] as String? ?? item.albumName;

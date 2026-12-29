@@ -4,13 +4,14 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
-import '../utils/raster_snapshots.dart';
+import 'blur_snapshot.dart';
 
 /// A Gaussian blur of [child] that is drawn from a cached image once the
 /// child has stopped changing.
 ///
-/// A changed child blurs live, exactly like [ImageFiltered]. On the first
-/// later frame that composites it unchanged, the blurred child is rasterized
+/// A simple [Image] that is already decoded on its first paint can use the
+/// cached blur directly. A changed child blurs live, like [ImageFiltered].
+/// On the first unchanged frame after that, the blurred child is rasterized
 /// once at [resolution] of the physical pixels, and from then on that image
 /// is drawn: moving, scrolling, fading or scaling the blur, and frames
 /// elsewhere on screen, do not run the blur again.
@@ -62,28 +63,13 @@ class SettledBlur extends SingleChildRenderObjectWidget {
 /// Paints its child blurred by [sigma]: live while the child changes, then
 /// from one image with [pixelRatio] image pixels per logical pixel. With a
 /// zero [sigma] it is a plain repaint boundary.
-class RenderSettledBlur extends RenderProxyBox with WidgetsBindingObserver {
+class RenderSettledBlur extends RenderBlurSnapshot<_LiveBlurLayer> {
   RenderSettledBlur({
     required double sigma,
     required double pixelRatio,
     required Widget source,
-  }) : _sigma = sigma,
-       _pixelRatio = pixelRatio,
-       _source = source;
-
-  double _sigma;
-  set sigma(double value) {
-    if (value == _sigma) return;
-    _sigma = value;
-    markNeedsPaint();
-  }
-
-  double _pixelRatio;
-  set pixelRatio(double value) {
-    if (value == _pixelRatio) return;
-    _pixelRatio = value;
-    markNeedsPaint();
-  }
+  }) : _source = source,
+       super(sigma, pixelRatio);
 
   // A rebuild can change what a nested layer below paints without reaching
   // this box, so a new child widget counts as a change.
@@ -94,67 +80,46 @@ class RenderSettledBlur extends RenderProxyBox with WidgetsBindingObserver {
     markNeedsPaint();
   }
 
-  final _live = LayerHandle<_LiveBlurLayer>();
   Rect _bounds = Rect.zero;
-  ui.Image? _image;
   // The live layer's scene count at the last check; null after a change.
   int? _checkedScenes;
   bool _checkScheduled = false;
-  bool _keepImage = false;
+  bool _firstPaint = true;
 
   @visibleForTesting
-  ui.Image? get debugImage => _image;
-
-  bool get _canSnapshot {
-    final state = WidgetsBinding.instance.lifecycleState;
-    return (state == null || state == AppLifecycleState.resumed) &&
-        RasterSnapshots.ready;
-  }
-
-  void _snapshotsChanged() {
-    if (RasterSnapshots.ready) markNeedsPaint();
-  }
-
-  // Keeps the blur on its own layer, so moving it reuses that layer.
-  @override
-  bool get isRepaintBoundary => true;
+  ui.Image? get debugImage => snapshot;
 
   @override
-  void markNeedsPaint() {
-    if (!_keepImage) {
-      _checkedScenes = null;
-      _disposeImage();
-    }
-    super.markNeedsPaint();
-  }
+  void resetCapture() => _checkedScenes = null;
 
   @override
-  void paint(PaintingContext context, Offset offset) {
-    if (_sigma <= 0 || child == null) {
-      _live.layer = null;
-      _disposeImage();
-      super.paint(context, offset);
-      return;
-    }
+  void paintBlur(PaintingContext context, Offset offset) {
+    final first = _firstPaint;
+    _firstPaint = false;
     _bounds = offset & size;
-    if (_image case final image?) {
-      _live.layer = null;
-      context.canvas.drawImageRect(
-        image,
-        Offset.zero & size * _pixelRatio,
-        _bounds,
-        Paint()..filterQuality = FilterQuality.low,
-      );
-      return;
+    if (snapshot == null) {
+      final layer = paintLive(context, offset, _LiveBlurLayer.new);
+      if (!first || !canSnapshot || _bounds.isEmpty || !_readyImage) {
+        _scheduleCheck();
+        return;
+      }
+      // A prewarmed photo needs no full-size live blur in the first frames
+      // of a push. A new image frame still invalidates this boundary.
+      snapshot = layer.toImageSync(_bounds, pixelRatio: pixelRatio);
+      layer.remove();
     }
-    final layer = _live.layer ??= _LiveBlurLayer();
-    layer.imageFilter = ui.ImageFilter.blur(sigmaX: _sigma, sigmaY: _sigma);
-    context.pushLayer(layer, super.paint, offset);
-    _scheduleCheck();
+    paintSnapshot(context, _bounds);
+  }
+
+  bool get _readyImage {
+    if (_source is! Image || child!.needsCompositing) return false;
+    final box = child;
+    final photo = box is RenderSemanticsAnnotations ? box.child : box;
+    return photo is RenderImage && photo.image != null && photo.opacity == null;
   }
 
   void _scheduleCheck() {
-    if (_checkScheduled || !_canSnapshot) return;
+    if (_checkScheduled || !canSnapshot) return;
     _checkScheduled = true;
     SchedulerBinding.instance.addPostFrameCallback(_check);
   }
@@ -164,8 +129,8 @@ class RenderSettledBlur extends RenderProxyBox with WidgetsBindingObserver {
   /// its blur is rasterized for the later frames.
   void _check(Duration _) {
     _checkScheduled = false;
-    final live = _live.layer;
-    if (!attached || !_canSnapshot || live == null || _image != null) return;
+    final live = liveLayer;
+    if (!attached || !canSnapshot || live == null || snapshot != null) return;
     if (!live.attached) {
       // Off screen: it paints live again, and settles, once it is back.
       markNeedsPaint();
@@ -177,14 +142,8 @@ class RenderSettledBlur extends RenderProxyBox with WidgetsBindingObserver {
       return;
     }
     if (_bounds.isEmpty || !_isStill(live)) return;
-    _image = live.toImageSync(_bounds, pixelRatio: _pixelRatio);
-    _repaintKeepingImage();
-  }
-
-  void _repaintKeepingImage() {
-    _keepImage = true;
-    markNeedsPaint();
-    _keepImage = false;
+    snapshot = live.toImageSync(_bounds, pixelRatio: pixelRatio);
+    repaintForSnapshot();
   }
 
   // Textures and platform views change without a new layer tree.
@@ -204,43 +163,6 @@ class RenderSettledBlur extends RenderProxyBox with WidgetsBindingObserver {
       }
     }
     return true;
-  }
-
-  void _disposeImage() {
-    _image?.dispose();
-    _image = null;
-  }
-
-  @override
-  void attach(PipelineOwner owner) {
-    super.attach(owner);
-    WidgetsBinding.instance.addObserver(this);
-    RasterSnapshots.readiness.addListener(_snapshotsChanged);
-    // Moved boxes repaint, as their old layer may hold an unchecked live blur.
-    markNeedsPaint();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    // A hidden surface may lose its GPU context. Rebuild its cache on resume.
-    _live.layer = null;
-    markNeedsPaint();
-  }
-
-  @override
-  void detach() {
-    WidgetsBinding.instance.removeObserver(this);
-    RasterSnapshots.readiness.removeListener(_snapshotsChanged);
-    _live.layer = null;
-    _disposeImage();
-    super.detach();
-  }
-
-  @override
-  void dispose() {
-    _live.layer = null;
-    _disposeImage();
-    super.dispose();
   }
 }
 

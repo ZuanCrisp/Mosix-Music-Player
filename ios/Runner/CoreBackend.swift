@@ -188,12 +188,49 @@ protocol CoreBackend {
     func releaseMemoryUnderPressure() throws
 }
 
+private final class OptionalWorkPowerMonitor: @unchecked Sendable {
+    private let environment: ExtensionEnvironment
+    private let lock = NSLock()
+    private var observers: [NSObjectProtocol] = []
+
+    init(_ environment: ExtensionEnvironment) {
+        self.environment = environment
+        let notifications: [Notification.Name] = [
+            ProcessInfo.thermalStateDidChangeNotification,
+            .NSProcessInfoPowerStateDidChange,
+        ]
+        observers = notifications.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.update()
+            }
+        }
+        update()
+    }
+
+    private func update() {
+        lock.lock()
+        defer { lock.unlock() }
+        let info = ProcessInfo.processInfo
+        let thermal = info.thermalState
+        environment.setOptionalWorkPower(
+            paused: info.isLowPowerModeEnabled || thermal != .nominal,
+            constrained: info.processorCount <= 4 || info.physicalMemory <= 4 * 1024 * 1024 * 1024
+        )
+    }
+
+    deinit {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        environment.setOptionalWorkPower(paused: true, constrained: true)
+    }
+}
+
 final class RustCoreBackend: CoreBackend {
     static let shared = RustCoreBackend()
     let implementation = "rust"
     private let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("rust-core-pilot", isDirectory: true)
     private let ownerLock = NSLock()
     private var manager: ExtensionManager?
+    private var powerMonitor: OptionalWorkPowerMonitor?
     private var repository: ExtensionRepository?
     private var requests: CancellationRegistry?
     private let dataJobs = CancellationRegistry(domain: .extensionRequest)
@@ -223,7 +260,9 @@ final class RustCoreBackend: CoreBackend {
 
     func downloadByStrategy(requestJson: String) throws -> String {
         let current = try owner()
-        return try withFFmpegCommands(current) { try current.downloadByStrategy(requestJson: requestJson) }
+        return try withFFmpegCommands(current) {
+            try current.downloadByStrategy(requestJson: requestJson)
+        }
     }
 
     func runPostProcessing(inputJson: String, metadataJson: String) throws -> String {
@@ -342,6 +381,10 @@ final class RustCoreBackend: CoreBackend {
 
     private func directoryAliases(_ value: String, sources: String, data: String) throws -> [String] {
         guard value.hasPrefix("/") else { throw failure("Output directories must be absolute") }
+        // Folder names come from song details; a step up would leave the chosen folder.
+        guard !value.split(separator: "/").contains("..") else {
+            throw failure("Output directories must not contain '..'")
+        }
         let url = URL(fileURLWithPath: value)
         let path = url.resolvingSymlinksInPath().standardizedFileURL.path
         guard path != "/", ![sources, data].contains(where: {
@@ -527,12 +570,14 @@ final class RustCoreBackend: CoreBackend {
             throw error
         }
         identity = requested
+        powerMonitor = OptionalWorkPowerMonitor(created.environment())
         manager = created
     }
 
     private func shutdownOwner() {
         ownerLock.lock()
         defer { ownerLock.unlock() }
+        powerMonitor = nil
         requests?.shutdown()
         requests = nil
         repository?.shutdown()
@@ -677,7 +722,7 @@ final class RustCoreBackend: CoreBackend {
             if method == "getExtensionRelatedTracks" {
                 return try current.getExtensionRelatedTracksJson(extensionId: string("extension_id"), seedsJson: string("seeds"), optionsJson: string("options"), lease: lease)
             }
-            return try current.getExtensionHomeFeedJson(extensionId: string("extension_id"), lease: lease)
+            return try current.getExtensionHomeFeedJson(extensionId: string("extension_id"), optionsJson: string("options"), lease: lease)
         case "initExtensionSystem": try initializeOwner(args); return nil
         case "setDownloadDirectory":
             ownerLock.lock()

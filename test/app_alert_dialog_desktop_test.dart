@@ -12,11 +12,15 @@ import 'package:mosix/screens/artist_screen.dart'
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
+import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/batch_progress_dialog.dart';
 import 'package:mosix/widgets/desktop/desktop_alert_panel.dart';
 import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/expressive_button.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/picture_sheet/picture_sheet.dart';
+
+import 'support/reduced_motion.dart';
 
 late BuildContext _page;
 
@@ -285,7 +289,9 @@ void main() {
     testWidgets('batch progress can be minimized and reopened ($mosix)', (
       tester,
     ) async {
+      reduceMotion(tester);
       await _pump(tester, mosix: mosix, body: const MinimizedBatchList());
+      final shown = find.byType(mosix ? BatchProgressDialog : PictureSheet);
       final advance = Completer<void>();
       final release = Completer<void>();
       final done = BatchProgressDialog.run(
@@ -306,15 +312,15 @@ void main() {
       await tester.tap(find.text('Run in Background'));
       advance.complete();
       await tester.pumpAndSettle();
-      expect(find.byType(BatchProgressDialog), findsNothing);
+      expect(shown, findsNothing);
       // The Library row: its count and current item share one line.
       expect(find.text('2 / 2 · Second'), findsOneWidget);
       await tester.tap(find.text('Converting'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
-      expect(find.byType(BatchProgressDialog), findsOneWidget);
-      expect(find.text('2 / 2'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
+      expect(shown, findsOneWidget);
+      expect(find.text(mosix ? '2 / 2' : '1 of 2'), findsOneWidget);
+      await tester.tap(find.text(mosix ? 'Cancel' : 'Stop'));
       release.complete();
       expect(await done, isTrue);
       await tester.pumpAndSettle();
@@ -402,7 +408,7 @@ void main() {
         // The title, a thin bar and the count; no ring or glyph.
         expect(find.byType(DesktopAlertPanel), findsOneWidget);
         expect(ring, findsNothing);
-        expect(find.text('Fetching tracks...'), findsOneWidget);
+        expect(find.text('Fetching songs...'), findsOneWidget);
         await tester.tap(_push('Cancel'));
       } else {
         expect(find.byType(DesktopAlertPanel), findsNothing);
@@ -411,6 +417,37 @@ void main() {
       }
       expect(cancelled, 1);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
+
+  for (final desktop in [true, false]) {
+    testWidgets('Material shows a discography fetch as the app\'s progress '
+        'prompt, with one bar (computer: $desktop)', (tester) async {
+      debugDesktopPlatformOverride = desktop;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      await _pump(tester, mosix: false);
+      var cancelled = 0;
+      final key = GlobalKey();
+      showAppDialog<void>(
+        context: _page,
+        builder: (_) => DiscographyFetchingDialog(
+          key: key,
+          totalAlbums: 12,
+          onCancel: () => cancelled++,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      (key.currentState! as dynamic).updateProgress(4, 12);
+      await tester.pump();
+      expect(find.text('Fetching songs...'), findsOneWidget);
+      expect(find.byType(PromptProgress), findsOneWidget);
+      expect(find.text('Fetching 4 of 12...'), findsOneWidget);
+      expect(find.text('33%'), findsOneWidget);
+      // One bar for the progress, not a ring beside it as well.
+      expect(find.byType(AppProgressIndicator), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      expect(cancelled, 1);
+    });
   }
 
   for (final mosix in [false, true]) {

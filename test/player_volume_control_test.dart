@@ -19,6 +19,7 @@ import 'package:mosix/services/system_volume_service.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_slider.dart';
+import 'package:mosix/widgets/motion/glyph_swap.dart';
 import 'package:mosix/widgets/player_volume_control.dart';
 
 /// Another device at 80% volume.
@@ -116,6 +117,22 @@ void main() {
     );
     expect(track.left, 12);
     expect(track.right, 114.5 - 12);
+    expect(
+      tester.renderObject(slider),
+      paints
+        ..rrect()
+        ..rrect(
+          rrect: RRect.fromLTRBR(
+            0,
+            14.5,
+            102.5,
+            20.5,
+            const Radius.circular(3),
+          ),
+        )
+        ..rrect(color: const Color(0x33000000))
+        ..rrect(color: Colors.white),
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -416,5 +433,35 @@ void main() {
     expect(above, greaterThan(0));
     // Below, the bubble keeps the same gap off the handle.
     expect(await heldGap(below: true), moreOrLessEquals(above));
+  });
+
+  testWidgets('Material swaps the speaker glyph to muted on a spring', (
+    tester,
+  ) async {
+    final volumes = StreamController<double>();
+    addTearDown(volumes.close);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          systemVolumeProvider.overrideWith((ref) => volumes.stream),
+          systemVolumeWriterProvider.overrideWith((ref) => (value) async {}),
+        ],
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: Center(child: PlayerVolumeControl())),
+        ),
+      ),
+    );
+    volumes.add(0.5);
+    await tester.pumpAndSettle();
+    Finder speaker(bool muted) => find.byWidgetPredicate(
+      (widget) => widget is GlyphSwap && widget.value == muted,
+    );
+    expect(speaker(false), findsOneWidget);
+    volumes.add(0);
+    await tester.pumpAndSettle();
+    expect(speaker(true), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

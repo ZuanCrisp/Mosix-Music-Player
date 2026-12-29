@@ -1,34 +1,31 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/models/download_item.dart';
 import 'package:mosix/models/settings.dart';
-import 'package:mosix/models/track.dart';
 import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/download_queue_provider.dart';
-import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/library_search_provider.dart';
-import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/queue_tab.dart';
-import 'package:mosix/services/history_database.dart';
-import 'package:mosix/services/library_database.dart';
-import 'package:mosix/services/playable_media.dart' show PlayableMedia;
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:material_3_expressive/material_3_expressive.dart'
     show M3EButton;
+import 'package:mosix/widgets/app_choice_chip.dart';
+import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_search_field.dart';
+import 'package:mosix/widgets/library_view_toggle.dart' show LibraryPill;
 import 'package:mosix/widgets/tool_button_group.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sqflite/sqflite.dart';
+import 'package:mosix/widgets/track_card.dart';
 
+import 'support/library_playback_recorder.dart';
+import 'support/library_widget.dart';
+import 'support/pump_frames.dart';
 import 'support/tooltip_finder.dart';
 
 class _Settings extends SettingsNotifier {
@@ -70,36 +67,6 @@ class _History extends DownloadHistoryNotifier {
   );
 }
 
-class _Local extends LocalLibraryNotifier {
-  @override
-  LocalLibraryState build() => LocalLibraryState();
-}
-
-class _Collections extends LibraryCollectionsNotifier {
-  @override
-  LibraryCollectionsState build() => LibraryCollectionsState(isLoaded: true);
-}
-
-class _Queue extends DownloadQueueNotifier {
-  @override
-  DownloadQueueState build() => DownloadQueueState();
-}
-
-class _Playback extends PlaybackController {
-  final queues = <List<String>>[];
-  final starts = <int>[];
-
-  @override
-  Future<void> playMediaQueue(
-    Iterable<PlayableMedia> queue, {
-    required int startIndex,
-    required String externalPath,
-  }) async {
-    queues.add([for (final media in queue) media.source]);
-    starts.add(startIndex);
-  }
-}
-
 class _Player extends MusicPlayerController {
   final shuffles = <bool>[];
 
@@ -108,56 +75,8 @@ class _Player extends MusicPlayerController {
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-
-  setUp(() {
-    SharedPreferences.setMockInitialValues({});
-    final previousFactory = databaseFactoryOrNull;
-    databaseFactory = databaseFactorySqflitePlugin;
-    addTearDown(() => databaseFactory = previousFactory);
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    const paths = MethodChannel('plugins.flutter.io/path_provider');
-    messenger.setMockMethodCallHandler(paths, (_) async => '/test/documents');
-    addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
-    // An empty database: the Library shows the in-memory History snapshot.
-    const sqlite = MethodChannel('com.tekartik.sqflite');
-    final versions = <int, int>{};
-    messenger.setMockMethodCallHandler(sqlite, (call) async {
-      final args = (call.arguments as Map?) ?? {};
-      if (call.method == 'openDatabase') {
-        final id = versions.length + 1;
-        versions[id] = (args['path'] as String).endsWith('history.db')
-            ? HistoryDatabase.schemaVersion
-            : LibraryDatabase.schemaVersion;
-        return {'id': id};
-      }
-      final sql = args['sql'] as String? ?? '';
-      if (call.method == 'execute' && sql.contains('CREATE VIRTUAL TABLE')) {
-        throw PlatformException(code: 'sqlite_error', message: 'no fts5');
-      }
-      if (call.method != 'query') return null;
-      if (sql.toLowerCase().contains('pragma user_version')) {
-        return {
-          'columns': ['user_version'],
-          'rows': [
-            [versions[args['id']]],
-          ],
-        };
-      }
-      return {'columns': <String>[], 'rows': <List<Object?>>[]};
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(sqlite, null));
-  });
-  tearDown(() => debugDesktopPlatformOverride = null);
-
-  Future<void> settle(WidgetTester tester, [int frames = 20]) async {
-    // A loading indicator spins while the database page is pending, so the
-    // page never settles; pump for a bounded time instead.
-    for (var i = 0; i < frames; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-  }
+  setUpLibraryWidget();
+  const settle = pumpFrames;
 
   Future<void> pumpLibrary(
     WidgetTester tester, {
@@ -175,20 +94,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final queue = DownloadQueueLookup.fromItems([
-      if (songCount > 0)
-        DownloadItem(
-          id: 'completed',
-          track: const Track(
-            id: 'song',
-            name: 'Song',
-            artistName: 'Artist',
-            albumName: 'Album',
-            duration: 1000,
-          ),
-          service: 'example-provider',
-          status: DownloadStatus.completed,
-          createdAt: DateTime(2026),
-        ),
+      if (songCount > 0) completedLibraryDownload(),
     ]);
     await tester.pumpWidget(
       ProviderScope(
@@ -197,9 +103,7 @@ void main() {
           downloadHistoryProvider.overrideWith(
             () => _History(songCount, totalCount ?? songCount),
           ),
-          localLibraryProvider.overrideWith(_Local.new),
-          libraryCollectionsProvider.overrideWith(_Collections.new),
-          downloadQueueProvider.overrideWith(_Queue.new),
+          ...librarySources(),
           downloadQueueLookupProvider.overrideWithValue(queue),
           ...overrides,
         ],
@@ -228,15 +132,16 @@ void main() {
   AppLocalizations l10nOf(WidgetTester tester) =>
       AppLocalizations.of(tester.element(find.byType(QueueTab)));
 
+  /// A segment of Material's tool group.
+  Finder toolButton(String tooltip) => find.byWidgetPredicate(
+    (widget) => widget is M3EButton && widget.tooltip == tooltip,
+  );
+
   Finder shuffleButton(WidgetTester tester, {required bool mosix}) {
     final l10n = l10nOf(tester);
-    // Material's Shuffle is a segment of the tool group.
     return (mosix
             ? find.text(l10n.actionShuffle)
-            : find.byWidgetPredicate(
-                (widget) =>
-                    widget is M3EButton && widget.tooltip == l10n.actionShuffle,
-              ))
+            : toolButton(l10n.actionShuffle))
         .hitTestable();
   }
 
@@ -255,14 +160,67 @@ void main() {
     return shuffleButton(tester, mosix: mosix);
   }
 
+  /// Material's Library pages are pills on every size, tablets included.
   Future<void> openTab(WidgetTester tester, String label) async {
-    await tester.tap(
-      find.descendant(of: find.byType(TabBar), matching: find.text(label)),
+    final pill = find.descendant(
+      of: find.byKey(const ValueKey('library-page-pills')),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is LibraryPill && widget.label == label,
+      ),
     );
+    expect(pill, findsOneWidget, reason: label);
+    await tester.ensureVisible(pill);
+    await tester.pump();
+    await tester.tap(pill);
     await settle(tester, 40);
   }
 
   for (final desktop in [false, true]) {
+    testWidgets('a cover of the Songs grid pauses and plays its song '
+        '(desktop: $desktop)', (tester) async {
+      final playback = mediaItemPlaybackUiProvider((
+        id: 'song-0',
+        path: '/music/song-0.flac',
+      ));
+      var playing = true;
+      await pumpLibrary(
+        tester,
+        desktop: desktop,
+        viewMode: 'grid',
+        songCount: 1,
+        overrides: [
+          playback.overrideWith(
+            (ref) => (isCurrent: true, isPlaying: playing, isLoading: false),
+          ),
+        ],
+      );
+      // On the cover under a pointer, beside the name for a finger.
+      final l10n = l10nOf(tester);
+      Finder button(String tooltip) => find
+          .descendant(
+            of: desktop
+                ? find.byType(TrackGridPlayButton)
+                : find.byType(AppIconButton),
+            matching: findByTooltip(tooltip),
+          )
+          .hitTestable();
+      final pause = button(l10n.actionPause);
+      final play = button(l10n.a11yPlayTrackByArtist('Song 0', 'Artist'));
+      final container = ProviderScope.containerOf(tester.element(pause));
+      expect(play, findsNothing);
+      playing = false;
+      container.invalidate(playback);
+      await settle(tester, 5);
+      expect(pause, findsNothing);
+      expect(play, findsOneWidget);
+
+      container
+          .read(settingsProvider.notifier)
+          .setLibrarySongTap(AppSettings.librarySongTapPlay);
+      await settle(tester, 5);
+      expect(play, findsNothing, reason: 'a tap on the cover plays now');
+    });
+
     for (final mosix in [false, true]) {
       final views = mosix ? ['list'] : ['list', 'grid'];
       for (final viewMode in views) {
@@ -281,8 +239,8 @@ void main() {
           );
           expect(shuffle, findsOneWidget);
           if (!mosix) {
-            // The first of the page's tools, in their group and its colours,
-            // with the group's 48dp target.
+            // One of the page's tools before Filter, in their group and its
+            // colours, with the group's 48dp target.
             final group = find.ancestor(
               of: shuffle,
               matching: find.byType(ToolButtonGroup),
@@ -291,7 +249,7 @@ void main() {
             expect(tester.getSize(group).height, greaterThanOrEqualTo(48));
             final filter = find.descendant(
               of: group,
-              matching: find.text(l10nOf(tester).libraryFilterTitle),
+              matching: toolButton(l10nOf(tester).libraryFilterTitle),
             );
             expect(
               tester.getTopLeft(shuffle).dx,
@@ -305,7 +263,7 @@ void main() {
       testWidgets('Shuffle queues the listed songs with shuffle on '
           '(desktop: $desktop, Mosix: $mosix)', (tester) async {
         final lists = <LibrarySongListRequest>[];
-        final playback = _Playback();
+        final playback = LibraryPlaybackRecorder();
         final player = _Player();
         await pumpLibrary(
           tester,
@@ -337,6 +295,37 @@ void main() {
     }
   }
 
+  testWidgets('Shuffle starts one song before preparing a long Library queue', (
+    tester,
+  ) async {
+    final playback = LibraryPlaybackRecorder();
+    final player = _Player();
+    await pumpLibrary(
+      tester,
+      songCount: 1200,
+      overrides: [
+        playbackProvider.overrideWith(() => playback),
+        musicPlayerControllerProvider.overrideWithValue(player),
+        librarySongListProvider.overrideWith(
+          (ref, request) async => [
+            for (final item in ref.read(downloadHistoryProvider).items)
+              libraryPlaybackSong(UnifiedLibraryItem.fromDownloadHistory(item)),
+          ],
+        ),
+      ],
+    );
+    await tester.tap(await revealShuffle(tester, desktop: false, mosix: false));
+    await settle(tester, 10);
+
+    expect(player.shuffles, [true]);
+    expect(playback.deferredStarts, hasLength(1));
+    expect(playback.queues.single, hasLength(1200));
+    expect(
+      playback.paths.single,
+      playback.queues.single[playback.starts.single],
+    );
+  });
+
   for (final mosix in [false, true]) {
     testWidgets('Shuffle reads the whole filtered list the page shows in '
         'part (Mosix: $mosix)', (tester) async {
@@ -353,7 +342,7 @@ void main() {
             ),
           );
       final lists = <LibrarySongListRequest>[];
-      final playback = _Playback();
+      final playback = LibraryPlaybackRecorder();
       final player = _Player();
       await pumpLibrary(
         tester,
@@ -372,12 +361,18 @@ void main() {
         ],
       );
       final l10n = l10nOf(tester);
-      await tester.tap(find.text(l10n.libraryFilterTitle).hitTestable());
-      await settle(tester, 10);
+      await tester.tap(
+        (mosix
+                ? find.text(l10n.libraryFilterTitle)
+                : toolButton(l10n.libraryFilterTitle))
+            .hitTestable(),
+      );
+      await settle(tester, 20);
       await tester.tap(find.text(l10n.libraryFilterDownloaded).last);
       await tester.ensureVisible(find.text(l10n.libraryFilterApply));
+      await tester.pump();
       await tester.tap(find.text(l10n.libraryFilterApply));
-      await settle(tester, 10);
+      await settle(tester, 20);
 
       await tester.tap(shuffleButton(tester, mosix: mosix));
       await settle(tester, 10);
@@ -403,6 +398,53 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('a phone keeps Apply at the foot of the filters and fills '
+      'their chips', (tester) async {
+    await pumpLibrary(tester);
+    tester.view.physicalSize = const Size(393, 851);
+    await settle(tester, 10);
+    final l10n = l10nOf(tester);
+    // On a phone Filters is an icon segment of the tool group.
+    await tester.tap(
+      find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is M3EButton &&
+                widget.tooltip == l10n.libraryFilterTitle,
+          )
+          .hitTestable(),
+    );
+    await settle(tester, 10);
+    final apply = find.text(l10n.libraryFilterApply);
+    expect(apply, findsOneWidget);
+    // Apply sits outside the scrolling choices, in reach without scrolling.
+    expect(
+      find.ancestor(of: apply, matching: find.byType(SingleChildScrollView)),
+      findsNothing,
+    );
+    // A quiet chip takes the step a group takes on the sheet, so it shows.
+    final sheet = tester.widget<BottomSheet>(find.byType(BottomSheet));
+    final scheme = Theme.of(tester.element(apply)).colorScheme;
+    final chip = find.ancestor(
+      of: find.text(l10n.libraryFilterDownloaded).last,
+      matching: find.byType(AppChoiceChip),
+    );
+    final fills = tester
+        .widgetList<Material>(
+          find.descendant(of: chip, matching: find.byType(Material)),
+        )
+        .map((material) => material.color)
+        .whereType<Color>()
+        .where((color) => color.a > 0);
+    expect(sheet.backgroundColor, scheme.surfaceContainerLow);
+    expect(fills, contains(scheme.surfaceContainerHigh));
+    await tester.tap(find.text(l10n.libraryFilterDownloaded).last);
+    await tester.tap(apply);
+    await settle(tester, 10);
+    expect(apply, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('Material shows Shuffle on Songs only', (tester) async {
     await pumpLibrary(tester);
@@ -487,11 +529,13 @@ void main() {
             reduceMotion: reduceMotion,
           );
           final l10n = l10nOf(tester);
-          final action = findByTooltip(l10n.mosixSearch).hitTestable();
+          final action = find
+              .byKey(const ValueKey('library-search-action'))
+              .hitTestable();
           final outer = tester
               .widget<NestedScrollView>(find.byType(NestedScrollView))
               .controller!;
-          final focus = tester
+          FocusNode focusOf() => tester
               .widget<EditableText>(
                 find.descendant(
                   of: find.byType(AppSearchField),
@@ -500,28 +544,39 @@ void main() {
               )
               .focusNode;
 
-          // The field shows at the top, so the header repeats nothing.
+          // On a Material phone or tablet it opens out of a tool.
+          final tool = !desktop && !mosix;
+          expect(
+            // Reduced motion keeps the tools as separate buttons.
+            (reduceMotion
+                    ? findByTooltip(l10n.mosixSearch)
+                    : toolButton(l10n.mosixSearch))
+                .hitTestable(),
+            tool ? findsOneWidget : findsNothing,
+          );
+          final focus = tool ? null : focusOf();
+          // It shows at the top, so the header repeats nothing.
           expect(action, findsNothing);
 
-          // Mosix on a computer keeps the field in the toolbar.
-          if (desktop && mosix) {
+          // A computer keeps the field in the toolbar.
+          if (desktop) {
             outer.jumpTo(outer.position.maxScrollExtent);
             await settle(tester, 10);
             expect(action, findsNothing);
             expect(find.byType(AppSearchField).hitTestable(), findsOneWidget);
-            expect(focus.hasFocus, isFalse);
+            expect(focus!.hasFocus, isFalse);
             return;
           }
 
           outer.jumpTo(outer.position.maxScrollExtent);
           await settle(tester, 10);
           expect(action, findsOneWidget);
-          expect(focus.hasFocus, isFalse);
+          expect(focus?.hasFocus ?? false, isFalse);
 
           await tester.tap(action);
           await settle(tester, 30);
           expect(outer.offset, 0);
-          expect(focus.hasFocus, isTrue);
+          expect(focusOf().hasFocus, isTrue);
           expect(action, findsNothing);
           expect(tester.takeException(), isNull);
         });

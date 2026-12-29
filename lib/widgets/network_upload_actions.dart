@@ -15,6 +15,12 @@ import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
+import 'package:mosix/widgets/network_offline_actions.dart'
+    show NetworkProgressPrompt;
+import 'package:mosix/widgets/picture_sheet/picture_sheet.dart'
+    show showPictureSheet;
+import 'package:mosix/widgets/sheet_pages.dart';
+import 'package:mosix/widgets/track_card.dart';
 
 /// Whether "Upload to network storage" applies to [items]: some are files on
 /// this device and a saved connection accepts uploads. [connections] is the
@@ -30,6 +36,12 @@ Future<void> uploadToNetworkStorage(
   BuildContext context,
   WidgetRef ref,
   List<UnifiedLibraryItem> items,
+) => SheetFlow.run(context, (flow) => _upload(flow, context, items));
+
+Future<void> _upload(
+  SheetFlow flow,
+  BuildContext context,
+  List<UnifiedLibraryItem> items,
 ) async {
   // Menus and selection bars close as this starts, so their ref may go.
   final container = ProviderScope.containerOf(context, listen: false);
@@ -42,7 +54,7 @@ Future<void> uploadToNetworkStorage(
       );
       return;
     }
-    final folder = await chooseNetworkUploadFolder(root, container);
+    final folder = await _chooseFolder(flow, root, container);
     if (folder == null || !root.mounted) return;
     final messenger = ScaffoldMessenger.of(root);
     final l10n = root.l10n;
@@ -68,7 +80,12 @@ Future<void> uploadToNetworkStorage(
     }());
   }
   if (!root.mounted) return;
-  await showNetworkUploadProgress(root);
+  await flow
+      .step<void>(
+        (_) => const _UploadProgress(),
+        otherwise: () => showNetworkUploadProgress(root),
+      )
+      .ask();
   if (!root.mounted || container.read(networkUploadProvider)?.running != true) {
     return;
   }
@@ -88,12 +105,17 @@ Future<void> uploadToNetworkStorage(
 /// The progress sheet of the running upload, with Cancel. It closes by
 /// itself when the upload ends; closing it earlier leaves the upload running.
 Future<void> showNetworkUploadProgress(BuildContext context) =>
-    showAppBottomSheet<void>(
-      context: context,
-      useRootNavigator: true,
-      title: context.l10n.networkUploading,
-      builder: (_) => const _UploadProgress(),
-    );
+    materialRefreshedLayout(context)
+    ? showPictureSheet<void>(
+        context: context,
+        builder: (_) => const _UploadProgress(),
+      )
+    : showAppBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        title: context.l10n.networkUploading,
+        builder: (_) => const _UploadProgress(),
+      );
 
 /// How an upload ended, as its snackbar and the Network storage page say:
 /// its counts, that it was stopped, or why it failed as a whole.
@@ -112,9 +134,10 @@ String networkUploadOutcome(
       : l10n.networkUploadFailed;
 }
 
-/// The network download destination when it accepts uploads, or a
-/// connection whose folders the person then browses. Null when cancelled.
-Future<String?> chooseNetworkUploadFolder(
+/// The network download destination when it accepts uploads, or a folder of
+/// the connection the person browses. Null when cancelled.
+Future<String?> _chooseFolder(
+  SheetFlow flow,
   BuildContext context,
   ProviderContainer container,
 ) async {
@@ -137,45 +160,58 @@ Future<String?> chooseNetworkUploadFolder(
       canUploadToNetworkFolder(settings.networkDownloadFolder, connections)
       ? settings.networkDownloadFolder
       : null;
-  final choice = await showAppBottomSheet<Object>(
-    context: context,
-    useRootNavigator: true,
-    title: context.l10n.networkUpload,
-    builder: (sheetContext) => Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        AppSheetOptions(
-          children: [
-            if (destination != null)
-              AppSheetOption(
-                leading: const AppIcon.adaptive(Icons.download_outlined),
-                title: Text(settings.networkDownloadLabel),
-                subtitle: Text(sheetContext.l10n.networkDownloadDestination),
-                onTap: () => Navigator.pop(sheetContext, destination),
+  final title = context.l10n.networkUpload;
+  final places = flow.step<Object>(
+    (_) => AppBottomSheet(
+      title: title,
+      child: SingleChildScrollView(
+        child: Builder(
+          builder: (sheetContext) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppSheetOptions(
+                children: [
+                  if (destination != null)
+                    AppSheetOption(
+                      leading: const AppIcon.adaptive(Icons.download_outlined),
+                      title: Text(settings.networkDownloadLabel),
+                      subtitle: Text(
+                        sheetContext.l10n.networkDownloadDestination,
+                      ),
+                      onTap: () => SheetFlow.answer(sheetContext, destination),
+                    ),
+                  for (final connection in connections)
+                    AppSheetOption(
+                      leading: const AppIcon.adaptive(Icons.dns_outlined),
+                      title: Text(connection.name),
+                      subtitle: Text(
+                        sheetContext.l10n.networkUploadChooseFolder,
+                      ),
+                      trailing: const RowChevron(size: 24),
+                      onTap: () => SheetFlow.answer(sheetContext, connection),
+                    ),
+                ],
               ),
-            for (final connection in connections)
-              AppSheetOption(
-                leading: const AppIcon.adaptive(Icons.dns_outlined),
-                title: Text(connection.name),
-                subtitle: Text(sheetContext.l10n.networkUploadChooseFolder),
-                trailing: const AppIcon.adaptive(Icons.chevron_right),
-                onTap: () => Navigator.pop(sheetContext, connection),
-              ),
-          ],
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
-        const SizedBox(height: 8),
-      ],
+      ),
     ),
   );
-  if (choice is String) return choice;
-  if (choice is NetworkConnection && context.mounted) {
-    return browseNetworkUploadFolder(
+  while (true) {
+    final choice = await places.ask();
+    if (choice is String) return choice;
+    if (choice is! NetworkConnection || !context.mounted) return null;
+    final folder = await browseNetworkUploadFolder(
       context,
       choice,
       service: container.read(networkOfflineStorageProvider),
     );
+    // Back from the server's folders leads to the list of servers.
+    if (folder != null || !flow.isOpen || !context.mounted) return folder;
+    if (!materialRefreshedLayout(context)) return null;
   }
-  return null;
 }
 
 class _UploadProgress extends ConsumerStatefulWidget {
@@ -200,6 +236,14 @@ class _UploadProgressState extends ConsumerState<_UploadProgress> {
         }
       });
     }
+    void cancel() => ref.read(networkUploadProvider.notifier).cancel();
+    if (materialRefreshedLayout(context)) {
+      return NetworkProgressPrompt(
+        title: context.l10n.networkUploading,
+        progress: progress,
+        onCancel: cancel,
+      );
+    }
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -215,10 +259,7 @@ class _UploadProgressState extends ConsumerState<_UploadProgress> {
           const SizedBox(height: 8),
           Text('${progress?.done ?? 0} / ${progress?.total ?? 0}'),
           const SizedBox(height: 16),
-          AppSheetOption(
-            title: Text(context.l10n.dialogCancel),
-            onTap: () => ref.read(networkUploadProvider.notifier).cancel(),
-          ),
+          AppSheetOption(title: Text(context.l10n.dialogCancel), onTap: cancel),
         ],
       ),
     );
@@ -239,6 +280,8 @@ ContextMenuAction? networkUploadAction(
   return ContextMenuAction(
     icon: Icons.cloud_upload_outlined,
     label: context.l10n.networkUpload,
+    kind: MenuKind.send,
+    hosted: true,
     onSelected: () => uploadToNetworkStorage(context, ref, items),
   );
 }

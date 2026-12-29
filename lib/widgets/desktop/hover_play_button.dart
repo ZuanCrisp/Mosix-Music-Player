@@ -1,19 +1,24 @@
-import 'dart:math' show Random;
+import 'dart:math' show Random, max, min;
 
 import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/models/album_track_order.dart';
 import 'package:mosix/models/download_history.dart';
+import 'package:mosix/models/track.dart';
+import 'package:mosix/providers/collection_track_sort_provider.dart';
+import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/library_song_reads.dart';
 import 'package:mosix/providers/playback_provider.dart';
+import 'package:mosix/providers/playing_playlist_provider.dart';
 import 'package:mosix/services/history_database.dart';
 import 'package:mosix/services/library_database.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/desktop/control_cursor.dart';
 
 /// A play button that appears over artwork while the pointer is on it, on
 /// desktop, over the [DesktopCoverHover] feedback. Place it in the
@@ -36,8 +41,9 @@ class DesktopHoverPlayButton extends StatelessWidget {
       DesktopCoverHover(playTooltip: tooltip, onPlay: onPlay);
 }
 
-/// Hover feedback for a clickable cover on desktop: the click cursor, an 8%
-/// state layer on Material (10% while pressed) or a dimming scrim on Mosix,
+/// Hover feedback for a clickable cover on desktop: the arrow on Material
+/// and the hand on Mosix, an 8% state layer on Material (10% while pressed)
+/// or a dimming scrim on Mosix,
 /// and a Play button in the bottom-leading corner when [onPlay] is set.
 /// Place it in the cover's [Stack], after the artwork; it fills the stack and
 /// lets clicks through to the tile. [borderRadius] matches the cover's
@@ -155,7 +161,7 @@ class _DesktopCoverHoverState extends State<DesktopCoverHover> {
     return Positioned.fill(
       child: MouseRegion(
         opaque: false,
-        cursor: SystemMouseCursors.click,
+        cursor: controlCursor(context),
         hitTestBehavior: HitTestBehavior.translucent,
         onEnter: (_) => setState(() {
           _hovered = true;
@@ -244,8 +250,11 @@ class _DesktopCoverHoverState extends State<DesktopCoverHover> {
                         decoration: BoxDecoration(
                           color: background,
                           shape: BoxShape.circle,
-                          boxShadow: const [
-                            BoxShadow(blurRadius: 6, color: Color(0x33000000)),
+                          boxShadow: [
+                            BoxShadow(
+                              blurRadius: 6,
+                              color: colorScheme.shadow.withValues(alpha: 0.2),
+                            ),
                           ],
                         ),
                         child: Icon(
@@ -265,11 +274,68 @@ class _DesktopCoverHoverState extends State<DesktopCoverHover> {
   }
 }
 
-/// Plays one album whose tracks come from both Library sources.
+/// The songs of the playlist [id], or of Loved without one, in the order its
+/// page lists them.
+Future<List<Track>> savedPlaylistTracks(WidgetRef ref, String? id) async {
+  if (id != null) {
+    await ref
+        .read(libraryCollectionsProvider.notifier)
+        .ensurePlaylistLoaded(id);
+  }
+  final collections = ref.read(libraryCollectionsProvider);
+  final entries = id == null
+      ? collections.loved
+      : collections.playlistById(id)?.tracks ?? const <CollectionTrackEntry>[];
+  final sort =
+      ref.read(collectionTrackSortsProvider)[id == null
+          ? 'loved'
+          : playlistTrackSortKey(id)] ??
+      CollectionTrackSort.custom;
+  return [
+    for (final entry in sortCollectionEntries(entries, sort)) entry.track,
+  ];
+}
+
+/// Plays the playlist [id], or Loved without one, in the order its page
+/// lists it, from its first song or [from]. Does nothing while it holds no
+/// songs.
+Future<void> playSavedPlaylist(
+  WidgetRef ref,
+  String? id, {
+  bool shuffle = false,
+  Track? from,
+}) async {
+  final tracks = await savedPlaylistTracks(ref, id);
+  if (tracks.isEmpty) return;
+  final player = ref.read(musicPlayerControllerProvider);
+  final playback = ref.read(playbackProvider.notifier);
+  final playing = ref.read(playingPlaylistProvider.notifier);
+  if (!shuffle) {
+    await player.setShuffle(false);
+    final at = tracks.indexWhere((track) => track.id == from?.id);
+    return playing.follow(
+      id,
+      () => playback.playTrackList(tracks, startIndex: max(0, at)),
+    );
+  }
+  // Shuffle turns on after a song starts, as on the playlist's page.
+  await playing.follow(
+    id,
+    () => playback.playTrackList(
+      tracks,
+      startIndex: Random().nextInt(tracks.length),
+    ),
+  );
+  await player.setShuffle(true);
+}
+
+/// Plays one album whose tracks come from both Library sources, starting at
+/// the song [from] on it.
 Future<void> playMixedAlbum(
   WidgetRef ref,
   String key, {
   bool shuffle = false,
+  int from = 0,
 }) async {
   final controller = ref.read(musicPlayerControllerProvider);
   final items = await ref.read(libraryAlbumSongsProvider(key).future);
@@ -283,7 +349,9 @@ Future<void> playMixedAlbum(
   if (media.isEmpty) return;
   await controller.playAll(
     media,
-    initialIndex: shuffle ? Random().nextInt(media.length) : 0,
+    initialIndex: shuffle
+        ? Random().nextInt(media.length)
+        : min(from, media.length - 1),
   );
   if (shuffle) await controller.setShuffle(true);
 }

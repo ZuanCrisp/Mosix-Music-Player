@@ -7,7 +7,9 @@ import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
+import 'package:mosix/widgets/settings_group.dart' show materialRefreshedLayout;
 import 'package:mosix/widgets/swipe_commit_haptic.dart';
+import 'package:mosix/widgets/swipe_glyph.dart';
 
 /// Removing a row affects the queue only, never the song on disk.
 ///
@@ -45,7 +47,11 @@ class PlayerQueueDismissible extends StatefulWidget {
 class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible>
     with SingleTickerProviderStateMixin {
   final _progress = ValueNotifier<double>(0);
+  final _swipe = ValueNotifier<DismissUpdateDetails?>(null);
   final _haptic = SwipeCommitHaptic();
+
+  /// Where a Material removal swipe commits: Dismissible's default.
+  static const _materialThreshold = 0.4;
 
   // Closes the row's gap before the song leaves, so the rows below follow
   // instead of jumping. Configured per style and pace when removal runs.
@@ -64,6 +70,7 @@ class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible>
     _heightCurve.dispose();
     _collapse.dispose();
     _progress.dispose();
+    _swipe.dispose();
     super.dispose();
   }
 
@@ -123,11 +130,24 @@ class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible>
         : const {},
     onUpdate: (details) {
       _haptic.update(details.reached);
-      if (context.isMosix) _progress.value = details.progress;
+      if (context.isMosix) {
+        _progress.value = details.progress;
+      } else if (materialRefreshedLayout(context)) {
+        _swipe.value = details;
+      }
     },
     confirmDismiss: (_) => _confirmRemove(),
     background: context.isMosix
         ? _buildMosixBackground(context)
+        : materialRefreshedLayout(context)
+        ? ValueListenableBuilder(
+            valueListenable: _swipe,
+            builder: (context, swipe, _) => _buildMaterialBackground(
+              context,
+              reached: swipe?.reached ?? false,
+              progress: swipe?.progress ?? 0,
+            ),
+          )
         : Container(
             alignment: AlignmentDirectional.centerEnd,
             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -165,6 +185,43 @@ class _PlayerQueueDismissibleState extends State<PlayerQueueDismissible>
             const Positioned.fill(child: QueueSwipeSemantics()),
             row,
           ],
+        ),
+      ),
+    );
+  }
+
+  /// The removal strip of the refreshed Material look: tonal while the swipe
+  /// is short of removing, deep once letting go would remove, the glyph
+  /// growing with the swipe, as a Library row's removal.
+  Widget _buildMaterialBackground(
+    BuildContext context, {
+    required bool reached,
+    required double progress,
+  }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final tint = AppMotion.effectsFast(
+      context,
+      const AppMotionSpec(Duration(milliseconds: 150), Curves.linear),
+    );
+    final scale = MediaQuery.disableAnimationsOf(context)
+        ? 1.0
+        : 0.7 + 0.45 * (progress / _materialThreshold).clamp(0.0, 1.0);
+    return AnimatedContainer(
+      duration: tint.duration,
+      curve: tint.curve,
+      alignment: AlignmentDirectional.centerEnd,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      decoration: BoxDecoration(
+        color: reached ? colorScheme.error : colorScheme.errorContainer,
+        borderRadius: widget.materialRadius,
+      ),
+      child: SwipeGlyph(
+        scale: scale,
+        armed: reached,
+        child: AppIcon(
+          Icons.delete_outline,
+          color: reached ? colorScheme.onError : colorScheme.onErrorContainer,
+          semanticLabel: MaterialLocalizations.of(context).deleteButtonTooltip,
         ),
       ),
     );

@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/widgets/mosix_artwork_contrast.dart';
 import 'package:mosix/widgets/mosix_player_background.dart';
 
@@ -15,6 +16,120 @@ ValueChanged<double> changes(List<bool> reports) => (strength) {
 };
 
 void main() {
+  for (final size in [0.8, 1.3]) {
+    testWidgets('a label is read where it sits at Interface size $size', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(400, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final target = GlobalKey();
+      final reports = <double>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) =>
+              AdaptiveUiScaler(userScale: size, child: child!),
+          home: Stack(
+            fit: StackFit.expand,
+            children: [
+              MosixArtworkContrast(
+                enabled: true,
+                targets: {'header': target},
+                onDim: reports.add,
+                // A light band on a black cover, right behind the label.
+                child: const Stack(
+                  children: [
+                    Positioned.fill(child: ColoredBox(color: Colors.black)),
+                    Positioned(
+                      top: 300,
+                      left: 0,
+                      width: 300,
+                      height: 60,
+                      child: ColoredBox(color: Colors.white),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                top: 310,
+                left: 40,
+                width: 220,
+                height: 40,
+                child: SizedBox(key: target),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 334));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      expect(reports.last, 1);
+    });
+  }
+
+  testWidgets(
+    'rapid skips sample only the last cover and discard a late read',
+    (tester) async {
+      final capture = GlobalKey();
+      final target = GlobalKey();
+      final reports = <double>[];
+      final started = Completer<void>();
+      final release = Completer<void>();
+      MosixArtworkContrast.debugReadback = (boundary, scale) async {
+        final image = await boundary.toImage(pixelRatio: scale);
+        if (!started.isCompleted) {
+          started.complete();
+          await release.future;
+        }
+        return image;
+      };
+      addTearDown(() {
+        MosixArtworkContrast.debugReadback = null;
+        if (!release.isCompleted) release.complete();
+      });
+      Widget app(int index) => MaterialApp(
+        home: Stack(
+          fit: StackFit.expand,
+          children: [
+            MosixArtworkContrast(
+              key: capture,
+              enabled: true,
+              artUri: Uri.file('/cover-$index.png'),
+              targets: {'header': target},
+              onDim: reports.add,
+              child: ColoredBox(
+                color: index.isEven ? Colors.white : Colors.black,
+              ),
+            ),
+            SizedBox(key: target),
+          ],
+        ),
+      );
+      await tester.pumpWidget(app(0));
+      await tester.runAsync(() => started.future);
+      await tester.pumpWidget(app(1));
+      release.complete();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      expect(reports, isEmpty);
+      for (var index = 2; index <= 9; index++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpWidget(app(index));
+      }
+      expect(MosixArtworkContrast.debugReadbackCount(capture), 1);
+      await tester.pump(const Duration(milliseconds: 334));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      expect(MosixArtworkContrast.debugReadbackCount(capture), 2);
+      expect(reports, [0.0]);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   for (final interruption in ['none', 'disabled', 'background', 'hidden']) {
     testWidgets(
       'static invalidation survives overlapping readback ($interruption)',

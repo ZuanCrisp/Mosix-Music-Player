@@ -13,10 +13,10 @@ import 'package:mosix/services/podcasts/podcast_opml.dart'
     show PodcastOpmlException;
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/adaptive_layout.dart' show wideListInset;
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
-import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
@@ -26,18 +26,32 @@ import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/browse_widgets.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_row_grid.dart';
+import 'package:mosix/widgets/header_toolbar_actions.dart'
+    show HeaderToolbarGroup;
+import 'package:mosix/widgets/loaded_sliver_fade_in.dart' show fadeLoadedState;
 import 'package:mosix/widgets/podcasts/podcast_common.dart';
 import 'package:mosix/widgets/podcasts/podcast_episode_row.dart'
     show PodcastEpisodeGridCell;
 import 'package:mosix/widgets/podcasts/podcast_shelves.dart';
 import 'package:mosix/widgets/podcasts/podcast_show_tiles.dart';
-import 'package:mosix/widgets/radio/radio_common.dart' show radioDesktopShift;
+import 'package:mosix/widgets/podcasts/podcast_wall.dart';
+import 'package:mosix/widgets/radio/radio_common.dart'
+    show
+        mediaRowCoverSize,
+        mediaRowStyle,
+        mediaSearchRowWidth,
+        radioDesktopShift;
 import 'package:mosix/widgets/radio/radio_tab_toolbar.dart';
+import 'package:mosix/widgets/sheet_pages.dart';
+import 'package:mosix/widgets/text_prompt_page.dart';
 import 'package:mosix/widgets/track_card.dart';
 
-/// Rows the main view shows of Continue listening and of New episodes.
+/// Rows the main view shows of Continue listening and of New episodes; a
+/// refreshed wide pane fills its two columns evenly.
 const _continueLimit = 3;
 const _latestLimit = 5;
+const _continueWideLimit = 4;
+const _latestWideLimit = 6;
 const _continueGridLimit = 6;
 const _latestGridLimit = 15;
 
@@ -62,6 +76,9 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
   final _search = TextEditingController();
   Timer? _debounce;
   String _query = '';
+
+  /// Whether a Material phone shows the search field.
+  bool _searchOpen = false;
 
   @override
   void dispose() {
@@ -89,6 +106,11 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
     setState(() => _query = '');
   }
 
+  void _toggleSearch() {
+    _clearSearch();
+    setState(() => _searchOpen = !_searchOpen);
+  }
+
   Future<void> _refresh() async {
     final result = await ref.read(podcastsProvider.notifier).refreshAll();
     if (!mounted || result.failures.isEmpty) return;
@@ -110,6 +132,7 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
         ContextMenuAction(
           icon: Icons.add_link,
           label: l10n.podcastAddByLink,
+          kind: MenuKind.hostedTool,
           onSelected: _addByLink,
         ),
       ],
@@ -137,10 +160,21 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
   }
 
   Future<void> _addByLink() async {
-    final link = await showAppDialog<String>(
-      context: context,
-      builder: (context) => const _AddByLinkDialog(),
-    );
+    final link =
+        await (SheetPagesController.takeOver<String>(
+              (page) => TextPromptPage(
+                title: page.l10n.podcastAddByLink,
+                subtitle: page.l10n.podcastFeedLink,
+                hint: 'https://',
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                confirmLabel: page.l10n.podcastOpen,
+              ),
+            ) ??
+            showAppDialog<String>(
+              context: context,
+              builder: (context) => const _AddByLinkDialog(),
+            ));
     if (link == null || link.trim().isEmpty || !mounted) return;
     await openPodcastShow(context, link.trim());
   }
@@ -196,11 +230,37 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
     final refreshing = ref.watch(
       podcastsProvider.select((state) => state.isRefreshing),
     );
-    final more = HeaderMoreButton(groups: _menu);
+    final more = HeaderMoreButton(
+      groups: _menu,
+      subject: MenuSubject(title: l10n.podcastTitle, icon: Icons.podcasts),
+    );
     final searching = _query.isNotEmpty;
+    // The search row stands over the rows, in a wide pane's column too.
+    final searchInset =
+        tokens.gapLg +
+        radioDesktopShift(context) +
+        (materialRefreshedLayout(context) ? wideListInset(context) : 0);
+    // A Material phone's tools: the search opens its field in the page.
+    final phoneTools = isDesktopPlatform || !materialRefreshedLayout(context)
+        ? null
+        : [
+            RadioTabSearchButton(
+              open: _searchOpen,
+              label: l10n.podcastSearchHint,
+              onPressed: _toggleSearch,
+            ),
+            more,
+          ];
     final tabHeader = radioTabHeader(
       context,
-      buttons: [RadioToolbarMoreButton(groups: (_) => _menu())],
+      buttons:
+          phoneTools ??
+          [
+            if (context.isMosix)
+              RadioToolbarMoreButton(groups: (_) => _menu())
+            else
+              more,
+          ],
       search: AppSearchField(
         controller: _search,
         // The whole hint does not fit the toolbar's field.
@@ -213,27 +273,32 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
         compact: true,
       ),
     );
-    final scrollView = CustomScrollView(
-      key: const PageStorageKey('podcasts'),
-      physics: const AlwaysScrollableScrollPhysics(),
-      slivers: [
-        ?tabHeader,
-        if (widget.showHeader)
-          AppSliverHeader.page(title: l10n.podcastTitle, actions: [more]),
-        AppRefreshIndicator.sliver(enabled: !searching),
-        if (tabHeader == null)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsetsDirectional.fromSTEB(
-                tokens.gapLg + radioDesktopShift(context),
-                widget.showHeader ? 0 : tokens.gapMd,
-                tokens.gapLg + radioDesktopShift(context),
-                0,
-              ),
-              child: Row(
+    final header = [
+      ...tabHeader,
+      if (widget.showHeader)
+        AppSliverHeader.page(
+          title: l10n.podcastTitle,
+          actions: phoneTools == null
+              ? [more]
+              : [HeaderToolbarGroup(children: phoneTools)],
+        ),
+      AppRefreshIndicator.sliver(enabled: !searching),
+      if (phoneTools == null ? tabHeader.isEmpty : _searchOpen)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsetsDirectional.fromSTEB(
+              searchInset,
+              widget.showHeader ? 0 : tokens.gapMd,
+              searchInset,
+              0,
+            ),
+            child: mediaSearchRowWidth(
+              context,
+              Row(
                 children: [
                   Expanded(
-                    // A computer keeps the search a short field at the start.
+                    // A computer keeps the search a short field at the
+                    // start.
                     child: Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: ConstrainedBox(
@@ -251,13 +316,15 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
                           onClear: _clearSearch,
                           samplesBackdrop: false,
                           compact: context.isMosix && isDesktopPlatform,
+                          autofocus: phoneTools != null,
                           // Level with the More button after it.
-                          besideToolbar: !widget.showHeader,
+                          besideToolbar:
+                              !widget.showHeader && phoneTools == null,
                         ),
                       ),
                     ),
                   ),
-                  if (!widget.showHeader) ...[
+                  if (!widget.showHeader && phoneTools == null) ...[
                     SizedBox(width: tokens.gapSm),
                     more,
                   ],
@@ -265,7 +332,10 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
               ),
             ),
           ),
-        // A quiet line while feeds are checked, also from the menu.
+        ),
+      // A quiet line while feeds are checked, also from the menu. A computer
+      // draws it over the wall.
+      if (!isDesktopPlatform)
         SliverToBoxAdapter(
           child: SizedBox(
             height: tokens.gapSm,
@@ -283,18 +353,45 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
                 : null,
           ),
         ),
-        if (searching)
-          ..._searchSlivers(context)
-        else
-          ..._homeSlivers(context, inset),
-        if (isDesktopPlatform)
-          const SliverToBoxAdapter(child: SizedBox(height: 90)),
-        const NavBarSliverSpacer(),
-      ],
-    );
-    return AppRefreshIndicator(
-      onRefresh: searching ? () async {} : _refresh,
-      child: scrollView,
+    ];
+    final results = searching ? _searchSlivers(context) : null;
+    final loading = _loading();
+    final scrollView = isDesktopPlatform
+        ? PodcastWall(
+            loading: loading,
+            header: header,
+            results: results,
+            refreshing: refreshing,
+            own: _ownSlivers(context, inset, loading: loading),
+            onLeaveSearch: _clearSearch,
+          )
+        : CustomScrollView(
+            key: const PageStorageKey('podcasts'),
+            keyboardDismissBehavior: searchedListKeyboard,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              ...header,
+              ...results ??
+                  fadeLoadedState(
+                    context,
+                    _homeSlivers(context, inset, loading: loading),
+                    loading: loading,
+                    key: const ValueKey('podcasts-home-state'),
+                    delayLoading: true,
+                  ),
+              const NavBarSliverSpacer(),
+            ],
+          );
+    final closesSearch = phoneTools != null && _searchOpen;
+    return PopScope(
+      canPop: !closesSearch,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && closesSearch) _toggleSearch();
+      },
+      child: AppRefreshIndicator(
+        onRefresh: searching ? () async {} : _refresh,
+        child: scrollView,
+      ),
     );
   }
 
@@ -307,9 +404,9 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
             first: true,
             last: true,
             child: TrackCard(
-              style: collectionTrackCardStyle(context),
+              style: mediaRowStyle(context),
               leading: SizedBox.square(
-                dimension: context.tokens.coverList,
+                dimension: mediaRowCoverSize(context),
                 child: Center(child: AppIcon.adaptive(Icons.rss_feed)),
               ),
               title: l10n.podcastOpenFeed,
@@ -326,43 +423,67 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
     }
     final results = ref.watch(podcastSearchProvider(_query));
     final found = results.value;
+    // Material fades the results in over their skeleton, as Search does.
+    List<Widget> fade(Widget sliver) => fadeLoadedState(
+      context,
+      [sliver],
+      loading: found == null && !results.hasError,
+      key: const ValueKey('podcast-search-state'),
+    );
     if (found == null) {
       if (results.hasError) {
-        return [
+        return fade(
           SliverToBoxAdapter(
             child: PodcastDirectoryErrorState(
               error: results.error,
               onRetry: () => ref.invalidate(podcastSearchProvider(_query)),
             ),
           ),
-        ];
+        );
       }
-      return const [
-        SliverToBoxAdapter(
-          child: TrackListSkeleton(itemCount: 6, underHeader: false),
-        ),
-      ];
+      return fade(podcastListSkeletonSliver(context, count: 6));
     }
     if (found.isEmpty) {
-      return [
+      return fade(
         SliverToBoxAdapter(
           child: PodcastEmptyNote(
             icon: Icons.search_off,
             title: l10n.podcastSearchNoResults(_query),
           ),
         ),
-      ];
+      );
     }
-    return [PodcastShowSliver(results: found)];
+    return fade(PodcastShowSliver(results: found));
   }
 
-  List<Widget> _homeSlivers(BuildContext context, double inset) {
-    final l10n = context.l10n;
-    final (isLoaded, shows) = ref.watch(
-      podcastsProvider.select((state) => (state.isLoaded, state.shows)),
+  /// Whether the page still reads what the listener follows and started.
+  /// The three come in together, so none pushes the others down.
+  bool _loading() {
+    bool reads(FutureProvider<Object?> provider) =>
+        ref.watch(provider.select((s) => !s.hasValue && !s.hasError));
+    final (isLoaded, hasShows) = ref.watch(
+      podcastsProvider.select(
+        (state) => (state.isLoaded, state.shows.isNotEmpty),
+      ),
     );
+    final started = reads(podcastInProgressProvider);
+    final latest = hasShows && reads(podcastLatestProvider);
+    return !isLoaded || started || latest;
+  }
+
+  /// The started and the new episodes; [shows] stand between them.
+  List<Widget> _ownSlivers(
+    BuildContext context,
+    double inset, {
+    required bool loading,
+    List<Widget> shows = const [],
+  }) {
+    if (loading) return shows;
+    final l10n = context.l10n;
     final started = ref.watch(podcastInProgressProvider).value ?? const [];
-    final hasShows = shows.isNotEmpty;
+    final hasShows = ref.watch(
+      podcastsProvider.select((state) => state.shows.isNotEmpty),
+    );
     final latest = hasShows
         ? ref.watch(podcastLatestProvider).value ?? const []
         : const <PodcastEpisodeView>[];
@@ -370,11 +491,24 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
     final grid = context.isMosix && isDesktopPlatform;
     // No search row parts the first heading from the large title.
     final underTitle = inRadioTabToolbar(context);
+    final wide = materialWideLayout(context);
     final continuing = started
-        .take(grid ? _continueGridLimit : _continueLimit)
+        .take(
+          grid
+              ? _continueGridLimit
+              : wide
+              ? _continueWideLimit
+              : _continueLimit,
+        )
         .toList(growable: false);
     final newest = latest
-        .take(grid ? _latestGridLimit : _latestLimit)
+        .take(
+          grid
+              ? _latestGridLimit
+              : wide
+              ? _latestWideLimit
+              : _latestLimit,
+        )
         .toList(growable: false);
     Widget episodes(String id, List<PodcastEpisodeView> views) => grid
         ? SliverToBoxAdapter(
@@ -402,53 +536,13 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
         ),
         episodes('continue', continuing),
       ],
-      SliverToBoxAdapter(
-        child: PodcastSectionTitle(
-          title: l10n.podcastYourShows,
-          inset: inset,
-          first: underTitle && continuing.isEmpty,
-          onShowAll: shows.length > _showsShelfMin
-              ? () => pushPage<void>(context, (_) => const PodcastShowsScreen())
-              : null,
-        ),
-      ),
-      if (!isLoaded)
-        SliverToBoxAdapter(
-          child: PodcastTileShelf(
-            storageId: 'shows',
-            inset: inset,
-            itemCount: 0,
-            itemBuilder: null,
-          ),
-        )
-      else if (!hasShows)
-        // One quiet line: the page goes on to the shows to pick from.
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: inset),
-            child: Text(
-              l10n.podcastEmptyMessage,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-        )
-      else
-        SliverToBoxAdapter(
-          child: PodcastTileShelf(
-            storageId: 'shows',
-            inset: inset,
-            itemCount: shows.length,
-            itemBuilder: (context, index, width) =>
-                podcastFollowedShowTile(context, shows[index], width: width),
-          ),
-        ),
+      ...shows,
       if (newest.isNotEmpty) ...[
         SliverToBoxAdapter(
           child: PodcastSectionTitle(
             title: l10n.podcastNewEpisodes,
             inset: inset,
+            first: underTitle && continuing.isEmpty && shows.isEmpty,
             onShowAll: latest.length > newest.length
                 ? () => pushPage<void>(
                     context,
@@ -459,8 +553,56 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
         ),
         episodes('latest', newest),
       ],
+    ];
+  }
+
+  List<Widget> _homeSlivers(
+    BuildContext context,
+    double inset, {
+    required bool loading,
+  }) {
+    final l10n = context.l10n;
+    final shows = ref.watch(podcastsProvider.select((state) => state.shows));
+    final shelfInset = podcastShelfInset(context);
+    return [
+      ..._ownSlivers(
+        context,
+        inset,
+        loading: loading,
+        // Until a show is followed the page starts with the popular ones.
+        shows: !loading && shows.isEmpty
+            ? const []
+            : [
+                SliverToBoxAdapter(
+                  child: PodcastSectionTitle(
+                    title: l10n.podcastYourShows,
+                    inset: inset,
+                    onShowAll: shows.length > _showsShelfMin
+                        ? () => pushPage<void>(
+                            context,
+                            (_) => const PodcastShowsScreen(),
+                          )
+                        : null,
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: PodcastTileShelf(
+                    storageId: 'shows',
+                    inset: shelfInset,
+                    itemCount: shows.length,
+                    itemBuilder: loading
+                        ? null
+                        : (context, index, width) => podcastFollowedShowTile(
+                            context,
+                            shows[index],
+                            width: width,
+                          ),
+                  ),
+                ),
+              ],
+      ),
       SliverToBoxAdapter(
-        child: PodcastChartShelf(title: l10n.podcastPopular, inset: inset),
+        child: PodcastChartShelf(title: l10n.podcastPopular, inset: shelfInset),
       ),
       // Built as they scroll into view, so each chart is asked for then.
       SliverList.builder(
@@ -471,7 +613,7 @@ class _PodcastsViewState extends ConsumerState<PodcastsView> {
             key: ValueKey(category),
             title: category.label(l10n),
             genreId: category.genreId,
-            inset: inset,
+            inset: shelfInset,
             quiet: true,
           );
         },

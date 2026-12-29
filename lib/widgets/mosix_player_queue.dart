@@ -7,12 +7,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
+import 'package:mosix/theme/mosix_icons.dart' show mosixIconFor;
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/desktop/compact_menu.dart' show CompactMenuPress;
+import 'package:mosix/widgets/mosix_context_menu.dart';
 import 'package:mosix/widgets/mosix_queue_panel_row.dart';
 import 'package:mosix/widgets/mosix_squircle_border.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
+import 'package:mosix/widgets/player_playback_controls.dart'
+    show PlayerPlaybackMode, watchPlaybackMode;
 import 'package:mosix/widgets/player_queue_artwork.dart';
 import 'package:mosix/widgets/player_queue_dismissible.dart';
+import 'package:mosix/widgets/queue_actions.dart';
 import 'package:mosix/widgets/queue_save_playlist.dart';
 import 'package:mosix/widgets/queue_swipe.dart';
 import 'package:mosix/widgets/scaled_drag_proxy.dart';
@@ -104,118 +110,206 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
     )?.writeState(context, place, identifier: _placeId);
   }
 
+  /// The queue's own actions, in a menu at the button that opened it.
+  Future<void> _showActions(
+    BuildContext button,
+    List<(IconData, String, VoidCallback)> actions,
+  ) async {
+    final action = await showMosixContextMenu<VoidCallback>(
+      context: button,
+      builder: (menu) => MosixContextMenu(
+        dense: true,
+        groups: [
+          [
+            for (final (icon, label, run) in actions)
+              MosixMenuAction(
+                icon: icon,
+                label: label,
+                onPressed: () => Navigator.of(menu).pop(run),
+              ),
+          ],
+        ],
+      ),
+    );
+    if (mounted) action?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = widget.colorScheme;
     final queue = ref.watch(playQueueProvider).value ?? const <MediaItem>[];
-    final playback = ref.watch(
-      playbackStateProvider.select(
-        (state) => (
-          shuffle: state.value?.shuffleMode == AudioServiceShuffleMode.all,
-          repeat: state.value?.repeatMode ?? AudioServiceRepeatMode.none,
-        ),
-      ),
-    );
     final start = ref.watch(currentQueueIndexProvider) + 1;
     final count = queue.length - start;
     final controller = ref.read(musicPlayerControllerProvider);
-    final autoMix = ref.watch(settingsProvider.select((s) => s.autoMix));
-    final autoplay = ref.watch(settingsProvider.select((s) => s.autoplay));
     // Locked: no reordering or swiping songs away here; adding still works.
     final locked = ref.watch(settingsProvider.select((s) => s.queueLocked));
+    // A device that does not take queue edits keeps its order as well.
+    final fixed = locked || !(ref.watch(queueEditableProvider).value ?? true);
     final songs = ref.watch(playerMediaKindProvider).isSong;
+    // Shuffle and AutoMix change only the buttons. The list needs repeat
+    // to decide whether to show the autoplay subtitle.
+    final showAutoplay =
+        songs &&
+        ref.watch(settingsProvider.select((s) => s.autoplay)) &&
+        ref.watch(
+          playbackStateProvider.select(
+            (state) =>
+                (state.value?.repeatMode ?? AudioServiceRepeatMode.none) ==
+                AudioServiceRepeatMode.none,
+          ),
+        );
     final swipeToPlayNext = queueEntrySwipeEnabled(ref);
     final type = Theme.of(context).textTheme;
     final fg = widget.foreground;
     final panelLook = widget.panel;
+    final previous = ref.watch(previousQueueAvailableProvider).value ?? false;
+    final actions = <(IconData, String, VoidCallback)>[
+      // Playlists are for songs.
+      if (songs && queue.isNotEmpty)
+        (
+          Icons.playlist_add,
+          context.l10n.queueSaveAsPlaylist,
+          () => saveQueueAsPlaylist(context, ref),
+        ),
+      // The computer's panel has its own Clear beside the title.
+      if (!panelLook && start > 0 && count > 0 && !fixed)
+        (
+          Icons.playlist_remove,
+          context.l10n.queueClear,
+          () => clearUpNext(context, controller, queue.sublist(start)),
+        ),
+      if (previous)
+        (
+          Icons.history,
+          context.l10n.queuePrevious,
+          () => goToPreviousQueue(context, controller),
+        ),
+    ];
     // Content on a selected mode button, which is filled with [fg].
     final onFg = ThemeData.estimateBrightnessForColor(fg) == Brightness.light
         ? Colors.black
         : Colors.white;
-    final repeatLabel = switch (playback.repeat) {
-      AudioServiceRepeatMode.one => context.l10n.nowPlayingRepeatOne,
-      AudioServiceRepeatMode.none => context.l10n.nowPlayingRepeatOff,
-      _ => context.l10n.nowPlayingRepeatAll,
-    };
 
     Widget modeButton({
       required IconData icon,
-      required String label,
+      required String stateLabel,
+      String? desktopLabel,
       required bool selected,
       required VoidCallback onPressed,
-    }) => Expanded(
-      child: Semantics(
-        selected: selected,
-        child: Tooltip(
-          message: label,
+    }) {
+      if (!isDesktopPlatform || desktopLabel == null) {
+        return Expanded(
+          child: Semantics(
+            selected: selected,
+            child: Tooltip(
+              message: stateLabel,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: fg.withValues(alpha: selected ? 0.3 : 0.12),
+                  foregroundColor: fg,
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: onPressed,
+                child: Icon(icon, semanticLabel: stateLabel, size: 24),
+              ),
+            ),
+          ),
+        );
+      }
+      return Expanded(
+        child: Semantics(
+          selected: selected,
+          label: stateLabel,
+          excludeSemantics: true,
+          button: true,
           child: FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: fg.withValues(alpha: selected ? 0.3 : 0.12),
-              foregroundColor: fg,
-              minimumSize: const Size(0, 44),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              backgroundColor: fg.withValues(alpha: selected ? 0.82 : 0.12),
+              // The panel dims an off mode's glyph and name.
+              foregroundColor: selected
+                  ? onFg
+                  : fg.withValues(alpha: panelLook ? 0.45 : 1),
+              minimumSize: Size(
+                0,
+                panelLook ? (widget.modeLabels ? 33 : 30) : 36,
+              ),
+              // The panel's buttons keep their 30pt over the compact density.
+              visualDensity: panelLook ? VisualDensity.standard : null,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
               shape: const StadiumBorder(),
+              textStyle: type.bodyMedium?.copyWith(fontSize: 12),
             ),
             onPressed: onPressed,
-            child: Icon(icon, semanticLabel: label, size: 24),
-          ),
-        ),
-      ),
-    );
-
-    // Desktop shuffle and repeat live in the player capsule, so the
-    // panel keeps only the two wide queue modes, drawn as their icons.
-    Widget desktopModeButton({
-      required IconData icon,
-      required String label,
-      required String stateLabel,
-      required bool selected,
-      required VoidCallback onPressed,
-    }) => Expanded(
-      child: Semantics(
-        selected: selected,
-        label: stateLabel,
-        excludeSemantics: true,
-        button: true,
-        child: FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: fg.withValues(alpha: selected ? 0.82 : 0.12),
-            // The panel dims an off mode's glyph and name.
-            foregroundColor: selected
-                ? onFg
-                : fg.withValues(alpha: panelLook ? 0.45 : 1),
-            minimumSize: Size(
-              0,
-              panelLook ? (widget.modeLabels ? 33 : 30) : 36,
-            ),
-            // The panel's buttons keep their 30pt over the compact density.
-            visualDensity: panelLook ? VisualDensity.standard : null,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            shape: const StadiumBorder(),
-            textStyle: Theme.of(
-              context,
-            ).textTheme.bodyMedium?.copyWith(fontSize: 12),
-          ),
-          onPressed: onPressed,
-          child: widget.modeLabels
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 16),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+            child: widget.modeLabels
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 16),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          desktopLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                  ],
-                )
-              : Icon(icon, semanticLabel: label, size: 20),
+                    ],
+                  )
+                : Icon(icon, semanticLabel: desktopLabel, size: 20),
+          ),
         ),
-      ),
-    );
+      );
+    }
+
+    Widget modes(BuildContext context, WidgetRef ref, Widget? _) {
+      final l10n = context.l10n;
+      final autoplay = watchPlaybackMode(
+        context,
+        ref,
+        PlayerPlaybackMode.autoplay,
+      );
+      final autoMix = ref.watch(settingsProvider.select((s) => s.autoMix));
+
+      Widget transport(PlayerPlaybackMode mode) {
+        final action = watchPlaybackMode(context, ref, mode);
+        return modeButton(
+          icon: mosixIconFor(action.icon),
+          stateLabel: action.tooltip,
+          selected: action.selected,
+          onPressed: action.onPressed,
+        );
+      }
+
+      return Row(
+        children: [
+          // Desktop shuffle and repeat live in the player capsule.
+          if (!isDesktopPlatform) ...[
+            transport(PlayerPlaybackMode.shuffle),
+            const SizedBox(width: 12),
+            transport(PlayerPlaybackMode.repeat),
+            const SizedBox(width: 12),
+          ],
+          modeButton(
+            icon: CupertinoIcons.infinite,
+            desktopLabel: l10n.queueAutoplay,
+            stateLabel: autoplay.tooltip,
+            selected: autoplay.selected,
+            onPressed: autoplay.onPressed,
+          ),
+          SizedBox(width: panelLook && isDesktopPlatform ? 8 : 12),
+          modeButton(
+            icon: CupertinoIcons.arrow_merge,
+            desktopLabel: l10n.queueAutoMix,
+            stateLabel: autoMix ? l10n.autoMixOn : l10n.autoMixOff,
+            selected: autoMix,
+            onPressed: () =>
+                ref.read(settingsProvider.notifier).setAutoMix(!autoMix),
+          ),
+        ],
+      );
+    }
 
     final list = CustomScrollView(
       key: const PageStorageKey('mosix-player-queue'),
@@ -235,91 +329,12 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Shuffle, repeat, autoplay and AutoMix are for songs.
-                if (songs && isDesktopPlatform)
+                if (songs)
                   Padding(
                     padding: EdgeInsets.symmetric(
-                      horizontal: panelLook ? 10 : 0,
+                      horizontal: panelLook && isDesktopPlatform ? 10 : 0,
                     ),
-                    child: Row(
-                      children: [
-                        desktopModeButton(
-                          icon: CupertinoIcons.infinite,
-                          label: context.l10n.queueAutoplay,
-                          stateLabel: autoplay
-                              ? context.l10n.autoplayOn
-                              : context.l10n.autoplayOff,
-                          selected: autoplay,
-                          onPressed: () => ref
-                              .read(settingsProvider.notifier)
-                              .setAutoplay(!autoplay),
-                        ),
-                        SizedBox(width: panelLook ? 8 : 12),
-                        desktopModeButton(
-                          icon: CupertinoIcons.arrow_merge,
-                          label: context.l10n.queueAutoMix,
-                          stateLabel: autoMix
-                              ? context.l10n.autoMixOn
-                              : context.l10n.autoMixOff,
-                          selected: autoMix,
-                          onPressed: () => ref
-                              .read(settingsProvider.notifier)
-                              .setAutoMix(!autoMix),
-                        ),
-                      ],
-                    ),
-                  )
-                else if (songs)
-                  Row(
-                    children: [
-                      modeButton(
-                        icon: CupertinoIcons.shuffle,
-                        label: playback.shuffle
-                            ? context.l10n.nowPlayingShuffleOn
-                            : context.l10n.nowPlayingPlayInOrder,
-                        selected: playback.shuffle,
-                        onPressed: () =>
-                            controller.setShuffle(!playback.shuffle),
-                      ),
-                      const SizedBox(width: 12),
-                      modeButton(
-                        icon: playback.repeat == AudioServiceRepeatMode.one
-                            ? CupertinoIcons.repeat_1
-                            : CupertinoIcons.repeat,
-                        label: repeatLabel,
-                        selected:
-                            playback.repeat != AudioServiceRepeatMode.none,
-                        onPressed: () =>
-                            controller.setRepeatMode(switch (playback.repeat) {
-                              AudioServiceRepeatMode.none =>
-                                AudioServiceRepeatMode.all,
-                              AudioServiceRepeatMode.all =>
-                                AudioServiceRepeatMode.one,
-                              _ => AudioServiceRepeatMode.none,
-                            }),
-                      ),
-                      const SizedBox(width: 12),
-                      modeButton(
-                        icon: CupertinoIcons.infinite,
-                        label: autoplay
-                            ? context.l10n.autoplayOn
-                            : context.l10n.autoplayOff,
-                        selected: autoplay,
-                        onPressed: () => ref
-                            .read(settingsProvider.notifier)
-                            .setAutoplay(!autoplay),
-                      ),
-                      const SizedBox(width: 12),
-                      modeButton(
-                        icon: CupertinoIcons.arrow_merge,
-                        label: autoMix
-                            ? context.l10n.autoMixOn
-                            : context.l10n.autoMixOff,
-                        selected: autoMix,
-                        onPressed: () => ref
-                            .read(settingsProvider.notifier)
-                            .setAutoMix(!autoMix),
-                      ),
-                    ],
+                    child: Consumer(builder: modes),
                   ),
                 Padding(
                   padding: panelLook
@@ -352,9 +367,7 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                                     )
                                   : type.titleLarge?.copyWith(color: fg),
                             ),
-                            if (songs &&
-                                autoplay &&
-                                playback.repeat == AudioServiceRepeatMode.none)
+                            if (showAutoplay)
                               Padding(
                                 padding: panelLook
                                     ? const EdgeInsets.only(bottom: 3.75)
@@ -376,7 +389,7 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                       ),
                       // Measured: Clear is 13 pt systemRed on the title's
                       // baseline.
-                      if (panelLook && count > 0 && !locked)
+                      if (panelLook && count > 0 && !fixed)
                         Padding(
                           padding: const EdgeInsetsDirectional.only(
                             top: 3.75,
@@ -386,7 +399,9 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                             key: const ValueKey('queue-panel-clear'),
                             padding: EdgeInsets.zero,
                             minimumSize: Size.zero,
-                            onPressed: () => controller.removeQueuedItems(
+                            onPressed: () => clearUpNext(
+                              context,
+                              controller,
                               queue.sublist(start),
                             ),
                             child: Text(
@@ -400,24 +415,6 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                               ),
                             ),
                           ),
-                        ),
-                      if (songs)
-                        IconButton(
-                          tooltip: context.l10n.queueSaveAsPlaylist,
-                          style: IconButton.styleFrom(
-                            minimumSize: Size.square(panelLook ? 28 : 44),
-                            fixedSize: panelLook ? const Size.square(28) : null,
-                            padding: panelLook ? EdgeInsets.zero : null,
-                            foregroundColor: fg,
-                            disabledForegroundColor: fg.withValues(alpha: 0.38),
-                          ),
-                          icon: Icon(
-                            CupertinoIcons.text_badge_plus,
-                            size: panelLook ? 17 : 20,
-                          ),
-                          onPressed: queue.isEmpty
-                              ? null
-                              : () => saveQueueAsPlaylist(context, ref),
                         ),
                       // A toggle: a fill marks it on, as on the mode buttons.
                       Semantics(
@@ -447,6 +444,31 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                               .setQueueLocked(!locked),
                         ),
                       ),
+                      if (actions.isNotEmpty)
+                        Builder(
+                          builder: (button) => CompactMenuPress(
+                            onOpen: () => _showActions(button, actions),
+                            builder: (context, onPressed) => IconButton(
+                              key: const ValueKey('queue-more'),
+                              tooltip: MaterialLocalizations.of(
+                                context,
+                              ).moreButtonTooltip,
+                              style: IconButton.styleFrom(
+                                minimumSize: Size.square(panelLook ? 28 : 44),
+                                fixedSize: panelLook
+                                    ? const Size.square(28)
+                                    : null,
+                                padding: panelLook ? EdgeInsets.zero : null,
+                                foregroundColor: fg,
+                              ),
+                              icon: Icon(
+                                CupertinoIcons.ellipsis,
+                                size: panelLook ? 17 : 20,
+                              ),
+                              onPressed: onPressed,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -486,7 +508,7 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
               key: _listKey,
               itemCount: count,
               onReorderItem: (oldIndex, newIndex) {
-                if (!locked) {
+                if (!fixed) {
                   controller.moveQueueItem(start + oldIndex, start + newIndex);
                 }
               },
@@ -522,13 +544,13 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                       item: item,
                       index: start + index,
                       first: start,
-                      locked: locked,
+                      locked: fixed,
                       anchor: anchor,
                     ),
                   );
                   return KeyedSubtree(
                     key: ObjectKey(item),
-                    child: locked
+                    child: fixed
                         ? row
                         : ReorderableDragStartListener(
                             index: index,
@@ -538,7 +560,7 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                 }
                 return PlayerQueueDismissible(
                   key: ObjectKey(item),
-                  enabled: !locked,
+                  enabled: !fixed,
                   onRemove: () => controller.removeQueuedItem(item),
                   playNext: swipeToPlayNext
                       ? queueEntrySwipe(controller, item)
@@ -575,7 +597,7 @@ class _MosixPlayerQueueState extends ConsumerState<MosixPlayerQueue> {
                         color: fg.withValues(alpha: 0.7),
                       ),
                     ),
-                    trailing: locked
+                    trailing: fixed
                         ? null
                         : ReorderableDragStartListener(
                             index: index,

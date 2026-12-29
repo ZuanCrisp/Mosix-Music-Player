@@ -1,16 +1,34 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_theme.dart';
+import 'package:mosix/theme/page_transitions.dart';
+import 'package:mosix/utils/image_cache_utils.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
+import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/settled_blur.dart';
 
 const _page = ValueKey('page');
+const _list = ValueKey('list');
 
 late ui.Image _cover;
+
+class _CoverPainter extends CustomPainter {
+  _CoverPainter({required super.repaint});
+
+  int paints = 0;
+
+  @override
+  void paint(Canvas canvas, Size size) => paints++;
+
+  @override
+  bool shouldRepaint(_CoverPainter oldDelegate) => false;
+}
 
 /// A collection page on a 411 x 891 dp phone with a blurred cover header.
 /// [playing] stands in for the mini player, which draws a frame every 33 ms.
@@ -18,6 +36,7 @@ Widget _collection(
   ScrollController controller, {
   ThemeData? theme,
   bool playing = false,
+  Widget? cover,
 }) => MaterialApp(
   theme: theme ?? AppTheme.light(),
   home: RepaintBoundary(
@@ -32,9 +51,9 @@ Widget _collection(
             showTitleInAppBar: false,
             background: RawImage(image: _cover, fit: BoxFit.cover),
             coverBuilder: (context, size) =>
-                RawImage(image: _cover, fit: BoxFit.cover),
+                cover ?? RawImage(image: _cover, fit: BoxFit.cover),
           ),
-          const SliverToBoxAdapter(child: SizedBox(height: 2000)),
+          const SliverToBoxAdapter(child: SizedBox(key: _list, height: 2000)),
         ],
       ),
       bottomNavigationBar: playing ? const LinearProgressIndicator() : null,
@@ -100,6 +119,88 @@ void main() {
 
   tearDownAll(() => _cover.dispose());
 
+  for (final hz in [60.0, 120.0]) {
+    testWidgets('a slow local cover only holds two frames at $hz Hz', (
+      tester,
+    ) async {
+      _phone(tester);
+      tester.view.display.refreshRate = hz;
+      addTearDown(tester.view.display.resetRefreshRate);
+      final frame = SteadyStartTicks.frameForRate(hz);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          navigatorKey: navigator,
+          home: const SizedBox(),
+        ),
+      );
+      final cover = '/album-$hz.png';
+      final width = detailHeaderCoverCacheWidth(navigator.currentContext!);
+      final provider = coverImageProvider(cover, cacheWidth: width)!;
+      final key = await provider.obtainKey(ImageConfiguration.empty);
+      final image = Completer<ImageInfo>();
+      final cache = PaintingBinding.instance.imageCache;
+      cache.putIfAbsent(key, () => OneFrameImageStreamCompleter(image.future));
+      addTearDown(() => cache.evict(key));
+      final route = SteadyPageRoute<void>(
+        builder: (_) => Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              AlbumDetailHeader(
+                title: 'Album',
+                expandedHeight: 534,
+                showTitleInAppBar: false,
+                paletteSource: cover,
+                background: const SizedBox.expand(),
+                coverBuilder: (_, _) => const SizedBox.expand(),
+              ),
+            ],
+          ),
+        ),
+      );
+      navigator.currentState!.push(route);
+      await tester.pump();
+      await tester.pump(frame);
+      expect(route.entranceAnimation!.value, 0);
+      await tester.pump(frame);
+      await tester.pump(frame);
+      final started = route.entranceAnimation!.value;
+      image.complete(ImageInfo(image: _cover.clone()));
+      await tester.pump(frame);
+      expect(started, greaterThan(0));
+      expect(route.entranceAnimation!.value, greaterThan(started));
+      await tester.pumpAndSettle(frame);
+    });
+  }
+
+  testWidgets('a collapsing Material header scales the live cover without '
+      'repainting it at each size', (tester) async {
+    _phone(tester);
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final changed = ValueNotifier(false);
+    addTearDown(changed.dispose);
+    final painter = _CoverPainter(repaint: changed);
+    final cover = CustomPaint(painter: painter);
+    await tester.pumpWidget(_collection(controller, cover: cover));
+    await tester.pumpAndSettle();
+    final before = painter.paints;
+    expect(before, greaterThan(0));
+    final width = tester.getRect(find.byWidget(cover)).width;
+    for (var frame = 1; frame <= 20; frame++) {
+      controller.jumpTo(frame * 8);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(tester.getRect(find.byWidget(cover)).width, lessThan(width));
+    expect(painter.paints, before);
+
+    // An artwork update while the header is still shrunk remains live.
+    changed.value = true;
+    await tester.pump();
+    expect(painter.paints, before + 1);
+  });
+
   testWidgets('the Material header blurs its cover once, not per scroll or '
       'playback frame', (tester) async {
     _phone(tester);
@@ -121,37 +222,58 @@ void main() {
     expect(images.single!.debugDisposed, isFalse);
   });
 
-  testWidgets('the list under a Material header rises as a rounded sheet '
-      'that flattens when the header docks', (tester) async {
+  testWidgets('a Material header fits its content and fades into the page '
+      'with room for the list below', (tester) async {
     _phone(tester);
     final controller = ScrollController();
     addTearDown(controller.dispose);
     await tester.pumpWidget(_collection(controller));
-    final edge = find.byKey(const ValueKey('header-sheet-edge'));
-    final box = tester.widget<DecoratedBox>(edge).decoration as BoxDecoration;
-    expect(box.color, AppTheme.light().colorScheme.surface);
-    expect(
-      box.borderRadius,
-      const BorderRadius.vertical(
-        top: Radius.circular(materialHeaderSheetEdge),
+    // No raised band between the header and the list.
+    expect(find.byKey(const ValueKey('header-sheet-edge')), findsNothing);
+    final fade = tester.widget<DecoratedBox>(
+      find.byKey(const ValueKey('header-bottom-fade')),
+    );
+    final gradient =
+        (fade.decoration as BoxDecoration).gradient! as LinearGradient;
+    expect(gradient.colors.last, AppTheme.light().colorScheme.surface);
+
+    // The cover stays large, and the list starts with three rows in view.
+    final cover = tester.getSize(find.byType(RawImage).last);
+    expect(cover.width, greaterThanOrEqualTo(200));
+    final listTop = tester.getTopLeft(find.byKey(_list)).dy;
+    expect(listTop, lessThan(534));
+    expect(891 - listTop, greaterThan(3 * 72));
+  });
+
+  testWidgets('a Material header keeps its full height for a backdrop shown '
+      'whole, as a moving cover is', (tester) async {
+    _phone(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              AlbumDetailHeader(
+                title: 'Album',
+                expandedHeight: 534,
+                showTitleInAppBar: false,
+                squareArtwork: false,
+                blurAndScrimBackground: false,
+                background: RawImage(image: _cover, fit: BoxFit.cover),
+              ),
+              const SliverToBoxAdapter(
+                child: SizedBox(key: _list, height: 2000),
+              ),
+            ],
+          ),
+        ),
       ),
     );
-    // It spans the page and ends where the header does.
-    expect(tester.getRect(edge).height, materialHeaderSheetEdge);
-    expect(tester.getRect(edge).bottom, 534);
-    expect(tester.getRect(edge).left, 0);
-    expect(tester.getRect(edge).width, closeTo(411, 0.1));
-
-    // It travels with the list.
-    controller.jumpTo(100);
-    await tester.pump();
-    expect(tester.getRect(edge).bottom, 434);
-    expect(tester.getRect(edge).height, materialHeaderSheetEdge);
-
-    // Docked, the toolbar is flat.
-    controller.jumpTo(600);
-    await tester.pump();
-    expect(edge, findsNothing);
+    // The backdrop fills the header, and the list starts under all of it.
+    expect(tester.getSize(find.byType(RawImage)).height, 534);
+    expect(tester.getTopLeft(find.byKey(_list)).dy, 534);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('docking and leaving the toolbar keep the header and its '

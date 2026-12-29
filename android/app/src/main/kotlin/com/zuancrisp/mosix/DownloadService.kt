@@ -10,7 +10,9 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.AtomicFile
@@ -51,11 +53,12 @@ class DownloadService : Service() {
     internal val coreBackend: CoreBackend by lazy { createCoreBackend(applicationContext) }
 
     companion object {
-        private const val CHANNEL_ID = "download_channel"
-        private const val ALERT_CHANNEL_ID = "download_alerts_v1"
+        private const val CHANNEL_ID = DownloadNotices.CHANNEL_ID
+        private const val ALERT_CHANNEL_ID = DownloadNotices.ALERT_CHANNEL_ID
         private const val NOTIFICATION_ID = 1001
         private const val WIDGET_PROGRESS_INTERVAL_MS = 1000L
-        private const val DOWNLOAD_RESULT_NOTIFICATION_ID = 1
+        private const val COVER_REFRESH_MS = 250L
+        internal const val DOWNLOAD_RESULT_NOTIFICATION_ID = DownloadNotices.RESULT_ID
         private const val VERIFICATION_REQUIRED_NOTIFICATION_ID = 4
         private const val WAKELOCK_TAG = "Mosix:DownloadWakeLock"
         private const val WIFI_RETURN_WAKELOCK_TAG = "Mosix:DownloadWifiReturn"
@@ -80,6 +83,10 @@ class DownloadService : Service() {
         const val EXTRA_TOTAL = "total"
         const val EXTRA_QUEUE_COUNT = "queue_count"
         const val EXTRA_STATUS = "status"
+        private const val EXTRA_RUN_DONE = "run_done"
+        private const val EXTRA_RUN_TOTAL = "run_total"
+        private const val EXTRA_RUN_PERCENT = "run_percent"
+        private const val EXTRA_SONGS = "songs"
         const val EXTRA_REQUESTS_JSON = "requests_json"
         const val EXTRA_SETTINGS_JSON = "settings_json"
         const val EXTRA_REQUESTS_PATH = "requests_path"
@@ -102,6 +109,44 @@ class DownloadService : Service() {
 
         fun isServiceRunning(): Boolean = isRunning
 
+        /** Whether the service owns the queue, rather than showing the app's. */
+        @Volatile internal var ownsQueue = false
+            private set
+
+        /** What stays after a Pause outside the app; 0 [songs] when only the app can go on. */
+        internal fun showPaused(context: Context, songs: Int) {
+            val builder = DownloadNotices.paused(context, songs)
+            if (songs > 0) builder.addDownloadControls(context, paused = true)
+            context.getSystemService(NotificationManager::class.java)
+                .notify(DOWNLOAD_RESULT_NOTIFICATION_ID, builder.build())
+            if (songs > 0) DownloadQueueWidgetProvider.push(context, DownloadNotices.latest?.copy(paused = true, left = null))
+        }
+
+        private fun NotificationCompat.Builder.addDownloadControls(
+            context: Context,
+            paused: Boolean,
+            nativeCancel: PendingIntent? = null,
+        ) {
+            if (paused) {
+                addAction(
+                    0,
+                    context.getString(R.string.download_notification_resume),
+                    context.workControlIntent(WorkControlReceiver.ACTION_RESUME),
+                )
+            } else {
+                addAction(
+                    0,
+                    context.getString(R.string.download_notification_pause),
+                    context.workControlIntent(WorkControlReceiver.ACTION_PAUSE),
+                )
+            }
+            addAction(
+                0,
+                context.getString(R.string.download_notification_cancel),
+                nativeCancel ?: context.workControlIntent(WorkControlReceiver.ACTION_CANCEL),
+            )
+        }
+
         fun start(context: Context, trackName: String = "", artistName: String = "", queueCount: Int = 0) {
             val intent = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_START
@@ -116,14 +161,26 @@ class DownloadService : Service() {
             }
         }
 
-        fun stop(context: Context) {
+        fun stop(context: Context, pausedSongs: Int = 0) {
             val intent = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_STOP
+                putExtra(EXTRA_QUEUE_COUNT, pausedSongs)
             }
             context.startService(intent)
         }
 
-        fun updateProgress(context: Context, trackName: String, artistName: String, progress: Long, total: Long, queueCount: Int, status: String = "downloading") {
+        internal fun updateProgress(
+            context: Context,
+            trackName: String,
+            artistName: String,
+            progress: Long,
+            total: Long,
+            queueCount: Int,
+            status: String,
+            run: RunProgress,
+            /** The songs around this one when they changed, else null. */
+            songs: RunSongs?,
+        ) {
             val intent = Intent(context, DownloadService::class.java).apply {
                 action = ACTION_UPDATE_PROGRESS
                 putExtra(EXTRA_TRACK_NAME, trackName)
@@ -132,6 +189,10 @@ class DownloadService : Service() {
                 putExtra(EXTRA_TOTAL, total)
                 putExtra(EXTRA_QUEUE_COUNT, queueCount)
                 putExtra(EXTRA_STATUS, status)
+                putExtra(EXTRA_RUN_DONE, run.done)
+                putExtra(EXTRA_RUN_TOTAL, run.total)
+                putExtra(EXTRA_RUN_PERCENT, run.percent)
+                if (songs != null) putExtra(EXTRA_SONGS, songs.toJson())
             }
             context.startService(intent)
         }
@@ -223,6 +284,7 @@ class DownloadService : Service() {
         // Transient progress ticks live in memory instead of forcing an
         // AtomicFile fsync every second while downloads are active.
         @Volatile internal var lastProgressSnapshotJson: String? = null
+        @Volatile internal var checkingSessions: JSONObject? = null
 
         fun getNativeWorkerSnapshot(context: Context, sinceStateSerial: Long = 0L): String {
             synchronized(NATIVE_WORKER_STATE_FILE_LOCK) {
@@ -248,8 +310,6 @@ class DownloadService : Service() {
                     headerSerial in 1..sinceStateSerial &&
                     headerJson != null
                 ) {
-                    // Caller already consumed this items payload; serve the
-                    // cached compact header instead of re-parsing the file.
                     state = JSONObject(headerJson)
                 } else {
                     state = AtomicFile(stateFile).openRead().bufferedReader(Charsets.UTF_8).use {
@@ -287,6 +347,9 @@ class DownloadService : Service() {
                         }
                     } catch (_: Exception) {
                     }
+                }
+                if (state.optBoolean("is_running") && !state.optBoolean("is_paused")) {
+                    checkingSessions?.let { state.put("checking_sessions", it) }
                 }
                 return state.toString()
             }
@@ -326,7 +389,9 @@ class DownloadService : Service() {
         val requestJson: String,
         val trackName: String,
         val artistName: String,
-        val itemJson: String
+        val itemJson: String,
+        val coverUrl: String,
+        val albumName: String,
     )
 
     internal data class NativeWorkerItem(
@@ -355,6 +420,9 @@ class DownloadService : Service() {
         Thread(runnable, "DownloadQueueCmd").apply { isDaemon = true }
     }
     private val queueCommandDispatcher = queueCommandExecutor.asCoroutineDispatcher()
+    @Volatile private var cancelReceiver: NativeQueueCancelReceiver? = null
+    @Volatile internal var cancelledFromNotification = false
+        private set
     internal var cachedReplayGainJournal: JSONObject? = null
     @Volatile internal var nativeWorkerJob: Job? = null
     @Volatile internal var pendingNativeItemsSnapshotJob: Job? = null
@@ -366,14 +434,14 @@ class DownloadService : Service() {
     private var currentArtistName = ""
     internal var currentStatus = "preparing"
     internal var queueCount = 0
-    // Signature of the last home-screen widget push; keeps widget updates
-    // event-driven (track/status/queue changes, throttled percent ticks),
-    // never per byte.
+    private var appRun = RunProgress(0, 0, 0)
+    private var appSongs = RunSongs()
+    private val nativeSongs = NativeRunSongs()
+    private val runClock = RunClock()
+    private val coverHandler = Handler(Looper.getMainLooper())
+    private val coverRefresh = Runnable { serviceScope.launch { refreshNotification() } }
     private var widgetSignature = ""
     private var lastWidgetPushAt = 0L
-    // NotificationManager updates are also deduplicated by the visible
-    // notification state. Progress writers can report many byte-level changes
-    // that render the same percentage/text.
     private var lastNotificationSignature: String? = null
     internal var lastProgress = 0L
     internal var lastTotal = 0L
@@ -384,9 +452,6 @@ class DownloadService : Service() {
     internal val nativeWorkerTerminalStatuses = mutableMapOf<String, String>()
     internal val nativeReplayGainEntries = mutableListOf<JSONObject>()
     internal val nativeReplayGainRequestAlbumKeys = mutableMapOf<String, String>()
-    // One coordinator polls the backend's delta progress stream for all native workers.
-    // Individual workers consume this cache instead of parsing the complete
-    // multi-progress JSON independently.
     internal val nativeWorkerProgressLock = Any()
     internal val nativeWorkerProgressItems = mutableMapOf<String, NativeBackendProgress>()
     internal var nativeWorkerProgressSeq = 0L
@@ -418,6 +483,10 @@ class DownloadService : Service() {
     // worker drops the wake lock and every waiter suspends on the signal.
     @Volatile private var nativeWorkerRunActive = false
     private val nativeWorkerBusyCount = AtomicInteger(0)
+    internal val verificationDraining: Boolean
+        get() = nativeWorkerVerificationPaused && nativeWorkerBusyCount.get() > 0
+    internal val pausedForVerificationOnly: Boolean
+        get() = nativeWorkerVerificationPaused && !nativeWorkerPaused && !nativeWorkerNetworkPaused
     private val nativeWorkerSignal = NativeWorkerSignal()
 
     override fun onCreate() {
@@ -447,17 +516,28 @@ class DownloadService : Service() {
                 currentArtistName = intent.getStringExtra(EXTRA_ARTIST_NAME) ?: ""
                 currentStatus = "preparing"
                 queueCount = intent.getIntExtra(EXTRA_QUEUE_COUNT, 0)
+                appRun = RunProgress(0, queueCount, 0)
+                appSongs = RunSongs()
                 lastProgress = 0L
                 lastTotal = 0L
                 startForegroundService()
             }
             ACTION_STOP -> {
                 stopForegroundService()
+                val paused = intent.getIntExtra(EXTRA_QUEUE_COUNT, 0)
+                if (paused > 0) showPaused(this, paused)
             }
             ACTION_START_NATIVE_QUEUE -> {
                 // Satisfy Android's foreground deadline before file I/O,
                 // queue parsing or ReplayGain recovery runs off the main thread.
                 startForegroundService()
+                if (cancelReceiver == null) {
+                    try {
+                        cancelReceiver = NativeQueueCancelReceiver(this, ::enqueueCancel).also { it.register() }
+                    } catch (e: RuntimeException) {
+                        android.util.Log.w("DownloadService", "Using standard notification controls", e)
+                    }
+                }
                 serviceScope.launch(queueCommandDispatcher) {
                     val requestsJson = readNativeQueuePayload(
                         intent,
@@ -506,6 +586,7 @@ class DownloadService : Service() {
                 }
                 cancelActiveNativeItemForPause()
                 onNativeWorkerStateChanged()
+                updateNotification(0L, 0L)
                 writeNativeWorkerSnapshotAsync(
                     isRunning = nativeWorkerJob?.isActive == true,
                     isPaused = true,
@@ -522,6 +603,7 @@ class DownloadService : Service() {
                 onNativeWorkerStateChanged()
                 releaseWifiReturnGraceWakeLock()
                 val stillPaused = isNativeWorkerPaused()
+                updateNotification(0L, 0L)
                 writeNativeWorkerSnapshotAsync(
                     isRunning = nativeWorkerJob?.isActive == true,
                     isPaused = stillPaused,
@@ -530,42 +612,7 @@ class DownloadService : Service() {
                     includeItems = true
                 )
             }
-            ACTION_CANCEL_NATIVE_QUEUE -> serviceScope.launch(queueCommandDispatcher) {
-                nativeWorkerCancelRequested = true
-                synchronized(nativeWorkerItems) {
-                    nativeWorkerResumePending = false
-                    nativeWorkerPausePendingIds.clear()
-                }
-                nativeWorkerVerificationPaused = false
-                nativeWorkerPreparationComplete = true
-                nativeWorkerRequestChannel?.close()
-                cancelScheduledNativeWorkerItemsSnapshot()
-                cancelNativeVerificationNotification()
-                synchronized(nativeWorkerItems) {
-                    for (item in nativeWorkerItems) {
-                        if (item.status == "queued" ||
-                            item.status == "downloading" ||
-                            item.status == "finalizing"
-                        ) {
-                            item.status = "skipped"
-                            try {
-                                coreBackend.cancelDownload(item.itemId)
-                            } catch (_: Exception) {
-                            }
-                        }
-                    }
-                }
-                NativeDownloadFinalizer.cancelActiveWork()
-                nativeWorkerJob?.cancel(CancellationException("Native queue cancelled"))
-                onNativeWorkerStateChanged()
-                writeNativeWorkerSnapshotAsync(
-                    isRunning = false,
-                    isPaused = false,
-                    currentItemId = "",
-                    message = "Cancelled",
-                    includeItems = true
-                )
-            }
+            ACTION_CANCEL_NATIVE_QUEUE -> enqueueCancel(null)
             ACTION_UPDATE_PROGRESS -> {
                 currentTrackName = intent.getStringExtra(EXTRA_TRACK_NAME) ?: currentTrackName
                 currentArtistName = intent.getStringExtra(EXTRA_ARTIST_NAME) ?: currentArtistName
@@ -573,12 +620,65 @@ class DownloadService : Service() {
                 val total = intent.getLongExtra(EXTRA_TOTAL, 0)
                 currentStatus = intent.getStringExtra(EXTRA_STATUS) ?: currentStatus
                 queueCount = intent.getIntExtra(EXTRA_QUEUE_COUNT, queueCount)
+                appRun = RunProgress(
+                    done = intent.getIntExtra(EXTRA_RUN_DONE, 0),
+                    total = intent.getIntExtra(EXTRA_RUN_TOTAL, 0),
+                    percent = intent.getIntExtra(EXTRA_RUN_PERCENT, 0),
+                )
+                intent.getStringExtra(EXTRA_SONGS)?.let { appSongs = RunSongs.parse(it) }
                 lastProgress = progress
                 lastTotal = total
                 updateNotification(progress, total)
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun enqueueCancel(notificationRunId: String?) {
+        serviceScope.launch(queueCommandDispatcher) {
+            // Check on the serial dispatcher, after any queued start or replacement.
+            val accepted = NativeWorkerPolicy.acceptsCancel(
+                notificationRunId = notificationRunId,
+                runId = nativeWorkerRunId,
+                active = nativeWorkerRunActive,
+                cancelled = nativeWorkerCancelRequested,
+            )
+            if (!accepted) return@launch
+            cancelledFromNotification = notificationRunId != null
+            nativeWorkerCancelRequested = true
+            synchronized(nativeWorkerItems) {
+                nativeWorkerResumePending = false
+                nativeWorkerPausePendingIds.clear()
+            }
+            nativeWorkerVerificationPaused = false
+            nativeWorkerPreparationComplete = true
+            nativeWorkerRequestChannel?.close()
+            cancelScheduledNativeWorkerItemsSnapshot()
+            cancelNativeVerificationNotification()
+            val ids = synchronized(nativeWorkerItems) {
+                nativeWorkerItems.mapNotNull { item ->
+                    if (!NativeWorkerPolicy.canCancelItem(item.status)) return@mapNotNull null
+                    item.status = "skipped"
+                    item.itemId
+                }
+            }
+            for (id in ids) {
+                try {
+                    coreBackend.cancelDownload(id)
+                } catch (_: Exception) {
+                }
+            }
+            NativeDownloadFinalizer.cancelActiveWork()
+            nativeWorkerJob?.cancel(CancellationException("Native queue cancelled"))
+            onNativeWorkerStateChanged()
+            writeNativeWorkerSnapshotAsync(
+                isRunning = false,
+                isPaused = false,
+                currentItemId = "",
+                message = "Cancelled",
+                includeItems = true,
+            )
+        }
     }
 
     private fun readNativeQueuePayload(
@@ -613,11 +713,7 @@ class DownloadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    /**
-     * Called when the foreground service timeout is reached (Android 15+, API 35+).
-     * dataSync services have a 6-hour limit in a 24-hour period.
-     * We must call stopSelf() within a few seconds to avoid a crash.
-     */
+    /** Android crashes the app unless we call stopSelf() within a few seconds. */
     override fun onTimeout(startId: Int, fgsType: Int) {
         android.util.Log.w("DownloadService", "Foreground service timeout reached (6 hours limit). Stopping service.")
         // Acknowledge Android before cancellation, disk writes or widget IPC.
@@ -705,13 +801,13 @@ class DownloadService : Service() {
     }
 
     private fun startForegroundService() {
-        val notification = buildNotification(0, 0)
-        startDataSyncForeground(NOTIFICATION_ID, notification)
+        val moment = currentMoment(0, 0)
+        startDataSyncForeground(NOTIFICATION_ID, buildNotification(moment))
 
         isRunning = true
         lastNotificationSignature = null
         refreshNativeWorkerWakeLock()
-        pushWidgetState(0, 0)
+        pushWidgetState(moment)
     }
 
     private fun startNativeWorker(requestsJson: String, settingsJson: String) {
@@ -721,6 +817,7 @@ class DownloadService : Service() {
             parseNativeDownloadRequests(requestsJson)
         } catch (e: Exception) {
             if (nativeWorkerJob?.isActive != true) {
+                cancelledFromNotification = false
                 nativeWorkerRunId = requestedRunId
                 writeNativeWorkerSnapshot(
                     isRunning = false,
@@ -734,6 +831,7 @@ class DownloadService : Service() {
             }
             return
         }
+        cancelledFromNotification = false
         nativeWorkerRunId = requestedRunId
         cancelNativeVerificationNotification()
         // Abort the previous run's in-flight work before the shared flags are
@@ -768,6 +866,7 @@ class DownloadService : Service() {
         nativeWorkerVerificationPaused = false
         nativeWorkerCancelRequested = false
         nativeWorkerRunActive = true
+        ownsQueue = true
         nativeWorkerSignal.notifyChanged()
         unregisterNativeWorkerNetworkCallback()
         val workerSettings = try {
@@ -805,6 +904,7 @@ class DownloadService : Service() {
             nativeWorkerItems.clear()
             nativeWorkerItemsById.clear()
             nativeWorkerTerminalStatuses.clear()
+            nativeSongs.reset(requests)
             for (request in requests) {
                 val item = NativeWorkerItem(
                     itemId = request.itemId,
@@ -895,6 +995,7 @@ class DownloadService : Service() {
             }
         }
         synchronized(nativeWorkerItems) {
+            nativeSongs.add(additions)
             for (request in additions) {
                 val item = NativeWorkerItem(
                     itemId = request.itemId,
@@ -1014,7 +1115,9 @@ class DownloadService : Service() {
                     requestJson = requestJson,
                     trackName = item.optString("track_name"),
                     artistName = item.optString("artist_name"),
-                    itemJson = itemJson
+                    itemJson = itemJson,
+                    coverUrl = request.optString("cover_url"),
+                    albumName = request.optString("album_name"),
                 )
             )
         }
@@ -1074,12 +1177,11 @@ class DownloadService : Service() {
         }
     }
 
-    private fun cancelConcurrentNativeDownloadsForPause(excludeItemId: String = "") {
+    private fun cancelConcurrentNativeDownloadsForPause() {
         val ids = synchronized(nativeWorkerItems) {
             nativeWorkerItems
                 .filter {
-                    it.itemId != excludeItemId &&
-                        it.itemId !in nativeWorkerPausePendingIds &&
+                    it.itemId !in nativeWorkerPausePendingIds &&
                         (it.status == "preparing" ||
                             it.status == "downloading" ||
                             it.status == "finalizing")
@@ -1144,6 +1246,7 @@ class DownloadService : Service() {
 
             var progressInitialized = false
             var retryCurrentRequest = false
+            var cooldownMillis = 0L
             var directoryScope: AutoCloseable? = null
             var failureStage = "preparing output directory"
             nativeWorkerBusyCount.incrementAndGet()
@@ -1234,7 +1337,7 @@ class DownloadService : Service() {
                             settingsJson,
                         ) {
                             nativeWorkerCancelRequested ||
-                                isNativeWorkerPaused() ||
+                                nativeWorkerPaused || nativeWorkerNetworkPaused ||
                                 generation != nativeWorkerGeneration
                         }
                     }
@@ -1283,6 +1386,7 @@ class DownloadService : Service() {
                             errorType = errorType,
                             errorMessage = errorMessage,
                             attempts = rateLimitAttempts[request.itemId] ?: 0,
+                            retryAfterSeconds = result.optInt("retry_after_seconds", 0),
                         )
                     ) {
                         rateLimitAttempts.compute(request.itemId) { _, value ->
@@ -1311,7 +1415,7 @@ class DownloadService : Service() {
                             settingsJson = settingsJson,
                             includeItems = true,
                         )
-                        delay(delaySeconds * 1000L)
+                        cooldownMillis = delaySeconds * 1000L
                         retryCurrentRequest = true
                     } else if (NativeWorkerPolicy.isVerificationRequired(
                             errorType = errorType,
@@ -1325,7 +1429,9 @@ class DownloadService : Service() {
                             it.error = errorMessage
                             it.resultJson = result
                         }
-                        cancelConcurrentNativeDownloadsForPause(request.itemId)
+                        // Stop admitting work. Other transfers and their
+                        // finalizers retain ownership until they finish.
+                        onNativeWorkerStateChanged()
                         writeNativeReplayGainJournal()
                         writeNativeWorkerSnapshot(
                             isRunning = true,
@@ -1419,11 +1525,26 @@ class DownloadService : Service() {
                         }
                     }
                 } finally {
-                    nativeWorkerBusyCount.decrementAndGet()
+                    val idle = nativeWorkerBusyCount.decrementAndGet() == 0
                     onNativeWorkerStateChanged()
+                    if (idle && nativeWorkerVerificationPaused && !nativeWorkerCancelRequested &&
+                        generation == nativeWorkerGeneration
+                    ) {
+                        writeNativeWorkerSnapshot(
+                            isRunning = true,
+                            isPaused = true,
+                            currentItemId = "",
+                            message = "Verification required",
+                            settingsJson = settingsJson,
+                            includeItems = true,
+                        )
+                    }
                 }
             }
 
+            // A cooldown owns neither an output handle nor a busy worker.
+            // It must not delay handoff when a different item needs a browser.
+            if (cooldownMillis > 0L) delay(cooldownMillis)
             if (!retryCurrentRequest) {
                 if (nativeWorkerCurrentItemId == request.itemId) {
                     nativeWorkerCurrentItemId = ""
@@ -1494,6 +1615,7 @@ class DownloadService : Service() {
                         flushNativeAlbumReplayGainJournalIfComplete()
                     }
                     val counts = nativeWorkerCounts()
+                    val ended = synchronized(nativeWorkerItems) { nativeSongs.ended(::nativeStatusOf) }
                     val shouldNotifyCompletion = NativeWorkerPolicy.shouldNotifyQueueComplete(
                         cancelRequested = nativeWorkerCancelRequested,
                         completed = counts.completed,
@@ -1511,7 +1633,7 @@ class DownloadService : Service() {
                     )
                     stopForegroundService(cancelNativeWorker = false)
                     if (shouldNotifyCompletion) {
-                        showNativeQueueComplete(counts)
+                        DownloadNotices.showDone(this, ended.first, ended.second)
                     }
                 }
             } finally {
@@ -1634,11 +1756,12 @@ class DownloadService : Service() {
         nativeWorkerNetworkPaused = false
         nativeWorkerJob = null
         nativeWorkerRunActive = false
+        ownsQueue = false
         isRunning = false
         lastNotificationSignature = null
         widgetSignature = ""
         try {
-            DownloadQueueWidgetProvider.push(this, running = false)
+            DownloadQueueWidgetProvider.push(this, null)
         } catch (e: Exception) {
             android.util.Log.w("DownloadService", "Widget clear failed: ${e.message}")
         }
@@ -1670,37 +1793,67 @@ class DownloadService : Service() {
         // unchanged and therefore deduplicated below.
         refreshNativeWorkerWakeLock()
 
-        val visibleProgress = when {
-            total <= 0L -> "indeterminate"
-            isPercentOnlyNotificationTotal(total) ->
-                "percent:${(progress * 100 / total).toInt()}"
-            else -> {
-                // buildNotification renders one decimal place for MB and an
-                // integer percentage. Suppress byte-level updates that would
-                // produce the same visible notification.
-                val progressTenthsMb = progress / (1024L * 1024L / 10L)
-                val totalTenthsMb = total / (1024L * 1024L / 10L)
-                val percent = (progress * 100 / total).toInt()
-                "mb:${progressTenthsMb}:${totalTenthsMb}:$percent"
-            }
-        }
-        val signature = "$currentTrackName|$currentArtistName|$currentStatus|$queueCount|$visibleProgress"
+        val moment = currentMoment(progress, total)
+        pushWidgetState(moment)
+
+        val visibleProgress = NativeWorkerPolicy.visibleProgress(
+            run = moment.run,
+            showsSize = moment.size.isNotEmpty(),
+            progress = progress,
+            total = total,
+        )
+        val signature = "$currentTrackName|$currentArtistName|$currentStatus|$visibleProgress|" +
+            "${moment.paused}|${moment.left}|${moment.songs.hashCode()}"
         if (signature == lastNotificationSignature) return
         lastNotificationSignature = signature
 
-        val notification = buildNotification(progress, total)
         val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, notification)
-        pushWidgetState(progress, total)
+        manager.notify(NOTIFICATION_ID, buildNotification(moment))
     }
 
-    private fun pushWidgetState(progress: Long, total: Long) {
-        val percent = if (total > 0) {
-            ((progress * 100) / total).toInt().coerceIn(0, 100)
-        } else {
-            -1
+    /** Shows the run again with a cover that has just loaded. */
+    @Synchronized
+    private fun refreshNotification() {
+        lastNotificationSignature = null
+        updateNotification(lastProgress, lastTotal)
+    }
+
+    private fun currentMoment(progress: Long, total: Long): DownloadMoment {
+        val run = currentRun(progress, total)
+        val showsSize = currentArtistName.isEmpty() && total > 0 && !isPercentOnlyNotificationTotal(total)
+        val moment = DownloadMoment(
+            title = currentTrackName,
+            artist = currentArtistName,
+            status = currentStatus,
+            run = run,
+            part = if (run.percent < 0) -1f else run.percent / 100f,
+            songs = if (nativeWorkerRunActive) nativeRunSongs() else appSongs,
+            paused = isQueuePausedByUser(),
+            size = if (showsSize) {
+                String.format("%.1f / %.1f MB", progress / (1024.0 * 1024.0), total / (1024.0 * 1024.0))
+            } else {
+                ""
+            },
+        )
+        DownloadNotices.latest = moment
+        if (!moment.moves) {
+            runClock.reset()
+            return moment
         }
-        val event = "$currentTrackName|$currentStatus|$queueCount"
+        val left = runClock.left(moment.part, SystemClock.elapsedRealtime())
+        return moment.copy(left = left?.let(DownloadNotices::steadyLeft))
+    }
+
+    private fun nativeRunSongs(): RunSongs = synchronized(nativeWorkerItems) {
+        nativeSongs.around(nativeWorkerCurrentItemId, ::nativeStatusOf)
+    }
+
+    private fun nativeStatusOf(itemId: String): String? =
+        nativeWorkerTerminalStatuses[itemId] ?: nativeWorkerItemsById[itemId]?.status
+
+    private fun pushWidgetState(moment: DownloadMoment) {
+        val event = "$currentTrackName|$currentStatus|${moment.run.done}/${moment.run.total}|${moment.paused}"
+        val percent = moment.run.percent
         val signature = "$event|$percent"
         if (signature == widgetSignature) return
         // Track, status and queue changes publish at once; percent ticks are
@@ -1710,119 +1863,40 @@ class DownloadService : Service() {
             now - lastWidgetPushAt < WIDGET_PROGRESS_INTERVAL_MS) return
         widgetSignature = signature
         lastWidgetPushAt = now
-
-        val subtitle = when (currentStatus) {
-            "verification_required" -> "Verification required"
-            "rate_limited" -> "Rate limited, retrying..."
-            "waiting_wifi" -> "Waiting for Wi-Fi..."
-            "finalizing" -> "Finalizing..."
-            // The widget shows the queue as its own chip.
-            else -> currentArtistName
-        }
         try {
-            DownloadQueueWidgetProvider.push(
-                this,
-                running = true,
-                title = currentTrackName,
-                subtitle = subtitle,
-                percent = percent,
-                queued = queueCount,
-            )
+            DownloadQueueWidgetProvider.push(this, moment)
         } catch (e: Exception) {
             android.util.Log.w("DownloadService", "Widget update failed: ${e.message}")
         }
     }
 
-    private fun buildNotification(progress: Long, total: Long): Notification {
-        val pendingIntent = mainActivityContentIntent()
-
-        val title = if (queueCount > 1) {
-            "Downloading $queueCount tracks"
-        } else if (currentTrackName.isNotEmpty()) {
-            currentTrackName
-        } else {
-            "Downloading..."
-        }
-
-        val text = if (currentStatus == "verification_required") {
-            "Open the app to complete verification"
-        } else if (currentStatus == "rate_limited") {
-            "Rate limited, retrying shortly..."
-        } else if (currentStatus == "waiting_wifi") {
-            "Waiting for Wi-Fi..."
-        } else if (currentStatus == "finalizing") {
-            if (currentArtistName.isNotEmpty()) currentArtistName else "Embedding metadata..."
-        } else if (currentStatus == "preparing" && total <= 0) {
-            "Preparing download..."
-        } else if (currentArtistName.isNotEmpty() && queueCount <= 1) {
-            currentArtistName
-        } else if (isPercentOnlyNotificationTotal(total)) {
-            val progressPercent = (progress * 100 / total).toInt()
-            "$progressPercent%"
-        } else if (total > 0) {
-            val progressPercent = (progress * 100 / total).toInt()
-            val progressMB = progress / (1024.0 * 1024.0)
-            val totalMB = total / (1024.0 * 1024.0)
-            String.format("%.1f / %.1f MB (%d%%)", progressMB, totalMB, progressPercent)
-        } else {
-            "Downloading..."
-        }
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentIntent(pendingIntent)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-
-        if ((currentStatus == "preparing" || currentStatus == "downloading") && total <= 0) {
-            builder.setProgress(0, 0, true)
-        } else if (total > 0) {
-            builder.setProgress(100, (progress * 100 / total).toInt(), false)
-        } else {
-            builder.setProgress(0, 0, false)
-        }
-
-        return builder.build()
+    /** The whole run, or the one song when it is alone. */
+    private fun currentRun(progress: Long, total: Long): RunProgress {
+        val song = if (total > 0) (progress * 100 / total).toInt().coerceIn(0, 100) else -1
+        if (!nativeWorkerRunActive) return if (appRun.total > 1) appRun else RunProgress(0, 1, song)
+        val counts = nativeWorkerCounts()
+        if (counts.total <= 1) return RunProgress(0, 1, song)
+        val done = counts.completed + counts.failed + counts.skipped
+        val percent = (done * 100 + song.coerceAtLeast(0)) / counts.total
+        return RunProgress(done, counts.total, percent.coerceIn(0, 99))
     }
 
-    private fun showNativeQueueComplete(counts: NativeWorkerCounts) {
-        val pendingIntent = mainActivityContentIntent()
-        val title = if (counts.failed > 0) {
-            "Downloads Finished (${counts.completed} done, ${counts.failed} failed)"
-        } else {
-            "All Downloads Complete"
-        }
-        val body = if (counts.failed > 0) {
-            "${counts.completed} downloaded, ${counts.failed} failed"
-        } else {
-            "${counts.completed} tracks downloaded successfully"
-        }
-        val builder = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
+    private fun isQueuePausedByUser(): Boolean = nativeWorkerRunActive && isNativeWorkerUserPaused()
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            builder.setDefaults(Notification.DEFAULT_SOUND or Notification.DEFAULT_VIBRATE)
+    private fun buildNotification(moment: DownloadMoment): Notification {
+        val builder = DownloadNotices.running(this, moment) {
+            coverHandler.removeCallbacks(coverRefresh)
+            coverHandler.postDelayed(coverRefresh, COVER_REFRESH_MS)
         }
+        val runId = nativeWorkerRunId
+        val nativeCancel = if (nativeWorkerRunActive && runId.isNotBlank()) {
+            cancelReceiver?.button(runId)
+        } else {
+            null
+        }
+        builder.addDownloadControls(this, moment.paused, nativeCancel)
 
-        try {
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.notify(DOWNLOAD_RESULT_NOTIFICATION_ID, builder.build())
-        } catch (e: SecurityException) {
-            android.util.Log.w(
-                "DownloadService",
-                "Completion notification permission denied: ${e.message}",
-            )
-        }
+        return builder.build()
     }
 
     private fun showNativeVerificationRequired(request: NativeDownloadRequest, result: JSONObject) {
@@ -1835,19 +1909,8 @@ class DownloadService : Service() {
             VerificationNotificationIntent.create(this, extensionId, request.itemId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
-            .setContentTitle("Verification required")
-            .setContentText("Open the app to complete verification and resume downloads")
-            .setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(NotificationCompat.CATEGORY_ERROR)
-
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            builder.setDefaults(Notification.DEFAULT_SOUND or Notification.DEFAULT_VIBRATE)
-        }
+        val run = currentRun(0L, 0L)
+        val builder = DownloadNotices.verification(this, run.total - run.done, pendingIntent)
 
         try {
             val manager = getSystemService(NotificationManager::class.java)
@@ -1866,6 +1929,9 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        coverHandler.removeCallbacks(coverRefresh)
+        cancelReceiver?.close()
+        cancelReceiver = null
         cancelScheduledNativeWorkerItemsSnapshot()
         unregisterNativeWorkerNetworkCallback()
         nativeWorkerCancelRequested = true
@@ -1886,6 +1952,7 @@ class DownloadService : Service() {
         queueCommandDispatcher.close()
         queueCommandExecutor.shutdownNow()
         isRunning = false
+        ownsQueue = false
         releaseWakeLock()
         releaseWifiReturnGraceWakeLock()
         super.onDestroy()

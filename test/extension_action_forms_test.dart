@@ -9,6 +9,7 @@ import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/controllers/extension_action_forms.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
+import 'package:mosix/widgets/settings_group.dart' show SettingsChoiceMark;
 
 import 'support/fixed_settings.dart';
 
@@ -137,6 +138,19 @@ void main() {
       await tester.tap(find.text('Europe'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Asia'));
+      if (!mosix) {
+        await tester.pump();
+        // The check moves to the pick before the sheet closes; a second
+        // tap meanwhile picks nothing.
+        expect(find.byType(AppBottomSheet), findsOneWidget);
+        expect(
+          tester
+              .widgetList<SettingsChoiceMark>(find.byType(SettingsChoiceMark))
+              .map((mark) => mark.selected),
+          [false, true],
+        );
+        await tester.tap(find.text('Europe').last);
+      }
       await tester.pumpAndSettle();
       expect(find.byType(AppBottomSheet), findsNothing);
       expect(find.text('Asia'), findsOneWidget);

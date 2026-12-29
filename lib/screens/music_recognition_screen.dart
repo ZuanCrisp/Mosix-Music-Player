@@ -9,6 +9,9 @@ import 'package:mosix/models/recognized_song.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/music_recognition_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
+import 'package:mosix/screens/recognition/desk/desk_view.dart';
+import 'package:mosix/screens/recognition/recognition_route.dart';
+import 'package:mosix/screens/recognition/recognition_view.dart';
 import 'package:mosix/services/music_recognition.dart';
 import 'package:mosix/services/music_recognition_library.dart';
 import 'package:mosix/theme/app_motion.dart';
@@ -28,8 +31,10 @@ import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/error_card.dart';
+import 'package:mosix/widgets/motion/step_swap.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:mosix/widgets/shelf_tile_ink.dart';
+import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Identifies a song playing nearby through the microphone.
@@ -54,23 +59,45 @@ class _MusicRecognitionScreenState
   /// Set while the system settings are open for blocked microphone access.
   bool _awaitingSettings = false;
 
+  /// Set until the first listening starts, so the page opens on it.
+  late bool _starts = widget.listenOnOpen;
+
   @override
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: _onResume);
     if (widget.listenOnOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_listen());
+        if (!mounted) return;
+        unawaited(_listen(opened: _opening()));
+        // Listening has rebuilt the page by the next frame.
+        _starts = false;
       });
     }
   }
 
-  Future<void> _listen() async {
+  /// Ends with the page's way in; null once it is there.
+  Future<void>? _opening() {
+    final way = ModalRoute.of(context)?.animation;
+    if (way == null || way.status != AnimationStatus.forward) return null;
+    final opened = Completer<void>();
+    void listen(AnimationStatus status) {
+      // Leaving on the way in asks for nothing.
+      if (status != AnimationStatus.completed) return;
+      way.removeStatusListener(listen);
+      opened.complete();
+    }
+
+    way.addStatusListener(listen);
+    return opened.future;
+  }
+
+  Future<void> _listen({Future<void>? opened}) async {
     // The microphone would only hear Mosix's own song.
     if (ref.read(playbackPlayingProvider)) {
       unawaited(ref.read(musicPlayerControllerProvider).togglePlayPause(true));
     }
-    await ref.read(musicRecognitionProvider.notifier).start();
+    await ref.read(musicRecognitionProvider.notifier).start(opened: opened);
   }
 
   @override
@@ -108,7 +135,28 @@ class _MusicRecognitionScreenState
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(musicRecognitionProvider);
+    if (recognitionMoves(context)) {
+      final page = isDesktopPlatform
+          ? RecognitionDesk.new
+          : RecognitionView.new;
+      return page(
+        listens: widget.listenOnOpen,
+        onListen: _listen,
+        onOpenSettings: _openSettings,
+        onClearHistory: _clearHistory,
+        onFind: (song) => _findSong(ref, song),
+        onPlay: (song, match) => _playSong(ref, song, match),
+        onOpenInShazam: (url) => _openSongPage(context, url),
+      );
+    }
+    // Only the microphone follows the incoming level and progress.
+    ref.watch(
+      musicRecognitionProvider.select(
+        (state) =>
+            (state.phase, state.song, state.failure, state.canOpenSettings),
+      ),
+    );
+    final state = ref.read(musicRecognitionProvider);
     final history = ref.watch(recognitionHistoryProvider);
     final controller = ref.read(musicRecognitionProvider.notifier);
     final l10n = context.l10n;
@@ -117,11 +165,17 @@ class _MusicRecognitionScreenState
       context,
       const AppMotionSpec(Duration(milliseconds: 200), Curves.easeOut),
     );
+    final phase = _starts && state.phase == RecognitionPhase.idle
+        ? RecognitionPhase.listening
+        : state.phase;
 
-    final stage = switch (state.phase) {
+    final stage = switch (phase) {
       RecognitionPhase.idle => _IdleStage(onListen: _listen),
-      RecognitionPhase.listening || RecognitionPhase.processing =>
-        _ListeningStage(state: state, onCancel: controller.cancel),
+      RecognitionPhase.listening ||
+      RecognitionPhase.processing => _ListeningStage(
+        searching: state.phase == RecognitionPhase.processing,
+        onCancel: controller.cancel,
+      ),
       RecognitionPhase.result => _ResultStage(
         song: state.song!,
         onListenAgain: _listen,
@@ -148,21 +202,40 @@ class _MusicRecognitionScreenState
     };
 
     final quiet = _quiet(context);
-    final switcher = AnimatedSwitcher(
+    final room = AppMotion.surface(context);
+    final swap = AnimatedSwitcher(
       duration: motion.duration,
       switchInCurve: motion.curve,
       switchOutCurve: motion.leaving,
+      // The old state fades over the room of the new one.
+      layoutBuilder: (current, previous) => Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.topCenter,
+        children: [
+          for (final child in previous)
+            Positioned(top: 0, left: 0, right: 0, child: child),
+          ?current,
+        ],
+      ),
       // Listening turns into searching in place.
       child: KeyedSubtree(
         key: ValueKey((
-          state.phase == RecognitionPhase.processing
+          phase == RecognitionPhase.processing
               ? RecognitionPhase.listening
-              : state.phase,
+              : phase,
           state.song?.historyKey,
         )),
         child: stage,
       ),
     );
+    final switcher = room.duration == Duration.zero
+        ? swap
+        : AnimatedSize(
+            alignment: Alignment.topCenter,
+            duration: room.duration,
+            curve: room.curve,
+            child: swap,
+          );
     final page = Scaffold(
       body: CustomScrollView(
         slivers: [
@@ -195,12 +268,10 @@ class _MusicRecognitionScreenState
             ),
           ),
           if (history.isNotEmpty && quiet)
-            SliverLayoutBuilder(
-              builder: (context, constraints) {
-                final side = max(
-                  inset,
-                  (constraints.crossAxisExtent - _desktopColumn) / 2,
-                );
+            SliverLayoutInfoBuilder<double>(
+              select: (constraints) => constraints.crossAxisExtent,
+              builder: (context, width) {
+                final side = max(inset, (width - _desktopColumn) / 2);
                 return SliverPadding(
                   padding: EdgeInsets.fromLTRB(side, 24, side, 24),
                   sliver: SliverMainAxisGroup(
@@ -308,6 +379,56 @@ class _MusicRecognitionScreenState
       actionIcon: Icons.mic,
       actionLabel: l10n.recognizeTryAgain,
       onAction: _listen,
+    );
+  }
+}
+
+Future<RecognitionLibraryMatch?> _findSong(
+  WidgetRef ref,
+  RecognizedSong song,
+) async {
+  try {
+    return await findRecognizedSong(song, ref.read(recognitionLibraryProvider));
+  } on Object {
+    return null;
+  }
+}
+
+Future<void> _playSong(
+  WidgetRef ref,
+  RecognizedSong song,
+  RecognitionLibraryMatch match,
+) async {
+  final context = ref.context;
+  try {
+    await ref
+        .read(playbackProvider.notifier)
+        .playLocalPath(
+          path: match.path,
+          title: match.title,
+          artist: match.artist,
+          album: match.album,
+          coverUrl: match.coverUrl.isNotEmpty
+              ? match.coverUrl
+              : song.coverUrl ?? '',
+        );
+  } catch (error) {
+    if (context.mounted) showCannotOpenFileSnackBar(context, error);
+  }
+}
+
+Future<void> _openSongPage(BuildContext context, String url) async {
+  try {
+    if (await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)) {
+      return;
+    }
+  } on Object {
+    // Reported below; the result stays on screen.
+  }
+  if (context.mounted) {
+    showAppSnackBar(
+      context,
+      content: Text(context.l10n.announcementUnableToOpenLink),
     );
   }
 }
@@ -507,37 +628,35 @@ class _MicrophoneButton extends StatelessWidget {
 }
 
 class _Headline extends StatelessWidget {
-  const _Headline({required this.title, this.message});
+  const _Headline({
+    required this.title,
+    this.message,
+    this.stage,
+    this.messageShown = true,
+  });
 
   final String title;
   final String? message;
+
+  /// A new stage steps the words up into place.
+  final Object? stage;
+
+  /// False keeps the message's room empty, so nothing under it moves.
+  final bool messageShown;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = context.tokens;
     final quiet = _quiet(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          title,
-          textAlign: TextAlign.center,
-          // A computer titles the state as a 15 pt section heading.
-          style: quiet
-              ? theme.textTheme.titleMedium?.copyWith(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.onSurface,
-                )
-              : theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-        ),
-        if (message != null) ...[
-          SizedBox(height: quiet ? 4 : tokens.gapSm),
-          Text(
-            message!,
+    Widget swap(Widget child) => stage == null
+        ? child
+        : StepSwap(value: stage, alignment: Alignment.center, child: child);
+    final message = this.message;
+    final messageText = message == null
+        ? null
+        : Text(
+            message,
             textAlign: TextAlign.center,
             style: quiet
                 ? _desktopBody(
@@ -545,6 +664,38 @@ class _Headline extends StatelessWidget {
                   )?.copyWith(color: theme.colorScheme.onSurfaceVariant)
                 : theme.textTheme.bodyLarge?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
+                  ),
+          );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        swap(
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            // A computer titles the state as a 15 pt section heading.
+            style: quiet
+                ? theme.textTheme.titleMedium?.copyWith(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: theme.colorScheme.onSurface,
+                  )
+                : theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+          ),
+        ),
+        if (messageText != null) ...[
+          SizedBox(height: quiet ? 4 : tokens.gapSm),
+          swap(
+            messageShown
+                ? messageText
+                : Visibility(
+                    visible: false,
+                    maintainSize: true,
+                    maintainAnimation: true,
+                    maintainState: true,
+                    child: messageText,
                   ),
           ),
         ],
@@ -586,25 +737,51 @@ class _IdleStage extends StatelessWidget {
   }
 }
 
-class _ListeningStage extends StatelessWidget {
-  const _ListeningStage({required this.state, required this.onCancel});
+/// Keeps the last reading while the listening controls fade away.
+class _ListeningMicrophone extends ConsumerStatefulWidget {
+  const _ListeningMicrophone();
 
-  final MusicRecognitionState state;
+  @override
+  ConsumerState<_ListeningMicrophone> createState() =>
+      _ListeningMicrophoneState();
+}
+
+class _ListeningMicrophoneState extends ConsumerState<_ListeningMicrophone> {
+  MusicRecognitionState? _last;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(musicRecognitionProvider);
+    if (state.isBusy) _last = state;
+    final reading = _last ?? state;
+    return RepaintBoundary(
+      child: _MicrophoneButton(
+        listening: true,
+        progress: reading.phase == RecognitionPhase.processing
+            ? null
+            : reading.progress,
+        level: reading.level,
+      ),
+    );
+  }
+}
+
+class _ListeningStage extends StatelessWidget {
+  const _ListeningStage({required this.searching, required this.onCancel});
+
+  final bool searching;
   final VoidCallback onCancel;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final quiet = _quiet(context);
-    final searching = state.phase == RecognitionPhase.processing;
+    // A phone steps from listening to searching; the Cancel button stays.
+    final phone = materialPhoneLayout(context);
     return Column(
       children: [
         SizedBox(height: tokens.gapXl),
-        _MicrophoneButton(
-          listening: true,
-          progress: searching ? null : state.progress,
-          level: state.level,
-        ),
+        const _ListeningMicrophone(),
         SizedBox(height: quiet ? 20 : tokens.gapXl),
         Semantics(
           liveRegion: true,
@@ -612,7 +789,11 @@ class _ListeningStage extends StatelessWidget {
             title: searching
                 ? context.l10n.recognizeSearching
                 : context.l10n.recognizeListening,
-            message: searching ? null : context.l10n.recognizeListeningMessage,
+            message: searching && !phone
+                ? null
+                : context.l10n.recognizeListeningMessage,
+            messageShown: !searching,
+            stage: phone ? searching : null,
           ),
         ),
         SizedBox(height: quiet ? 20 : tokens.gapXl),
@@ -705,6 +886,25 @@ class _ResultStage extends ConsumerStatefulWidget {
 class _ResultStageState extends ConsumerState<_ResultStage> {
   late Future<RecognitionLibraryMatch?> _match;
 
+  /// Brings the main button in once it is known what it does.
+  Widget _primary(
+    Widget Function(RecognitionLibraryMatch? match, bool resolved) button,
+  ) => FutureBuilder<RecognitionLibraryMatch?>(
+    future: _match,
+    builder: (context, snapshot) {
+      final resolved = snapshot.connectionState == ConnectionState.done;
+      return AnimatedOpacity(
+        opacity: resolved ? 1 : 0,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 150),
+        curve: Curves.easeOut,
+        alwaysIncludeSemantics: true,
+        child: button(snapshot.data, resolved),
+      );
+    },
+  );
+
   @override
   void initState() {
     super.initState();
@@ -717,53 +917,12 @@ class _ResultStageState extends ConsumerState<_ResultStage> {
     if (oldWidget.song.historyKey != widget.song.historyKey) _match = _find();
   }
 
-  Future<RecognitionLibraryMatch?> _find() async {
-    try {
-      return await findRecognizedSong(
-        widget.song,
-        ref.read(recognitionLibraryProvider),
-      );
-    } on Object {
-      return null;
-    }
-  }
+  Future<RecognitionLibraryMatch?> _find() => _findSong(ref, widget.song);
 
-  Future<void> _play(RecognitionLibraryMatch match) async {
-    try {
-      await ref
-          .read(playbackProvider.notifier)
-          .playLocalPath(
-            path: match.path,
-            title: match.title,
-            artist: match.artist,
-            album: match.album,
-            coverUrl: match.coverUrl.isNotEmpty
-                ? match.coverUrl
-                : widget.song.coverUrl ?? '',
-          );
-    } catch (error) {
-      if (mounted) showCannotOpenFileSnackBar(context, error);
-    }
-  }
+  Future<void> _play(RecognitionLibraryMatch match) =>
+      _playSong(ref, widget.song, match);
 
-  Future<void> _openInShazam(String url) async {
-    try {
-      if (await launchUrl(
-        Uri.parse(url),
-        mode: LaunchMode.externalApplication,
-      )) {
-        return;
-      }
-    } on Object {
-      // Reported below; the result stays on screen.
-    }
-    if (mounted) {
-      showAppSnackBar(
-        context,
-        content: Text(context.l10n.announcementUnableToOpenLink),
-      );
-    }
-  }
+  Future<void> _openInShazam(String url) => _openSongPage(context, url);
 
   @override
   Widget build(BuildContext context) {
@@ -789,21 +948,16 @@ class _ResultStageState extends ConsumerState<_ResultStage> {
       return _buildDesktop(context, playLabel, webUrl, details);
     }
 
-    final primary = FutureBuilder<RecognitionLibraryMatch?>(
-      future: _match,
-      builder: (context, snapshot) {
-        final match = snapshot.data;
-        final resolved = snapshot.connectionState == ConnectionState.done;
-        return AppActionButton(
-          onPressed: !resolved
-              ? null
-              : match != null
-              ? () => _play(match)
-              : () => Navigator.of(context).pop(song.searchQuery),
-          icon: Icon(match != null ? Icons.play_arrow : Icons.search),
-          label: Text(match != null ? playLabel : l10n.recognizeSearch),
-        );
-      },
+    final primary = _primary(
+      (match, resolved) => AppActionButton(
+        onPressed: !resolved
+            ? null
+            : match != null
+            ? () => _play(match)
+            : () => Navigator.of(context).pop(song.searchQuery),
+        icon: Icon(match != null ? Icons.play_arrow : Icons.search),
+        label: Text(match != null ? playLabel : l10n.recognizeSearch),
+      ),
     );
     final actions = [
       primary,
@@ -905,23 +1059,16 @@ class _ResultStageState extends ConsumerState<_ResultStage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final l10n = context.l10n;
-    final primary = FutureBuilder<RecognitionLibraryMatch?>(
-      future: _match,
-      builder: (context, snapshot) {
-        final match = snapshot.data;
-        final resolved = snapshot.connectionState == ConnectionState.done;
-        return HeaderFilledButton(
-          onPressed: !resolved
-              ? null
-              : match != null
-              ? () => _play(match)
-              : () => Navigator.of(context).pop(song.searchQuery),
-          icon: match != null
-              ? CupertinoIcons.play_fill
-              : CupertinoIcons.search,
-          label: match != null ? playLabel : l10n.recognizeSearch,
-        );
-      },
+    final primary = _primary(
+      (match, resolved) => HeaderFilledButton(
+        onPressed: !resolved
+            ? null
+            : match != null
+            ? () => _play(match)
+            : () => Navigator.of(context).pop(song.searchQuery),
+        icon: match != null ? CupertinoIcons.play_fill : CupertinoIcons.search,
+        label: match != null ? playLabel : l10n.recognizeSearch,
+      ),
     );
     return Column(
       children: [

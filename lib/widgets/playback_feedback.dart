@@ -4,8 +4,30 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/music_player_provider.dart';
+import 'package:mosix/services/music_playback_deck.dart' show UsbDsdUnavailable;
 import 'package:mosix/services/music_player_runtime.dart' show UnplayableSong;
 import 'package:mosix/widgets/app_snack_bar.dart';
+import 'package:mosix/widgets/settings_group.dart' show materialPhoneLayout;
+
+/// Why the playing song stopped. A Material phone names a direct USB output
+/// problem as its settings row does, else says the song failed.
+String _playbackErrorText(BuildContext context, String message) {
+  final l10n = context.l10n;
+  if (!materialPhoneLayout(context)) {
+    return l10n.snackbarCannotOpenFile(context.friendlyError(message));
+  }
+  // The deck's own messages for an unavailable USB output.
+  if (message.contains(UsbDsdUnavailable().message)) {
+    return l10n.usbDsdUnsupported;
+  }
+  if (message.contains('DAC hardware volume unavailable')) {
+    return l10n.usbVolumeUnavailable;
+  }
+  if (message.contains('Direct USB output changed')) {
+    return l10n.usbBitPerfectRouteChanged;
+  }
+  return l10n.snackbarPlaybackFailed(context.friendlyError(message));
+}
 
 /// Receives transient playback feedback across all foreground app routes.
 class PlaybackFeedback extends ConsumerStatefulWidget {
@@ -59,11 +81,7 @@ class _PlaybackFeedbackState extends ConsumerState<PlaybackFeedback> {
           }
           final notice = _errorNotice = showAppSnackBar(
             context,
-            content: Text(
-              context.l10n.snackbarCannotOpenFile(
-                context.friendlyError(message),
-              ),
-            ),
+            content: Text(_playbackErrorText(context, message)),
           );
           unawaited(
             notice.closed.then((_) {

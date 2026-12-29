@@ -6,13 +6,13 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/utils/playback_seek_preview.dart';
-import 'package:mosix/widgets/mosix_playback_time.dart';
 import 'package:mosix/widgets/mosix_player_favorite_button.dart';
 import 'package:mosix/widgets/overflow_marquee.dart';
 import 'package:mosix/widgets/playback_seek_slider.dart';
-import 'package:mosix/widgets/playback_time_builder.dart';
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/player_lyric_preview.dart';
+import 'package:mosix/widgets/player_playback_controls.dart'
+    show playerTimelineClocks;
 import 'package:mosix/widgets/player_track_swipe.dart';
 
 /// What stays of the Mosix player while an animated cover fills the screen:
@@ -43,6 +43,10 @@ class MosixFullScreenCoverBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isPlaying = ref.watch(playbackPlayingProvider);
+    final duration = mediaItem.duration ?? Duration.zero;
+    final timeStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: colorScheme.onSurface.withValues(alpha: 0.72),
+    );
     final showLyricLine = ref.watch(
       settingsProvider.select((s) => s.playerShowLyricSnippet),
     );
@@ -149,10 +153,30 @@ class MosixFullScreenCoverBar extends ConsumerWidget {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  _Timeline(
-                    mediaItem: mediaItem,
-                    seekPreview: seekPreview,
-                    colorScheme: colorScheme,
+                  // Time runs left to right in every language.
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: RepaintBoundary(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          playerSeekSlider(
+                            mediaId: mediaItem.id,
+                            duration: duration,
+                            preview: seekPreview,
+                          ),
+                          const SizedBox(height: 4),
+                          playerTimelineClocks(
+                            mediaId: mediaItem.id,
+                            duration: duration,
+                            seekPreview: seekPreview,
+                            style: timeStyle,
+                            mosix: true,
+                            plain: true,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -160,83 +184,6 @@ class MosixFullScreenCoverBar extends ConsumerWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// Position ticks rebuild and repaint only this.
-class _Timeline extends ConsumerWidget {
-  const _Timeline({
-    required this.mediaItem,
-    required this.seekPreview,
-    required this.colorScheme,
-  });
-
-  final MediaItem mediaItem;
-  final PlaybackSeekPreview seekPreview;
-  final ColorScheme colorScheme;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final controller = ref.read(musicPlayerControllerProvider);
-    final position = ref.watch(playbackPositionProvider);
-    final playback = ref.watch(playbackStateProvider).value;
-    final playing =
-        ref.watch(playbackPlayingProvider) &&
-        !ref.watch(playbackLoadingProvider);
-    final duration = mediaItem.duration ?? Duration.zero;
-    final timeStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
-      color: colorScheme.onSurface.withValues(alpha: 0.72),
-    );
-    // Time runs left to right in every language, as in the full controls.
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: RepaintBoundary(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PlaybackSeekSlider(
-              key: ValueKey(mediaItem.id),
-              playing: playing,
-              position: position,
-              duration: duration,
-              preview: seekPreview,
-              onSeek: controller.seek,
-            ),
-            const SizedBox(height: 4),
-            ValueListenableBuilder<Duration?>(
-              valueListenable: seekPreview,
-              builder: (context, preview, _) => PlaybackTimeBuilder(
-                key: ValueKey(mediaItem.id),
-                position: position,
-                duration: duration,
-                playback: playback,
-                preview: preview,
-                builder: (context, elapsedSeconds) => Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    MosixPlaybackTime(
-                      key: ValueKey('elapsed:${mediaItem.id}'),
-                      seconds: elapsedSeconds,
-                      style: timeStyle,
-                    ),
-                    MosixPlaybackTime(
-                      key: ValueKey('remaining:${mediaItem.id}'),
-                      // Whole seconds, so both labels roll together.
-                      seconds: (duration.inSeconds - elapsedSeconds).clamp(
-                        0,
-                        duration.inSeconds,
-                      ),
-                      remaining: true,
-                      style: timeStyle,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

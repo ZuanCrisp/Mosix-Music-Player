@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:audio_service/audio_service.dart';
@@ -19,8 +20,14 @@ import 'package:mosix/providers/runtime_profile_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/song_lyrics_offset_provider.dart';
 import 'package:mosix/routes/now_playing_route.dart';
+import 'package:mosix/routes/player_morph.dart';
 import 'package:mosix/screens/equalizer_screen.dart';
+import 'package:mosix/models/unified_library_item.dart';
+import 'package:mosix/services/link/features/link_save_offline.dart'
+    show LinkOfflineSong;
+import 'package:mosix/providers/equalizer_provider.dart';
 import 'package:mosix/screens/lyrics_share_screen.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/player_artwork_theme.dart';
@@ -47,28 +54,41 @@ import 'package:mosix/widgets/network_offline_actions.dart';
 import 'package:mosix/widgets/link/link_devices_sheet.dart';
 import 'package:mosix/widgets/playback_route_label.dart';
 import 'package:mosix/widgets/playback_source_label.dart';
+import 'package:mosix/widgets/playback_gain_sheet.dart';
 import 'package:mosix/widgets/playback_tempo_sheet.dart';
+import 'package:mosix/widgets/lyrics_accessibility.dart';
 import 'package:mosix/widgets/lyrics_options_button.dart';
 import 'package:mosix/widgets/lyrics_options_activity.dart';
 import 'package:mosix/widgets/lyrics_screen_awake.dart';
 import 'package:mosix/widgets/player_artwork.dart';
+import 'package:mosix/widgets/player_collection_actions.dart';
 import 'package:mosix/widgets/player_gesture_regions.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_actions.dart';
+import 'package:mosix/widgets/player_kinds/player_chapters_sheet.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
 import 'package:mosix/widgets/player_kinds/player_kind_widgets.dart';
 import 'package:mosix/widgets/player_kinds/player_sleep_timer.dart';
 import 'package:mosix/widgets/player_kinds/player_transcript.dart';
 import 'package:mosix/widgets/player_playback_controls.dart';
 import 'package:mosix/widgets/player_queue_sheet.dart';
+import 'package:mosix/widgets/player_underlay.dart' show PageRecede;
 import 'package:mosix/widgets/player_details_sheet.dart';
 import 'package:mosix/widgets/material_player_backdrop.dart';
 import 'package:mosix/widgets/material_player_layout.dart';
+import 'package:mosix/widgets/motion/arriving_row.dart' show rowRoomMotion;
 import 'package:mosix/widgets/mosix_player_layout.dart';
 import 'package:mosix/widgets/player_lyrics_controls.dart';
 import 'package:mosix/widgets/player_next_artwork_prewarmer.dart';
 import 'package:mosix/widgets/player_lyrics_section.dart';
-import 'package:mosix/widgets/playlist_picker_sheet.dart';
+import 'package:mosix/widgets/up_next/up_next_page.dart';
+import 'package:mosix/widgets/up_next/up_next_stage.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/song_menu/menu_kind.dart';
+import 'package:mosix/widgets/song_menu/song_menu_sheet.dart';
+import 'package:mosix/widgets/desktop/context_menu.dart'
+    show ContextMenuAction, contextMenuPositionBelow;
+import 'package:mosix/widgets/sleep_timer/sleep_timer_dim.dart';
+import 'package:mosix/widgets/sleep_timer/sleep_timer_pill.dart';
 import 'package:mosix/widgets/song_share_sheet.dart';
 import 'package:mosix/widgets/mosix_player_background.dart';
 import 'package:mosix/widgets/mosix_artwork_contrast.dart';
@@ -102,6 +122,27 @@ const _overCoverBars = SystemUiOverlayStyle(
 
 const _playingOnRowHeight = 36.0;
 
+/// The room of a "Playing on" row that comes and goes: in Material it opens
+/// and closes as a row's does, elsewhere it jumps.
+class _PlayingOnRoom extends StatelessWidget {
+  const _PlayingOnRoom({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final room = rowRoomMotion(context);
+    if (!materialRefreshedLayout(context) || room.duration == Duration.zero) {
+      return child;
+    }
+    return AnimatedSize(
+      duration: room.duration,
+      curve: room.curve,
+      child: child,
+    );
+  }
+}
+
 /// Screens shorter than this keep Mosix's volume row clear by leaving the
 /// empty row out; its cover and controls need the height.
 const _mosixPlayingOnMinScreenHeight = 720.0;
@@ -114,6 +155,30 @@ const _mosixControlsHeadroom = 6.0;
 /// indicator sits in the screen's bottom 13pt, and the label's text ends 8pt
 /// above the row's bottom, so it still clears the indicator.
 const _homeIndicatorBelowRow = 12.0;
+
+/// One row of the Material player's More menu; [value] is what it returns.
+class _MoreRow {
+  const _MoreRow(
+    this.value,
+    this.icon,
+    this.title, {
+    this.subtitle,
+    this.iconColor,
+    this.trailing,
+    this.arrow = true,
+  });
+
+  final String value;
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Color? iconColor;
+  final Widget? trailing;
+
+  /// Whether the larger screens' list shows a page arrow: not for a row that
+  /// acts at once.
+  final bool arrow;
+}
 
 /// AppBar wrapper that fades with the route transition (see contentOpacity
 /// in [_NowPlayingScreenState.build]).
@@ -134,9 +199,14 @@ class _FadingAppBar extends StatelessWidget implements PreferredSizeWidget {
   Size get preferredSize => child.preferredSize;
 
   @override
-  Widget build(BuildContext context) => FadeTransition(
-    opacity: opacity,
-    child: PlayerLyricsControlsVisibility(hidden: hidden, child: child),
+  Widget build(BuildContext context) => PlayerMorphPart(
+    role: PlayerMorphRole.topBar,
+    child: RepaintBoundary(
+      child: FadeTransition(
+        opacity: opacity,
+        child: PlayerLyricsControlsVisibility(hidden: hidden, child: child),
+      ),
+    ),
   );
 }
 
@@ -169,6 +239,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   ProviderSubscription<(bool, bool)>? _lyricsAutoHideSub;
   ProviderSubscription<bool>? _lyricsLayoutSub;
   ProviderSubscription<String?>? _nextColoursSub;
+  Timer? _nextColoursTimer;
   ProviderSubscription<bool>? _lyricLineSub;
 
   /// Whether to read the song file itself, even an SAF document playback
@@ -184,6 +255,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   // A window too short for the full cover: the small cover on every page.
   bool _short = false;
   bool _queueSheetShowing = false;
+
+  /// The page the phone player folds into.
+  final _upNext = GlobalKey<UpNextHostState>();
   String? _measuredMotionSource;
   double? _motionAspectRatio;
   String? _failedMotionSource;
@@ -233,6 +307,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   final _compactArtworkKey = GlobalKey();
   final _motionArtworkKey = GlobalKey();
   final _artworkDim = ValueNotifier(0.0);
+
+  /// Where the title of the Material player starts on the page.
+  final _titleTop = ValueNotifier<double?>(null);
 
   /// The still cover [_artworkDim] belongs to, and what was read for the
   /// covers shown before: a cover seen again starts with its layer, so the
@@ -323,13 +400,17 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     // The next song's colours are ready when it starts, so they move with
     // its cover instead of rebuilding the player again a moment later.
     RasterSnapshots.readiness.addListener(_warmNextColours);
-    _nextColoursSub = ref.listenManual<String?>(
-      nextQueueArtUriProvider,
-      (_, _) => _warmNextColours(),
-    );
+    _nextColoursSub = ref.listenManual<String?>(nextQueueArtUriProvider, (
+      _,
+      next,
+    ) {
+      _nextColoursTimer?.cancel();
+      if (next != null) _warmNextColoursSoon();
+    });
+    // Not while the player still opens: the colours are worked out here.
+    _warmNextColoursSoon();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _warmNextColours();
       unawaited(
         _loadMetadata(
           ref.read(currentMediaItemProvider).value,
@@ -364,6 +445,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
 
   void _onInspectorChanged() {
     if (mounted) setState(() {});
+  }
+
+  void _warmNextColoursSoon() {
+    _nextColoursTimer = Timer(
+      PlayerNextArtworkPrewarmer.settle,
+      _warmNextColours,
+    );
   }
 
   void _warmNextColours() {
@@ -428,10 +516,12 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     _lyricsAutoHideSub?.close();
     _lyricsLayoutSub?.close();
     _nextColoursSub?.close();
+    _nextColoursTimer?.cancel();
     _lyricLineSub?.close();
     _lyricsTranslation.cancel(owner: this);
     _trackMetadata.dispose();
     _artworkDim.dispose();
+    _titleTop.dispose();
     _seekPreview.dispose();
     super.dispose();
   }
@@ -459,6 +549,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     final wholeCover = ref.watch(
       settingsProvider.select((s) => s.playerCoverWhole),
     );
+    // The desktop pane keeps a still background.
+    final movingBackground =
+        !widget.embedded &&
+        ref.watch(settingsProvider.select((s) => s.playerMovingBackground));
     return LyricsScreenAwake(
       visible: _currentPage == 1 && mediaItem != null,
       child: mosix
@@ -468,6 +562,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
               fullScreenCover: fullScreenCover,
               coverFade: coverFade,
               wholeCover: wholeCover,
+              movingBackground: movingBackground,
             )
           // Material takes the track's artwork scheme. The providers it needs
           // are read above, so the scoped builder reads none. A skip moves
@@ -477,12 +572,26 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
               artUri: mediaItem?.artUri?.toString(),
               fadesSurfaceOnly: true,
               child: Builder(
-                builder: (context) => _buildPlayer(
-                  context,
-                  mediaItem,
-                  fullScreenCover: fullScreenCover,
-                  coverFade: coverFade,
-                  wholeCover: wholeCover,
+                builder: (context) => UpNextHost(
+                  key: _upNext,
+                  // A very short window keeps the sheet.
+                  enabled:
+                      mediaItem != null &&
+                      !widget.embedded &&
+                      materialPhonePlayer(context) &&
+                      !materialPlayerShort(context),
+                  hints: _currentPage == 0,
+                  onActivityChanged: _onQueueActivityChanged,
+                  child: Builder(
+                    builder: (context) => _buildPlayer(
+                      context,
+                      mediaItem,
+                      fullScreenCover: fullScreenCover,
+                      coverFade: coverFade,
+                      wholeCover: wholeCover,
+                      movingBackground: movingBackground,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -495,8 +604,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     required bool fullScreenCover,
     required String coverFade,
     required bool wholeCover,
+    required bool movingBackground,
   }) {
     final mosix = context.isMosix;
+    // The desktop pane keeps the larger screens' form.
+    final materialPhone = !widget.embedded && materialPhonePlayer(context);
     final kind = mediaKindOf(mediaItem);
     final colorScheme = mosix
         ? MosixTheme.fromContext(
@@ -504,6 +616,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
             brightness: Brightness.dark,
           ).colorScheme
         : Theme.of(context).colorScheme;
+    // The footer's pills, in the phone transport's veils.
+    final footerScheme = materialPhone
+        ? playerControlScheme(colorScheme)
+        : colorScheme;
 
     if (mediaItem == null) {
       return Scaffold(
@@ -522,7 +638,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     // A short window has no room for a cover that fills the screen: it keeps
     // the card style's surface and its small cover.
     final materialBackdrop =
-        !mosix && fullScreenCover && !playerShort(MediaQuery.sizeOf(context));
+        !mosix && fullScreenCover && !materialPlayerShort(context);
     // Two-pane landscape keeps its side-by-side cover over the blurred surface.
     final materialFullScreen = materialBackdrop && !_twoPane;
     final motionSong = (
@@ -597,9 +713,12 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     // put when a computer takes over playback. On an iPhone the row reaches
     // into the home indicator's inset rather than stacking a second empty
     // band on top of it.
+    // A phone names only a route away from itself, and keeps the row only
+    // while a computer is paired, the one route that moves the controls.
     final reservesPlayingOnRow =
         !_twoPane &&
-        screen.height >= (mosix ? _mosixPlayingOnMinScreenHeight : 640);
+        screen.height >= (mosix ? _mosixPlayingOnMinScreenHeight : 640) &&
+        (!materialPhone || ref.watch(linkPhoneClientProvider) != null);
     final playingOnColor = mosix ? Colors.white : colorScheme.primary;
     final playingOnStyle = mosix
         ? Theme.of(
@@ -714,10 +833,17 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     final contentFade = CurveTween(
       curve: const Interval(0.4, 1.0, curve: Curves.easeOut),
     );
+    // A phone's parts come and go on their own ([PlayerMorphPart]).
+    final morphsParts =
+        !widget.embedded &&
+        route is NowPlayingRoute &&
+        route.morphsParts(context);
     final contentOpacity = mosix
         ? route is NowPlayingRoute
               ? route.handoffContentOpacity
               : kAlwaysCompleteAnimation
+        : morphsParts
+        ? kAlwaysCompleteAnimation
         : route is NowPlayingRoute
         // Follows the surface of a player that grows out of the mini player.
         ? route.contentOpacity(contentFade)
@@ -738,10 +864,16 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         !widget.embedded &&
         _twoPane &&
         ref.watch(settingsProvider.select((s) => s.landscapeLyricsArtwork));
+    // Lyrics run under the clear bar to the top of the screen; the layout
+    // keeps the rest of the player below it.
+    final materialUnderBar = !mosix && !widget.embedded;
+    final materialBarHeight = materialUnderBar && !materialLandscapeArtwork
+        ? MediaQuery.paddingOf(context).top + kToolbarHeight
+        : 0.0;
     // The Material page background is painted below the scaffold, where it
     // moves to the next track's colour on its own.
     final player = Scaffold(
-      extendBodyBehindAppBar: materialLandscapeArtwork,
+      extendBodyBehindAppBar: materialUnderBar,
       backgroundColor: Colors.transparent,
       appBar: _FadingAppBar(
         opacity: contentOpacity,
@@ -782,14 +914,31 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                           ),
                         ),
                       )
-              : Text(
-                  context.l10n.nowPlayingTitle,
-                  // The app theme's title style carries its own colour.
-                  style: overCover
-                      ? const TextStyle(color: Colors.white)
-                      : null,
+              : SleepTimerPill(
+                  colorScheme: colorScheme,
+                  // A phone's page needs no name: the cover and title say it.
+                  title: materialPhone
+                      ? null
+                      : Semantics(
+                          header: true,
+                          // As the bar names its page on each platform.
+                          namesRoute: switch (Theme.of(context).platform) {
+                            TargetPlatform.iOS || TargetPlatform.macOS => null,
+                            _ => true,
+                          },
+                          child: Text(
+                            context.l10n.nowPlayingTitle,
+                            // The app theme's title style carries its own
+                            // colour.
+                            style: overCover
+                                ? const TextStyle(color: Colors.white)
+                                : null,
+                          ),
+                        ),
                 ),
           centerTitle: true,
+          // The title says it is one; the sleep timer's pill is a button.
+          excludeHeaderSemantics: !mosix,
           leading: mosix && !widget.embedded
               ? null
               : AppIconButton(
@@ -802,24 +951,31 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
           actions: mosix
               ? null
               : [
-                  LinkDevicesButton(color: overCover ? Colors.white : null),
-                  AppIconButton(
-                    tooltip: context.l10n.nowPlayingUpNext,
-                    color: overCover ? Colors.white : null,
-                    icon: const AppIcon(Icons.queue_music),
-                    onPressed: () => _showQueueSheet(context, colorScheme),
-                  ),
-                  AppIconButton(
-                    color: overCover ? Colors.white : null,
-                    tooltip: MaterialLocalizations.of(
-                      context,
-                    ).moreButtonTooltip,
-                    icon: const AppIcon(Icons.more_vert),
-                    onPressed: () => _showMoreActions(
-                      context: context,
-                      mediaItem: mediaItem,
-                      source: source,
-                      colorScheme: colorScheme,
+                  // A phone reaches the paired computer from its output
+                  // button and its queue with a swipe up or from More.
+                  if (!materialPhone) ...[
+                    LinkDevicesButton(color: overCover ? Colors.white : null),
+                    AppIconButton(
+                      tooltip: context.l10n.nowPlayingUpNext,
+                      color: overCover ? Colors.white : null,
+                      icon: const AppIcon(Icons.queue_music),
+                      onPressed: () => _showQueueSheet(context, colorScheme),
+                    ),
+                  ],
+                  Builder(
+                    builder: (button) => AppIconButton(
+                      color: overCover ? Colors.white : null,
+                      tooltip: MaterialLocalizations.of(
+                        context,
+                      ).moreButtonTooltip,
+                      icon: const AppIcon(Icons.more_vert),
+                      onPressed: () => _showMoreActions(
+                        context: context,
+                        mediaItem: mediaItem,
+                        source: source,
+                        colorScheme: colorScheme,
+                        at: contextMenuPositionBelow(button),
+                      ),
                     ),
                   ),
                 ],
@@ -828,7 +984,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
       body: FadeTransition(
         opacity: contentOpacity,
         child: SafeArea(
-          top: !materialLandscapeArtwork,
+          top: !materialUnderBar,
           bottom: homeIndicatorBelowRow == null,
           child: Column(
             children: [
@@ -931,22 +1087,34 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                         onCompactPlayerTouch: () =>
                             _compactPlayerTouched = true,
                         fullScreenArtwork: materialFullScreen,
+                        titleTop: _titleTop,
+                        above: materialUnderBar
+                            ? 0
+                            : MediaQuery.paddingOf(context).top +
+                                  kToolbarHeight,
                         landscapeLyricsArtwork: ref.watch(
                           settingsProvider.select(
                             (s) => s.landscapeLyricsArtwork,
                           ),
                         ),
-                        lyricsBuilder: (_) => kind.isSpoken
-                            ? PlayerTranscript(
-                                seekPreview: _seekPreview,
-                                colorScheme: colorScheme,
-                                options: _landscape
-                                    ? null
-                                    : _autoHidingLyricsControls(
-                                        _transcriptOptionsButton(colorScheme),
-                                      ),
-                              )
-                            : _lyricsSection(colorScheme, isActive: true),
+                        barHeight: materialBarHeight,
+                        lyricsBuilder: (_) {
+                          final lyrics = kind.isSpoken
+                              ? PlayerTranscript(
+                                  seekPreview: _seekPreview,
+                                  colorScheme: colorScheme,
+                                  options: _landscape
+                                      ? null
+                                      : _autoHidingLyricsControls(
+                                          _transcriptOptionsButton(colorScheme),
+                                        ),
+                                )
+                              : _lyricsSection(colorScheme, isActive: true);
+                          return NotificationListener<ScrollUpdateNotification>(
+                            onNotification: _onLyricsScroll,
+                            child: lyrics,
+                          );
+                        },
                         onOpenLyrics: _toggleMaterialLyrics,
                         onOpenQueue: () =>
                             _showQueueSheet(context, colorScheme),
@@ -1017,82 +1185,128 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                       else if (!mosix)
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 28),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              // A station keeps a place among its stations
-                              // and a sleep timer here; talk its sleep timer.
-                              if (kind.isLive) ...[
-                                PlayerStationFavoriteButton(
-                                  mediaItem: mediaItem,
-                                  width: PlayerPlaybackModeToolbar.segmentWidth,
-                                  color: colorScheme.onSurfaceVariant,
-                                ),
-                                PlayerSleepButton(
-                                  colorScheme: colorScheme,
-                                  width: PlayerPlaybackModeToolbar.segmentWidth,
-                                ),
-                              ] else if (kind.isSpoken) ...[
-                                PlayerSleepButton(
-                                  colorScheme: colorScheme,
-                                  width: PlayerPlaybackModeToolbar.segmentWidth,
-                                ),
-                                // A pill like the lyrics toggle of a song.
-                                ExpressiveIconButton(
-                                  key: const ValueKey(
-                                    'material-transcript-toggle',
+                          child: LayoutBuilder(
+                            builder: (context, footer) {
+                              // Four segments and their gaps; a narrow phone
+                              // narrows them evenly instead of overflowing.
+                              final segment = math.min(
+                                PlayerPlaybackModeToolbar.segmentWidth,
+                                (footer.maxWidth - 3 * context.tokens.gapSm) /
+                                    4,
+                              );
+                              return Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  // A station keeps a place among its stations
+                                  // and a sleep timer here; talk its sleep timer.
+                                  if (kind.isLive) ...[
+                                    PlayerStationFavoriteButton(
+                                      mediaItem: mediaItem,
+                                      width: segment,
+                                      color: colorScheme.onSurfaceVariant,
+                                      pillScheme: footerScheme,
+                                    ),
+                                    PlayerSleepButton(
+                                      colorScheme: colorScheme,
+                                      width: segment,
+                                      pillScheme: footerScheme,
+                                    ),
+                                  ] else if (kind.isSpoken) ...[
+                                    PlayerSleepButton(
+                                      colorScheme: colorScheme,
+                                      width: segment,
+                                      pillScheme: footerScheme,
+                                    ),
+                                    // A pill like the lyrics toggle of a song.
+                                    ExpressiveIconButton(
+                                      key: const ValueKey(
+                                        'material-transcript-toggle',
+                                      ),
+                                      tooltip: _currentPage == 1
+                                          ? context.l10n.nowPlayingTabPlayer
+                                          : context.l10n.nowPlayingTranscript,
+                                      selected: _showsPage(1),
+                                      width: segment,
+                                      foregroundColor: _showsPage(1)
+                                          ? footerScheme.onPrimaryContainer
+                                          : colorScheme.onSurfaceVariant,
+                                      backgroundColor: _showsPage(1)
+                                          ? footerScheme.primaryContainer
+                                          : footerScheme.surfaceContainerHigh,
+                                      icon: const AppIcon(
+                                        Icons.subtitles_outlined,
+                                      ),
+                                      onPressed: _toggleMaterialLyrics,
+                                    ),
+                                  ] else ...[
+                                    // Filled pills like the shuffle and repeat
+                                    // segments between them.
+                                    ExpressiveIconButton(
+                                      key: const ValueKey(
+                                        'material-lyrics-toggle',
+                                      ),
+                                      tooltip: _currentPage == 1
+                                          ? context.l10n.nowPlayingTabPlayer
+                                          : context.l10n.nowPlayingTabLyrics,
+                                      selected: _showsPage(1),
+                                      width: segment,
+                                      foregroundColor: _showsPage(1)
+                                          ? footerScheme.onPrimaryContainer
+                                          : colorScheme.onSurfaceVariant,
+                                      backgroundColor: _showsPage(1)
+                                          ? footerScheme.primaryContainer
+                                          : footerScheme.surfaceContainerHigh,
+                                      icon: const AppIcon(
+                                        Icons.lyrics_outlined,
+                                      ),
+                                      onPressed: _toggleMaterialLyrics,
+                                    ),
+                                    UpNextPart(
+                                      role: UpNextPartRole.modes,
+                                      child: PlayerPlaybackModeToolbar(
+                                        colorScheme: footerScheme,
+                                        width: segment,
+                                      ),
+                                    ),
+                                  ],
+                                  AudioOutputButton(
+                                    color: colorScheme.onSurfaceVariant,
+                                    backgroundColor:
+                                        footerScheme.surfaceContainerHigh,
+                                    width: segment,
+                                    // A phone's header has no Devices button.
+                                    linkDevices: materialPhone,
                                   ),
-                                  tooltip: _currentPage == 1
-                                      ? context.l10n.nowPlayingTabPlayer
-                                      : context.l10n.nowPlayingTranscript,
-                                  selected: _showsPage(1),
-                                  width: PlayerPlaybackModeToolbar.segmentWidth,
-                                  foregroundColor: _showsPage(1)
-                                      ? colorScheme.onPrimaryContainer
-                                      : colorScheme.onSurfaceVariant,
-                                  backgroundColor: _showsPage(1)
-                                      ? colorScheme.primaryContainer
-                                      : colorScheme.surfaceContainerHigh,
-                                  icon: const AppIcon(Icons.subtitles_outlined),
-                                  onPressed: _toggleMaterialLyrics,
-                                ),
-                              ] else ...[
-                                // Filled pills like the shuffle and repeat
-                                // segments between them.
-                                ExpressiveIconButton(
-                                  key: const ValueKey('material-lyrics-toggle'),
-                                  tooltip: _currentPage == 1
-                                      ? context.l10n.nowPlayingTabPlayer
-                                      : context.l10n.nowPlayingTabLyrics,
-                                  selected: _showsPage(1),
-                                  width: PlayerPlaybackModeToolbar.segmentWidth,
-                                  foregroundColor: _showsPage(1)
-                                      ? colorScheme.onPrimaryContainer
-                                      : colorScheme.onSurfaceVariant,
-                                  backgroundColor: _showsPage(1)
-                                      ? colorScheme.primaryContainer
-                                      : colorScheme.surfaceContainerHigh,
-                                  icon: const AppIcon(Icons.lyrics_outlined),
-                                  onPressed: _toggleMaterialLyrics,
-                                ),
-                                PlayerPlaybackModeToolbar(
-                                  colorScheme: colorScheme,
-                                ),
-                              ],
-                              AudioOutputButton(
-                                color: colorScheme.onSurfaceVariant,
-                                backgroundColor:
-                                    colorScheme.surfaceContainerHigh,
-                                width: PlayerPlaybackModeToolbar.segmentWidth,
-                              ),
-                            ],
+                                ],
+                              );
+                            },
                           ),
                         ),
                       // Landscape has no row to spare; the toolbar's devices
                       // button shows the device there. Short phones' lyrics
                       // keep the room an empty row would take.
                       if (!_twoPane) ...[
-                        if (!reservesPlayingOnRow) ...[
+                        if (materialPhone && !reservesPlayingOnRow) ...[
+                          // Only while the sound goes elsewhere: nothing
+                          // waits empty under the footer.
+                          _PlayingOnRoom(
+                            child: LinkPlayingOnLabel(
+                              height: _playingOnRowHeight,
+                              idle: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                child: PlaybackRouteLabel(
+                                  color: playingOnColor,
+                                  style: playingOnStyle,
+                                  height: _playingOnRowHeight,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ] else if (!reservesPlayingOnRow) ...[
                           LinkPlayingOnLabel(
                             color: mosix ? Colors.white : null,
                           ),
@@ -1116,12 +1330,16 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                                     color: playingOnColor,
                                     style: playingOnStyle,
                                     glyphSize: mosix ? 13 : 16,
-                                    idle: PlaybackSourceLabel(
-                                      item: mediaItem,
-                                      color: playingOnColor,
-                                      style: playingOnStyle,
-                                      padding: EdgeInsets.zero,
-                                    ),
+                                    // A phone names the source in its Audio
+                                    // info sheet instead.
+                                    idle: materialPhone
+                                        ? null
+                                        : PlaybackSourceLabel(
+                                            item: mediaItem,
+                                            color: playingOnColor,
+                                            style: playingOnStyle,
+                                            padding: EdgeInsets.zero,
+                                          ),
                                   ),
                                 ),
                               ),
@@ -1133,6 +1351,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                 ),
                 collapse: true,
                 roomBelow: homeIndicatorBelowRow ?? bottomInset,
+                morphs: true,
               ),
               if (homeIndicatorBelowRow != null)
                 SizedBox(height: homeIndicatorBelowRow),
@@ -1142,9 +1361,25 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
       ),
     );
     if (!mosix) {
+      // Under a phone sheet the player recedes on its own background.
+      final receding = PageRecede(child: SleepTimerDim(child: player));
       if (!materialBackdrop) {
-        return _lyricsPointerListener(
-          PlayerArtworkSurface(surface: colorScheme.surface, child: player),
+        if (!movingBackground) {
+          return _lyricsPointerListener(
+            PlayerArtworkSurface(surface: colorScheme.surface, child: receding),
+          );
+        }
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              child: MaterialMovingBackdrop(
+                artUri: mediaItem.artUri?.toString(),
+                surface: colorScheme.surface,
+              ),
+            ),
+            _lyricsPointerListener(receding),
+          ],
         );
       }
       return Stack(
@@ -1168,6 +1403,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                     coverFade,
                   ),
                   wholeCover: wholeCover,
+                  titleTop: _titleTop,
+                  movingBackground: movingBackground,
                   playsMotionArtwork: true,
                   videoUrl: motionArtwork?.source,
                   resolvingVideo: state?.isLoading == true,
@@ -1182,7 +1419,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
               },
             ),
           ),
-          _lyricsPointerListener(player),
+          _lyricsPointerListener(receding),
         ],
       );
     }
@@ -1194,6 +1431,38 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     final hasGlow = stillFullBleed
         ? mediaItem.artUri != null
         : motionArtwork != null && ref.watch(mosixLiquidGlassProvider);
+    // Immersion changes the cover's bounds and the video fade. Keep the
+    // artwork, still glow and optional moving background through that resize.
+    final fullArtwork = showsFullArtwork
+        ? PlayerTransitionArtwork(
+            artworkKey: _motionArtworkKey,
+            child: Hero(tag: kNowPlayingArtworkHeroTag, child: artwork()),
+          )
+        : null;
+    final coverGlow = MosixCoverGlow(
+      artUri: mediaItem.artUri?.toString(),
+      visible: showsFullArtwork && stillFullBleed,
+      preload: stillFullBleed && !_landscape,
+      squareArtwork: squareArtwork,
+      artworkAspectRatio: artworkRatio,
+      fadeStart: fadeStart,
+    );
+    // Watch here so play and pause only update the backdrop.
+    final movingBackdrop = Consumer(
+      builder: (context, ref, _) =>
+          widget.embedded ||
+              !ref.watch(
+                settingsProvider.select((s) => s.playerMovingBackground),
+              )
+          ? const SizedBox.shrink()
+          : MosixMovingBackdrop(
+              artUri: mediaItem.artUri?.toString(),
+              visible: !showsFullArtwork,
+              moving:
+                  ref.watch(playbackPlayingProvider) &&
+                  !ref.watch(lowEndDeviceProvider),
+            ),
+    );
     return HeroMode(
       // A route Hero renders outside the panel's gradient and slide, briefly
       // exposing a detached rectangle. Keep Mosix artwork inside its panel.
@@ -1222,6 +1491,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   fit: StackFit.expand,
                   children: [
                     MosixArtworkContrast(
+                      artUri: mediaItem.artUri,
                       enabled:
                           samplesArtwork && !_landscape && _currentPage == 0,
                       targets: {
@@ -1249,43 +1519,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                             artworkAspectRatio: artworkRatio,
                             fadeStart: backgroundFadeStart,
                             immersion: immersion,
-                            artwork: showsFullArtwork
-                                ? PlayerTransitionArtwork(
-                                    artworkKey: _motionArtworkKey,
-                                    child: Hero(
-                                      tag: kNowPlayingArtworkHeroTag,
-                                      child: artwork(),
-                                    ),
-                                  )
-                                : null,
+                            artwork: fullArtwork,
                           ),
                           // Inside the sample: the labels sit on its colour.
-                          MosixCoverGlow(
-                            artUri: mediaItem.artUri?.toString(),
-                            visible: showsFullArtwork && stillFullBleed,
-                            squareArtwork: squareArtwork,
-                            artworkAspectRatio: artworkRatio,
-                            fadeStart: fadeStart,
-                          ),
-                          // Opt-in. Watched here, so that play and pause do
-                          // not rebuild the player.
-                          Consumer(
-                            builder: (context, ref, _) =>
-                                widget.embedded ||
-                                    !ref.watch(
-                                      settingsProvider.select(
-                                        (s) => s.playerMovingBackground,
-                                      ),
-                                    )
-                                ? const SizedBox.shrink()
-                                : MosixMovingBackdrop(
-                                    artUri: mediaItem.artUri?.toString(),
-                                    visible: !showsFullArtwork,
-                                    moving:
-                                        ref.watch(playbackPlayingProvider) &&
-                                        !ref.watch(lowEndDeviceProvider),
-                                  ),
-                          ),
+                          coverGlow,
+                          movingBackdrop,
                         ],
                       ),
                     ),
@@ -1392,7 +1630,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         // A finger on the player keeps its controls over the cover.
         _coverControls.touchDown(event.pointer);
         if (_currentPage != 1 || !_lyricsAutoHideLayout) return;
-        if (_lyricsPointers.isEmpty) _lyricsPointerMoved = false;
+        if (_lyricsPointers.isEmpty) {
+          _lyricsPointerMoved = false;
+          _lyricsScrollDistance = 0;
+        }
         _lyricsPointers[event.pointer] = event.position;
         _lyricsIdleTimer?.cancel();
         if (!_lyricsControlsHidden) _logLyricsAutoHideBlockers();
@@ -1474,13 +1715,20 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   bool get _lyricsAutoHideEnabled => ref
       .read(settingsProvider)
       .shouldAutoHideLyricsControls(
-        accessibleNavigation: MediaQuery.accessibleNavigationOf(context),
+        accessibleNavigation: LyricsAccessibility.accessibleNavigationOf(
+          context,
+        ),
       );
+
+  void _onQueueActivityChanged() {
+    if (_currentPage == 1) _scheduleLyricsControlsHide(restart: false);
+  }
 
   bool get _canAutoHideLyricsControls =>
       _lyricsAutoHideLayout &&
       _lyricsAutoHideEnabled &&
       _currentPage == 1 &&
+      !(_upNext.currentState?.stage.awake.value ?? false) &&
       ref.read(playbackPlayingProvider);
 
   /// Names what keeps the controls from hiding when lyrics open, so a log
@@ -1494,10 +1742,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         'layout ${size.width.round()}x${size.height.round()}',
       if (!ref.read(settingsProvider).autoHideLyricsControls) 'setting off',
       if (!ref.read(playbackPlayingProvider)) 'not playing',
-      if (MediaQuery.accessibleNavigationOf(context) &&
+      if (LyricsAccessibility.accessibleNavigationOf(context) &&
           !ref.read(settingsProvider).autoHideLyricsControlsWithAccessibility)
         'accessible navigation',
       if (_lyricsPointers.isNotEmpty) 'touch held',
+      if (_upNext.currentState?.stage.awake.value ?? false) 'up next open',
       if (_lyricsOptionsOpen) 'lyrics menu open',
       if (_audioOutputOpen) 'audio output menu open',
     ];
@@ -1613,7 +1862,18 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     Widget child, {
     bool collapse = false,
     double roomBelow = 0,
+    bool morphs = false,
   }) {
+    // The footer rises with a phone's controls as the player opens.
+    if (morphs) {
+      child = PlayerMorphPart(
+        role: PlayerMorphRole.band,
+        // Keep the same parent when rotating with the output picker open.
+        child: materialPhoneLayout(context)
+            ? RepaintBoundary(child: child)
+            : child,
+      );
+    }
     if (!context.isMosix) {
       return collapse
           ? PlayerLyricsControlsCollapse(hidden: _lyricsImmersive, child: child)
@@ -1815,35 +2075,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   Future<void> _goToCurrentArtist(MediaItem mediaItem) =>
       openPlayingArtist(context, ref, mediaItem);
 
-  Future<void> _updatePlayerCollection(
-    MediaItem item, {
-    required bool favorite,
-  }) async {
-    try {
-      final provider = playerCollectionTrackProvider(item);
-      if (ref.read(provider).hasError) ref.invalidate(provider);
-      final track = await ref.read(provider.future);
-      if (!mounted) return;
-      if (favorite) {
-        await ref.read(libraryCollectionsProvider.notifier).toggleLoved(track);
-      } else {
-        await showAddTrackToPlaylistSheet(context, ref, track);
-      }
-    } catch (error) {
-      if (!mounted) return;
-      showAppSnackBar(
-        context,
-        content: Text(context.l10n.snackbarError(context.friendlyError(error))),
-      );
-    }
-  }
-
   Future<void> _showMoreActions({
     required BuildContext context,
     required MediaItem mediaItem,
     required String source,
     required ColorScheme colorScheme,
     Rect? anchor,
+    Offset? at,
   }) async {
     final controller = ref.read(musicPlayerControllerProvider);
     final sleepTimerSubtitle = _sleepTimerSubtitle(context, controller);
@@ -1888,6 +2126,81 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         ? null
         : linkDesktopName(linkClient);
     final saveToPhone = transfer?.desktop.isNotEmpty ?? false;
+    Future<void> run(String? action) => _runMoreAction(
+      context,
+      action,
+      mediaItem: mediaItem,
+      source: source,
+      colorScheme: colorScheme,
+      transfer: transfer,
+    );
+    if (!widget.embedded && materialRefreshedLayout(context)) {
+      final cover = _currentPage != 0
+          ? _compactArtworkKey
+          : _expandedArtworkKey;
+      await showSongMenu(
+        context,
+        at: at,
+        from: cover.currentContext,
+        lifts: cover.currentContext != null,
+        menu: (sheet, sheetRef) {
+          final settings = sheetRef.watch(settingsProvider);
+          // Both change on a page of this sheet or behind it.
+          final sleepTimerSubtitle = _sleepTimerSubtitle(sheet, controller);
+          final tempoSubtitle = kind.isSpoken
+              ? spokenTempoSummary(
+                  sheet.l10n,
+                  support: playbackTempoSupport.value,
+                )
+              : playbackTempoSettingsSummary(
+                  sheet.l10n,
+                  settings,
+                  support: playbackTempoSupport.value,
+                  own: sheetRef.watch(playerSongTempoProvider),
+                );
+          final rows = kind.isSong
+              ? _songMoreRows(
+                  sheet,
+                  mediaItem,
+                  source: source,
+                  loved: watchPlayerItemLoved(sheetRef, mediaItem),
+                  sendToDesktop: sendToDesktop,
+                  sendIcon: linkClient == null
+                      ? null
+                      : linkSendToHostIcon(linkClient),
+                  saveToPhone: saveToPhone,
+                  sleepTimerSubtitle: sleepTimerSubtitle,
+                  tempoSubtitle: tempoSubtitle,
+                  volumeShown: settings.playerShowVolume,
+                )
+              : _kindMoreActions(
+                  sheet,
+                  mediaItem,
+                  kind,
+                  sleepTimerSubtitle: sleepTimerSubtitle,
+                  tempoSubtitle: tempoSubtitle,
+                  volumeShown: settings.playerShowVolume,
+                  menuRef: sheetRef,
+                );
+          return SongMenu(
+            subject: MenuSubject(
+              title: mediaItem.title,
+              subtitle: playerSubtitle(sheet, sheetRef, mediaItem),
+              art: mediaItem.artUri?.toString(),
+              icon: kind.isLive ? Icons.radio : Icons.music_note,
+            ),
+            groups: [
+              for (final group in rows)
+                [
+                  for (final row in group)
+                    _menuMoreAction(sheet, sheetRef, row, run),
+                ],
+            ],
+          );
+        },
+      );
+      return;
+    }
     final action = context.isMosix
         ? await showMosixContextMenu<String>(
             context: context,
@@ -1912,148 +2225,57 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
             subtitle: playerSubtitle(context, ref, mediaItem, listen: false),
             maxHeightFactor: 0.85,
             // The list scrolls under its fixed title on a short screen.
-            builder: (sheetContext) => SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: SettingsGroup(
-                children: !kind.isSong
-                    ? _kindMoreActions(
-                        sheetContext,
-                        mediaItem,
-                        kind,
-                        sleepTimerSubtitle: sleepTimerSubtitle,
-                        tempoSubtitle: tempoSubtitle,
-                        volumeShown: volumeShown,
-                      )
-                    : [
-                        // Both act at once or open a sheet: no page arrow.
-                        SettingsItem(
-                          icon: loved ? Icons.favorite : Icons.favorite_border,
-                          iconColor: loved ? colorScheme.error : null,
-                          title: loved
-                              ? sheetContext.l10n.trackOptionRemoveFromLoved
-                              : sheetContext.l10n.trackOptionAddToLoved,
-                          trailing: const SizedBox.shrink(),
-                          onTap: () =>
-                              Navigator.of(sheetContext).pop('favorite'),
-                        ),
-                        SettingsItem(
-                          icon: Icons.playlist_add,
-                          title: sheetContext.l10n.collectionAddToPlaylist,
-                          trailing: const SizedBox.shrink(),
-                          onTap: () =>
-                              Navigator.of(sheetContext).pop('playlist'),
-                        ),
-                        if ((mediaItem.album ?? '').trim().isNotEmpty)
-                          SettingsItem(
-                            icon: Icons.album_outlined,
-                            title: sheetContext.l10n.homeGoToAlbum,
-                            onTap: () =>
-                                Navigator.of(sheetContext).pop('album'),
-                          ),
-                        SettingsItem(
-                          icon: Icons.info_outline,
-                          title: sheetContext.l10n.nowPlayingDetails,
-                          onTap: () =>
-                              Navigator.of(sheetContext).pop('details'),
-                        ),
-                        if (mediaItem.artUri != null)
-                          SettingsItem(
-                            icon: Icons.image_outlined,
-                            title: sheetContext.l10n.coverViewerOpen,
-                            onTap: () =>
-                                Navigator.of(sheetContext).pop('viewCover'),
-                          ),
-                        SettingsItem(
-                          icon: Icons.share_outlined,
-                          title: sheetContext.l10n.trackMetadataShare,
-                          onTap: () => Navigator.of(sheetContext).pop('share'),
-                        ),
-                        SettingsItem(
-                          icon: Icons.format_quote_outlined,
-                          title: sheetContext.l10n.lyricsShareTitle,
-                          onTap: () =>
-                              Navigator.of(sheetContext).pop('shareLyrics'),
-                        ),
-                        if (sendToDesktop != null && linkClient != null)
-                          SettingsItem(
-                            icon: linkSendToHostIcon(linkClient),
-                            title: sheetContext.l10n.linkSendToDesktop(
-                              sendToDesktop,
-                            ),
-                            // Acts at once and opens nothing: no page arrow.
-                            trailing: const SizedBox.shrink(),
-                            onTap: () =>
-                                Navigator.of(sheetContext).pop('linkSend'),
-                          ),
-                        if (saveToPhone)
-                          SettingsItem(
-                            icon: Icons.phone_android,
-                            title: sheetContext.l10n.linkSaveToPhone,
-                            trailing: const SizedBox.shrink(),
-                            onTap: () =>
-                                Navigator.of(sheetContext).pop('linkSave'),
-                          ),
-                        if (!saveToPhone && canSaveNetworkOfflineSource(source))
-                          SettingsItem(
-                            icon: Icons.download_for_offline_outlined,
-                            title: sheetContext.l10n.offlineSave,
-                            trailing: const SizedBox.shrink(),
-                            onTap: () => Navigator.of(
-                              sheetContext,
-                            ).pop('networkOffline'),
-                          ),
-                        SettingsItem(
-                          icon: Icons.bedtime_outlined,
-                          title: sheetContext.l10n.nowPlayingSleepTimer,
-                          subtitle: sleepTimerSubtitle,
-                          onTap: () =>
-                              Navigator.of(sheetContext).pop('sleepTimer'),
-                        ),
-                        SettingsItem(
-                          icon: Icons.equalizer,
-                          title: sheetContext.l10n.equalizerTitle,
-                          onTap: () =>
-                              Navigator.of(sheetContext).pop('equalizer'),
-                        ),
-                        SettingsItem(
-                          icon: Icons.speed,
-                          title: sheetContext.l10n.playbackTempoTitle,
-                          subtitle: tempoSubtitle,
-                          onTap: () => Navigator.of(sheetContext).pop('tempo'),
-                        ),
-                        SettingsItem(
-                          icon: volumeShown
-                              ? Icons.volume_off_outlined
-                              : Icons.volume_up_outlined,
-                          title: volumeShown
-                              ? sheetContext.l10n.nowPlayingHideVolume
-                              : sheetContext.l10n.nowPlayingShowVolume,
-                          trailing: const SizedBox.shrink(),
-                          onTap: () => Navigator.of(sheetContext).pop('volume'),
-                        ),
-                        SettingsItem(
-                          icon: Icons.open_in_new,
-                          title:
-                              sheetContext.l10n.nowPlayingOpenInExternalPlayer,
-                          trailing: AppIcon(
-                            Icons.open_in_new,
-                            size: 18,
-                            color: Theme.of(
-                              sheetContext,
-                            ).colorScheme.onSurfaceVariant,
-                          ),
-                          showDivider: false,
-                          onTap: () =>
-                              Navigator.of(sheetContext).pop('external'),
-                        ),
-                      ],
-              ),
-            ),
+            builder: (sheetContext) {
+              final groups = kind.isSong
+                  ? _songMoreRows(
+                      sheetContext,
+                      mediaItem,
+                      source: source,
+                      loved: loved,
+                      sendToDesktop: linkClient == null ? null : sendToDesktop,
+                      sendIcon: linkClient == null
+                          ? null
+                          : linkSendToHostIcon(linkClient),
+                      saveToPhone: saveToPhone,
+                      sleepTimerSubtitle: sleepTimerSubtitle,
+                      tempoSubtitle: tempoSubtitle,
+                      volumeShown: volumeShown,
+                    )
+                  : _kindMoreActions(
+                      sheetContext,
+                      mediaItem,
+                      kind,
+                      sleepTimerSubtitle: sleepTimerSubtitle,
+                      tempoSubtitle: tempoSubtitle,
+                      volumeShown: volumeShown,
+                    );
+              void pick(String value) => Navigator.of(sheetContext).pop(value);
+              return SingleChildScrollView(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: _flatMoreRows(groups, pick, songs: kind.isSong),
+              );
+            },
           );
+    await run(action);
+  }
+
+  /// What a row of the player's menu does, by its name.
+  Future<void> _runMoreAction(
+    BuildContext context,
+    String? action, {
+    required MediaItem mediaItem,
+    required String source,
+    required ColorScheme colorScheme,
+    required ({List<LinkOfflineSong> desktop, List<UnifiedLibraryItem> phone})?
+    transfer,
+  }) async {
     if (!mounted || !context.mounted) return;
     switch (action) {
       case 'stationFavorite':
         await togglePlayerStationFavorite(context, ref, mediaItem);
+        break;
+      case 'chapters':
+        await showPlayerChaptersSheet(context);
         break;
       case 'bookmark':
         await addPlayerBookmark(context, ref, mediaItem);
@@ -2068,10 +2290,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         openPlayerBook(context, ref, mediaItem);
         break;
       case 'favorite':
-        await _updatePlayerCollection(mediaItem, favorite: true);
+        await togglePlayerItemLoved(this.context, ref, mediaItem);
         break;
       case 'playlist':
-        await _updatePlayerCollection(mediaItem, favorite: false);
+        await addPlayerItemToPlaylist(this.context, ref, mediaItem);
         break;
       case 'artist':
         await _goToCurrentArtist(mediaItem);
@@ -2103,20 +2325,25 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         await savePlayingNetworkOffline(context, ref, mediaItem);
         break;
       case 'details':
-        unawaited(
-          showPlayerDetailsSheet(
-            context,
-            colorScheme,
-            metadata: _trackMetadata,
-            mediaItem: ref.read(currentMediaItemProvider).value,
-          ),
+        await showPlayerDetailsSheet(
+          context,
+          colorScheme,
+          metadata: _trackMetadata,
+          mediaItem: ref.read(currentMediaItemProvider).value,
         );
         break;
       case 'viewCover':
         await openPlayingCoverViewer(context, mediaItem);
         break;
+      case 'queue':
+        _showQueueSheet(context, colorScheme);
+        break;
       case 'sleepTimer':
-        await _showSleepTimerSheet(context, controller, colorScheme);
+        await _showSleepTimerSheet(
+          context,
+          ref.read(musicPlayerControllerProvider),
+          colorScheme,
+        );
         break;
       case 'equalizer':
         await pushPage<void>(context, (_) => const EqualizerScreen());
@@ -2124,8 +2351,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
       case 'tempo':
         await showPlaybackTempoSheet(context);
         break;
+      case 'gain':
+        await showPlaybackGainSheet(context);
+        break;
       case 'volume':
-        ref.read(settingsProvider.notifier).setPlayerShowVolume(!volumeShown);
+        ref
+            .read(settingsProvider.notifier)
+            .setPlayerShowVolume(!ref.read(settingsProvider).playerShowVolume);
         break;
       case 'external':
         await _openExternally(source);
@@ -2133,89 +2365,291 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     }
   }
 
+  /// The Material player menu of a song, in runs by kind: the song, ways to
+  /// view it, moving it between devices, playback tools, another app.
+  List<List<_MoreRow>> _songMoreRows(
+    BuildContext sheetContext,
+    MediaItem mediaItem, {
+    required String source,
+    required bool loved,
+    required String? sendToDesktop,
+    required IconData? sendIcon,
+    required bool saveToPhone,
+    required String? sleepTimerSubtitle,
+    required String? tempoSubtitle,
+    required bool volumeShown,
+  }) {
+    final l10n = sheetContext.l10n;
+    return [
+      [
+        // Both act at once or open a sheet: no page arrow.
+        _MoreRow(
+          'favorite',
+          loved ? Icons.favorite : Icons.favorite_border,
+          loved ? l10n.trackOptionRemoveFromLoved : l10n.trackOptionAddToLoved,
+          iconColor: loved ? Theme.of(sheetContext).colorScheme.error : null,
+          arrow: false,
+        ),
+        _MoreRow(
+          'playlist',
+          Icons.playlist_add,
+          l10n.collectionAddToPlaylist,
+          arrow: false,
+        ),
+        if ((mediaItem.album ?? '').trim().isNotEmpty)
+          _MoreRow('album', Icons.album_outlined, l10n.homeGoToAlbum),
+        _MoreRow('share', Icons.share_outlined, l10n.trackMetadataShare),
+      ],
+      [
+        _MoreRow('details', Icons.info_outline, l10n.nowPlayingDetails),
+        if (mediaItem.artUri != null)
+          _MoreRow('viewCover', Icons.image_outlined, l10n.coverViewerOpen),
+        _MoreRow(
+          'shareLyrics',
+          Icons.format_quote_outlined,
+          l10n.lyricsShareTitle,
+        ),
+      ],
+      [
+        // Each acts at once and opens nothing: no page arrow.
+        if ((sendToDesktop, sendIcon) case (final name?, final icon?))
+          _MoreRow(
+            'linkSend',
+            icon,
+            l10n.linkSendToDesktop(name),
+            arrow: false,
+          ),
+        if (saveToPhone)
+          _MoreRow(
+            'linkSave',
+            Icons.phone_android,
+            l10n.linkSaveToPhone,
+            arrow: false,
+          ),
+        if (!saveToPhone && canSaveNetworkOfflineSource(source))
+          _MoreRow(
+            'networkOffline',
+            Icons.download_for_offline_outlined,
+            l10n.offlineSave,
+            arrow: false,
+          ),
+      ],
+      _playbackMoreRows(
+        l10n,
+        sleepTimerSubtitle: sleepTimerSubtitle,
+        tempo: (l10n.playbackTempoTitle, tempoSubtitle),
+        volumeShown: volumeShown,
+      ),
+      [
+        _MoreRow(
+          'external',
+          Icons.open_in_new,
+          l10n.nowPlayingOpenInExternalPlayer,
+          trailing: AppIcon(
+            Icons.open_in_new,
+            size: 18,
+            color: Theme.of(sheetContext).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    ];
+  }
+
   /// The Material player menu of a station, episode or audiobook file: its
   /// own actions, then the playback ones that apply to it.
-  List<Widget> _kindMoreActions(
+  List<List<_MoreRow>> _kindMoreActions(
     BuildContext sheetContext,
     MediaItem mediaItem,
     MediaKind kind, {
     required String? sleepTimerSubtitle,
     required String? tempoSubtitle,
     required bool volumeShown,
+    WidgetRef? menuRef,
   }) {
     final l10n = sheetContext.l10n;
-    void pick(String value) => Navigator.of(sheetContext).pop(value);
     final saved =
         kind.isLive &&
-        ref.read(
-          playerStationFavoriteProvider(
-            mediaCollectionOf(mediaItem) ?? mediaItem.id,
-          ),
-        );
+        switch (playerStationFavoriteProvider(
+          mediaCollectionOf(mediaItem) ?? mediaItem.id,
+        )) {
+          final favorite => menuRef?.watch(favorite) ?? ref.read(favorite),
+        };
     return [
-      if (kind.isLive)
-        SettingsItem(
-          icon: saved ? Icons.favorite : Icons.favorite_border,
-          title: saved ? l10n.playerStationRemove : l10n.playerStationAdd,
-          trailing: const SizedBox.shrink(),
-          onTap: () => pick('stationFavorite'),
-        ),
-      if (kind == MediaKind.book) ...[
-        SettingsItem(
-          icon: Icons.bookmark_outline,
-          title: l10n.playerAddBookmark,
-          trailing: const SizedBox.shrink(),
-          onTap: () => pick('bookmark'),
-        ),
-        SettingsItem(
-          icon: Icons.menu_book,
-          title: l10n.playerGoToBook,
-          onTap: () => pick('book'),
-        ),
+      [
+        if (kind.isLive)
+          _MoreRow(
+            'stationFavorite',
+            saved ? Icons.favorite : Icons.favorite_border,
+            saved ? l10n.playerStationRemove : l10n.playerStationAdd,
+            arrow: false,
+          ),
+        if (kind == MediaKind.book) ...[
+          _MoreRow(
+            'bookmark',
+            Icons.bookmark_outline,
+            l10n.playerAddBookmark,
+            arrow: false,
+          ),
+          _MoreRow('book', Icons.menu_book, l10n.playerGoToBook),
+        ],
+        // The song menu has room for it beside the others.
+        if (kind.isSpoken &&
+            !widget.embedded &&
+            materialRefreshedLayout(context) &&
+            ref.read(playerChaptersProvider).isNotEmpty)
+          _MoreRow('chapters', Icons.format_list_numbered, l10n.playerChapters),
+        if (kind == MediaKind.episode) ...[
+          _MoreRow(
+            'markPlayed',
+            Icons.check_circle_outline,
+            l10n.playerMarkPlayed,
+            arrow: false,
+          ),
+          _MoreRow('show', Icons.podcasts, l10n.playerGoToShow),
+        ],
       ],
-      if (kind == MediaKind.episode) ...[
-        SettingsItem(
-          icon: Icons.check_circle_outline,
-          title: l10n.playerMarkPlayed,
-          trailing: const SizedBox.shrink(),
-          onTap: () => pick('markPlayed'),
-        ),
-        SettingsItem(
-          icon: Icons.podcasts,
-          title: l10n.playerGoToShow,
-          onTap: () => pick('show'),
-        ),
-      ],
-      SettingsItem(
-        icon: Icons.bedtime_outlined,
-        title: l10n.nowPlayingSleepTimer,
-        subtitle: sleepTimerSubtitle,
-        onTap: () => pick('sleepTimer'),
-      ),
-      SettingsItem(
-        icon: Icons.equalizer,
-        title: l10n.equalizerTitle,
-        onTap: () => pick('equalizer'),
-      ),
-      if (kind.isSpoken)
-        SettingsItem(
-          icon: Icons.speed,
-          title: l10n.playbackTempoSpeed,
-          subtitle: tempoSubtitle,
-          onTap: () => pick('tempo'),
-        ),
-      SettingsItem(
-        icon: volumeShown
-            ? Icons.volume_off_outlined
-            : Icons.volume_up_outlined,
-        title: volumeShown
-            ? l10n.nowPlayingHideVolume
-            : l10n.nowPlayingShowVolume,
-        trailing: const SizedBox.shrink(),
-        showDivider: false,
-        onTap: () => pick('volume'),
+      _playbackMoreRows(
+        l10n,
+        sleepTimerSubtitle: sleepTimerSubtitle,
+        tempo: kind.isSpoken ? (l10n.playbackTempoSpeed, tempoSubtitle) : null,
+        volumeShown: volumeShown,
       ),
     ];
+  }
+
+  /// Sleep timer, equalizer, the [tempo] row's title and value when it
+  /// applies, the gain, and the volume row's switch.
+  List<_MoreRow> _playbackMoreRows(
+    AppLocalizations l10n, {
+    required String? sleepTimerSubtitle,
+    required (String, String?)? tempo,
+    required bool volumeShown,
+  }) => [
+    // A phone's header has no button for it.
+    if (!widget.embedded && materialPhonePlayer(context))
+      _MoreRow('queue', Icons.queue_music, l10n.nowPlayingUpNext),
+    if (ref.read(sleepTimerAvailableProvider))
+      _MoreRow(
+        'sleepTimer',
+        Icons.bedtime_outlined,
+        l10n.nowPlayingSleepTimer,
+        subtitle: sleepTimerSubtitle,
+      ),
+    _MoreRow('equalizer', Icons.equalizer, l10n.equalizerTitle),
+    if (tempo case (final title, final value))
+      _MoreRow('tempo', Icons.speed, title, subtitle: value),
+    _MoreRow(
+      'gain',
+      Icons.trending_up,
+      l10n.playbackGainTitle,
+      subtitle: playbackGainSummary(
+        l10n,
+        ref.read(settingsProvider),
+        own: ref.read(playerOwnGainProvider),
+      ),
+    ),
+    _MoreRow(
+      'volume',
+      volumeShown ? Icons.volume_off_outlined : Icons.volume_up_outlined,
+      volumeShown ? l10n.nowPlayingHideVolume : l10n.nowPlayingShowVolume,
+      arrow: false,
+    ),
+  ];
+
+  /// [row] in its place on a song menu, with what it is set to.
+  ContextMenuAction _menuMoreAction(
+    BuildContext sheet,
+    WidgetRef ref,
+    _MoreRow row,
+    Future<void> Function(String action) run,
+  ) {
+    final l10n = sheet.l10n;
+    final off = l10n.audioInfoOff;
+    final (MenuKind? kind, String? value) = switch (row.value) {
+      'favorite' || 'stationFavorite' => (MenuKind.love, null),
+      'playlist' => (MenuKind.addToPlaylist, null),
+      'share' => (MenuKind.share, null),
+      'shareLyrics' => (MenuKind.shareLyrics, null),
+      'linkSend' || 'linkSave' => (MenuKind.send, null),
+      'bookmark' => (MenuKind.bookmark, null),
+      'chapters' => (MenuKind.chapters, null),
+      'markPlayed' => (MenuKind.markPlayed, null),
+      'book' || 'show' => (MenuKind.openShow, null),
+      'queue' => (
+        MenuKind.value,
+        // The songs still to come, as Up next counts them.
+        l10n.tracksCount(
+          (ref.watch(playQueueProvider).value ?? const [])
+              .skip(ref.watch(currentQueueIndexProvider) + 1)
+              .length,
+        ),
+      ),
+      'sleepTimer' => (MenuKind.hostedValue, row.subtitle ?? off),
+      'equalizer' => (
+        MenuKind.value,
+        ref.watch(equalizerProvider.select((eq) => eq.settings.enabled))
+            ? l10n.audioInfoOn
+            : off,
+      ),
+      'tempo' => (
+        MenuKind.hostedValue,
+        row.subtitle ?? playbackSpeedLabel(l10n, 1),
+      ),
+      'gain' => (
+        MenuKind.hostedValue,
+        playbackGainSummary(
+              l10n,
+              ref.watch(settingsProvider),
+              own: ref.watch(playerOwnGainProvider),
+            ) ??
+            playbackGainLabel(l10n, 0),
+      ),
+      'details' => (MenuKind.asks, null),
+      _ => (null, null),
+    };
+    return ContextMenuAction(
+      icon: row.icon,
+      label: row.title,
+      kind: kind,
+      // Their sheets are pages of the menu too.
+      hosted: row.value == 'chapters' || row.value == 'share' ? true : null,
+      value: value ?? row.subtitle,
+      // The heart fills in place.
+      stays: kind == MenuKind.love,
+      checked: kind == MenuKind.love && row.icon == Icons.favorite,
+      onSelected: () => run(row.value),
+    );
+  }
+
+  /// The larger screens' menu: one group in the order it always had, with
+  /// Share beside Share lyrics.
+  Widget _flatMoreRows(
+    List<List<_MoreRow>> groups,
+    ValueChanged<String> pick, {
+    required bool songs,
+  }) {
+    final rows = [for (final group in groups) ...group];
+    if (songs) {
+      final share = rows.removeAt(
+        rows.indexWhere((row) => row.value == 'share'),
+      );
+      rows.insert(rows.indexWhere((row) => row.value == 'shareLyrics'), share);
+    }
+    return SettingsGroup(
+      children: [
+        for (final (index, row) in rows.indexed)
+          SettingsItem(
+            icon: row.icon,
+            iconColor: row.iconColor,
+            title: row.title,
+            subtitle: row.subtitle,
+            trailing:
+                row.trailing ?? (row.arrow ? null : const SizedBox.shrink()),
+            showDivider: index < rows.length - 1,
+            onTap: () => pick(row.value),
+          ),
+      ],
+    );
   }
 
   /// When a running sleep timer stops playback, or null without one.
@@ -2254,11 +2688,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
       _setMosixPage(2);
       return;
     }
+    if (_upNext.currentState?.open() ?? false) return;
     if (_queueSheetShowing) return;
     _queueSheetShowing = true;
     showPlayerQueueSheet(
       context,
       colorScheme,
+      menuHeader: !widget.embedded && materialPhonePlayer(context),
     ).whenComplete(() => _queueSheetShowing = false);
   }
 }

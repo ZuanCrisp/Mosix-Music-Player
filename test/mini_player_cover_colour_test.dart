@@ -17,6 +17,7 @@ import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/player_artwork_theme.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
+import 'package:mosix/widgets/expressive_playback_transport.dart';
 import 'package:mosix/widgets/mini_player.dart';
 import 'package:mosix/widgets/material_player_backdrop.dart';
 import 'package:mosix/widgets/mosix_player_background.dart';
@@ -24,6 +25,7 @@ import 'package:mosix/widgets/player_artwork.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_settings.dart';
+import 'support/painted_objects.dart';
 import 'support/player_surface.dart';
 
 class _StaticPalette extends PlayerArtworkPalette {
@@ -40,11 +42,13 @@ Widget _player(
   Stream<MediaItem?> items, {
   ValueListenable<bool>? shown,
   bool mosix = true,
+  bool floating = false,
   String coverStyle = 'default',
+  Stream<PlaybackState> states = const Stream.empty(),
 }) => ProviderScope(
   overrides: [
     currentMediaItemProvider.overrideWithBuild((ref, notifier) => items),
-    playbackStateProvider.overrideWith((ref) => const Stream.empty()),
+    playbackStateProvider.overrideWith((ref) => states),
     mosixLiquidGlassProvider.overrideWithValue(false),
     backdropBlurEnabledProvider.overrideWithValue(false),
     settingsProvider.overrideWith(
@@ -59,7 +63,7 @@ Widget _player(
       bottomNavigationBar: ValueListenableBuilder(
         valueListenable: shown ?? const AlwaysStoppedAnimation(true),
         builder: (context, shown, _) => shown
-            ? const SizedBox(width: 360, child: MiniPlayer())
+            ? SizedBox(width: 360, child: MiniPlayer(floating: floating))
             : Consumer(
                 builder: (context, ref, _) {
                   ref.watch(currentMediaItemProvider);
@@ -135,22 +139,34 @@ void main() {
         _player(Stream.value(item), mosix: false, coverStyle: coverStyle),
       );
       final key = await _fullCoverKey(tester, item);
-      for (
-        var i = 0;
-        i < 100 &&
-            (!cache.statusForKey(miniKey).keepAlive ||
-                (coverStyle == 'fullscreen' &&
-                    !cache.statusForKey(key).keepAlive));
-        i++
-      ) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)),
-        );
-        await tester.pump();
+      Future<void> decoded() async {
+        for (
+          var i = 0;
+          i < 100 &&
+              (!cache.statusForKey(miniKey).keepAlive ||
+                  (coverStyle == 'fullscreen' &&
+                      !cache.statusForKey(key).keepAlive));
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump();
+        }
       }
+
+      await decoded();
       expect(cache.statusForKey(miniKey).keepAlive, isTrue);
       expect(cache.statusForKey(key).keepAlive, coverStyle == 'fullscreen');
       if (coverStyle == 'fullscreen') {
+        // Pushed out by other covers, it is back once a finger comes down.
+        cache.evict(key);
+        final touch = await tester.startGesture(
+          tester.getCenter(find.byType(MiniPlayer)),
+        );
+        await decoded();
+        expect(cache.statusForKey(key).keepAlive, isTrue);
+        await touch.cancel();
         await tester.pumpWidget(
           MaterialApp(
             home: MaterialPlayerBackdrop(
@@ -175,6 +191,119 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets('the floating card keeps the app scheme while its buttons and '
+      'progress line take the cover\'s', (tester) async {
+    PlayerArtworkTheme.debugPalette = _StaticPalette();
+    addTearDown(() => PlayerArtworkTheme.debugPalette = null);
+    final cover = await _writeCover(tester, Colors.teal);
+    await tester.pumpWidget(
+      _player(
+        Stream.value(
+          MediaItem(id: 'track', title: 'Track', artUri: Uri.file(cover.path)),
+        ),
+        mosix: false,
+        floating: true,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    final app = AppTheme.light().colorScheme;
+    final fromCover = ColorScheme.fromSeed(seedColor: Colors.teal);
+    final pair = tester.widget<ExpressivePlaybackTransport>(
+      find.byType(ExpressivePlaybackTransport),
+    );
+    expect(pair.mini, isTrue);
+    expect(pair.colorScheme.primary, fromCover.primary);
+    expect(pair.colorScheme.primary, isNot(app.primary));
+    final line = find.byKey(const ValueKey('mini-player-progress-line'));
+    expect(
+      Theme.of(tester.element(line)).colorScheme.primary,
+      fromCover.primary,
+    );
+    expect(
+      Theme.of(tester.element(find.text('Track'))).colorScheme.primary,
+      app.primary,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a position report repaints the floating card\'s line only', (
+    tester,
+  ) async {
+    final states = StreamController<PlaybackState>();
+    addTearDown(states.close);
+    PlaybackState at(int seconds) => PlaybackState(
+      processingState: AudioProcessingState.ready,
+      updatePosition: Duration(seconds: seconds),
+    );
+    await tester.pumpWidget(
+      _player(
+        Stream.value(
+          const MediaItem(
+            id: 'track',
+            title: 'Track',
+            duration: Duration(minutes: 1),
+          ),
+        ),
+        mosix: false,
+        floating: true,
+        states: states.stream,
+      ),
+    );
+    states.add(at(1));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    final line = find.byKey(const ValueKey('mini-player-progress-line'));
+    final initialLine = tester.widget(line);
+    final fill = tester.renderObject(
+      find.descendant(of: line, matching: find.byType(CustomPaint)),
+    );
+    final width = tester.getSize(line).width;
+    void expectFill(double fraction) {
+      expect(
+        fill,
+        paints..rect(rect: Rect.fromLTWH(0, 0, width * fraction, 2)),
+      );
+    }
+
+    expectFill(1 / 60);
+    final painted = await paintedObjects(() async {
+      states.add(at(30));
+      // The line glides to a place the song jumps to.
+      await tester.pumpAndSettle();
+    });
+    expectFill(0.5);
+    expect(tester.widget(line), same(initialLine));
+    expect(painted, isNotEmpty);
+    expect(
+      painted,
+      isNot(
+        contains(tester.renderObject(find.byType(ExpressivePlaybackTransport))),
+      ),
+    );
+    final percentage = find.ancestor(
+      of: line,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.value == '50%',
+      ),
+    );
+    final label = tester.widget(percentage);
+    states.add(
+      PlaybackState(
+        processingState: AudioProcessingState.ready,
+        updatePosition: const Duration(milliseconds: 30100),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expectFill(30100 / 60000);
+    expect(tester.widget(percentage), same(label));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('Mosix prepares the full player\'s cover before opening', (
     tester,

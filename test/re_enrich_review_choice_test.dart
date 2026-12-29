@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart' show kPressTimeout;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,7 @@ import 'package:mosix/services/re_enrich_undo_store.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_content_card.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:mosix/widgets/desktop/desktop_page_controls.dart';
@@ -108,6 +110,9 @@ void main() {
         widget.value,
     ];
 
+    List<Image> covers(WidgetTester tester) =>
+        tester.widgetList<Image>(find.byType(Image)).toList();
+
     testWidgets('a smaller cover starts off and Apply keeps the rest '
         '($mosix)', (tester) async {
       final result = await open(
@@ -127,8 +132,11 @@ void main() {
       expect(switches(tester), [true, true, false, true]);
       expect(find.text('3 of 4 changes selected'), findsOneWidget);
 
+      final images = covers(tester);
+      expect(images, hasLength(2));
       await tester.tap(find.byType(AppSwitch).first);
       await tester.pumpAndSettle();
+      expect(covers(tester), images);
       expect(switches(tester), [false, true, false, true]);
       expect(find.text('2 of 4 changes selected'), findsOneWidget);
 
@@ -156,6 +164,20 @@ void main() {
       );
       expect(find.text('Smaller than the current cover'), findsNothing);
       expect(switches(tester), [true, true, true, true]);
+
+      final apply = find.widgetWithText(AppActionButton, 'Apply changes');
+      for (final field in tester.widgetList<AppSwitch>(
+        find.byType(AppSwitch),
+      )) {
+        field.onChanged!(false);
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('0 of 4 changes selected'), findsOneWidget);
+      expect(tester.widget<AppActionButton>(apply).onPressed, isNull);
+      await tester.tap(find.byType(AppSwitch).first);
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 4 changes selected'), findsOneWidget);
+      expect(tester.widget<AppActionButton>(apply).onPressed, isNotNull);
     });
 
     testWidgets('Cancel returns nothing to write ($mosix)', (tester) async {
@@ -163,6 +185,32 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(await result(), isNull);
+    });
+
+    testWidgets('a change row hands its press to its box on a Material '
+        'phone ($mosix)', (tester) async {
+      await open(tester);
+      final row = tester.widget<InkWell>(
+        find
+            .ancestor(of: find.text('Album'), matching: find.byType(InkWell))
+            .first,
+      );
+      // Mosix has no connected box to give.
+      expect(row.onHighlightChanged, mosix ? isNull : isNotNull);
+      final change = find.text('Original Album');
+      final gesture = await tester.startGesture(tester.getCenter(change));
+      await tester.pump(kPressTimeout);
+      // Frame by frame, as a screen draws: in a scroll view the press
+      // deepens after its first frames, which one long pump skips.
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final drawn = tester.getRect(change).width;
+      final laidOut = tester.renderObject<RenderBox>(change).size.width;
+      expect(drawn / laidOut, mosix ? 1 : lessThan(1));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('a phone stacks the current value above the new one '
@@ -248,8 +296,11 @@ void main() {
       );
 
       // A click on the row toggles its checkbox.
+      final images = covers(tester);
+      expect(images, hasLength(3));
       await tester.tap(find.text('Original Album'));
       await tester.pumpAndSettle();
+      expect(covers(tester), images);
       expect(checks(), [false, true, false, true]);
       expect(find.text('2 of 4 changes selected'), findsOneWidget);
       await tester.tap(find.byType(DesktopCheckRow).at(2));
@@ -343,6 +394,16 @@ void main() {
       expect(find.byType(AppSwitch), findsWidgets);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
+      if (!mosix) {
+        // In one sheet it leads back to the results, and to the fields.
+        expect(find.text('Song x').hitTestable(), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Review changes').hitTestable(), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing);
+      }
       await action;
       expect(restored, 1);
       expect(
@@ -445,7 +506,12 @@ void main() {
       );
       expect(restores.first.metadata, {'genre': 'Rock'});
       expect(store.states, isEmpty);
-      await tester.tap(find.text('OK'));
+      if (mosix) {
+        await tester.tap(find.text('OK'));
+      } else {
+        // The sheet closes with a message at the bottom.
+        expect(find.byType(BottomSheet), findsNothing);
+      }
       await tester.pumpAndSettle();
       await action;
       expect(refreshed.last, {'1', '2'});

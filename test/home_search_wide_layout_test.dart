@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/widgets/animation_utils.dart';
 import 'package:mosix/widgets/desktop/desktop_scroll_arrows.dart';
+import 'package:mosix/widgets/settings_group.dart' show SettingsChoiceMark;
 
 import 'support/search_results_fixture.dart';
 
@@ -44,6 +46,14 @@ Future<void> _rightClick(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+/// Picks [label] in an open menu; the chosen row blinks before it acts.
+Future<void> _pickMenuItem(WidgetTester tester, String label) async {
+  await tester.tap(find.text(label));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 120));
+  await tester.pump();
+}
+
 /// The cover save started: its progress notice, or the failure a test
 /// binding reports in its place.
 void _expectCoverSaveStarted() {
@@ -73,6 +83,82 @@ Future<void> _dismissSnackBars(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('desktop song covers keep one decode size during a resize', (
+    tester,
+  ) async {
+    await pumpSearchFixture(
+      tester,
+      size: _desktop,
+      mosix: false,
+      desktop: true,
+      settings: _grid.copyWith(defaultSearchTab: 'track'),
+      filters: searchFixtureAllFilters,
+      results: SearchFixtureResults(
+        coverUrl: 'https://example.invalid/song.jpg',
+      ),
+    );
+    final cell = _songCell(0);
+    final cover = find.descendant(
+      of: cell,
+      matching: find.byType(CachedNetworkImage),
+    );
+    int decodeWidth() {
+      final image = tester.widget<CachedNetworkImage>(cover);
+      expect(image.fit, BoxFit.cover);
+      expect(image.memCacheHeight, isNull);
+      expect(tester.getSize(cover), Size.square(tester.getSize(cell).width));
+      return image.memCacheWidth!;
+    }
+
+    final initial = decodeWidth();
+    expect(initial, tester.getSize(cell).width.round());
+    final widths = {initial};
+    for (var frame = 1; frame <= 10; frame++) {
+      tester.view.physicalSize = Size(
+        _desktop.width + frame * 7,
+        _desktop.height,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      widths.add(decodeWidth());
+    }
+    final resized = tester.getSize(cell).width.round();
+    expect(resized, greaterThan(initial));
+    expect(widths, {initial});
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(decodeWidth(), resized);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Auto keeps the desktop filter alias until All is chosen', (
+    tester,
+  ) async {
+    final results = SearchFixtureResults();
+    await pumpSearchFixture(
+      tester,
+      size: _desktop,
+      mosix: true,
+      desktop: true,
+      settings: _grid.copyWith(
+        clearSearchProvider: true,
+        defaultSearchTab: 'album',
+      ),
+      filters: const [SearchFilter(id: 'records', label: 'Albums')],
+      results: results,
+    );
+    expect(results.requestedFilters.single, 'records');
+    expect(find.text('All'), findsOneWidget);
+
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+    expect(results.requestedFilters.last, isNull);
+    expect(find.text('All'), findsNothing);
+
+    await tester.tap(find.text('Albums'));
+    await tester.pumpAndSettle();
+    expect(results.requestedFilters.last, 'records');
+    expect(find.text('All'), findsOneWidget);
+  });
+
   testWidgets('Mosix desktop results move between kinds without chips', (
     tester,
   ) async {
@@ -166,6 +252,123 @@ void main() {
       find.byKey(const ValueKey('album-album-0')),
     );
     expect(artist.width, lessThan(albumCell.width));
+    // A top result without artwork still opens, with no cover to save.
+    await _rightClick(tester, card('top-album-album-0'));
+    expect(find.text('Open'), findsOneWidget);
+    expect(find.text('Save Cover Art'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (device, size, desktop) in [
+    ('tablet', _tablet, false),
+    ('computer', _desktop, true),
+  ]) {
+    testWidgets('a Material $device sets the collections beside the songs', (
+      tester,
+    ) async {
+      await pumpSearchFixture(
+        tester,
+        size: size,
+        mosix: false,
+        desktop: desktop,
+        results: SearchFixtureResults(count: 3, songCount: 4),
+        filters: searchFixtureAllFilters,
+      );
+      final artist = tester.getTopLeft(find.text('Found artist 0'));
+      final album = tester.getTopLeft(find.text('Found album 0'));
+      final song = tester.getTopLeft(find.text('Found track 0'));
+      // Each section keeps its order, in its own column.
+      expect(album.dx, artist.dx);
+      expect(album.dy, greaterThan(artist.dy));
+      expect(song.dx, greaterThan(size.width / 2));
+      expect(song.dy, artist.dy);
+      // The phone's headings.
+      final heading = tester.widget<Text>(find.text('Songs').last);
+      expect(heading.style?.fontSize, isNot(lessThan(20)));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a Material $device spreads one kind across the width', (
+      tester,
+    ) async {
+      await pumpSearchFixture(
+        tester,
+        size: size,
+        mosix: false,
+        desktop: desktop,
+        results: SearchFixtureResults(count: 3, songCount: 4),
+        filters: searchFixtureAllFilters,
+      );
+      await tester.tap(find.text('Songs filter'));
+      await tester.pumpAndSettle();
+      // Songs set their album and length in columns before More.
+      final title = tester.getTopLeft(find.text('Found track 0'));
+      final album = tester.getTopLeft(find.text('Example album 0'));
+      expect(album.dy, closeTo(title.dy, 24));
+      expect(album.dx, greaterThan(size.width / 2));
+      expect(tester.getTopLeft(find.text('Example album 1')).dx, album.dx);
+
+      await tester.tap(find.text('Albums filter'));
+      await tester.pumpAndSettle();
+      // Albums become tiles, side by side.
+      final first = tester.getTopLeft(find.text('Found album 0'));
+      final second = tester.getTopLeft(find.text('Found album 1'));
+      expect(second.dy, first.dy);
+      expect(second.dx, greaterThan(first.dx));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final desktop in [true, false]) {
+    testWidgets('a Material ${desktop ? 'computer' : 'tablet'} right click on '
+        'a search row offers its long press', (tester) async {
+      await pumpSearchFixture(
+        tester,
+        size: desktop ? _desktop : _tablet,
+        mosix: false,
+        desktop: desktop,
+        results: SearchFixtureResults(
+          count: 3,
+          songCount: 4,
+          coverUrl: 'https://example.com/cover.jpg',
+        ),
+        filters: searchFixtureAllFilters,
+      );
+      await _rightClick(tester, find.text('Found album 0'));
+      if (!desktop) {
+        expect(find.text('Open'), findsNothing);
+        expect(find.text('Save Cover Art'), findsNothing);
+        return;
+      }
+      expect(find.text('Open'), findsOneWidget);
+      await _pickMenuItem(tester, 'Save Cover Art');
+      _expectCoverSaveStarted();
+      await _dismissSnackBars(tester);
+
+      // A song row's options end with the same. The fixture's songs share
+      // the album's cover, whose save is still running.
+      await _rightClick(tester, find.text('Found track 0'));
+      expect(find.text('Download'), findsWidgets);
+      expect(find.text('Save Cover Art'), findsOneWidget);
+      // The menu's colors stop waiting for a cover that never loads.
+      await tester.pump(const Duration(seconds: 5));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a Material phone keeps one column of results', (tester) async {
+    await pumpSearchFixture(
+      tester,
+      size: const Size(400, 1800),
+      mosix: false,
+      results: SearchFixtureResults(count: 3, songCount: 4),
+      filters: searchFixtureAllFilters,
+    );
+    final artist = tester.getTopLeft(find.text('Found artist 0'));
+    final song = tester.getTopLeft(find.text('Found track 0'));
+    expect(song.dx, artist.dx);
+    expect(song.dy, greaterThan(artist.dy));
+    expect(find.text('Example album 0'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -247,7 +450,7 @@ void main() {
         await tester.tap(find.text('Found album 0'));
         await tester.pump();
         expect(
-          find.text('Cannot load album: missing extension source'),
+          find.text('Cannot load Found album 0: missing extension source'),
           findsOneWidget,
         );
         await _dismissSnackBars(tester);
@@ -268,12 +471,25 @@ void main() {
         }
         _expectCoverSaveStarted();
         await _dismissSnackBars(tester);
+        // The menu's colors stop waiting for a cover that never loads.
+        await tester.pump(const Duration(seconds: 5));
 
         // Sort orders the grid and each cell keeps its key.
         await tester.tap(find.text('Sort').hitTestable());
         await tester.pumpAndSettle();
         await tester.tap(find.text('Title (Z-A)'));
+        if (!mosix) {
+          // The check moves to the pick before the sheet closes.
+          await tester.pump();
+          final marks = tester
+              .widgetList<SettingsChoiceMark>(find.byType(SettingsChoiceMark))
+              .map((mark) => mark.selected)
+              .toList();
+          expect(marks.indexOf(true), 2);
+          expect(marks.where((selected) => selected), hasLength(1));
+        }
         await tester.pumpAndSettle();
+        expect(find.byType(SettingsChoiceMark), findsNothing);
         expect(
           tester.getRect(find.byKey(const ValueKey('album-album-5'))).left,
           first.left,
@@ -285,6 +501,28 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    testWidgets('$style phone Sort orders albums and artists too', (
+      tester,
+    ) async {
+      await pumpSearchFixture(
+        tester,
+        size: const Size(430, 1400),
+        mosix: mosix,
+        results: SearchFixtureResults(count: 3),
+      );
+      double top(String name) => tester.getTopLeft(find.text(name)).dy;
+      expect(top('Found album 0'), lessThan(top('Found album 2')));
+
+      await tester.tap(find.text('Sort').hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Title (Z-A)'));
+      await tester.pumpAndSettle();
+      for (final kind in ['artist', 'album', 'playlist']) {
+        expect(top('Found $kind 2'), lessThan(top('Found $kind 0')));
+      }
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('$style artist filter keeps the shaped avatars', (
       tester,

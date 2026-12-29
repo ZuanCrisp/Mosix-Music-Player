@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/utils/retail_barcode.dart';
+import 'package:mosix/widgets/expressive_pressable.dart';
+import 'package:mosix/widgets/settings_group.dart' show settingsRowPress;
 
 class MetadataBarcode extends StatelessWidget {
   final String value;
@@ -38,59 +40,70 @@ class MetadataBarcode extends StatelessWidget {
         ),
       );
     }
-    return Semantics(
-      label: '$label ${barcode.value}',
-      button: onCopy != null,
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onCopy,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.qr_code_2_rounded,
-                      size: 18,
-                      color: colorScheme.primary,
+    Widget surface(ValueChanged<bool>? onPress) => Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onCopy,
+        onHighlightChanged: onPress,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.qr_code_2_rounded,
+                    size: 18,
+                    color: colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
+                  ),
+                  Text(
+                    barcode.symbology,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  if (onCopy != null) ...[
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        label,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
+                    Icon(
+                      Icons.copy_rounded,
+                      size: 16,
+                      color: colorScheme.onSurfaceVariant,
                     ),
-                    Text(
-                      barcode.symbology,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    if (onCopy != null) ...[
-                      const SizedBox(width: 8),
-                      Icon(
-                        Icons.copy_rounded,
-                        size: 16,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ],
                   ],
-                ),
-                const SizedBox(height: 10),
-                _plate(barcode, barHeight: 76, digitSize: 14, radius: 12),
-              ],
-            ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _plate(barcode, barHeight: 76, digitSize: 14, radius: 12),
+            ],
           ),
         ),
       ),
+    );
+
+    // In a connected box the box gives under the press; elsewhere the
+    // titled plate gives on its own, as a refreshed Material row does.
+    final boxPress = settingsRowPress(context);
+    return Semantics(
+      label: '$label ${barcode.value}',
+      button: onCopy != null,
+      child: boxPress != null
+          ? surface(boxPress)
+          : PhonePressable(
+              pressedGive: ExpressivePressable.defaultPressedGive,
+              builder: (context, onPress) => surface(onPress),
+            ),
     );
   }
 
@@ -131,6 +144,25 @@ class MetadataBarcode extends StatelessWidget {
           ),
         ),
       ],
+    ),
+  );
+}
+
+/// Only the bars, for a white plate of the caller's own.
+class RetailBarcodeBars extends StatelessWidget {
+  const RetailBarcodeBars(this.barcode, {super.key, required this.height});
+
+  final RetailBarcodeData barcode;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: RepaintBoundary(
+      child: SizedBox(
+        width: double.infinity,
+        height: height,
+        child: CustomPaint(painter: _BarcodePainter(barcode)),
+      ),
     ),
   );
 }

@@ -5,23 +5,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/home_layout.dart';
+import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/theme_settings.dart';
 import 'package:mosix/providers/runtime_profile_provider.dart';
+import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/providers/theme_provider.dart';
 import 'package:mosix/screens/settings/appearance_settings_page.dart';
+import 'package:mosix/screens/settings/places/settings_place.dart';
 import 'package:mosix/theme/dynamic_color_wrapper.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/android_tv.dart';
 import 'package:mosix/utils/desktop_platform.dart';
+import 'package:mosix/utils/settings_search_catalog.dart';
 import 'package:mosix/widgets/animation_utils.dart' show slidePageRoute;
 import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:mosix/widgets/desktop/desktop_navigation.dart'
     show DesktopSidebar;
 import 'package:mosix/widgets/mosix_chrome.dart';
+import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
 import 'support/app_icon_finder.dart';
 import 'support/page_back.dart';
+import 'support/settings_part_page.dart';
 import 'support/tooltip_finder.dart';
 
 void main() {
@@ -102,9 +109,11 @@ void main() {
     WidgetTester tester,
     SharedPreferences prefs, {
     bool lowEnd = false,
+    Locale? locale,
+    Size window = const Size(390, 1000),
     Widget home = const MosixSettingsTheme(child: AppearanceSettingsPage()),
   }) async {
-    tester.view.physicalSize = const Size(390, 1000);
+    tester.view.physicalSize = window;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -121,7 +130,8 @@ void main() {
             theme: light,
             darkTheme: dark,
             themeMode: mode,
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            locale: locale,
+            localizationsDelegates: appLocalizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: home,
           ),
@@ -131,7 +141,147 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+<<<<<<< HEAD
   testWidgets('a Mosix computer can go pure black in the dark', (tester) async {
+=======
+  Future<void> openTextAndMotion(
+    WidgetTester tester,
+    SharedPreferences prefs,
+  ) async {
+    await tester.pumpWidget(const SizedBox());
+    await openSettings(
+      tester,
+      prefs,
+      home: const SettingsPartPage(SettingsPart.text),
+    );
+  }
+
+  test('closing the desktop window quits by default and keeps the choice', () {
+    expect(
+      AppSettings.fromJson({}).desktopCloseBehavior,
+      DesktopCloseBehavior.quit,
+    );
+    expect(
+      AppSettings.fromJson({
+        'desktopCloseBehavior': 'unknown',
+      }).desktopCloseBehavior,
+      DesktopCloseBehavior.quit,
+    );
+    for (final choice in DesktopCloseBehavior.values) {
+      final settings = AppSettings().copyWith(desktopCloseBehavior: choice);
+      expect(
+        AppSettings.fromJson(settings.toJson()).desktopCloseBehavior,
+        choice,
+      );
+    }
+  });
+
+  test(
+    'old and unknown borderless title bar settings default to Now Playing',
+    () {
+      for (final json in [
+        <String, dynamic>{},
+        {'borderlessTitleBarAutoHide': 'future'},
+      ]) {
+        expect(
+          AppSettings.fromJson(json).borderlessTitleBarAutoHide,
+          BorderlessTitleBarAutoHide.nowPlaying,
+        );
+      }
+      for (final choice in BorderlessTitleBarAutoHide.values) {
+        final settings = AppSettings(borderlessTitleBarAutoHide: choice);
+        expect(
+          AppSettings.fromJson(
+            settings.toJson(),
+          ).copyWith(animationSpeed: 0.5).borderlessTitleBarAutoHide,
+          choice,
+        );
+      }
+    },
+  );
+
+  for (final mosix in [false, true]) {
+    testWidgets('desktop Appearance finds and saves title bar auto-hide '
+        '(Mosix: $mosix)', (tester) async {
+      debugDesktopPlatformOverride = true;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      SharedPreferences.setMockInitialValues({
+        kThemeStyleKey: mosix ? 'mosix' : 'material',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      await openSettings(
+        tester,
+        prefs,
+        locale: Locale(mosix ? 'id' : 'en'),
+        window: const Size(800, 600),
+        home: mosix
+            ? const MosixSettingsTheme(
+                child: MosixSettingsForm(child: AppearanceSettingsPage()),
+              )
+            : const AppearanceSettingsPage(
+                section: AppearanceSettingsSection.layout,
+              ),
+      );
+      final l10n = tester.element(find.byType(AppearanceSettingsPage)).l10n;
+      expect(l10n.localeName, mosix ? 'id' : 'en');
+      final entry = SettingsSearchCatalog(l10n).appearance.singleWhere(
+        (entry) => entry.matches(SettingsSearchQuery('auto hide title bar')),
+      );
+      expect(entry.targetLabel, l10n.desktopTitleBarAutoHide);
+      expect(
+        appearanceSectionFor(l10n, entry.targetLabel),
+        AppearanceSettingsSection.layout,
+      );
+      expect(find.textContaining(entry.title), findsOneWidget);
+      await tester.tap(find.text(l10n.desktopTitleBarNowPlaying));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.desktopTitleBarNever), findsOneWidget);
+      await tester.tap(find.text(l10n.desktopTitleBarAlways));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.desktopTitleBarAlways), findsOneWidget);
+      expect(
+        loadBootstrapSettings(prefs).borderlessTitleBarAutoHide,
+        BorderlessTitleBarAutoHide.always,
+      );
+      final close = SettingsSearchCatalog(l10n).appearance.singleWhere(
+        (entry) => entry.matches(SettingsSearchQuery('system tray')),
+      );
+      expect(close.title, l10n.desktopCloseBehavior);
+      expect(
+        appearanceSectionFor(l10n, close.targetLabel),
+        AppearanceSettingsSection.layout,
+      );
+      await tester.ensureVisible(find.text(l10n.updateQuitApp));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l10n.updateQuitApp));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(l10n.desktopCloseWhileActive));
+      await tester.pumpAndSettle();
+      expect(
+        loadBootstrapSettings(prefs).desktopCloseBehavior,
+        DesktopCloseBehavior.whileActive,
+      );
+      debugDesktopPlatformOverride = false;
+      expect(
+        SettingsSearchCatalog(
+          l10n,
+        ).appearance.any((entry) => entry.title == l10n.desktopCloseBehavior),
+        isFalse,
+      );
+      expect(
+        SettingsSearchCatalog(l10n).appearance.any(
+          (entry) => entry.title == l10n.desktopTitleBarAutoHide,
+        ),
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.desktop());
+  }
+
+  testWidgets('a Mosix computer can go pure black in the dark', (
+    tester,
+  ) async {
+>>>>>>> theirs
     debugDesktopPlatformOverride = true;
     addTearDown(() => debugDesktopPlatformOverride = null);
     SharedPreferences.setMockInitialValues({
@@ -230,7 +380,9 @@ void main() {
     return navigator;
   }
 
+  // The phone's caching of a sliding preview is Mosix's, tested below.
   for (final lowEnd in [false, true]) {
+<<<<<<< HEAD
     testWidgets(
       'the Material preview follows the device profile (low end $lowEnd)',
       (tester) async {
@@ -254,6 +406,24 @@ void main() {
       },
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
+=======
+    testWidgets('a TV keeps the Material preview (low end $lowEnd)', (
+      tester,
+    ) async {
+      debugAndroidTvOverride = true;
+      addTearDown(() => debugAndroidTvOverride = null);
+      await pushAppearance(tester, lowEnd: lowEnd);
+      final card = findAppIcon(Icons.play_circle_fill);
+      expect(card, findsOneWidget);
+      final preview = find.ancestor(
+        of: card,
+        matching: find.byType(SnapshotWidget),
+      );
+      expect(preview, findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('Mosix').hitTestable(), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+>>>>>>> theirs
   }
 
   testWidgets('the glass sample is cached only while Appearance slides', (
@@ -716,7 +886,13 @@ void main() {
         'neighbours ($style)', (tester) async {
       SharedPreferences.setMockInitialValues({kThemeStyleKey: style.name});
       final prefs = await SharedPreferences.getInstance();
-      await openSettings(tester, prefs);
+      await openSettings(
+        tester,
+        prefs,
+        home: style == AppThemeStyle.material
+            ? const SettingsPartPage(SettingsPart.theme)
+            : const MosixSettingsTheme(child: AppearanceSettingsPage()),
+      );
       Future<double> left(String title) async {
         final text = find.text(title);
         await tester.scrollUntilVisible(
@@ -746,15 +922,23 @@ void main() {
           );
         }
       }
+      if (style == AppThemeStyle.material) {
+        // Type and motion are a part of their own.
+        expect(await left('App Language'), styleRow);
+        expect(find.text('Use system font'), findsNothing);
+        await openTextAndMotion(tester, prefs);
+      }
       final neighbour = await left('Use system font');
       expect(styleRow, neighbour);
       expect(await left('Custom font'), neighbour);
-      expect(await left('App Language'), neighbour);
       if (style == AppThemeStyle.mosix) {
-        // History View is a row title over the same control as the theme.
-        expect(await left('History View'), neighbour);
+        expect(await left('App Language'), neighbour);
+      }
+      if (style == AppThemeStyle.mosix) {
+        // Library view is a row title over the same control as the theme.
+        expect(await left('Library view'), neighbour);
         final block = find.ancestor(
-          of: find.text('History View'),
+          of: find.text('Library view'),
           matching: find.byType(SettingsSearchTarget),
         );
         expect(
@@ -782,7 +966,11 @@ void main() {
           kUseDynamicColorKey: false,
         });
         final prefs = await SharedPreferences.getInstance();
-        await openSettings(tester, prefs);
+        // Material has the switch in its Text and motion part.
+        Future<void> open() => style == AppThemeStyle.material
+            ? openTextAndMotion(tester, prefs)
+            : openSettings(tester, prefs);
+        await open();
         final page = find.byType(AppearanceSettingsPage);
         final original = Theme.of(
           tester.element(page),
@@ -811,7 +999,7 @@ void main() {
           expect(overlay.textTheme.bodyLarge!.fontFamily, systemFamily);
         }
         await tester.pumpWidget(const SizedBox());
-        await openSettings(tester, prefs);
+        await open();
         expect(
           Theme.of(tester.element(page)).textTheme.bodyLarge!.fontFamily,
           systemFamily,

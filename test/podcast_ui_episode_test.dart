@@ -21,6 +21,7 @@ import 'package:mosix/widgets/track_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_settings.dart';
+import 'support/menu_flow.dart' show backButton, openSurfaces;
 import 'support/tooltip_finder.dart';
 
 const _feedUrl = 'https://example.com/feeds/show.xml';
@@ -75,6 +76,20 @@ PodcastEpisodeView _view(
   );
 }
 
+/// The last saved episode stays off screen until the queue needs it.
+class _ObservedEntry extends PodcastDownloadEntry {
+  const _ObservedEntry({required super.view, required this.onRead})
+    : super(downloading: false);
+
+  final VoidCallback onRead;
+
+  @override
+  PodcastEpisodeView get view {
+    onRead();
+    return super.view;
+  }
+}
+
 class _Actions extends PodcastActions {
   _Actions(super.ref);
 
@@ -84,8 +99,11 @@ class _Actions extends PodcastActions {
   final removed = <String>[];
 
   @override
-  Future<void> markPlayed(PodcastEpisode episode, bool played) async =>
-      this.played.add((episode.id, played));
+  Future<void> markPlayed(
+    PodcastEpisode episode,
+    bool played, {
+    bool movePlayer = true,
+  }) async => this.played.add((episode.id, played));
 
   @override
   Future<void> download(PodcastEpisode episode) async =>
@@ -280,11 +298,13 @@ void main() {
       testWidgets('the row menu queues, marks and downloads', (tester) async {
         final world = _World(latest: [_view(1), _view(2, finished: true)]);
         await _pump(tester, world, mosix: mosix);
+        // A Material phone's menu gives its buttons short names.
+        final queue = mosix ? 'Add to queue' : 'Queue';
 
         await _menuOf(tester, 'Episode 1');
         for (final label in [
           'Play next',
-          'Add to queue',
+          queue,
           'Mark as played',
           'Download',
           'Share episode link',
@@ -308,7 +328,7 @@ void main() {
         expect(find.text('Playing next'), findsOneWidget);
 
         await _menuOf(tester, 'Episode 1');
-        await tester.tap(find.text('Add to queue'));
+        await tester.tap(find.text(queue));
         await _settle(tester);
         expect(world.controller.queued, [_episode(1).id]);
 
@@ -332,8 +352,25 @@ void main() {
 
         await _menuOf(tester, 'Episode 1');
         expect(find.text('Show in File Manager'), findsNothing);
+        if (!mosix) {
+          // The details are a page of the menu's sheet, the question its card.
+          await tester.tap(find.text('Episode details'));
+          await _settle(tester);
+          expect(openSurfaces(), 1);
+          await tester.tap(backButton());
+          await _settle(tester);
+          await tester.tap(find.text('Remove download'));
+          await _settle(tester);
+          expect(openSurfaces(), 1);
+          await tester.tap(find.text('Cancel'));
+          await _settle(tester);
+        }
         await tester.tap(find.text('Remove download'));
         await _settle(tester);
+        expect(world.actions?.removed ?? const [], isEmpty);
+        await tester.tap(find.text('Remove').last);
+        await _settle(tester);
+        expect(openSurfaces(), 0);
         expect(world.actions!.removed, [_episode(1).id]);
 
         await tester.tap(findByTooltip('Downloaded'));
@@ -482,6 +519,61 @@ void main() {
         await tester.tap(find.text('Remove').last);
         await _settle(tester);
         expect(world.actions!.removed, [saved.id]);
+      });
+
+      testWidgets('the downloads page marks and pauses the current episode', (
+        tester,
+      ) async {
+        final world = _World(
+          current: _episode(2).id,
+          entries: [
+            PodcastDownloadEntry(view: _view(1), downloading: false),
+            PodcastDownloadEntry(view: _view(2), downloading: false),
+          ],
+        );
+        await _pump(
+          tester,
+          world,
+          mosix: mosix,
+          home: const PodcastDownloadsScreen(),
+        );
+        final cards = tester.widgetList<TrackCard>(find.byType(TrackCard));
+        expect([for (final card in cards) card.isCurrent], [false, true]);
+        await tester.tap(find.text('Episode 2'));
+        await _settle(tester);
+        expect(world.controller.toggles, [true]);
+        expect(world.player?.plays ?? const [], isEmpty);
+        await tester.tap(find.text('Episode 1'));
+        expect(world.player!.plays.single.$2, 0);
+      });
+
+      testWidgets('download rows share one queue built at first play', (
+        tester,
+      ) async {
+        var reads = 0;
+        final saved = [for (var i = 1; i <= 100; i++) _view(i)];
+        final world = _World(
+          entries: [
+            PodcastDownloadEntry(view: _view(101), downloading: true),
+            for (final view in saved.take(99))
+              PodcastDownloadEntry(view: view, downloading: false),
+            _ObservedEntry(view: saved.last, onRead: () => reads++),
+          ],
+        );
+        await _pump(
+          tester,
+          world,
+          mosix: mosix,
+          home: const PodcastDownloadsScreen(),
+        );
+        expect(find.text('Episode 100'), findsNothing);
+        expect(reads, 0);
+        await tester.tap(find.text('Episode 2'));
+        await tester.tap(find.text('Episode 1'));
+        final ids = [for (final view in saved) view.id];
+        expect(world.player!.plays.map((play) => play.$1), [ids, ids]);
+        expect(world.player!.plays.map((play) => play.$2), [1, 0]);
+        expect(reads, 1);
       });
 
       testWidgets('an empty downloads page says how to fill it', (

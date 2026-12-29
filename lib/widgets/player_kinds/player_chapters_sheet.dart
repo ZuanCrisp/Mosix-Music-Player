@@ -9,6 +9,7 @@ import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart'
     show DesktopSheetChoiceRow;
 import 'package:mosix/widgets/player_kinds/player_kind_state.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/sheet_choice_settle.dart';
 
 /// [chapter]'s title, or "Chapter n" when it has none.
 String playerChapterTitle(
@@ -28,7 +29,8 @@ Future<void> showPlayerChaptersSheet(BuildContext context) =>
       title: context.l10n.playerChapters,
       builder: (sheetContext, controller) => PlayerChaptersList(
         controller: controller,
-        onJumped: () => Navigator.of(sheetContext).maybePop(),
+        // As a page of a menu too it closes the whole sheet.
+        onJumped: () => Navigator.of(sheetContext).pop(),
         // A computer's rows line up with the panel's title.
         padding: sheetContext.isMosix && isDesktopPlatform
             ? const EdgeInsets.fromLTRB(24, 0, 24, 16)
@@ -37,7 +39,7 @@ Future<void> showPlayerChaptersSheet(BuildContext context) =>
     );
 
 /// The chapter list of the sheet, also the desktop Now Playing side panel.
-class PlayerChaptersList extends ConsumerWidget {
+class PlayerChaptersList extends ConsumerStatefulWidget {
   const PlayerChaptersList({
     super.key,
     this.controller,
@@ -52,9 +54,34 @@ class PlayerChaptersList extends ConsumerWidget {
   final EdgeInsetsGeometry padding;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PlayerChaptersList> createState() => _PlayerChaptersListState();
+}
+
+class _PlayerChaptersListState extends ConsumerState<PlayerChaptersList>
+    with SingleTickerProviderStateMixin, SheetChoiceSettle {
+  /// The chapter tapped, checked until playback reports a chapter.
+  int? _chosen;
+
+  /// Jumps to [index]. In Material its check moves at once and the sheet
+  /// closes once it has settled and playback has moved.
+  void _jump(int index) {
+    if (choiceSettling) return;
+    final skip = ref.read(musicPlayerControllerProvider).skipToChapter(index);
+    settleThen(() async {
+      await skip;
+      if (mounted) widget.onJumped?.call();
+    }, show: () => _chosen = index);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final padding = widget.padding;
     final chapters = ref.watch(playerChaptersProvider);
-    final current = ref.watch(playerChapterIndexProvider);
+    ref.listen(playerChapterIndexProvider, (_, _) {
+      if (_chosen != null) setState(() => _chosen = null);
+    });
+    final current = _chosen ?? ref.watch(playerChapterIndexProvider);
     final l10n = context.l10n;
     if (context.isMosix && isDesktopPlatform) {
       // A computer lists chapters as small rows: title, time, a check.
@@ -79,12 +106,7 @@ class PlayerChaptersList extends ConsumerWidget {
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
-            onTap: () async {
-              await ref
-                  .read(musicPlayerControllerProvider)
-                  .skipToChapter(index);
-              onJumped?.call();
-            },
+            onTap: () => _jump(index),
           );
         },
       );
@@ -107,12 +129,7 @@ class PlayerChaptersList extends ConsumerWidget {
               selected: playing,
               trailing: SettingsChoiceMark(selected: playing),
               showDivider: index < chapters.length - 1,
-              onTap: () async {
-                await ref
-                    .read(musicPlayerControllerProvider)
-                    .skipToChapter(index);
-                onJumped?.call();
-              },
+              onTap: () => _jump(index),
             );
           },
         ),

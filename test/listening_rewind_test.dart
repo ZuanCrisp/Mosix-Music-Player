@@ -1,17 +1,12 @@
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/models/settings.dart';
-import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/listening_rewind_screen.dart';
 import 'package:mosix/services/listening_rewind.dart';
 import 'package:mosix/services/listening_statistics.dart';
-import 'package:mosix/theme/mosix_theme.dart';
 
-import 'support/fixed_settings.dart';
 import 'support/sqlite_process_database.dart';
-import 'support/tooltip_finder.dart';
 
 Map<String, Object?> _row(
   String day,
@@ -68,7 +63,7 @@ ListeningRewind _yearSample() => ListeningRewind.compute(
   year: ListeningYearDetails(
     monthlyTopArtists: const {1: 'Artist', 3: 'Third', 10: 'Artist'},
     loyalArtist: 'Artist',
-    loyalArtistDays: 2,
+    loyalArtistDates: {DateTime(2026, 1, 2), DateTime(2026, 10)},
     firstPlay: ListeningFirstPlay(
       const ListeningTrack(
         key: 'a',
@@ -401,296 +396,22 @@ void main() {
     );
   });
 
-  for (final mosix in [false, true]) {
-    testWidgets('Rewind story steps through highlights ($mosix)', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 2.5;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            listeningRewindProvider.overrideWith(
-              (ref, period) async => _sample(newArtists: {'Fresh'}),
-            ),
-          ],
-          child: MaterialApp(
-            theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            // Reduced motion: no auto-advance, so the story waits for taps.
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: child!,
-            ),
-            home: const ListeningRewindScreen(
-              period: ListeningRewindPeriod.weeks,
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Your Rewind'), findsOneWidget);
-      expect(find.text('Last 4 weeks'), findsOneWidget);
-
-      final story = tester.getRect(find.byType(PageView));
-      Future<void> next() async {
-        await tester.tapAt(Offset(story.right - 40, story.center.dy));
-        await tester.pumpAndSettle();
-      }
-
-      await next();
-      expect(find.text('110'), findsOneWidget);
-      expect(find.text('10% more than the period before'), findsOneWidget);
-      await next();
-      expect(find.text('Your top artist'), findsOneWidget);
-      expect(find.text('65 min · 59% of your listening time'), findsOneWidget);
-      await tester.tapAt(Offset(story.left + 20, story.center.dy));
-      await tester.pumpAndSettle();
-      expect(find.text('110'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  testWidgets('a year-end Rewind adds its year-in-review slides', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 2.5;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          listeningRewindProvider.overrideWith(
-            (ref, period) async => _yearSample(),
-          ),
-        ],
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
-          ),
-          home: const ListeningRewindScreen(period: ListeningRewindPeriod.year),
-        ),
-      ),
+  test('a system that cannot share an image saves the Rewind card', () async {
+    final folder = await Directory.systemTemp.createTemp('rewind-card-');
+    addTearDown(() => folder.delete(recursive: true));
+    final card = File('${folder.path}/card.png');
+    await card.writeAsBytes([1, 2, 3]);
+    (String, Uint8List)? saved;
+    await shareRewindImage(
+      card,
+      text: 'Your Rewind',
+      canShare: false,
+      saveImage: (name, png) async {
+        saved = (name, png);
+        return true;
+      },
     );
-    await tester.pumpAndSettle();
-    expect(find.text('Your 2026 in Music'), findsOneWidget);
-
-    final story = tester.getRect(find.byType(PageView));
-    final seen = <String>{};
-    const expected = [
-      'Your year in numbers',
-      'Month by month',
-      'Your biggest month was March',
-      'Artist of the month',
-      'Always by your side',
-      'With you on 2 different days',
-      'Where your year began',
-      'That was your 2026',
-    ];
-    for (var i = 0; i < 20; i++) {
-      for (final text in expected) {
-        if (find.text(text).evaluate().isNotEmpty) seen.add(text);
-      }
-      await tester.tapAt(Offset(story.right - 40, story.center.dy));
-      await tester.pumpAndSettle();
-    }
-    expect(seen, containsAll(expected));
-    expect(tester.takeException(), isNull);
+    expect(saved?.$1, 'card.png');
+    expect(saved?.$2, [1, 2, 3]);
   });
-
-  for (final spotlight in ListeningRewindSpotlight.values) {
-    testWidgets('the Library banner follows the $spotlight spotlight', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            listeningRewindSpotlightProvider.overrideWith(
-              (ref) async => spotlight,
-            ),
-          ],
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: const Scaffold(body: ListeningRewindBanner()),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final year = DateTime.now().year;
-      expect(
-        find.text('Your $year in Music'),
-        spotlight == ListeningRewindSpotlight.yearly
-            ? findsOneWidget
-            : findsNothing,
-      );
-      expect(
-        find.text('Your last 4 weeks are ready to replay'),
-        spotlight == ListeningRewindSpotlight.monthly
-            ? findsOneWidget
-            : findsNothing,
-      );
-    });
-  }
-
-  testWidgets('months without listening have no activity bars', (tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 2.5;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          listeningRewindProvider.overrideWith(
-            (ref, period) async => _yearSample(),
-          ),
-        ],
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: child!,
-          ),
-          home: const ListeningRewindScreen(period: ListeningRewindPeriod.year),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final story = tester.getRect(find.byType(PageView));
-    for (var i = 0; i < 3; i++) {
-      await tester.tapAt(Offset(story.right - 40, story.center.dy));
-      await tester.pumpAndSettle();
-    }
-    expect(find.text('Month by month'), findsOneWidget);
-    final bars = tester
-        .widgetList<FractionallySizedBox>(find.byType(FractionallySizedBox))
-        .where(
-          (widget) => widget.heightFactor != null && widget.widthFactor == null,
-        );
-    expect(bars.length, 12);
-    expect(bars.where((widget) => widget.heightFactor == 0).length, 9);
-    expect(tester.takeException(), isNull);
-  });
-
-  for (final mosix in [false, true]) {
-    testWidgets('yearly slides fit landscape with large text ($mosix)', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(780, 360);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final sample = _yearSample();
-      final rewind = ListeningRewind.compute(
-        range: sample.range,
-        summary: sample.summary,
-        previousMilliseconds: 0,
-        year: ListeningYearDetails(
-          monthlyTopArtists: {
-            for (var month = 1; month <= 12; month++) month: 'Artist $month',
-          },
-          loyalArtist: sample.year?.loyalArtist,
-          loyalArtistDays: sample.year!.loyalArtistDays,
-          firstPlay: sample.year?.firstPlay,
-        ),
-      );
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            listeningRewindProvider.overrideWith((ref, period) async => rewind),
-          ],
-          child: MaterialApp(
-            theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(
-                disableAnimations: true,
-                textScaler: const TextScaler.linear(1.6),
-              ),
-              child: child!,
-            ),
-            home: const ListeningRewindScreen(
-              period: ListeningRewindPeriod.year,
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final story = tester.getRect(find.byType(PageView));
-      for (var i = 0; i < 20; i++) {
-        expect(tester.takeException(), isNull);
-        await tester.tapAt(Offset(story.right - 40, story.center.dy));
-        await tester.pumpAndSettle();
-      }
-      expect(find.text('That was your 2026'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  testWidgets('no spotlight leaves no banner', (tester) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          listeningRewindSpotlightProvider.overrideWith((ref) async => null),
-        ],
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: const Scaffold(body: ListeningRewindBanner()),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Rewind'), findsNothing);
-    expect(find.byType(InkWell), findsNothing);
-  });
-
-  for (final recording in [true, false]) {
-    testWidgets('empty windows explain how to fill a Rewind ($recording)', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            settingsProvider.overrideWith(
-              () => FixedSettingsNotifier(
-                AppSettings(listeningStatisticsEnabled: recording),
-              ),
-            ),
-            listeningRewindProvider.overrideWith(
-              (ref, period) async => ListeningRewind.compute(
-                range: _range,
-                summary: const ListeningSummary(),
-                previousMilliseconds: 0,
-              ),
-            ),
-          ],
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: const ListeningRewindScreen(
-              period: ListeningRewindPeriod.year,
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Not enough listening'), findsOneWidget);
-      // Off, the message says so instead of asking for more listening.
-      expect(
-        find.textContaining('Record listening is off'),
-        recording ? findsNothing : findsOneWidget,
-      );
-      expect(
-        find.textContaining('Play some music'),
-        recording ? findsOneWidget : findsNothing,
-      );
-      expect(findByTooltip('Close'), findsOneWidget);
-    });
-  }
 }

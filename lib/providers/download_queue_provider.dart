@@ -23,6 +23,8 @@ import 'package:mosix/providers/player_motion_artwork_provider.dart';
 import 'package:mosix/providers/download_verification_retry_guard.dart';
 import 'package:mosix/providers/download_queue_state.dart';
 import 'package:mosix/providers/download_queue_policy.dart';
+import 'package:mosix/providers/download_run_songs.dart';
+import 'package:mosix/services/app_actions.dart';
 import 'package:mosix/services/download_queue_persistence.dart';
 import 'package:mosix/providers/download_progress.dart';
 import 'package:mosix/services/download_file_finalizer.dart';
@@ -53,12 +55,14 @@ import 'package:mosix/services/hires_check_service.dart';
 import 'package:mosix/services/replaygain_service.dart';
 import 'package:mosix/services/album_replaygain_readiness.dart';
 import 'package:mosix/services/notification_service.dart';
+import 'package:mosix/services/outside/notice.dart';
 import 'package:mosix/services/verification_notification.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/desktop_folders.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/file_access.dart';
 import 'package:mosix/utils/saf_display_path.dart';
+import 'package:mosix/utils/service_track_link.dart';
 import 'package:mosix/utils/string_utils.dart';
 import 'package:mosix/utils/audio_format_utils.dart';
 import 'package:mosix/utils/audio_conversion_utils.dart';
@@ -68,7 +72,9 @@ import 'package:mosix/controllers/extension_auth_launcher.dart';
 import 'package:mosix/utils/download_error_type.dart';
 import 'package:mosix/utils/lyrics_metadata_helper.dart';
 import 'package:mosix/utils/progress_stream_poller.dart';
+import 'package:mosix/utils/user_facing_error.dart' show isRateLimitMessage;
 
+import 'package:mosix/providers/deleted_library_files.dart';
 import 'package:mosix/providers/download_history_provider.dart';
 import 'package:mosix/services/native_download_history.dart';
 import 'package:mosix/services/native_download_worker_monitor.dart';
@@ -104,8 +110,8 @@ part 'download_queue_provider_reorganize.dart';
 final _log = AppLogger('DownloadQueue');
 
 final _invalidFolderChars = RegExp(r'[<>:"/\\|?*]');
-final _trimDotsAndSpacesRegex = RegExp(r'^[. ]+|[. ]+$');
-final _trimUnderscoresAndSpacesRegex = RegExp(r'^[_ ]+|[_ ]+$');
+// One set, so trimming one character cannot leave "." or ".." behind.
+final _trimNameEdgesRegex = RegExp(r'^[._ ]+|[._ ]+$');
 final _multiWhitespaceRegex = RegExp(r'\s+');
 final _multiUnderscoreRegex = RegExp(r'_+');
 
@@ -182,6 +188,15 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
   int _totalQueuedAtStart = 0;
   int _completedInSession = 0;
   int _failedInSession = 0;
+  final _runSongs = DownloadRunSongs();
+
+  /// What the run has finished so far, kept until the next one starts.
+  ({int completed, int failed}) runResults() =>
+      (completed: _completedInSession, failed: _failedInSession);
+
+  /// At most [limit] songs of the run around the ones coming in.
+  List<RunSong> runSongs({required int limit}) =>
+      _runSongs.around(state.items, limit: limit);
   int _queueItemSequence = 0;
   bool _isLoaded = false;
   Completer<void> _queueRestored = Completer<void>();
@@ -261,7 +276,11 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
       }
     });
 
+    AppActionService.instance.onDownloads = _controlFromSystem;
     ref.onDispose(() {
+      if (AppActionService.instance.onDownloads == _controlFromSystem) {
+        AppActionService.instance.onDownloads = null;
+      }
       if (!_queueRestored.isCompleted) _queueRestored.complete();
       _verificationWaitCoordinator.cancelAll();
       _rateLimitBackoff.cancelAll();
@@ -508,23 +527,19 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
 
     // Keep unavailable selections until execution, when extensions are ready
     // and we know the current Auto Fallback settings.
-    return ref
-            .read(extensionProvider)
-            .queuedDownloadService(
-              normalized,
-              autoFallback: false,
-              fallbackIds: null,
-            ) ??
+    return ref.read(extensionProvider).activeDownloadService(normalized) ??
         normalized;
   }
 
-  String? _availableQueuedService(String service) {
+  ({String service, String quality})? _queuedDownload(DownloadItem item) {
     return ref
         .read(extensionProvider)
-        .queuedDownloadService(
-          service,
+        .queuedDownloadSelection(
+          item.service,
           autoFallback: state.autoFallback,
           fallbackIds: ref.read(settingsProvider).downloadFallbackExtensionIds,
+          savedQuality: state.audioQuality,
+          qualityOverride: item.qualityOverride,
         );
   }
 
@@ -644,6 +659,9 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
       totalDiscs: track.totalDiscs ?? 0,
       releaseDate: track.releaseDate ?? '',
       itemId: item.id,
+      downloadAction: item.operationSeed == null
+          ? null
+          : '${item.createdAt.millisecondsSinceEpoch}.${item.operationSeed}',
       durationMs: track.duration * 1000,
       source: track.source ?? '',
       genre: genre ?? track.genre ?? '',
@@ -682,6 +700,19 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
               .maxConcurrentDownloads ??
           3,
     );
+  }
+
+  static final _operationRandom = Random.secure();
+
+  String? _newOperationSeed() {
+    try {
+      return List.generate(
+        16,
+        (_) => _operationRandom.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+    } on UnsupportedError {
+      return null;
+    }
   }
 
   String _newQueueItemId(Track track, {Set<String>? takenIds}) {
@@ -768,6 +799,7 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
     final id = _newQueueItemId(track, takenIds: takenIds);
     final item = DownloadItem(
       id: id,
+      operationSeed: _newOperationSeed(),
       track: queuedDownloadTrack(track),
       service: _normalizeQueuedService(service),
       createdAt: DateTime.now(),
@@ -790,23 +822,35 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
 
   /// Enqueues a selection without album-batch normalization or naming rules.
   /// Equivalent to separate [addToQueue] calls, with one queue publication.
-  void addIndividualTracksToQueue(List<Track> tracks, String service) {
+  /// [replacesMissingFiles] holds the gone file of each track, in order.
+  void addIndividualTracksToQueue(
+    List<Track> tracks,
+    String service, {
+    String? qualityOverride,
+    List<String> replacesMissingFiles = const [],
+  }) {
     if (tracks.isEmpty) return;
     final settings = ref.read(settingsProvider);
     final normalizedService = _normalizeQueuedService(service);
     final takenIds = state.items.map((item) => item.id).toSet();
     final newItems = <DownloadItem>[];
-    for (final track in tracks) {
+    for (final (index, track) in tracks.indexed) {
       final id = _newQueueItemId(track, takenIds: takenIds);
       takenIds.add(id);
+      final replaced = replacesMissingFiles.elementAtOrNull(index) ?? '';
       newItems.add(
         DownloadItem(
           id: id,
+          operationSeed: _newOperationSeed(),
           track: queuedDownloadTrack(track),
           service: normalizedService,
           createdAt: DateTime.now(),
-          preserveQualityVariant: settings.allowQualityVariants,
+          qualityOverride: qualityOverride,
+          // A song that lost its file has nothing to stand beside.
+          preserveQualityVariant:
+              replaced.isEmpty && settings.allowQualityVariants,
           networkDownloadFolder: settings.networkDownloadFolder,
+          replacesMissingFile: replaced,
         ),
       );
     }
@@ -869,6 +913,7 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
         newItems.add(
           DownloadItem(
             id: id,
+            operationSeed: _newOperationSeed(),
             track: queuedDownloadTrack(track),
             service: normalizedService ??= _normalizeQueuedService(service),
             createdAt: DateTime.now(),
@@ -939,6 +984,7 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
     if (status == DownloadStatus.completed &&
         current.status != DownloadStatus.completed) {
       _translateLyricsOf(next);
+      unawaited(_dropReplacedEntries(next.replacesMissingFile));
       final settings = ref.read(settingsProvider);
       final path = next.filePath;
       if (Platform.isAndroid &&
@@ -969,6 +1015,19 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
         status == DownloadStatus.failed ||
         status == DownloadStatus.skipped) {
       _saveQueueToStorage();
+    }
+  }
+
+  /// The new file has its own entry, so the one of the gone [path] would be a
+  /// dead second. It stays when the file is back or cannot be asked about.
+  Future<void> _dropReplacedEntries(String path) async {
+    if (path.isEmpty) return;
+    try {
+      if ((await fileExistenceByPath([path]))[path] != false) return;
+      if (!ref.mounted) return;
+      await removeDeletedLibraryFileEntries(ref.container, [path]);
+    } catch (error) {
+      _log.w('Could not remove the entry of a replaced file: $error');
     }
   }
 
@@ -1016,6 +1075,9 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
       errorType: errorType,
     );
     _failedInSession++;
+    if (state.lookup.byItemId[id]?.track case final track?) {
+      _runSongs.end(id, track, failed: true);
+    }
   }
 
   /// Fails requests that have not started when shared queue setup cannot
@@ -1304,12 +1366,61 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
         PlatformBridge.resumeNativeDownloadWorker().catchError((_) {});
       }
       state = state.copyWith(isPaused: false);
+      _pausedFromSystem = false;
       _persistUserPausedQueue(false);
       _log.i('Queue resumed');
       if (state.queuedCount > 0 && !state.isProcessing) {
         Future.microtask(() => _processQueue());
       }
     }
+  }
+
+  /// Set while the queue waits because of a Pause outside the app, where
+  /// Resume has to stay within reach.
+  bool _pausedFromSystem = false;
+
+  bool _controlFromSystem(DownloadControl control) {
+    switch (control) {
+      case DownloadControl.pause:
+        if (!state.isProcessing || state.isPaused) return state.isPaused;
+        _pausedFromSystem = true;
+        pauseQueue();
+        return true;
+      case DownloadControl.resume:
+        if (state.queuedCount == 0) return false;
+        resumeQueue();
+        return true;
+      case DownloadControl.cancel:
+        return cancelQueue();
+    }
+  }
+
+  /// Stops every running and queued download. The songs stay in the list,
+  /// where each can be tried again. Returns false when there was none.
+  bool cancelQueue() {
+    final ids = [
+      for (final item in state.items)
+        if (item.status == DownloadStatus.queued ||
+            item.status == DownloadStatus.downloading ||
+            item.status == DownloadStatus.finalizing)
+          item.id,
+    ];
+    if (ids.isEmpty) return false;
+    for (final id in ids) {
+      _verificationWaitCoordinator.cancelItem(id);
+      _rateLimitBackoff.cancelItem(id);
+      cancelItem(id);
+    }
+    if (_hasActiveAndroidNativeWorker) {
+      PlatformBridge.cancelNativeDownloadWorker().catchError((_) {});
+    }
+    if (state.isPaused) {
+      state = state.copyWith(isPaused: false);
+      _pausedFromSystem = false;
+      _persistUserPausedQueue(false);
+    }
+    _notificationService.cancelDownloadNotification();
+    return true;
   }
 
   void togglePause() {
@@ -1536,7 +1647,6 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
     state = state.withoutItem(id);
     _saveQueueToStorage();
 
-    // Clean stale album RG entries when a track is removed from the queue.
     // Only purge for items that were NOT completed: completed items' RG data
     // must survive removal because album gain is computed after the last track
     // finishes, by which time earlier completed tracks have been removed.
@@ -1617,12 +1727,10 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
 
       for (final item in failedItems) {
         final track = item.track;
-        final spotifyUrl = track.id.startsWith('deezer:')
-            ? 'https://www.deezer.com/track/${track.id.substring(7)}'
-            : 'https://open.spotify.com/track/${track.id}';
+        final url = serviceTrackLinkFor(track)?.webUrl ?? '';
         final error = item.error ?? 'Unknown error';
         buffer.writeln(
-          '[$timeStr] ${track.name} - ${track.artistName} | $spotifyUrl | $error',
+          '[$timeStr] ${track.name} - ${track.artistName} | $url | $error',
         );
       }
 
@@ -1646,9 +1754,7 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
     if (isExtensionVerificationRequired(errorMsg)) {
       return DownloadErrorType.verificationRequired;
     }
-    if (errorMsg.contains('429') ||
-        lowerMsg.contains('rate limit') ||
-        lowerMsg.contains('too many requests')) {
+    if (isRateLimitMessage(errorMsg)) {
       return DownloadErrorType.rateLimit;
     }
     if (lowerMsg.contains('not found') ||
@@ -1698,7 +1804,7 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
         if (Platform.isAndroid) {
           await PlatformBridge.stopDownloadService();
         } else if (Platform.isIOS) {
-          await PlatformBridge.endBackgroundDownloadTask();
+          await _notificationService.endIosDownloadWork(success: false);
         }
         await downloadKeepAwake.end();
       } catch (cleanupError, cleanupStack) {
@@ -1833,6 +1939,7 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
         .length;
     _completedInSession = 0;
     _failedInSession = 0;
+    _runSongs.reset();
 
     if (Platform.isAndroid && _totalQueuedAtStart > 0) {
       final firstItem = state.items.firstWhere(
@@ -1861,7 +1968,17 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
     }
 
     if (Platform.isIOS && _totalQueuedAtStart > 0) {
-      await PlatformBridge.beginBackgroundDownloadTask();
+      await _notificationService.beginIosDownloadWork(
+        count: _totalQueuedAtStart,
+        trackName: state.items
+            .firstWhere((item) => item.status == DownloadStatus.queued)
+            .track
+            .name,
+        songs: _runSongs.changed(
+          state.items,
+          limit: NotificationService.iosRunSongs,
+        ),
+      );
     }
 
     // Desktop: keep the computer from idle sleeping until the queue stops.
@@ -1935,7 +2052,7 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
         );
         failQueuedDownloads(error: downloadFolderAccessLostErrorMessage);
         state = state.copyWith(isProcessing: false);
-        await PlatformBridge.endBackgroundDownloadTask();
+        await _notificationService.endIosDownloadWork(success: false);
         return;
       }
     }
@@ -1962,7 +2079,11 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
 
     if (Platform.isAndroid) {
       try {
-        await PlatformBridge.stopDownloadService();
+        await PlatformBridge.stopDownloadService(
+          pausedSongs: stoppedWhilePaused && _pausedFromSystem
+              ? state.queuedCount
+              : 0,
+        );
         _log.d('Foreground service stopped');
       } catch (e) {
         _log.e('Failed to stop foreground service: $e');
@@ -1970,7 +2091,13 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
     }
 
     if (Platform.isIOS) {
-      await PlatformBridge.endBackgroundDownloadTask();
+      final waitsOutside =
+          stoppedWhilePaused &&
+          (_pausedFromSystem || _iosBackgroundExecutionExpired);
+      await _notificationService.endIosDownloadWork(
+        success: !stoppedWhilePaused,
+        pausedSongs: waitsOutside ? state.queuedCount : 0,
+      );
     }
 
     await downloadKeepAwake.end();
@@ -1999,6 +2126,8 @@ class DownloadQueueNotifier extends Notifier<DownloadQueueState> {
         await _notificationService.showQueueComplete(
           completedCount: _completedInSession,
           failedCount: _failedInSession,
+          done: _runSongs.done,
+          lost: _runSongs.lost,
         );
       } catch (error) {
         _log.w('Failed to show queue completion notification: $error');

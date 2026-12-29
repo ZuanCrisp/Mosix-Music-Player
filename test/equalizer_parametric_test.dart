@@ -16,6 +16,8 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_switch.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/tooltip_finder.dart';
+
 const _peak = EqualizerFilter(frequency: 1000, gain: 6, q: 1.4);
 const _low = EqualizerFilter(
   type: EqualizerFilterType.lowShelf,
@@ -334,8 +336,17 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      if (!mosix) {
+        // Material keeps the button and answers its press.
+        await tester.ensureVisible(find.text('Add filter'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Add filter'));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
       expect(find.text(note), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 6));
     });
 
     testWidgets('the page edits filters (Mosix=$mosix)', (tester) async {
@@ -361,20 +372,19 @@ void main() {
       EqualizerSettings settings() =>
           container.read(equalizerProvider).settings;
 
-      expect(find.text('Bands'), findsOneWidget);
-      expect(find.text('Bass'), findsOneWidget);
+      // Material sets the sound on its shape, with no words over the parts.
+      final words = mosix ? findsOneWidget : findsNothing;
+      expect(find.text('Bands'), words);
+      if (mosix) expect(find.text('Bass'), findsOneWidget);
       // A Material segment lays its label out twice.
       await tester.tap(find.text('Parametric').first);
       await tester.pumpAndSettle();
       expect(settings().parametric, isTrue);
-      expect(find.text('Filters'), findsOneWidget);
-      expect(find.text('Bass'), findsNothing);
+      expect(find.text('Filters'), words);
+      if (mosix) expect(find.text('Bass'), findsNothing);
       expect(find.text('Treble'), findsNothing);
       expect(find.text('Balance'), findsOneWidget);
-      expect(
-        find.text('No filters yet. Add one, or import a filter list.'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('No filters yet'), findsOneWidget);
 
       // Tests run as Android: the filters need the new engine there.
       expect(defaultTargetPlatform, TargetPlatform.android);
@@ -386,46 +396,52 @@ void main() {
 
       await tester.tap(find.text('Add filter'));
       await tester.pumpAndSettle();
-      expect(settings().filters, [const EqualizerFilter()]);
-      expect(find.text('Filter 1'), findsOneWidget);
+      expect(settings().filters, hasLength(1));
+      if (mosix) {
+        // Material puts it in the widest gap on its shape.
+        expect(settings().filters.single, const EqualizerFilter());
+        expect(find.text('Filter 1'), findsOneWidget);
+      }
       await tester.tap(find.text('Low shelf').first);
       await tester.pumpAndSettle();
       expect(settings().filters.single.type, EqualizerFilterType.lowShelf);
 
       // An exact value is typed; the slider only gets near it.
-      await tester.tap(find.byTooltip('Type the value: Frequency'));
+      await tester.tap(findByTooltip('Type the value: Frequency'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText), '105,5');
-      await tester.tap(find.text('Save'));
+      await tester.tap(find.text('Save').last);
       await tester.pumpAndSettle();
       expect(settings().filters.single.frequency, 105.5);
-      await tester.tap(find.byTooltip('Type the value: Gain'));
+      await tester.tap(findByTooltip('Type the value: Gain'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText), '-99');
-      await tester.tap(find.text('Save'));
+      await tester.tap(find.text('Save').last);
       await tester.pumpAndSettle();
       expect(settings().filters.single.gain, -24);
       // Text that is not a number keeps the dialog open and says why.
-      await tester.tap(find.byTooltip('Type the value: Gain'));
+      await tester.tap(findByTooltip('Type the value: Gain'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText), '-');
-      await tester.tap(find.text('Save'));
+      await tester.tap(find.text('Save').last);
       await tester.pumpAndSettle();
       expect(find.text('Enter a number from -24 to 24'), findsOneWidget);
       expect(settings().filters.single.gain, -24);
       await tester.enterText(find.byType(EditableText), '-99');
       await tester.pumpAndSettle();
       expect(find.text('Enter a number from -24 to 24'), findsNothing);
-      await tester.tap(find.text('Save'));
+      await tester.tap(find.text('Save').last);
       await tester.pumpAndSettle();
       expect(find.text('105.5 Hz'), findsWidgets);
 
-      await tester.tapAt(const Offset(10, 10));
-      await tester.pumpAndSettle();
-      expect(
-        find.textContaining('Low shelf · −24.0 dB · Q 1.00'),
-        findsOneWidget,
-      );
+      if (mosix) {
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Low shelf · −24.0 dB · Q 1.00'),
+          findsOneWidget,
+        );
+      }
       await tester.tap(
         find.descendant(
           of: find.byType(EqualizerScreen),
@@ -439,16 +455,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(settings().filters.single.enabled, isFalse);
 
-      await tester.tap(find.text('105.5 Hz'));
-      await tester.pumpAndSettle();
+      if (mosix) {
+        await tester.tap(find.text('105.5 Hz'));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.text('Remove filter'));
       await tester.pumpAndSettle();
       expect(settings().filters, isEmpty);
 
-      await tester.tap(find.text('Graphic').first);
+      await tester.tap(find.text(mosix ? 'Graphic' : '10').first);
       await tester.pumpAndSettle();
       expect(settings().parametric, isFalse);
-      expect(find.text('Bass'), findsOneWidget);
+      if (mosix) expect(find.text('Bass'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

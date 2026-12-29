@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +21,29 @@ import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart'
 import 'package:mosix/widgets/mosix_level_slider.dart';
 import 'package:mosix/widgets/settings_group.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// Keeps what a save dialog was asked to write.
+class _Saver extends FilePickerPlatform {
+  final saved = <String, String>{};
+
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    String? dialogTitle,
+    String? initialDirectory,
+    @Deprecated('Unused here') List<String>? allowedExtensions,
+    dynamic Function(FilePickerStatus)? onFileSaving,
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async {
+    saved[fileName] = utf8.decode(bytes);
+    return Uri.file('/saved/$fileName');
+  }
+}
 
 Future<ProviderContainer> _pump(
   WidgetTester tester, {
@@ -75,6 +102,84 @@ void main() {
     expect(container.read(equalizerProvider).settings.enabled, isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  for (final desktop in [false, true]) {
+    testWidgets(
+      'tone and compressor sliders keep their steps (desktop=$desktop)',
+      (tester) async {
+        final container = await _pump(tester, mosix: true, desktop: desktop);
+        final notifier = container.read(equalizerProvider.notifier);
+        notifier.update(const EqualizerSettings(compressor: true));
+        await tester.pumpAndSettle();
+        final sliders = {
+          for (final slider in tester.widgetList<MosixLevelSlider>(
+            find.byType(MosixLevelSlider),
+          ))
+            if (!slider.vertical) slider.semanticLabel: slider,
+        };
+        for (final (title, min, max, step) in [
+          ('Preamp', -24, 12, 0.5),
+          ('Bass', -12, 12, 0.5),
+          ('Treble', -12, 12, 0.5),
+          ('Balance', -100, 100, 1),
+          ('Threshold', -60, 0, 0.5),
+          ('Ratio', 1, 20, 0.5),
+          ('Attack', 1, 100, 1),
+          ('Release', 20, 1000, 10),
+        ]) {
+          final slider = sliders[title]!;
+          expect(
+            (slider.min, slider.max, slider.step),
+            (min, max, step),
+            reason: title,
+          );
+        }
+        sliders['Balance']!.onChanged!(31.6);
+        sliders['Release']!.onChanged!(166);
+        sliders['Ratio']!.onChanged!(2.4);
+        await tester.pumpAndSettle();
+        final settings = container.read(equalizerProvider).settings;
+        expect(settings.balance, 0.32);
+        expect(settings.release, 170);
+        expect(settings.ratio, 2.5);
+        notifier.update(const EqualizerSettings(parametric: true));
+        await tester.pumpAndSettle();
+        expect(find.text('Bass'), findsNothing);
+        expect(find.text('Treble'), findsNothing);
+        expect(find.text('Release'), findsNothing);
+      },
+    );
+  }
+
+  testWidgets('a computer saves an exported preset as a file', (tester) async {
+    final saver = _Saver();
+    final original = FilePickerPlatform.instance;
+    FilePickerPlatform.instance = saver;
+    addTearDown(() => FilePickerPlatform.instance = original);
+    await _pump(tester, mosix: true, desktop: true);
+    await tester.tap(find.text('Flat').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Share preset'));
+    await tester.pumpAndSettle();
+    expect(saver.saved.keys, ['mosix-equalizer.json']);
+    expect(saver.saved.values.single, contains('Flat'));
+  });
+
+  for (final mosix in [false, true]) {
+    testWidgets('unreadable settings are told in the app language '
+        '(mosix: $mosix)', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        EqualizerController.storageKey: '{',
+      });
+      final container = await _pump(tester, mosix: mosix, desktop: mosix);
+      expect(
+        container.read(equalizerProvider).error,
+        EqualizerStorageError.read,
+      );
+      final l10n = tester.element(find.byType(EqualizerScreen)).l10n;
+      expect(find.text(l10n.equalizerReadFailed), findsOneWidget);
+    });
+  }
 
   testWidgets('Mosix on a computer picks a preset from the pop-up', (
     tester,
@@ -143,11 +248,11 @@ void main() {
     );
     expect(pencils, findsNWidgets(3));
     expect(tester.getSize(pencils.first), const Size(22, 22));
-    final buttons = find.byType(DesktopPushButton);
-    expect(buttons, findsNWidgets(2));
-    expect(tester.widget<DesktopPushButton>(buttons.first).destructive, isTrue);
-    expect(tester.widget<DesktopPushButton>(buttons.last).accent, isTrue);
-    await tester.tap(buttons.last);
+    final remove = find.widgetWithText(DesktopPushButton, 'Remove filter');
+    final done = find.widgetWithText(DesktopPushButton, 'Done');
+    expect(tester.widget<DesktopPushButton>(remove).destructive, isTrue);
+    expect(tester.widget<DesktopPushButton>(done).accent, isTrue);
+    await tester.tap(done);
     await tester.pumpAndSettle();
     expect(find.byType(DesktopSlider), findsNothing);
     expect(container.read(equalizerProvider).settings.filters, hasLength(1));

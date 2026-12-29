@@ -1,25 +1,45 @@
+import 'dart:async' show scheduleMicrotask;
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart'
-    show ValueListenable, listEquals, setEquals;
+    show ValueListenable, listEquals, setEquals, visibleForTesting;
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
+import 'package:mosix/controllers/catalog_track_selection.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/album_track_time.dart';
+import 'package:mosix/models/unified_library_item.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
+import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/audio_quality_badge_policy.dart';
+import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_icon.dart';
+import 'package:mosix/widgets/app_icon_button.dart';
+import 'package:mosix/widgets/collection_hero/collection_link.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
+import 'package:mosix/widgets/desktop/desktop_list_cursor.dart';
 import 'package:mosix/widgets/desktop/desktop_row_ink.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
 import 'package:mosix/widgets/desktop/desktop_table_columns.dart';
+import 'package:mosix/widgets/desktop/list_tab_stop.dart';
+import 'package:mosix/widgets/desktop/row_action_reveal.dart';
+import 'package:mosix/widgets/desktop/song_drag.dart';
+import 'package:mosix/widgets/desktop/track_table_stage.dart';
+import 'package:mosix/widgets/kept_builder.dart';
 import 'package:mosix/widgets/now_playing_indicator.dart';
+import 'package:mosix/widgets/row_player_face.dart' show TableRowPlayer;
+import 'package:mosix/widgets/settings_group.dart'
+    show connectedRowRadius, settingsGroupColor;
+import 'package:mosix/widgets/sliver_layout_info_builder.dart';
+import 'package:mosix/widgets/track_card.dart' show CurrentTrackArtworkTheme;
 
 part 'track_table_widths.dart';
 
@@ -36,6 +56,11 @@ enum TrackTableColumn {
   duration,
 }
 
+/// How a Material table's rows sit on the page: on one group box behind
+/// the whole run, or each on its own box in a connected run, as phone
+/// lists are. [TrackTableLayout.materialRowSurface] picks one.
+enum TrackTableRowSurface { group, boxed }
+
 /// The column a [SliverTrackTable] is sorted by, and its direction.
 typedef TrackTableSort = ({TrackTableColumn column, bool ascending});
 
@@ -49,7 +74,7 @@ class TrackTableRow {
   const TrackTableRow({
     required this.id,
     required this.title,
-    this.number,
+    int? number,
     this.artist,
     this.fileFormat,
     this.album,
@@ -67,11 +92,14 @@ class TrackTableRow {
     this.favorite,
     this.onToggleFavorite,
     this.explicit = false,
-  });
+    this.cover,
+  }) : number = number != null && number > 0 ? number : null;
 
   /// Selection id, unique within the table.
   final String id;
   final String title;
+
+  /// The track number; 0 or below, how a missing one is saved, reads as none.
   final int? number;
 
   /// The disc number, for the album layout's disc headings.
@@ -103,6 +131,10 @@ class TrackTableRow {
   /// on hover, selection, keyboard focus or while the row is current.
   final Widget? trailing;
 
+  /// Whether [trailing] only plays the song, which beside a page's cover
+  /// the row's number does.
+  bool get trailingPlays => false;
+
   /// A button after [trailing] that every row shows, such as the add
   /// button of suggested songs.
   final Widget? pinned;
@@ -124,6 +156,110 @@ class TrackTableRow {
   /// Marks the song explicit with a small square before the library
   /// layout's More button.
   final bool explicit;
+
+  /// The cover at the head of its page this song belongs to, as
+  /// [CollectionLink] ties them.
+  final Object? cover;
+}
+
+/// The source already knows its row IDs and whether it has actions.
+/// Materialize a row only on display or when a sort needs its metadata.
+class TrackTableRows extends UnmodifiableListView<TrackTableRow> {
+  factory TrackTableRows(
+    CatalogTrackOrder order,
+    TrackTableRow Function(int) build, {
+    required bool hasTrailing,
+    int? Function(int)? discAt,
+  }) {
+    final cache = List<TrackTableRow?>.filled(order.length, null);
+    return TrackTableRows._(
+      order,
+      hasTrailing,
+      discAt,
+      cache,
+      Iterable.generate(cache.length, (i) => cache[i] ??= build(i)),
+    );
+  }
+
+  TrackTableRows._(
+    this.order,
+    this.hasTrailing,
+    this.discAt,
+    this._cache,
+    super.source,
+  );
+  final CatalogTrackOrder order;
+  final bool hasTrailing;
+  final int? Function(int)? discAt;
+  final List<TrackTableRow?> _cache;
+
+  @visibleForTesting
+  int get materializedCount => _cache.nonNulls.length;
+}
+
+/// Album rows and playback use the record's original, unqualified ID.
+String libraryRecordId(UnifiedLibraryItem item) =>
+    item.historyItem?.id ?? item.localItem?.id ?? item.id;
+
+PlaybackRowKey libraryPlaybackKey(UnifiedLibraryItem item) =>
+    (id: libraryRecordId(item), path: item.filePath);
+
+/// Library songs, albums and folders sort and select by their original metadata.
+/// Format only the cells the table shows or uses as a sort key.
+class LibraryTrackTableRow extends TrackTableRow {
+  LibraryTrackTableRow(
+    this.item,
+    this.mode, {
+    required super.id,
+    super.number,
+    super.disc,
+    super.explicit,
+    super.genre,
+    super.leading,
+    super.titleTrailing,
+    super.favorite,
+    super.onToggleFavorite,
+    this.albumTime,
+    this.showFormat = false,
+  }) : super(
+         title: item.trackName,
+         artist: item.artistName,
+         album: item.albumName,
+       );
+
+  final UnifiedLibraryItem item;
+  final String mode;
+
+  /// Folders keep the table's standard duration and quality labels.
+  final AlbumTrackTime? albumTime;
+  final bool showFormat;
+  late final _format = libraryTrackFileFormat(
+    item.historyItem?.format ?? item.localItem?.format,
+    item.filePath,
+    fileName: item.historyItem?.safFileName,
+  );
+  late final _quality = albumTime == null
+      ? item.qualityForMode(mode)
+      : albumTrackQuality(item.qualityForMode(mode), _format);
+  late final _duration = switch (item.historyItem?.duration ??
+      item.localItem?.duration) {
+    final seconds? when seconds > 0 && albumTime != AlbumTrackTime.hidden =>
+      Duration(seconds: seconds),
+    _ => null,
+  };
+  late final _durationText = albumTime?.label(duration?.inSeconds);
+  late final _playback = mediaItemPlaybackUiProvider(libraryPlaybackKey(item));
+
+  @override
+  String? get fileFormat => showFormat ? _format : null;
+  @override
+  String? get quality => _quality;
+  @override
+  Duration? get duration => _duration;
+  @override
+  String? get durationText => _durationText;
+  @override
+  Provider<MediaPlaybackUi> get playback => _playback;
 }
 
 /// Desktop song list: a header of sortable columns over one row per song.
@@ -147,6 +283,7 @@ class SliverTrackTable extends StatefulWidget {
     required this.onSelect,
     required this.onActivate,
     this.onContextMenu,
+    this.songDrag,
     this.onHeaderContextMenu,
     this.columnWidths,
     this.sort,
@@ -160,6 +297,7 @@ class SliverTrackTable extends StatefulWidget {
     this.libraryLayout = false,
     this.showHeader = true,
     this.trailingWidth = TrackTableLayout.trailing,
+    this.materialMargin = TrackTableLayout.materialMargin,
   });
 
   /// False leaves out the column header, for a list under its own heading
@@ -168,6 +306,10 @@ class SliverTrackTable extends StatefulWidget {
 
   /// The room of the row actions at the end of each row.
   final double trailingWidth;
+
+  /// A Material table's side margin in its pane, the page's own edge: the
+  /// detail header's 20 dp by default.
+  final double materialMargin;
 
   /// The compact album layout: no column headers, the number,
   /// title and duration with a "More" button, the artist under the title only
@@ -214,6 +356,9 @@ class SliverTrackTable extends StatefulWidget {
   /// Opens the row's menu at a global position.
   final void Function(String id, Offset position)? onContextMenu;
 
+  /// The songs the mouse drags from the row with this id to a playlist.
+  final SongDrag<Object?>? Function(String id)? songDrag;
+
   /// Opts this table into draggable dividers and double-click sizing.
   final DesktopTableWidths? columnWidths;
 
@@ -234,24 +379,142 @@ class SliverTrackTable extends StatefulWidget {
   State<SliverTrackTable> createState() => _SliverTrackTableState();
 }
 
-class _SliverTrackTableState extends State<SliverTrackTable> {
+class _SliverTrackTableState extends State<SliverTrackTable>
+    with DesktopListCursor<SliverTrackTable>, TickerProviderStateMixin {
   TrackTableSort? _localSort;
+
+  /// Beside the cover of a Material page the row that plays holds the
+  /// player, and songs and covers light each other.
+  TrackTableStage? _stage;
+  ValueNotifier<PointedCover?>? _link;
+  ProviderSubscription<String?>? _song;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _link = CollectionLink.maybeOf(context);
+    final onStage = _link != null && _keyboardRows;
+    if (onStage == (_stage != null)) return;
+    if (!onStage) return _leaveStage();
+    final stage = _stage = TrackTableStage(this);
+    _song = ProviderScope.containerOf(context, listen: false).listen(
+      currentMediaItemProvider.select((item) => item.value?.id),
+      (_, _) => stage.songChanged(),
+    );
+  }
+
+  void _leaveStage() {
+    _song?.close();
+    _song = null;
+    _stage?.dispose();
+    _stage = null;
+  }
+
+  @override
+  (double, double?)? cursorGeometry(RenderBox box, int at, int to) =>
+      switch (_stage) {
+        null => super.cursorGeometry(box, at, to),
+        final stage => (
+          stage.offsetOf(to) - stage.offsetOf(at),
+          stage.extentOf(to),
+        ),
+      };
+
+  void _activate(String id) {
+    if (!(_stage?.holds(id) ?? false)) return widget.onActivate(id);
+    final container = ProviderScope.containerOf(context, listen: false);
+    container
+        .read(musicPlayerControllerProvider)
+        .togglePlayPause(container.read(playbackPlayingProvider));
+  }
 
   // The shown rows, kept while the rows and the applied sort stay the same,
   // so a selection change does not sort again.
   List<TrackTableRow>? _source;
   TrackTableSort? _sortedBy;
   List<TrackTableRow> _rows = const [];
-  List<String> _orderedIds = const [];
+  late CatalogTrackOrder _order;
   bool _hasTrailing = false;
 
   // Album layout: row indexes, with a disc heading (disc set) before each
   // disc's run when the rows hold several discs in disc order.
-  List<({int row, int? disc})> _albumEntries = const [];
+  List<({int row, int? disc})>? _albumEntries;
 
   // The album or library row a plain click marked while nothing is selected.
   String? _ownMark;
   String? get _markedId => widget.markedRow?.value ?? _ownMark;
+
+  @override
+  CatalogTrackOrder get cursorOrder => _order;
+
+  @override
+  double get cursorHeaderHeight =>
+      widget.showHeader ? TrackTableLayout.headerHeightFor(context) : 0;
+
+  bool get _keyboardRows =>
+      isDesktopPlatform &&
+      !context.isMosix &&
+      !widget.albumLayout &&
+      !widget.libraryLayout;
+
+  void _clickRow(String id, List<String> orderedIds) {
+    final keyboardRows = _keyboardRows;
+    handleDesktopRowClick(
+      id,
+      select: (kind) {
+        // A Shift range with nothing selected starts at the row clicked last.
+        final cursor = cursorId;
+        if (keyboardRows &&
+            kind == DesktopClick.extend &&
+            widget.selectedIds.isEmpty &&
+            cursor != null &&
+            cursor != id &&
+            _order.positions.containsKey(cursor)) {
+          widget.onSelect(cursor, DesktopClick.replace, orderedIds);
+        }
+        widget.onSelect(id, kind, orderedIds);
+      },
+      activate: () => _activate(id),
+    );
+    if (keyboardRows) cursorId = id;
+  }
+
+  /// Moves the selection a row up or down from the last row reached, or to
+  /// the first or last row, or grows it there with [extend], and scrolls the
+  /// row into view. With nothing selected, Up and Down select the row to
+  /// start from. Keys pressed on a control outside the rows, [from], are not
+  /// the table's.
+  bool _moveCursor(
+    DesktopArrow arrow, {
+    required bool extend,
+    BuildContext? from,
+  }) {
+    if (!mounted ||
+        !_keyboardRows ||
+        arrow == DesktopArrow.left ||
+        arrow == DesktopArrow.right) {
+      return false;
+    }
+    final fromRow = from?.findAncestorWidgetOfExactType<_RowAnchor>();
+    if (from != null && !identical(fromRow?.rows, cursorItems)) return false;
+    late final container = ProviderScope.containerOf(context, listen: false);
+    return moveCursor(
+      arrow,
+      extend: extend,
+      focused: fromRow?.id,
+      selected: widget.selectedIds,
+      onSelect: widget.onSelect,
+      playing: (index) {
+        final playback = _rows[index].playback;
+        return playback != null && container.read(playback).isCurrent;
+      },
+    );
+  }
+
+  BuildContext? _rowOf(BuildContext control) {
+    final row = control.findAncestorStateOfType<_RowAnchorState>();
+    return identical(row?.widget.rows, cursorItems) ? row!.context : null;
+  }
 
   TrackTableSort? get _sort => widget.onSort == null ? _localSort : widget.sort;
 
@@ -273,6 +536,7 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
   @override
   void dispose() {
     widget.markedRow?.removeListener(_sharedMarkChanged);
+    _leaveStage();
     super.dispose();
   }
 
@@ -307,25 +571,35 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
     _rows = sort == null
         ? rows
         : [for (final i in _sortOrder(rows, sort)) rows[i]];
-    _orderedIds = [for (final row in _rows) row.id];
-    _hasTrailing = _rows.any(
-      (row) => row.trailing != null || row.pinned != null,
-    );
-    _albumEntries = _discEntries(_rows);
+    _order = switch (_rows) {
+      TrackTableRows(:final order) => order,
+      _ => CatalogTrackOrder([for (final row in _rows) row.id]),
+    };
+    _hasTrailing = rows is TrackTableRows
+        ? rows.hasTrailing
+        : rows.any((row) => row.trailing != null || row.pinned != null);
+    _albumEntries = null;
+    _oneArtist = null;
   }
 
+  bool? _oneArtist;
+
   static List<({int row, int? disc})> _discEntries(List<TrackTableRow> rows) {
-    final discs = [
-      for (final row in rows) (row.disc ?? 1) < 1 ? 1 : row.disc ?? 1,
-    ];
-    var headed = discs.toSet().length > 1;
-    for (var i = 1; headed && i < discs.length; i++) {
-      if (discs[i] < discs[i - 1]) headed = false;
+    final discAt = rows is TrackTableRows ? rows.discAt : null;
+    final headings = <int, int>{};
+    var last = 0;
+    for (var i = 0; i < rows.length; i++) {
+      final number = discAt == null ? rows[i].disc : discAt(i);
+      final disc = math.max(number ?? 1, 1);
+      if (disc < last) return const [];
+      if (disc != last) headings[i] = disc;
+      last = disc;
     }
+    // A single disc uses the row indexes directly.
+    if (headings.length < 2) return const [];
     return [
       for (var i = 0; i < rows.length; i++) ...[
-        if (headed && (i == 0 || discs[i] != discs[i - 1]))
-          (row: i, disc: discs[i]),
+        if (headings[i] case final disc?) (row: i, disc: disc),
         (row: i, disc: null),
       ],
     ];
@@ -350,13 +624,13 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
   bool _activateMarkedRow() {
     final id = _markedId;
     if (!mounted || id == null || widget.selectedIds.isNotEmpty) return false;
-    if (!_orderedIds.contains(id)) return false;
+    if (!_order.positions.containsKey(id)) return false;
     widget.onActivate(id);
     return true;
   }
 
   void _clickAlbumRow(String id) {
-    final orderedIds = _orderedIds;
+    final orderedIds = _order;
     handleDesktopRowMarkClick(
       id,
       select: (kind) {
@@ -380,7 +654,8 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
 
   Widget _buildAlbumList() {
     final rows = _rows;
-    final entries = _albumEntries;
+    final entries = _albumEntries ??= _discEntries(rows);
+    final count = entries.isEmpty ? rows.length : entries.length;
     final albumArtist = widget.albumArtist?.trim().toLowerCase();
     final onContextMenu = widget.onContextMenu;
     final focus = DesktopListScope.focusOf(context);
@@ -395,10 +670,10 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
               end: TrackTableLayout.albumListInset,
             ),
       sliver: SliverList.builder(
-        itemCount: entries.length,
+        itemCount: count,
         itemBuilder: (context, index) {
-          final entry = entries[index];
-          if (entry.disc case final disc?) {
+          final entry = entries.isEmpty ? null : entries[index];
+          if (entry?.disc case final disc?) {
             final key = ValueKey('disc-$disc');
             return compact
                 ? _AlbumDiscHeading(key: key, disc: disc)
@@ -408,30 +683,34 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
                     child: _AlbumDiscHeading(disc: disc),
                   );
           }
-          final row = rows[entry.row];
+          final row = rows[entry?.row ?? index];
           final artist = row.displayArtist?.trim();
-          return _AlbumRowView(
+          return SongDragSource(
             key: ValueKey(row.id),
-            row: row,
-            artist:
-                artist == null ||
-                    artist.isEmpty ||
-                    artist.toLowerCase() == albumArtist
-                ? null
-                : artist,
-            last:
-                index == entries.length - 1 || entries[index + 1].disc != null,
-            compact: compact,
-            selected: _albumRowSelected(row.id),
-            focus: focus,
-            onTap: () => _clickAlbumRow(row.id),
-            onPlay: () => widget.onActivate(row.id),
-            onContextMenu: onContextMenu == null
-                ? null
-                : (position) {
-                    _markAlbumRow(row.id);
-                    onContextMenu(row.id, position);
-                  },
+            drag: widget.songDrag?.call(row.id),
+            child: _AlbumRowView(
+              row: row,
+              artist:
+                  artist == null ||
+                      artist.isEmpty ||
+                      artist.toLowerCase() == albumArtist
+                  ? null
+                  : artist,
+              last:
+                  index == count - 1 ||
+                  (entry != null && entries[index + 1].disc != null),
+              compact: compact,
+              selected: _albumRowSelected(row.id),
+              focus: focus,
+              onTap: () => _clickAlbumRow(row.id),
+              onPlay: () => widget.onActivate(row.id),
+              onContextMenu: onContextMenu == null
+                  ? null
+                  : (position) {
+                      _markAlbumRow(row.id);
+                      onContextMenu(row.id, position);
+                    },
+            ),
           );
         },
       ),
@@ -458,9 +737,9 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
     final onContextMenu = widget.onContextMenu;
     final focus = DesktopListScope.focusOf(context);
     final rowHeight = TrackTableLayout.libraryRowHeightFor(context);
-    return SliverLayoutBuilder(
-      builder: (context, constraints) {
-        final extent = constraints.crossAxisExtent;
+    return SliverLayoutInfoBuilder<double>(
+      select: (constraints) => constraints.crossAxisExtent,
+      builder: (context, extent) {
         final layout = _TableWidths.library(columns, extent, preferred);
         final widths = layout.widths;
         return SliverMainAxisGroup(
@@ -495,22 +774,25 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
               itemCount: rows.length,
               itemBuilder: (context, index) {
                 final row = rows[index];
-                return _LibraryRowView(
+                return SongDragSource(
                   key: ValueKey(row.id),
-                  row: row,
-                  index: index,
-                  columns: columns,
-                  widths: widths,
-                  extent: extent,
-                  selected: _albumRowSelected(row.id),
-                  focus: focus,
-                  onTap: () => _clickAlbumRow(row.id),
-                  onContextMenu: onContextMenu == null
-                      ? null
-                      : (position) {
-                          _markAlbumRow(row.id);
-                          onContextMenu(row.id, position);
-                        },
+                  drag: widget.songDrag?.call(row.id),
+                  child: _LibraryRowView(
+                    row: row,
+                    index: index,
+                    columns: columns,
+                    widths: widths,
+                    extent: extent,
+                    selected: _albumRowSelected(row.id),
+                    focus: focus,
+                    onTap: () => _clickAlbumRow(row.id),
+                    onContextMenu: onContextMenu == null
+                        ? null
+                        : (position) {
+                            _markAlbumRow(row.id);
+                            onContextMenu(row.id, position);
+                          },
+                  ),
                 );
               },
             ),
@@ -523,40 +805,172 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
   @override
   Widget build(BuildContext context) {
     _updateRows();
+    claimArrows(_keyboardRows, _moveCursor);
     if (widget.albumLayout) return _buildAlbumList();
+    final table = _buildTable();
+    if (widget.libraryLayout || context.isMosix) return table;
+    // The Material group box starts at the page's edge.
+    return SliverPadding(
+      padding: EdgeInsets.symmetric(horizontal: widget.materialMargin),
+      sliver: table,
+    );
+  }
+
+  Widget _buildTable() {
+    // Only the pane width affects the columns. Replacing a list delegate
+    // on every scroll frame would rebuild all its mounted rows.
     final preferences = widget.columnWidths;
+    final trailing = _hasTrailing ? widget.trailingWidth : TrackTableLayout.gap;
     if (preferences == null) {
-      return widget.libraryLayout
-          ? _buildLibraryTable(const {})
-          : _buildPlainTable();
+      if (widget.libraryLayout) return _buildLibraryTable(const {});
+      return SliverLayoutInfoBuilder<double>(
+        select: (constraints) => constraints.crossAxisExtent,
+        builder: (context, extent) =>
+            _buildPlainTable(_shownColumns(context, extent, trailing)),
+      );
     }
     return ValueListenableBuilder<Map<String, double>>(
       valueListenable: preferences,
       builder: (context, preferred, _) {
         if (widget.libraryLayout) return _buildLibraryTable(preferred);
-        return SliverLayoutBuilder(
-          builder: (context, constraints) => _buildPlainTable(
-            _TableWidths.plain(
-              context,
-              widget.columns,
-              constraints.crossAxisExtent,
-              preferred,
-              trailing: _hasTrailing
-                  ? widget.trailingWidth
-                  : TrackTableLayout.gap,
-            ),
-          ),
+        return SliverLayoutInfoBuilder<double>(
+          select: (constraints) => constraints.crossAxisExtent,
+          builder: (context, extent) {
+            final columns = _shownColumns(context, extent, trailing);
+            return _buildPlainTable(
+              columns,
+              _TableWidths.plain(
+                context,
+                columns,
+                extent,
+                preferred,
+                trailing: trailing,
+                titleMinimum: context.isMosix ? 112 : _titleMinimum(context),
+              ),
+            );
+          },
         );
       },
     );
   }
 
-  Widget _buildPlainTable([_TableWidths? layout]) {
+  /// A Material title's narrowest cell: its artwork and play button beside
+  /// room for about 120dp of text.
+  double _titleMinimum(BuildContext context) {
+    final row = _rows.firstOrNull;
+    return (_stage == null ? 120 : 96) +
+        (row?.leading == null ? 0 : 32 + 10) +
+        (row?.titleTrailing == null ? 0 : context.tokens.minTouchTarget + 6);
+  }
+
+  /// Whether every song is by the album's artist, whom the page beside the
+  /// table names already.
+  bool _namesOneArtist() {
+    final artist = widget.albumArtist?.trim().toLowerCase();
+    return _stage != null &&
+        artist != null &&
+        artist.isNotEmpty &&
+        !widget.columns.contains(TrackTableColumn.album) &&
+        _rows.every((row) {
+          final credit = row.displayArtist?.trim().toLowerCase() ?? '';
+          return credit.isEmpty || credit == artist;
+        });
+  }
+
+  /// A Mosix table keeps every column, but in a pane narrower than this
+  /// they would leave the title no room.
+  static const double _mosixNarrowExtent = 520;
+
+  /// The columns a table of [extent] shows: it drops Genre, Quality,
+  /// Album and then Artist until each text column's share reaches its
+  /// narrowest width, so the title is never the one cut short.
+  List<TrackTableColumn> _shownColumns(
+    BuildContext context,
+    double extent,
+    double trailing,
+  ) {
+    final mosix = context.isMosix;
+    if (mosix && extent >= _mosixNarrowExtent) return widget.columns;
+    final titleMinimum = mosix ? 160.0 : _titleMinimum(context);
+    final columns = [...widget.columns];
+    if (!mosix && (_oneArtist ??= _namesOneArtist())) {
+      columns.remove(TrackTableColumn.artist);
+    }
+    bool fits() {
+      var flexible =
+          extent -
+          context.tokens.gapXs * 4 -
+          trailing -
+          columns.length * TrackTableLayout.gap;
+      var totalFlex = 0;
+      for (final column in columns) {
+        flexible -= TrackTableLayout.width(column) ?? 0;
+        totalFlex += TrackTableLayout.flex(column);
+      }
+      return columns.every((column) {
+        final flex = TrackTableLayout.flex(column);
+        final narrowest = column == TrackTableColumn.title ? titleMinimum : 96;
+        return flex == 0 || flexible * flex / totalFlex >= narrowest;
+      });
+    }
+
+    for (final column in const [
+      TrackTableColumn.genre,
+      TrackTableColumn.quality,
+      TrackTableColumn.album,
+      TrackTableColumn.artist,
+    ]) {
+      if (fits()) break;
+      columns.remove(column);
+    }
+    return columns;
+  }
+
+  /// The columns of the plain table's last build, kept as one list while
+  /// they stay, as a page may pass an equal new one each time.
+  List<TrackTableColumn> _plainColumns = const [];
+
+  Widget _buildPlainTable(
+    List<TrackTableColumn> columns, [
+    _TableWidths? layout,
+  ]) {
+    if (listEquals(columns, _plainColumns)) {
+      columns = _plainColumns;
+    } else {
+      _plainColumns = columns;
+    }
     final rows = _rows;
     final sort = _sort;
-    final orderedIds = _orderedIds;
     final hasTrailing = _hasTrailing;
+    final keyboardRows = _keyboardRows;
+    final stage = _stage;
+    final link = _link;
     Widget rowList(IndexedWidgetBuilder builder) {
+      if (stage != null) {
+        final tokens = context.tokens;
+        stage
+          ..still = MediaQuery.disableAnimationsOf(context)
+          ..resize(
+            row: TrackTableLayout.stagedRowHeightFor(context) + 2,
+            tall: TableRowPlayer.heightFor(context) + 2,
+          )
+          ..reorder(_order.positions);
+        return SliverStagedRows(
+          stage: stage,
+          look: (
+            radius: tokens.radiusCard,
+            inset: tokens.gapXs,
+            // The M3 hover state layer.
+            pointed: Theme.of(
+              context,
+            ).colorScheme.onSurface.withValues(alpha: 0.08),
+          ),
+          delegate: SliverChildBuilderDelegate(
+            builder,
+            childCount: rows.length,
+          ),
+        );
+      }
       if (widget.uniformRowHeight &&
           rows.isNotEmpty &&
           MediaQuery.textScalerOf(context).scale(14) <= 28) {
@@ -567,7 +981,7 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
               child: ExcludeSemantics(
                 child: _TrackTableRowView(
                   row: rows.first,
-                  columns: widget.columns,
+                  columns: columns,
                   widths: layout?.widths,
                   hasTrailing: hasTrailing,
                   trailingWidth: widget.trailingWidth,
@@ -594,7 +1008,7 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
             pinned: true,
             delegate: _HeaderDelegate(
               height: TrackTableLayout.headerHeightFor(context),
-              columns: widget.columns,
+              columns: columns,
               sortColumn: sort?.column,
               ascending: sort?.ascending ?? true,
               sortableColumns: widget.sortableColumns,
@@ -602,9 +1016,10 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
               trailingWidth: widget.trailingWidth,
               crossAxisExtent: layout?.available ?? 0,
               widths: layout?.widths,
+              fades: stage != null,
               child: _header(
                 _TrackTableHeader(
-                  columns: widget.columns,
+                  columns: columns,
                   widths: layout?.widths,
                   sortColumn: sort?.column,
                   ascending: sort?.ascending ?? true,
@@ -617,49 +1032,113 @@ class _SliverTrackTableState extends State<SliverTrackTable> {
               ),
             ),
           ),
-        rowList((context, index) {
-          final row = rows[index];
-          Widget rowView({
-            Key? key,
-            bool current = false,
-            bool playing = false,
-          }) => _TrackTableRowView(
-            key: key,
-            row: row,
-            columns: widget.columns,
-            widths: layout?.widths,
-            hasTrailing: hasTrailing,
-            trailingWidth: widget.trailingWidth,
-            selected: widget.selectedIds.contains(row.id),
-            current: current,
-            playing: playing,
-            onTap: () => handleDesktopRowClick(
-              row.id,
-              select: (kind) => widget.onSelect(row.id, kind, orderedIds),
-              activate: () => widget.onActivate(row.id),
-            ),
-            onContextMenu: widget.onContextMenu == null
-                ? null
-                : (position) => widget.onContextMenu!(row.id, position),
-          );
-          final rowPlayback = row.playback;
-          if (rowPlayback == null || context.isMosix) {
-            return rowView(key: ValueKey(row.id));
-          }
-          // Each row follows only its own track, so a track change
-          // rebuilds the two rows involved rather than the whole table.
-          return Consumer(
-            key: ValueKey(row.id),
-            builder: (context, ref, _) {
-              final playback = ref.watch(rowPlayback);
-              return rowView(
-                current: playback.isCurrent,
-                playing: playback.isPlaying,
+        _rowTabStop(
+          keyboardRows,
+          _rowGroup(
+            context,
+            rowList((context, index) {
+              final row = rows[index];
+              Widget rowView({bool current = false, bool playing = false}) =>
+                  _TrackTableRowView(
+                    row: row,
+                    first: index == 0,
+                    last: index == rows.length - 1,
+                    columns: columns,
+                    widths: layout?.widths,
+                    hasTrailing: hasTrailing,
+                    trailingWidth: widget.trailingWidth,
+                    selected: widget.selectedIds.contains(row.id),
+                    current: current,
+                    playing: playing,
+                    stage: stage,
+                    link: link,
+                    onPlay: stage == null ? null : () => _activate(row.id),
+                    onTap: () => _clickRow(row.id, _order),
+                    onContextMenu: widget.onContextMenu == null
+                        ? null
+                        : (position) => widget.onContextMenu!(row.id, position),
+                  );
+              final rowPlayback = row.playback;
+              final follows = rowPlayback != null && !context.isMosix;
+              // A row the keyboard can reach carries its key on its anchor.
+              final key = keyboardRows ? null : ValueKey(row.id);
+              // The page builds the table again at each pixel of a resize;
+              // a row that draws the same stays as it is.
+              final content = KeptBuilder(
+                inputs: (
+                  row: row,
+                  first: index == 0,
+                  last: index == rows.length - 1,
+                  columns: columns,
+                  widths: layout?.widths,
+                  hasTrailing: hasTrailing,
+                  trailingWidth: widget.trailingWidth,
+                  selected: widget.selectedIds.contains(row.id),
+                  menu: widget.onContextMenu != null,
+                  follows: follows,
+                  stage: stage,
+                  link: link,
+                ),
+                // Each row follows only its own track, so a track change
+                // rebuilds the two rows involved rather than the whole table.
+                builder: () => follows
+                    ? Consumer(
+                        builder: (context, ref, _) {
+                          final playback = ref.watch(rowPlayback);
+                          return rowView(
+                            current: playback.isCurrent,
+                            playing: playback.isPlaying,
+                          );
+                        },
+                      )
+                    : rowView(),
               );
-            },
-          );
-        }),
+              // The drag carries the selection, so it is never kept.
+              final item = SongDragSource(
+                key: key,
+                drag: widget.songDrag?.call(row.id),
+                child: content,
+              );
+              if (!keyboardRows) return item;
+              return _RowAnchor(
+                key: ValueKey(row.id),
+                id: row.id,
+                rows: cursorItems,
+                child: item,
+              );
+            }),
+          ),
+        ),
       ],
+    );
+  }
+
+  /// The rows a keyboard reaches are one Tab stop; the arrow keys move
+  /// between them.
+  Widget _rowTabStop(bool keyboardRows, Widget rows) => keyboardRows
+      ? ListTabStop(
+          itemOf: _rowOf,
+          entry: () => cursorTabEntry(widget.selectedIds),
+          child: rows,
+        )
+      : rows;
+
+  /// Material rows sit on one group surface, as a settings group does;
+  /// their own fills show only for hover, selection and the current track.
+  Widget _rowGroup(BuildContext context, Widget rows) {
+    if (context.isMosix ||
+        TrackTableLayout.materialRowSurface != TrackTableRowSurface.group) {
+      return rows;
+    }
+    return DecoratedSliver(
+      decoration: BoxDecoration(
+        color: settingsGroupColor(context),
+        borderRadius: BorderRadius.circular(context.tokens.radiusCard),
+      ),
+      sliver: SliverPadding(
+        padding: EdgeInsets.symmetric(vertical: context.tokens.gapXs),
+        sliver: rows,
+      ),
     );
   }
 }
@@ -770,6 +1249,13 @@ class TrackTableLayout {
   static const double duration = 64;
   static const double trailing = 52;
   static const double gap = 12;
+
+  /// The side margin of a Material table's rows in its pane.
+  static const double materialMargin = 20;
+
+  /// The one switch for the Material rows' surface: the loaded rows and
+  /// their loading placeholders both follow it.
+  static const materialRowSurface = TrackTableRowSurface.group;
   static const double albumRowHeight = 46;
   // The number's ink ends 22 pt before the title, as measured.
   static const double albumNumber = 24;
@@ -813,6 +1299,12 @@ class TrackTableLayout {
   static double rowMinHeightFor(BuildContext context) =>
       context.isMosix ? 40 : 44;
 
+  /// A row beside a page's cover, which keeps its height whatever it holds.
+  static double stagedRowHeightFor(BuildContext context) => math.max(
+    rowMinHeightFor(context),
+    MediaQuery.textScalerOf(context).scale(20) + 24,
+  );
+
   static double headerHeightFor(BuildContext context) =>
       MediaQuery.textScalerOf(context).scale(20) + 16;
 
@@ -820,10 +1312,6 @@ class TrackTableLayout {
   /// for headings and notes that line up with the song titles.
   static double titleStartFor(BuildContext context) =>
       context.tokens.gapXs * 2 + number + gap;
-
-  /// The same for an album page's list.
-  static const double albumTitleStart =
-      albumListInset + albumNumber + albumTitleGap;
 
   /// Where an album page list's disc headings and footer start.
   static const double albumNoteStart = albumListInset + 14;
@@ -926,7 +1414,11 @@ class _HeaderDelegate extends SliverPersistentHeaderDelegate {
     this.widths,
     this.crossAxisExtent = 0,
     this.trailingWidth = TrackTableLayout.trailing,
+    this.fades = false,
   });
+
+  /// Rows that pass under the names fade out below them.
+  final bool fades;
 
   final double height;
   final List<TrackTableColumn> columns;
@@ -952,11 +1444,48 @@ class _HeaderDelegate extends SliverPersistentHeaderDelegate {
     BuildContext context,
     double shrinkOffset,
     bool overlapsContent,
-  ) => child;
+  ) {
+    if (!fades) return child;
+    final motion = AppMotion.effectsFast(
+      context,
+      AppMotionSpec(context.tokens.motionFast, Curves.linear),
+    );
+    final ground = Theme.of(context).scaffoldBackgroundColor;
+    return Stack(
+      clipBehavior: Clip.none,
+      fit: StackFit.expand,
+      children: [
+        child,
+        Positioned(
+          left: 0,
+          right: 0,
+          top: height,
+          height: 16,
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: overlapsContent || shrinkOffset > 0 ? 1 : 0,
+              duration: motion.duration,
+              curve: motion.curve,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [ground, ground.withValues(alpha: 0)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   bool shouldRebuild(_HeaderDelegate oldDelegate) =>
       height != oldDelegate.height ||
+      fades != oldDelegate.fades ||
       sortColumn != oldDelegate.sortColumn ||
       ascending != oldDelegate.ascending ||
       hasTrailing != oldDelegate.hasTrailing ||
@@ -1076,9 +1605,14 @@ class _TrackTableHeader extends StatelessWidget {
       color: theme.scaffoldBackgroundColor,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(color: colorScheme.outlineVariant, width: 0.5),
-          ),
+          border: context.isMosix
+              ? Border(
+                  bottom: BorderSide(
+                    color: colorScheme.outlineVariant,
+                    width: 0.5,
+                  ),
+                )
+              : null,
         ),
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: context.tokens.gapSm),
@@ -1098,9 +1632,58 @@ class _TrackTableHeader extends StatelessWidget {
   }
 }
 
+/// Keeps a built row's context in [rows], so the keyboard can scroll to it.
+class _RowAnchor extends StatefulWidget {
+  const _RowAnchor({
+    super.key,
+    required this.id,
+    required this.rows,
+    required this.child,
+  });
+
+  final String id;
+  final Map<String, BuildContext> rows;
+  final Widget child;
+
+  @override
+  State<_RowAnchor> createState() => _RowAnchorState();
+}
+
+class _RowAnchorState extends State<_RowAnchor> {
+  @override
+  void initState() {
+    super.initState();
+    widget.rows[widget.id] = context;
+  }
+
+  @override
+  void didUpdateWidget(covariant _RowAnchor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.id == widget.id && identical(oldWidget.rows, widget.rows)) {
+      return;
+    }
+    _forget(oldWidget);
+    widget.rows[widget.id] = context;
+  }
+
+  @override
+  void dispose() {
+    _forget(widget);
+    super.dispose();
+  }
+
+  void _forget(_RowAnchor anchor) {
+    if (identical(anchor.rows[anchor.id], context)) {
+      anchor.rows.remove(anchor.id);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class _TrackTableRowView extends StatefulWidget {
   const _TrackTableRowView({
-    super.key,
     required this.row,
     required this.columns,
     required this.widths,
@@ -1110,8 +1693,22 @@ class _TrackTableRowView extends StatefulWidget {
     required this.onContextMenu,
     this.current = false,
     this.playing = false,
+    this.first = false,
+    this.last = false,
     this.trailingWidth = TrackTableLayout.trailing,
+    this.stage,
+    this.link,
+    this.onPlay,
   });
+
+  /// All set beside the cover of a page.
+  final TrackTableStage? stage;
+  final ValueNotifier<PointedCover?>? link;
+  final VoidCallback? onPlay;
+
+  /// The row starts or ends the table's run, for boxed Material rows.
+  final bool first;
+  final bool last;
 
   final TrackTableRow row;
   final List<TrackTableColumn> columns;
@@ -1137,14 +1734,182 @@ class _TrackTableRowViewState extends State<_TrackTableRowView> {
   final _hovered = ValueNotifier(false);
   bool _trailingFocused = false;
 
+  /// Whether the stage knows this row, and whether it shows the player.
+  bool _entered = false;
+  bool _holds = false;
+
+  /// The pointer is on this song's cover at the head of the page.
+  bool _marked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.stage?.holder.addListener(_holderMoved);
+    widget.link?.addListener(_linkMoved);
+    _marked = _isMarked;
+  }
+
+  @override
+  void didUpdateWidget(_TrackTableRowView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.stage != widget.stage) {
+      oldWidget.stage
+        ?..holder.removeListener(_holderMoved)
+        ..leave(oldWidget.row.id);
+      widget.stage?.holder.addListener(_holderMoved);
+      _entered = false;
+    }
+    if (oldWidget.link != widget.link) {
+      oldWidget.link?.removeListener(_linkMoved);
+      widget.link?.addListener(_linkMoved);
+    }
+    _marked = _isMarked;
+  }
+
   @override
   void dispose() {
+    widget.stage
+      ?..holder.removeListener(_holderMoved)
+      ..leave(widget.row.id);
+    if (widget.link case final link?) {
+      link.removeListener(_linkMoved);
+      final cover = widget.row.cover;
+      // The covers cannot build again while the row leaves the tree.
+      if (_hovered.value) {
+        scheduleMicrotask(() => CollectionLink.point(link, cover, on: false));
+      }
+    }
     _hovered.dispose();
     super.dispose();
   }
 
+  void _holderMoved() {
+    if (widget.current && widget.stage!.holds(widget.row.id) != _holds) {
+      setState(() {});
+    }
+  }
+
+  bool get _isMarked => switch (widget.link?.value) {
+    (:final cover, onCover: true) => cover == widget.row.cover,
+    _ => false,
+  };
+
+  void _linkMoved() {
+    if (_isMarked != _marked) setState(() => _marked = !_marked);
+  }
+
+  void _hover(bool on) {
+    _hovered.value = on;
+    widget.stage?.point(widget.row.id, on: on);
+    CollectionLink.point(widget.link, widget.row.cover, on: on);
+  }
+
+  /// Swaps [child] for a Play button while the pointer is on the row.
+  Widget _playOnHover(Widget child, {required Color? color}) =>
+      ValueListenableBuilder(
+        valueListenable: _hovered,
+        child: child,
+        builder: (context, hovered, child) => hovered
+            ? GestureDetector(
+                key: const ValueKey('row-number-play'),
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onPlay,
+                child: SizedBox.expand(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: AppIcon(
+                      Icons.play_arrow_rounded,
+                      size: 22,
+                      color: color,
+                      semanticLabel: context.l10n.tooltipPlay,
+                    ),
+                  ),
+                ),
+              )
+            : Align(alignment: AlignmentDirectional.centerEnd, child: child),
+      );
+
+  /// The end of a row whose own button only plays: its number does that
+  /// here, so it opens the menu instead.
+  Widget _more(BuildContext context, ValueChanged<Offset> onContextMenu) =>
+      Builder(
+        builder: (buttonContext) => AppIconButton(
+          tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+          padding: EdgeInsets.zero,
+          style: IconButton.styleFrom(
+            minimumSize: const Size.square(32),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          icon: const AppIcon(Icons.more_horiz, size: 20),
+          onPressed: () => onContextMenu(
+            contextMenuPositionBelow(buttonContext) ?? Offset.zero,
+          ),
+        ),
+      );
+
+  /// The row beside a page's cover: the player while it holds it, and its
+  /// own cells otherwise, under the same actions.
+  Widget _onStage(
+    BuildContext context, {
+    required Widget cells,
+    required Widget? trailing,
+    required Color color,
+  }) {
+    final fade = AppMotion.effects(
+      context,
+      const AppMotionSpec(Duration(milliseconds: 200), Curves.linear),
+    );
+    final edge = context.tokens.gapXs;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedSwitcher(
+          duration: fade.duration,
+          switchInCurve: fade.curve,
+          switchOutCurve: fade.curve,
+          layoutBuilder: (child, leaving) =>
+              Stack(fit: StackFit.expand, children: [...leaving, ?child]),
+          child: _holds
+              ? TableRowPlayer(
+                  key: const ValueKey(true),
+                  title: widget.row.title,
+                  artist: widget.row.displayArtist,
+                  color: color,
+                  hovered: _hovered,
+                  isLive: () => mounted && widget.current,
+                  trailing:
+                      edge +
+                      TrackTableLayout.gap +
+                      (widget.hasTrailing
+                          ? widget.trailingWidth
+                          : TrackTableLayout.gap),
+                )
+              : KeyedSubtree(key: const ValueKey(false), child: cells),
+        ),
+        if (trailing != null)
+          PositionedDirectional(
+            end: edge,
+            top: 0,
+            bottom: 0,
+            width: widget.trailingWidth,
+            child: Center(child: trailing),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (context.isMosix) return _build(context);
+    // The current row takes the playing track's cover scheme, as a phone
+    // row and the player bar do; a selected row keeps the selection fill.
+    return CurrentTrackArtworkTheme(
+      current: widget.current && !widget.selected,
+      child: Builder(builder: _build),
+    );
+  }
+
+  Widget _build(BuildContext context) {
     final row = widget.row;
     final columns = widget.columns;
     final hasTrailing = widget.hasTrailing;
@@ -1156,6 +1921,17 @@ class _TrackTableRowViewState extends State<_TrackTableRowView> {
     final colorScheme = theme.colorScheme;
     final tokens = context.tokens;
     final material = !context.isMosix;
+    final stage = widget.stage;
+    if (stage != null) {
+      final fill = !current
+          ? null
+          : selected
+          ? colorScheme.secondaryContainer
+          : colorScheme.primaryContainer;
+      _entered ? stage.report(row.id, fill) : stage.enter(row.id, fill);
+      _entered = true;
+      _holds = current && stage.holds(row.id);
+    }
     // Material text takes the content color of the row's fill. A selected
     // row keeps the selection fill; being current then shows only through
     // the glyph and the title weight.
@@ -1163,13 +1939,18 @@ class _TrackTableRowViewState extends State<_TrackTableRowView> {
         ? null
         : selected
         ? colorScheme.onSecondaryContainer
+        : current && stage != null && !_holds
+        ? colorScheme.primary
         : current
         ? colorScheme.onPrimaryContainer
         : null;
     // Row actions appear for the row under the pointer, the selection, the
     // current track, or keyboard focus, so a long list does not repeat them
     // on every row.
-    final actions = row.trailing == null
+    final own = stage != null && row.trailingPlays && onContextMenu != null
+        ? _more(context, onContextMenu)
+        : row.trailing;
+    final actions = own == null
         ? null
         : Focus(
             canRequestFocus: false,
@@ -1186,7 +1967,7 @@ class _TrackTableRowViewState extends State<_TrackTableRowView> {
                 curve: _rowActionFade(context).curve,
                 child: child,
               ),
-              child: row.trailing,
+              child: own,
             ),
           );
     final pinned = row.pinned;
@@ -1208,7 +1989,7 @@ class _TrackTableRowViewState extends State<_TrackTableRowView> {
     final markNumber = current && columns.contains(TrackTableColumn.number);
     final markTitle = current && !markNumber;
     var leading = row.leading;
-    if (markTitle && leading != null) {
+    if (markTitle && leading != null && !_holds) {
       leading = Stack(
         alignment: Alignment.center,
         children: [
@@ -1261,6 +2042,11 @@ class _TrackTableRowViewState extends State<_TrackTableRowView> {
       TrackTableColumn.number =>
         markNumber
             ? Align(alignment: AlignmentDirectional.centerEnd, child: indicator)
+            : stage != null
+            ? _playOnHover(
+                plain(row.number?.toString(), end: true),
+                color: content ?? colorScheme.onSurface,
+              )
             : plain(row.number?.toString(), end: true),
       TrackTableColumn.title => Row(
         children: [
@@ -1291,11 +2077,28 @@ class _TrackTableRowViewState extends State<_TrackTableRowView> {
         ? colorScheme.primary.withValues(alpha: 0.16)
         : colorScheme.secondaryContainer;
     final press = desktopRowInk(context, content: content);
+    final cells = Padding(
+      padding: EdgeInsets.symmetric(horizontal: tokens.gapXs),
+      child: _plainLine(
+        fixed: widget.widths != null,
+        children: TrackTableLayout.layout(
+          columns: columns,
+          widths: widget.widths,
+          cell: cell,
+          hasTrailing: hasTrailing,
+          trailing: stage == null ? trailing : null,
+          trailingWidth: widget.trailingWidth,
+        ),
+      ),
+    );
     final ink = InkWell(
       onTap: onTap,
-      onHover: (hovered) => _hovered.value = hovered,
-      // The M3 hover state layer: 8% of the row's content color.
-      hoverColor: material
+      onHover: _hover,
+      // The M3 hover state layer: 8% of the row's content color. The stage
+      // slides its own from row to row.
+      hoverColor: stage != null
+          ? Colors.transparent
+          : material
           ? (content ?? colorScheme.onSurface).withValues(alpha: 0.08)
           : null,
       splashFactory: press.splashFactory,
@@ -1304,20 +2107,14 @@ class _TrackTableRowViewState extends State<_TrackTableRowView> {
         constraints: BoxConstraints(
           minHeight: TrackTableLayout.rowMinHeightFor(context),
         ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: tokens.gapXs),
-          child: _plainLine(
-            fixed: widget.widths != null,
-            children: TrackTableLayout.layout(
-              columns: columns,
-              widths: widget.widths,
-              cell: cell,
-              hasTrailing: hasTrailing,
-              trailing: trailing,
-              trailingWidth: widget.trailingWidth,
-            ),
-          ),
-        ),
+        child: stage == null
+            ? cells
+            : _onStage(
+                context,
+                cells: cells,
+                trailing: trailing,
+                color: content ?? colorScheme.onSurface,
+              ),
       ),
     );
     final Widget body;
@@ -1329,15 +2126,37 @@ class _TrackTableRowViewState extends State<_TrackTableRowView> {
         context,
         const AppMotionSpec(Duration.zero, Curves.linear),
       );
+      final boxed =
+          TrackTableLayout.materialRowSurface == TrackTableRowSurface.boxed;
       body = _LazyFillMaterial(
-        color: selected
+        color: selected && !_holds
             ? selectedFill
-            : current
+            : _marked && !_holds
+            ? colorScheme.onSurface.withValues(alpha: 0.08)
+            : current && stage == null
             ? colorScheme.primaryContainer
+            : boxed
+            ? settingsGroupColor(context)
             : colorScheme.surface.withValues(alpha: 0),
+        // A boxed row takes its place in the connected run; a row on the
+        // group box is concentric with it.
+        borderRadius: boxed
+            ? connectedRowRadius(
+                context,
+                first: widget.first,
+                last: widget.last,
+              )
+            : BorderRadius.circular(tokens.radiusCard - tokens.gapXs),
         duration: motion.duration,
         curve: motion.curve,
-        child: ink,
+        // A computer's quick actions in the cells show as the row's do.
+        child: RowActionHost.enabled(context)
+            ? RowActionScope(
+                hovered: _hovered,
+                pinned: selected || current,
+                child: ink,
+              )
+            : ink,
       );
     } else {
       body = Material(
@@ -1367,12 +2186,14 @@ class _TrackTableRowViewState extends State<_TrackTableRowView> {
 class _LazyFillMaterial extends StatefulWidget {
   const _LazyFillMaterial({
     required this.color,
+    required this.borderRadius,
     required this.duration,
     required this.curve,
     required this.child,
   });
 
   final Color color;
+  final BorderRadius borderRadius;
   final Duration duration;
   final Curve curve;
   final Widget child;
@@ -1429,7 +2250,7 @@ class _LazyFillMaterialState extends State<_LazyFillMaterial>
     child: widget.child,
     builder: (context, child) => Material(
       color: _currentColor(widget.color),
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: widget.borderRadius,
       clipBehavior: Clip.antiAlias,
       child: child,
     ),
@@ -1439,7 +2260,6 @@ class _LazyFillMaterialState extends State<_LazyFillMaterial>
 /// One song of a [SliverTrackTable.albumLayout] list.
 class _AlbumRowView extends StatefulWidget {
   const _AlbumRowView({
-    super.key,
     required this.row,
     required this.artist,
     required this.last,
@@ -2103,7 +2923,6 @@ class _LibraryHeader extends StatelessWidget {
 /// with no hover fill, filled across the pane while marked.
 class _LibraryRowView extends StatefulWidget {
   const _LibraryRowView({
-    super.key,
     required this.row,
     required this.index,
     required this.columns,
@@ -2211,7 +3030,6 @@ class _LibraryRowViewState extends State<_LibraryRowView> {
       Widget star(bool on) => ValueListenableBuilder<bool>(
         valueListenable: _hovered,
         builder: (context, hovered, _) {
-          // An empty star shows under the pointer and on the marked row.
           if (!on && !hovered && !selected) return const SizedBox.shrink();
           final icon = Center(
             child: AppIcon.adaptive(
@@ -2287,13 +3105,20 @@ class _LibraryRowViewState extends State<_LibraryRowView> {
       label: [row.title, ?row.artist].join(', '),
       child: DesktopContextMenuRegion(
         onContextMenu: onContextMenu,
-        child: ColoredBox(
-          color: selected
-              ? desktopRowSelectionColor(scheme, focused: focused)
-              : widget.index.isOdd
-              ? _libraryStripeColor(scheme)
-              : Colors.transparent,
-          // No hover or press fill: a click marks the row instead.
+        // The row under the pointer lights up at once, on either stripe; a
+        // press has no fill, a click marks the row instead.
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _hovered,
+          builder: (context, hovered, line) => ColoredBox(
+            color: selected
+                ? desktopRowSelectionColor(scheme, focused: focused)
+                : hovered
+                ? scheme.onSurface.withValues(alpha: 0.13)
+                : widget.index.isOdd
+                ? _libraryStripeColor(scheme)
+                : Colors.transparent,
+            child: line,
+          ),
           child: InkWell(
             onTap: widget.onTap,
             onHover: (hovered) => _hovered.value = hovered,

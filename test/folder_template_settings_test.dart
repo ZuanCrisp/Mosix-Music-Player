@@ -11,6 +11,7 @@ import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/settings/files_settings_page.dart';
+import 'package:mosix/screens/settings/places/settings_place.dart';
 import 'package:mosix/services/backend/native_backend_transport.dart';
 import 'package:mosix/services/backend/rust_ffi_backend.dart';
 import 'package:mosix/services/library_reorganizer.dart';
@@ -20,9 +21,13 @@ import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/settings_search_catalog.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/settings_form.dart';
+import 'package:mosix/widgets/settings_group.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_settings.dart';
+import 'support/settings_part_page.dart';
+
+const _files = SettingsPartPage(SettingsPart.files);
 
 Object? _result(String method, Object? args) {
   if (method != 'buildFilename') return null;
@@ -150,7 +155,7 @@ void main() {
                   : AppTheme.light(),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
-              home: const FilesSettingsPage(),
+              home: mosix ? const FilesSettingsPage() : _files,
             ),
           ),
         );
@@ -235,7 +240,7 @@ void main() {
           theme: AppTheme.light(),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: const FilesSettingsPage(),
+          home: _files,
         ),
       ),
     );
@@ -388,18 +393,20 @@ void main() {
           locale: const Locale('id'),
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: const FilesSettingsPage(),
+          home: _files,
         ),
       ),
     );
     await tester.pumpAndSettle();
-    // The section and its row share the title; the row comes second.
-    final row = find.text('Atur Folder');
-    while (row.hitTestable().evaluate().length < 2) {
-      await tester.drag(find.byType(Scrollable).first, const Offset(0, -200));
-      await tester.pumpAndSettle();
-    }
-    await tester.tap(row.last);
+    // The group and its row share the title.
+    final row = find.widgetWithText(SettingsItem, 'Atur Folder');
+    await tester.scrollUntilVisible(
+      row,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(row);
     await tester.pumpAndSettle();
     expect(find.text('Mosix/Nama Artis/Lagu.flac'), findsOneWidget);
     expect(find.text('Mosix/Artis/Album/Lagu.flac'), findsOneWidget);
@@ -427,7 +434,7 @@ void main() {
                 : AppTheme.light(),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
-            home: const FilesSettingsPage(),
+            home: mosix ? const FilesSettingsPage() : _files,
           ),
         ),
       );

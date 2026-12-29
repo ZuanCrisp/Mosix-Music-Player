@@ -12,6 +12,8 @@ import 'package:mosix/providers/download_history_provider.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/services/link/features/link_library_lookup.dart';
+import 'package:mosix/services/link/features/link_save_offline.dart'
+    show LinkOfflineProgress;
 import 'package:mosix/providers/deleted_library_files.dart';
 import 'package:mosix/services/network_storage_service.dart';
 import 'package:mosix/utils/file_access.dart' show deleteFile, fileExists;
@@ -24,6 +26,9 @@ import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/link/link_library_actions.dart';
+import 'package:mosix/widgets/picture_sheet/picture_sheet.dart';
+import 'package:mosix/widgets/picture_sheet/songs_picture.dart';
+import 'package:mosix/widgets/settings_group.dart' show materialRefreshedLayout;
 import 'package:mosix/services/link/link_library_jobs.dart';
 
 export 'package:mosix/services/network_offline_saver.dart'
@@ -187,7 +192,8 @@ Future<void> saveNetworkOffline(
 ) async {
   final controller = ref.read(networkOfflineProvider.notifier);
   final root = Navigator.of(context, rootNavigator: true).context;
-  if (ref.read(networkOfflineProvider) == null) {
+  final running = ref.read(networkOfflineProvider) != null;
+  if (!running) {
     if (!items.any((item) => networkOfflineOrigin(item) != null)) {
       showAppSnackBar(context, content: Text(context.l10n.offlineNoSongs));
       return;
@@ -220,16 +226,75 @@ Future<void> saveNetworkOffline(
     }());
   }
   if (!root.mounted) return;
+  if (materialRefreshedLayout(root)) {
+    await showPictureSheet<void>(
+      context: root,
+      builder: (_) => _OfflineProgress(alreadyRunning: running),
+    );
+    return;
+  }
   await showAppBottomSheet<void>(
     context: root,
     useRootNavigator: true,
     title: root.l10n.offlineSaving,
-    builder: (_) => const _OfflineProgress(),
+    builder: (_) => _OfflineProgress(alreadyRunning: running),
   );
 }
 
+/// The refreshed Material progress sheet of a save or an upload. Closing it
+/// leaves the work running.
+class NetworkProgressPrompt extends StatelessWidget {
+  const NetworkProgressPrompt({
+    super.key,
+    required this.title,
+    this.message,
+    required this.progress,
+    required this.onCancel,
+  });
+
+  final String title;
+  final String? message;
+  final LinkOfflineProgress? progress;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final progress = this.progress;
+    final done = progress?.done ?? 0;
+    final total = progress?.total ?? 0;
+    final song = progress?.title ?? '';
+    return PictureSheet(
+      picture: SongsPicture(current: done, total: total),
+      moment: SheetMoment.working,
+      words: SheetWords(
+        id: title,
+        title: title,
+        text: message ?? (song.isEmpty ? ' ' : song),
+        textLines: message == null ? 1 : null,
+        body: SheetProgress(
+          value: progress?.fraction,
+          label: total > 1 ? l10n.liveActivityOf('$done', '$total') : null,
+          semanticsLabel: title,
+        ),
+        actions: [
+          SheetAction(
+            l10n.batchRunInBackground,
+            () => Navigator.of(context).pop(),
+            tone: SheetActionTone.tonal,
+          ),
+          SheetAction.quiet(l10n.actionStop, onCancel),
+        ],
+      ),
+    );
+  }
+}
+
 class _OfflineProgress extends ConsumerStatefulWidget {
-  const _OfflineProgress();
+  const _OfflineProgress({required this.alreadyRunning});
+
+  /// Opened for songs an earlier save keeps waiting: they were not added.
+  final bool alreadyRunning;
 
   @override
   ConsumerState<_OfflineProgress> createState() => _OfflineProgressState();
@@ -249,11 +314,24 @@ class _OfflineProgressState extends ConsumerState<_OfflineProgress> {
         }
       });
     }
+    void cancel() => ref.read(networkOfflineProvider.notifier).cancel();
+    final message = widget.alreadyRunning
+        ? context.l10n.offlineAlreadySaving
+        : null;
+    if (materialRefreshedLayout(context)) {
+      return NetworkProgressPrompt(
+        title: context.l10n.offlineSaving,
+        message: message,
+        progress: progress,
+        onCancel: cancel,
+      );
+    }
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (message != null) ...[Text(message), const SizedBox(height: 16)],
           Text(
             progress?.title ?? '',
             maxLines: 2,
@@ -264,10 +342,7 @@ class _OfflineProgressState extends ConsumerState<_OfflineProgress> {
           const SizedBox(height: 8),
           Text('${progress?.done ?? 0} / ${progress?.total ?? 0}'),
           const SizedBox(height: 16),
-          AppSheetOption(
-            title: Text(context.l10n.dialogCancel),
-            onTap: () => ref.read(networkOfflineProvider.notifier).cancel(),
-          ),
+          AppSheetOption(title: Text(context.l10n.dialogCancel), onTap: cancel),
         ],
       ),
     );
@@ -285,6 +360,7 @@ ContextMenuAction? networkOfflineItemsAction(
   return ContextMenuAction(
     icon: Icons.download_for_offline_outlined,
     label: context.l10n.offlineSave,
+    kind: MenuKind.asks,
     onSelected: () => saveNetworkOffline(context, ref, items),
   );
 }
@@ -296,6 +372,7 @@ ContextMenuAction networkOfflineTracksAction(
 ) => ContextMenuAction(
   icon: Icons.download_for_offline_outlined,
   label: context.l10n.offlineSave,
+  kind: MenuKind.asks,
   onSelected: () async {
     final items = await linkLibraryItemsFor(
       tracks,
@@ -329,9 +406,13 @@ class OfflineAvailabilityCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final label = offlineAvailabilityLabel(context, item);
     if (label == null) return child;
-    return Tooltip(
-      message: label,
-      child: Stack(children: [child, badge]),
+    // The label rides on the badge, so a long press on the picture stays
+    // the cell's.
+    return Stack(
+      children: [
+        child,
+        OfflineAvailabilityBadge(item: item, inset: inset, tooltip: true),
+      ],
     );
   }
 }
@@ -343,10 +424,15 @@ class OfflineAvailabilityBadge extends StatelessWidget {
     super.key,
     required this.item,
     this.inset = 0,
+    this.tooltip = false,
   });
 
   final UnifiedLibraryItem item;
   final double inset;
+
+  /// Shows the label on hover or a long press on the badge; a mark in flight
+  /// needs none.
+  final bool tooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -354,25 +440,26 @@ class OfflineAvailabilityBadge extends StatelessWidget {
     if (label == null) return const SizedBox.shrink();
     final local = item.historyItem?.originFilePath != null;
     final colors = Theme.of(context).colorScheme;
+    final mark = DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        shape: BoxShape.circle,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: AppIcon.adaptive(
+          local ? Icons.offline_pin : Icons.cloud,
+          size: 14,
+          fill: 1,
+          color: colors.onSecondaryContainer,
+          semanticLabel: label,
+        ),
+      ),
+    );
     return PositionedDirectional(
       bottom: inset,
       start: inset,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.secondaryContainer,
-          shape: BoxShape.circle,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(3),
-          child: AppIcon.adaptive(
-            local ? Icons.offline_pin : Icons.cloud,
-            size: 14,
-            fill: 1,
-            color: colors.onSecondaryContainer,
-            semanticLabel: label,
-          ),
-        ),
-      ),
+      child: tooltip ? Tooltip(message: label, child: mark) : mark,
     );
   }
 }

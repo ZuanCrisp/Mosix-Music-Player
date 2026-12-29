@@ -4,22 +4,87 @@ part of 'home_tab.dart';
 /// recognized songs not kept and downloads that failed. Each row shows only
 /// while it has something.
 class _HomeUnfinishedSection extends ConsumerWidget {
-  const _HomeUnfinishedSection({required this.inset});
+  const _HomeUnfinishedSection({required this.inset, required this.last});
 
   final double inset;
 
+  /// Shown while the section leaves.
+  final HomeUnfinished last;
+
   static bool hasContent(WidgetRef ref) =>
-      ref.watch(homeUnfinishedProvider.select((s) => !s.isEmpty));
+      !ref.watch(homeUnfinishedProvider).isEmpty;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final unfinished = ref.watch(homeUnfinishedProvider);
+    final now = ref.watch(homeUnfinishedProvider);
+    final unfinished = now.isEmpty ? last : now;
     final queueRuns = ref.watch(
       downloadQueueProvider.select((s) => s.isProcessing),
     );
     void open(Widget page) => pushPage<void>(context, (_) => page);
     final rows = unfinished.rows;
+    if (_homeDesktop(context)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _HomeCoversHeading(title: l10n.homeUnfinishedTitle),
+          _HomeNoteRows(
+            rows: [
+              for (final row in rows)
+                if (unfinished.countOf(row) case final count)
+                  switch (row) {
+                    HomeUnfinishedRow.wishlist => _HomeNoteRow(
+                      icon: Icons.add_circle_outline,
+                      title: l10n.homeUnfinishedWishlist(count),
+                      onTap: () => open(
+                        const LibraryTracksFolderScreen(
+                          mode: LibraryTracksFolderMode.wishlist,
+                        ),
+                      ),
+                    ),
+                    HomeUnfinishedRow.incompleteAlbums => _HomeNoteRow(
+                      icon: Icons.rule,
+                      title: l10n.homeUnfinishedAlbums(count),
+                      trailing: AppIconButton(
+                        key: const ValueKey('home-unfinished-fill-albums'),
+                        onPressed: () => showAlbumGapFill(context, ref),
+                        icon: const Icon(Icons.download),
+                        tooltip: l10n.albumGapsDownload,
+                      ),
+                      onTap: () => open(const _HomeIncompleteAlbumsPage()),
+                    ),
+                    HomeUnfinishedRow.recognized => _HomeNoteRow(
+                      icon: Icons.mic,
+                      title: l10n.homeUnfinishedRecognized(count),
+                      onTap: () => _openRecognition(context),
+                    ),
+                    HomeUnfinishedRow.failedDownloads => _HomeNoteRow(
+                      icon: Icons.error_outline,
+                      title: l10n.homeUnfinishedFailed(count),
+                      // As in the queue header: no retry while the queue runs.
+                      trailing: queueRuns
+                          ? null
+                          : AppIconButton(
+                              key: const ValueKey('home-unfinished-retry'),
+                              onPressed: () => ref
+                                  .read(downloadQueueProvider.notifier)
+                                  .retryAllFailed(),
+                              icon: const Icon(Icons.replay_rounded),
+                              tooltip: l10n.queueRetryAllFailed(count),
+                            ),
+                      onTap: () => open(
+                        const Scaffold(
+                          body: QueueTab(librarySection: 'downloads'),
+                        ),
+                      ),
+                    ),
+                  },
+            ],
+          ),
+        ],
+      );
+    }
     if (_homeMosixDesktop(context)) {
       return _HomeSection(
         title: l10n.homeUnfinishedTitle,
@@ -142,9 +207,7 @@ class _HomeUnfinishedSection extends ConsumerWidget {
       child: Align(
         alignment: AlignmentDirectional.centerStart,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: _homeDesktopColumnsMinWidth,
-          ),
+          constraints: const BoxConstraints(maxWidth: _homeWideColumnsMinWidth),
           child: SettingsGroup(
             margin: EdgeInsets.zero,
             connected: true,
@@ -157,10 +220,7 @@ class _HomeUnfinishedSection extends ConsumerWidget {
 
   /// The history lists the songs; a result's Search returns its query.
   Future<void> _openRecognition(BuildContext context) async {
-    final query = await pushPage<String>(
-      context,
-      (_) => const MusicRecognitionScreen(listenOnOpen: false),
-    );
+    final query = await openMusicRecognition(context, listenOnOpen: false);
     if (query != null && query.trim().isNotEmpty) {
       ShellNavigationService.requestSearch(query: query);
     }
@@ -226,7 +286,7 @@ class _HomeIncompleteAlbumsPage extends ConsumerWidget {
     if (!albums.hasValue && !albums.isLoading && albums.hasError) {
       body = desktop
           ? note(
-              '${albums.error}',
+              context.friendlyError(albums.error),
               action: DesktopTextAction(
                 label: l10n.dialogRetry,
                 onPressed: retry,
@@ -236,7 +296,8 @@ class _HomeIncompleteAlbumsPage extends ConsumerWidget {
               padding: EdgeInsets.symmetric(horizontal: inset),
               sliver: SliverToBoxAdapter(
                 child: ErrorCard(
-                  error: '${albums.error}',
+                  title: l10n.libraryAlbumsLoadFailed,
+                  error: context.friendlyError(albums.error),
                   colorScheme: Theme.of(context).colorScheme,
                   onRetry: retry,
                 ),
@@ -356,21 +417,24 @@ class _HomeIncompleteAlbumRow extends StatelessWidget {
 
   final LibraryBrowseEntry album;
 
-  static const _coverSize = 48.0;
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final colorScheme = Theme.of(context).colorScheme;
-    final radius = BorderRadius.circular(context.tokens.radiusThumb);
+    // A phone takes the Library's 52dp row cover at radius 10.
+    final phone = materialPhoneLayout(context);
+    final coverSize = phone ? materialRowCoverSize : 48.0;
+    final radius = BorderRadius.circular(
+      phone ? materialRowCoverRadius : context.tokens.radiusThumb,
+    );
     final progress = _homeIncompleteAlbumProgress(l10n, album);
-    final cacheWidth = (_coverSize * MediaQuery.devicePixelRatioOf(context))
+    final cacheWidth = (coverSize * MediaQuery.devicePixelRatioOf(context))
         .round();
     return ListTile(
       leading: ClipRRect(
         borderRadius: radius,
         child: SizedBox.square(
-          dimension: _coverSize,
+          dimension: coverSize,
           child: album.source == 'local'
               ? LocalLibraryArtworkBuilder(
                   coverPath: album.cover,
@@ -385,8 +449,8 @@ class _HomeIncompleteAlbumRow extends StatelessWidget {
               : _DownloadedOrRemoteCover(
                   downloadedFilePath: album.samplePath,
                   imageUrl: album.cover,
-                  width: _coverSize,
-                  height: _coverSize,
+                  width: coverSize,
+                  height: coverSize,
                   borderRadius: BorderRadius.zero,
                   fallbackIcon: Icons.album_outlined,
                   fallbackIconSize: 20,

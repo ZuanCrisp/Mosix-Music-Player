@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/services/app_remote_config_service.dart';
+import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
@@ -17,6 +18,7 @@ import 'package:mosix/widgets/donate_icons.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/settings_form.dart';
 import 'package:mosix/widgets/settings_group.dart';
+import 'package:mosix/widgets/settings_reveal_group.dart';
 
 /// Fill of the donate cards. Material puts them on the settings group tier;
 /// Mosix keeps the tone it blends over its surface.
@@ -43,9 +45,23 @@ class DonatePage extends StatefulWidget {
 }
 
 class _DonatePageState extends State<DonatePage> {
-  DonateConfig _config = DonateConfig.fallback();
+  /// What a service gave last, so the page opens with it the next time.
+  static ({AppRemoteConfigService? from, RemoteConfigSnapshot snapshot})? _last;
+
+  late DonateConfig _config;
   bool _hasRequestedConfig = false;
   String? _activeRemoteJson;
+
+  @override
+  void initState() {
+    super.initState();
+    final last = _last;
+    final known = last?.from == widget.remoteConfigService
+        ? last?.snapshot
+        : null;
+    _activeRemoteJson = known?.rawJson;
+    _config = known?.config.donate ?? DonateConfig.fallback();
+  }
 
   @override
   void didChangeDependencies() {
@@ -61,7 +77,8 @@ class _DonatePageState extends State<DonatePage> {
     final cached = await service.readCachedConfig();
     if (!mounted) return;
 
-    if (cached != null) {
+    // What an earlier visit fetched is newer than, or the same as, the cache.
+    if (cached != null && _activeRemoteJson == null) {
       _applyRemoteConfig(cached);
     }
 
@@ -72,12 +89,20 @@ class _DonatePageState extends State<DonatePage> {
 
   void _applyRemoteConfig(RemoteConfigSnapshot snapshot) {
     if (_activeRemoteJson == snapshot.rawJson) return;
+    _last = (from: widget.remoteConfigService, snapshot: snapshot);
 
     setState(() {
       _activeRemoteJson = snapshot.rawJson;
       _config = snapshot.config.donate;
     });
   }
+
+  /// The goal, which grows in when the first visit learns of it.
+  Widget _goalSection(MonthlyDonationGoal? goal) => SettingsRevealSlot.section(
+    visible: goal != null && goal.isVisible,
+    title: goal?.title ?? '',
+    children: [if (goal != null) _MonthlyDonationGoalCard(goal: goal)],
+  );
 
   /// The desktop Settings form: plain sections of link rows and notes on
   /// the control column, without cards.
@@ -90,19 +115,13 @@ class _DonatePageState extends State<DonatePage> {
     return Scaffold(
       body: CustomScrollView(
         slivers: [
-          AppSliverHeader.page(title: 'Donate'),
-          if (monthlyGoal != null && monthlyGoal.isVisible)
-            ...settingsSectionSlivers(
-              title: monthlyGoal.title,
-              children: [_MonthlyDonationGoalCard(goal: monthlyGoal)],
-            ),
+          AppSliverHeader.page(title: context.l10n.donateTitle),
+          SliverToBoxAdapter(child: _goalSection(monthlyGoal)),
           ...settingsSectionSlivers(
             title: _config.title,
             children: [
               if (!_config.enabled)
-                const SettingsItem(
-                  title: 'Donation links are currently unavailable.',
-                )
+                SettingsItem(title: context.l10n.donateLinksUnavailable)
               else
                 for (final method in _config.methods)
                   _DonateMethodItem(
@@ -112,7 +131,7 @@ class _DonatePageState extends State<DonatePage> {
             ],
           ),
           ...settingsSectionSlivers(
-            title: 'Recent Supporters',
+            title: context.l10n.donateRecentSupporters,
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 5),
@@ -121,18 +140,18 @@ class _DonatePageState extends State<DonatePage> {
                   children: [
                     Text(
                       _config.supporters.isEmpty
-                          ? 'No recent supporters to show.'
+                          ? context.l10n.donateNoSupporters
                           : _config.supporters.join(', '),
                       style: theme.textTheme.bodyLarge,
                     ),
-                    Text('Thank you for your generosity!', style: note),
+                    Text(context.l10n.donateThanks, style: note),
                   ],
                 ),
               ),
             ],
           ),
           ...settingsSectionSlivers(
-            title: 'Good to Know',
+            title: context.l10n.donateGoodToKnow,
             children: [
               for (final (index, notice) in _config.notices.indexed)
                 _NoticeLine(
@@ -148,18 +167,105 @@ class _DonatePageState extends State<DonatePage> {
     );
   }
 
+  /// A Material phone: a quiet label over one connected group per part, as
+  /// on the other Settings pages, instead of cards with titles inside.
+  Widget _buildPhone(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final monthlyGoal = _config.monthlyGoal;
+    final rowPadding = EdgeInsets.symmetric(
+      horizontal: context.tokens.rowPaddingH,
+      vertical: context.tokens.rowPaddingV,
+    );
+    return MosixSettingsTheme(
+      child: Scaffold(
+        body: CustomScrollView(
+          slivers: [
+            AppSliverHeader.page(title: context.l10n.donateTitle),
+            SliverToBoxAdapter(child: _goalSection(monthlyGoal)),
+            ...settingsSectionSlivers(
+              title: _config.title,
+              connected: true,
+              children: [
+                if (!_config.enabled)
+                  SettingsItem(
+                    icon: Icons.info_outline,
+                    title: context.l10n.donateLinksUnavailable,
+                  )
+                else
+                  for (final method in _config.methods)
+                    _DonateMethodItem(method: method, colorScheme: colorScheme),
+              ],
+            ),
+            ...settingsSectionSlivers(
+              title: context.l10n.donateRecentSupporters,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: rowPadding,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _config.supporters.isEmpty
+                            ? context.l10n.donateNoSupporters
+                            : _config.supporters.join(', '),
+                        style: theme.textTheme.bodyLarge,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        context.l10n.donateThanks,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            ...settingsSectionSlivers(
+              title: context.l10n.donateGoodToKnow,
+              children: [
+                Padding(
+                  padding: rowPadding,
+                  child: Column(
+                    children: [
+                      for (final (index, notice) in _config.notices.indexed)
+                        Padding(
+                          padding: EdgeInsets.only(top: index == 0 ? 0 : 12),
+                          child: _NoticeLine(
+                            icon: _noticeIcon(index),
+                            text: notice,
+                            colorScheme: colorScheme,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 32)),
+            const NavBarSliverSpacer(),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final monthlyGoal = _config.monthlyGoal;
 
     if (MosixSettingsForm.of(context)) return _buildForm(context);
+    if (materialPhoneLayout(context)) return _buildPhone(context);
 
     return MosixSettingsTheme(
       child: Scaffold(
         body: CustomScrollView(
           slivers: [
-            AppSliverHeader.page(title: 'Donate'),
+            AppSliverHeader.page(title: context.l10n.donateTitle),
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -170,10 +276,16 @@ class _DonatePageState extends State<DonatePage> {
                 ),
                 child: Column(
                   children: [
-                    if (monthlyGoal != null && monthlyGoal.isVisible) ...[
-                      _MonthlyDonationGoalCard(goal: monthlyGoal),
-                      const SizedBox(height: 16),
-                    ],
+                    SettingsRevealSlot(
+                      child: monthlyGoal != null && monthlyGoal.isVisible
+                          ? Padding(
+                              padding: const EdgeInsets.only(bottom: 16),
+                              child: _MonthlyDonationGoalCard(
+                                goal: monthlyGoal,
+                              ),
+                            )
+                          : null,
+                    ),
                     _DonateLinksCard(colorScheme: colorScheme, config: _config),
                     const SizedBox(height: 16),
                     _RecentSupportersCard(supporters: _config.supporters),
@@ -214,8 +326,10 @@ class _MonthlyDonationGoalCard extends StatelessWidget {
       period = DateFormat.yMMMM(locale).format(DateTime.parse('$period-01'));
     }
     final cardColor = _donateCardColor(context);
-    // The form names the goal in its section header, without a card.
-    final form = MosixSettingsForm.of(context);
+    // The form and a Material phone name the goal in the section header,
+    // without a card.
+    final phone = materialPhoneLayout(context);
+    final form = MosixSettingsForm.of(context) || phone;
 
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -251,7 +365,9 @@ class _MonthlyDonationGoalCard extends StatelessWidget {
           Text(
             '${numberFormat.format(goal.progressPercent)}%',
             style:
-                (form ? theme.textTheme.bodyLarge : theme.textTheme.titleLarge)
+                (form && !phone
+                        ? theme.textTheme.bodyLarge
+                        : theme.textTheme.titleLarge)
                     ?.copyWith(
                       fontWeight: FontWeight.w700,
                       color: colorScheme.primary,
@@ -262,7 +378,7 @@ class _MonthlyDonationGoalCard extends StatelessWidget {
         AppProgressIndicator.linear(
           wavy: false,
           value: goal.progressRatio,
-          minHeight: form ? 6 : 8,
+          minHeight: form && !phone ? 6 : 8,
           borderRadius: BorderRadius.circular(4),
           semanticsLabel: goal.title,
           semanticsValue: goal.showPercentage
@@ -281,7 +397,7 @@ class _MonthlyDonationGoalCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Goal reached',
+                  context.l10n.donateGoalReached,
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: colorScheme.primary,
                     fontWeight: FontWeight.w600,
@@ -311,7 +427,7 @@ class _MonthlyDonationGoalCard extends StatelessWidget {
                   switch (entry.key) {
                     'kofi' => 'Ko-fi',
                     'patreon' => 'Patreon',
-                    'manual' => 'Manual',
+                    'manual' => context.l10n.donateSourceManual,
                     _ => entry.key,
                   },
                   if (goal.showAmounts && entry.value.amount != null)
@@ -328,7 +444,12 @@ class _MonthlyDonationGoalCard extends StatelessWidget {
 
     if (form) {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
+        padding: phone
+            ? EdgeInsets.symmetric(
+                horizontal: context.tokens.rowPaddingH,
+                vertical: context.tokens.rowPaddingV,
+              )
+            : const EdgeInsets.symmetric(vertical: 5),
         child: content,
       );
     }
@@ -382,7 +503,7 @@ class _DonateLinksCard extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.all(20),
               child: Text(
-                'Donation links are currently unavailable.',
+                context.l10n.donateLinksUnavailable,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
@@ -439,7 +560,7 @@ class _RecentSupportersCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Recent Supporters',
+                    context.l10n.donateRecentSupporters,
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                       color: colorScheme.onSurface,
@@ -450,7 +571,7 @@ class _RecentSupportersCard extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              'Thank you for your generosity!',
+              context.l10n.donateThanks,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
@@ -458,7 +579,7 @@ class _RecentSupportersCard extends StatelessWidget {
             const SizedBox(height: 16),
             if (supporters.isEmpty)
               Text(
-                'No recent supporters to show.',
+                context.l10n.donateNoSupporters,
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
@@ -532,7 +653,7 @@ class _DonateNoticeCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  'Good to Know',
+                  context.l10n.donateGoodToKnow,
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w600,
                     color: colorScheme.onSurface,
@@ -575,6 +696,56 @@ class _DonateMethodItem extends StatelessWidget {
             : method.subtitle,
         trailingIcon: method.isWallet ? Icons.copy_rounded : Icons.open_in_new,
         onTap: () => _handleTap(context),
+      );
+    }
+    if (materialPhoneLayout(context)) {
+      // A standard row: the glyph where a row's icon goes, no tile.
+      return InkWell(
+        onTap: () => _handleTap(context),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: context.tokens.rowPaddingH,
+            vertical: context.tokens.rowPaddingV,
+          ),
+          child: Row(
+            children: [
+              SizedBox.square(
+                dimension: 24,
+                child: FittedBox(
+                  child: _methodIcon(method, colorScheme.onSurfaceVariant),
+                ),
+              ),
+              SizedBox(width: context.tokens.rowIconGap),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      method.title,
+                      style: Theme.of(context).textTheme.bodyLarge,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      method.subtitle.isEmpty
+                          ? method.walletAddress ?? method.url ?? ''
+                          : method.subtitle,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              AppIcon(
+                method.isWallet ? Icons.copy_rounded : Icons.open_in_new,
+                size: 20,
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
       );
     }
     // Every method shares the icon container role; the glyph identifies it.
@@ -703,17 +874,33 @@ class _NoticeLine extends StatelessWidget {
         ),
       );
     }
+    // A Material phone sets the glyph in the row icon's column, quietly.
+    final phone = materialPhoneLayout(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        AppIcon(icon, size: 16, color: colorScheme.primary),
-        const SizedBox(width: 8),
+        if (phone)
+          SizedBox.square(
+            dimension: 24,
+            child: Center(
+              child: AppIcon(
+                icon,
+                size: 20,
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          )
+        else
+          AppIcon(icon, size: 16, color: colorScheme.primary),
+        SizedBox(width: phone ? context.tokens.rowIconGap : 8),
         Expanded(
           child: Text(
             text,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface),
+            style: phone
+                ? Theme.of(context).textTheme.bodyMedium
+                : Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface),
           ),
         ),
       ],

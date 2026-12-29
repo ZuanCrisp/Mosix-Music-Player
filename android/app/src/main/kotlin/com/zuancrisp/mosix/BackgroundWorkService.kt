@@ -25,7 +25,19 @@ import java.util.concurrent.atomic.AtomicInteger
  * Progress updates are coalesced on a dedicated notification thread.
  */
 class BackgroundWorkService : Service() {
-    private data class Work(val title: String, val text: String, val progress: Int, val batch: Boolean)
+    private data class Work(
+        val title: String,
+        val text: String,
+        val progress: Int,
+        val batch: Boolean,
+        val live: Boolean,
+        /** Set when the app can stop this work. */
+        val cancelKind: String? = null,
+        val step: WorkStep = WorkStep(),
+    )
+
+    /** The song a work is at: its [cover] and that it is one of [total], [done] before it. */
+    internal data class WorkStep(val cover: String = "", val done: Int = 0, val total: Int = 0)
 
     companion object {
         private const val CHANNEL_ID = "background_work"
@@ -44,11 +56,17 @@ class BackgroundWorkService : Service() {
          * Returns false when Android refuses a foreground service (for example
          * when started from the background); the work then runs as before.
          */
-        fun start(context: Context, kind: String, title: String, text: String): Boolean {
+        fun start(
+            context: Context,
+            kind: String,
+            title: String,
+            text: String,
+            cancellable: Boolean = false,
+        ): Boolean {
             synchronized(works) {
                 if (instance?.stopping == true) return false
                 works.remove(kind)
-                works[kind] = Work(title, text, -1, kind.startsWith("batch_"))
+                works[kind] = work(kind, title, text, -1, cancellable)
             }
             val active = instance
             if (active != null && active.inForeground && !active.stopping) {
@@ -71,10 +89,12 @@ class BackgroundWorkService : Service() {
         }
 
         /** [progress] is a percentage, or negative for indeterminate. */
-        fun update(kind: String, title: String, text: String, progress: Int): Boolean {
-            val work = Work(title, text, progress.coerceAtMost(100), kind.startsWith("batch_"))
+        internal fun update(
+            kind: String, title: String, text: String, progress: Int, step: WorkStep = WorkStep(),
+        ): Boolean {
             synchronized(works) {
-                if (!works.containsKey(kind)) return false
+                val current = works[kind] ?: return false
+                val work = work(kind, title, text, progress.coerceAtMost(100), current.cancelKind != null).copy(step = step)
                 if (works[kind] == work && works.keys.lastOrNull() == kind) return true
                 works.remove(kind)
                 works[kind] = work
@@ -94,6 +114,23 @@ class BackgroundWorkService : Service() {
             } else {
                 active.notificationRefresh.request(immediately = true)
             }
+        }
+
+        private fun work(kind: String, title: String, text: String, progress: Int, cancellable: Boolean) = Work(
+            title,
+            text,
+            progress,
+            batch = kind.startsWith("batch_"),
+            live = isLiveWorkKind(kind),
+            cancelKind = kind.takeIf { cancellable },
+        )
+
+        /** Where a work's line starts and ends: a song goes from the phone to the computer. */
+        private fun ends(kind: String): Pair<Int, Int> = when {
+            kind.startsWith("link_transfer_in_") -> R.drawable.ic_notification_laptop to R.drawable.ic_notification_phone
+            kind.startsWith("link_transfer_") -> R.drawable.ic_notification_phone to R.drawable.ic_notification_laptop
+            kind == "library_scan" -> 0 to R.drawable.ic_notification_folder
+            else -> 0 to 0
         }
 
         fun isActive(kind: String): Boolean = synchronized(works) { works.containsKey(kind) }
@@ -146,9 +183,9 @@ class BackgroundWorkService : Service() {
         if (stopping) return START_NOT_STICKY
         // startForegroundService requires startForeground even when the work
         // already ended before this command arrived.
-        val current = latestWork() ?: Work("Mosix", "", -1, false)
+        val current = latestWork() ?: ("" to Work("Mosix", "", -1, batch = false, live = false))
         if (!inForeground) {
-            val notification = buildNotification(current)
+            val notification = buildNotification(current.first, current.second)
             try {
                 startDataSyncForeground(notificationId, notification)
             } catch (error: RuntimeException) {
@@ -201,7 +238,7 @@ class BackgroundWorkService : Service() {
         super.onDestroy()
     }
 
-    private fun latestWork(): Work? = synchronized(works) { works.values.lastOrNull() }
+    private fun latestWork(): Pair<String, Work>? = synchronized(works) { works.entries.lastOrNull()?.toPair() }
 
     private fun stopIfIdle() {
         if (instance !== this || !inForeground || stopping || latestWork() != null) return
@@ -211,10 +248,10 @@ class BackgroundWorkService : Service() {
 
     private fun refresh() {
         if (!inForeground || stopping) return
-        val work = latestWork() ?: return
+        val (kind, work) = latestWork() ?: return
         try {
             getSystemService(NotificationManager::class.java)
-                .notify(notificationId, buildNotification(work))
+                .notify(notificationId, buildNotification(kind, work))
         } catch (error: Exception) {
             android.util.Log.w("BackgroundWorkService", "Progress notification failed", error)
         }
@@ -234,12 +271,34 @@ class BackgroundWorkService : Service() {
         mainHandler.postDelayed(renewWakeLock, ForegroundWorkLock.RENEW_INTERVAL_MS)
     }
 
-    private fun buildNotification(work: Work): Notification {
-        val pendingIntent = mainActivityContentIntent()
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(work.title)
-            .setSmallIcon(R.drawable.ic_notification_mosix)
-            .setContentIntent(pendingIntent)
+    private fun buildNotification(kind: String, work: Work): Notification {
+        val look = OutsideLook.read(this)
+        val cover = OutsideCovers.get(this, work.step.cover) { notificationRefresh.request() }
+        val run = RunProgress(work.step.done, work.step.total.coerceAtLeast(1), work.progress)
+        val color = if (look.coverColors) cover?.seed ?: OutsideArt.BRAND else OutsideArt.BRAND
+        val (start, end) = ends(kind)
+        fun badge(side: Float) = if (work.step.cover.isEmpty()) {
+            val icon = if (kind == "library_scan") R.drawable.ic_widget_music else R.drawable.ic_notification_mosix
+            NoticePictures.mark(this, icon, look.shape, side)
+        } else {
+            NoticePictures.cover(this, cover, look.shape, side)
+        }
+        val bar = RunBar(
+            part = work.progress / 100f,
+            color = color,
+            tracker = badge(32f),
+            parts = if (run.total in 2..RunSongs.WHOLE) List(run.total) { color } else emptyList(),
+            start = start,
+            end = end,
+        )
+        val builder = OutsideNotices.builder(this, CHANNEL_ID)
+            .showRun(
+                this, work.title, work.text.lineSequence().first(), badge(NoticePictures.BADGE), bar,
+                live = work.live, chip = liveChipText(run, look.count),
+            )
+            .setSubText(runHeader(this, run))
+            .setShowWhen(false)
+            .setContentIntent(mainActivityContentIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -247,14 +306,12 @@ class BackgroundWorkService : Service() {
         if (work.batch) {
             builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         }
-        if (work.text.isNotEmpty()) {
-            builder.setContentText(work.text.lineSequence().first())
-            builder.setStyle(NotificationCompat.BigTextStyle().bigText(work.text))
-        }
-        if (work.progress >= 0) {
-            builder.setProgress(100, work.progress, false)
-        } else {
-            builder.setProgress(0, 0, true)
+        work.cancelKind?.let { kind ->
+            builder.addAction(
+                0,
+                getString(R.string.download_notification_cancel),
+                workControlIntent(WorkControlReceiver.ACTION_CANCEL_WORK, kind),
+            )
         }
         return builder.build()
     }

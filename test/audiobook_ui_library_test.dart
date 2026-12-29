@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kPressTimeout;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +11,8 @@ import 'package:mosix/providers/audiobook_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/audiobooks/audiobook_folders_screen.dart';
+import 'package:mosix/screens/audiobooks/audiobook_network_folder_screen.dart';
+import 'package:mosix/screens/audiobooks/audiobook_screen.dart';
 import 'package:mosix/screens/audiobooks/audiobooks_screen.dart';
 import 'package:mosix/services/media_chapters.dart';
 import 'package:mosix/services/media_kind.dart';
@@ -20,6 +25,7 @@ import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/audiobooks/audiobook_add_folder.dart';
 import 'package:mosix/widgets/audiobooks/audiobook_view_data.dart';
+import 'package:mosix/widgets/audiobooks/audiobook_widgets.dart';
 import 'package:mosix/widgets/audiobooks/audiobooks_view.dart';
 import 'package:mosix/widgets/desktop/desktop_plain_row.dart';
 import 'package:mosix/widgets/desktop/network_desktop_list.dart';
@@ -28,6 +34,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart' show Database;
 
 import 'support/fixed_settings.dart';
+import 'support/menu_flow.dart';
 import 'support/tooltip_finder.dart';
 
 /// No database at all: every call the screens make is overridden below.
@@ -44,6 +51,10 @@ class _Store extends MediaProgressStore {
 
   final items = <String, MediaProgress>{};
   final _changes = ValueNotifier<int>(0);
+  int batchReads = 0;
+
+  /// How long the started books take to come.
+  Duration wait = Duration.zero;
 
   @override
   ValueListenable<int> get revision => _changes;
@@ -77,7 +88,11 @@ class _Store extends MediaProgressStore {
   @override
   Future<Map<String, Map<String, MediaProgress>>> forCollections(
     Iterable<String> collectionIds,
-  ) async => {for (final id in collectionIds) id: await forCollection(id)};
+  ) async {
+    batchReads++;
+    if (wait > Duration.zero) await Future<void>.delayed(wait);
+    return {for (final id in collectionIds) id: await forCollection(id)};
+  }
 }
 
 /// The audiobooks notifier without a database or scanner: it serves a set
@@ -95,6 +110,8 @@ class _Books extends AudiobooksNotifier {
 
   void scan(AudiobookScanProgress progress) =>
       state = state.copyWith(scan: progress);
+
+  void publish(List<Audiobook> books) => state = state.copyWith(books: books);
 
   @override
   Future<AudiobookFolder> addFolder({
@@ -145,6 +162,9 @@ class _Network extends NetworkStorageService {
   );
   final listed = <String>[];
 
+  /// Holds the next answers back.
+  Completer<void>? hold;
+
   @override
   Future<List<NetworkConnection>> connections() async => const [server];
 
@@ -154,6 +174,7 @@ class _Network extends NetworkStorageService {
     String path = '',
   ]) async {
     listed.add(path);
+    await hold?.future;
     return switch (path) {
       '' => const [
         NetworkEntry('Audiobooks', 'Audiobooks', directory: true),
@@ -201,11 +222,14 @@ Audiobook _book(
 typedef _Played = ({List<PlayableMedia> items, int index, Duration? position});
 
 class _Harness {
-  _Harness(this.books, this.played, this.network);
+  _Harness(this.books, this.played, this.network, this.pagesRead);
 
   final _Books books;
   final List<_Played> played;
   final _Network network;
+
+  /// The books whose bookmarks were asked for, as only their page does.
+  final List<String> pagesRead;
 }
 
 Future<_Harness> _pump(
@@ -215,9 +239,10 @@ Future<_Harness> _pump(
   void Function(_Store store)? progress,
   Widget home = const AudiobooksScreen(),
   AudiobookPickedFolder? picked,
+  Size size = const Size(390, 844),
 }) async {
   SharedPreferences.setMockInitialValues({});
-  tester.view.physicalSize = const Size(390, 844);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final books = _Books(state);
@@ -225,6 +250,7 @@ Future<_Harness> _pump(
   progress?.call(store);
   final played = <_Played>[];
   final network = _Network();
+  final pagesRead = <String>[];
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -233,6 +259,10 @@ Future<_Harness> _pump(
         ),
         audiobooksProvider.overrideWith(() => books),
         audiobookProgressStoreProvider.overrideWithValue(store),
+        audiobookBookmarksProvider.overrideWith((ref, id) async {
+          pagesRead.add(id);
+          return const [];
+        }),
         audiobookPlayerProvider.overrideWithValue((
           items, {
           required index,
@@ -256,7 +286,7 @@ Future<_Harness> _pump(
       ),
     ),
   );
-  return _Harness(books, played, network);
+  return _Harness(books, played, network, pagesRead);
 }
 
 /// Lets sheets and pages move without waiting for a skeleton's shimmer,
@@ -337,7 +367,9 @@ void main() {
     await tester.pumpAndSettle();
     // Files are not folders, so the song is left out.
     expect(find.text('song.mp3'), findsNothing);
-    await tester.tap(find.text('Audiobooks'));
+    await tester.tap(
+      find.byKey(const ValueKey('audiobook-network-folder:Audiobooks')),
+    );
     await tester.pumpAndSettle();
     expect(harness.network.listed, ['', 'Audiobooks']);
     expect(find.text('Novel'), findsOneWidget);
@@ -349,6 +381,35 @@ void main() {
     expect(added.kind, AudiobookFolderKind.network);
     expect(added.location, NetworkStorageService.source('nas1', 'Audiobooks'));
     expect(added.name, 'Audiobooks');
+  });
+
+  _forBothStyles('going back up a server shows the folders at once', (
+    tester,
+    mosix,
+  ) async {
+    final harness = await _pump(
+      tester,
+      mosix: mosix,
+      home: const AudiobookNetworkFolderScreen(),
+      state: AudiobooksState(isLoaded: true),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Home server'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Audiobooks'));
+    await tester.pumpAndSettle();
+    expect(find.text('Novel'), findsOneWidget);
+
+    // The server is slow to answer again.
+    final hold = harness.network.hold = Completer<void>();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.text('Novel'), findsNothing);
+    expect(find.text('Audiobooks'), findsWidgets);
+    expect(harness.network.listed, ['', 'Audiobooks', '']);
+    hold.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Audiobooks'), findsWidgets);
   });
 
   _forBothStyles('books show their progress and Continue resumes a book', (
@@ -434,7 +495,8 @@ void main() {
     List<String> order() {
       final positions = {
         for (final title in ['Alpha', 'Bravo', 'Charlie'])
-          title: tester.getTopLeft(find.text(title)),
+          // Under the cover, which spells the title too.
+          title: tester.getTopLeft(find.text(title).last),
       };
       return positions.keys.toList()..sort((a, b) {
         final byRow = positions[a]!.dy.compareTo(positions[b]!.dy);
@@ -466,7 +528,7 @@ void main() {
     tester,
     mosix,
   ) async {
-    await _pump(
+    final harness = await _pump(
       tester,
       mosix: mosix,
       state: AudiobooksState(
@@ -483,23 +545,114 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'someone');
     await tester.pumpAndSettle();
-    expect(find.text('Odd one'), findsOneWidget);
+    expect(find.text('Odd one'), findsWidgets);
     expect(find.text('Book 1'), findsNothing);
 
     await tester.enterText(find.byType(TextField), 'nothing like it');
     await tester.pumpAndSettle();
     expect(find.text('No books match your search'), findsOneWidget);
+
+    // A shelf that gets short keeps the field until its text is cleared.
+    harness.books.publish([_book('Odd one'), _book('Book 1')]);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    expect(find.text('Book 1'), findsWidgets);
+    expect(find.byType(TextField), findsNothing);
   });
 
-  _forBothStyles('the scan shows a quiet progress line', (tester, mosix) async {
+  _forBothStyles('the books wait for the ones to go on with', (
+    tester,
+    mosix,
+  ) async {
+    final book = _book('Novel');
+    await _pump(
+      tester,
+      mosix: mosix,
+      progress: (store) => store
+        ..wait = const Duration(milliseconds: 100)
+        ..put(
+          book,
+          0,
+          position: const Duration(minutes: 10),
+          at: DateTime(2026, 11, 3),
+        ),
+      state: AudiobooksState(isLoaded: true, folders: [_folder], books: [book]),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Novel'), findsNothing);
+    await _step(tester);
+    expect(find.text('Continue'), findsOneWidget);
+    expect(find.text('All books'), findsOneWidget);
+  });
+
+  _forBothStyles('a press on a book reads what its page shows', (
+    tester,
+    mosix,
+  ) async {
+    final book = _book('Novel');
     final harness = await _pump(
       tester,
       mosix: mosix,
-      state: AudiobooksState(
-        isLoaded: true,
-        folders: [_folder],
-        books: [_book('Novel')],
+      state: AudiobooksState(isLoaded: true, folders: [_folder], books: [book]),
+    );
+    await tester.pumpAndSettle();
+    expect(harness.pagesRead, isEmpty);
+    final finger = await tester.startGesture(
+      tester.getCenter(find.byKey(ValueKey('audiobook:${book.id}'))),
+    );
+    await tester.pump(kPressTimeout + const Duration(milliseconds: 20));
+    expect(harness.pagesRead, [book.id]);
+    await finger.up();
+    await _step(tester);
+    expect(find.byType(AudiobookScreen), findsOneWidget);
+    expect(harness.pagesRead, [book.id]);
+  });
+
+  testWidgets('the line of a scan opens its room above the books', (
+    tester,
+  ) async {
+    final book = _book('Novel');
+    final harness = await _pump(
+      tester,
+      mosix: false,
+      state: AudiobooksState(isLoaded: true, folders: [_folder], books: [book]),
+    );
+    await tester.pumpAndSettle();
+    double top() =>
+        tester.getTopLeft(find.byKey(ValueKey('audiobook:${book.id}'))).dy;
+    final before = top();
+    harness.books.scan(
+      const AudiobookScanProgress(
+        folderId: 'bookfolder:one',
+        found: 40,
+        read: 12,
+        total: 40,
+        running: true,
       ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(top(), closeTo(before, 12));
+    await tester.pumpAndSettle();
+    expect(top(), greaterThan(before + 20));
+  });
+
+<<<<<<< HEAD
+  _forBothStyles('the scan shows a quiet progress line', (tester, mosix) async {
+=======
+  _forBothStyles('the scan shows a quiet progress line', (
+    tester,
+    mosix,
+  ) async {
+    final book = _book('Novel');
+    late _Store store;
+>>>>>>> theirs
+    final harness = await _pump(
+      tester,
+      mosix: mosix,
+      progress: (value) => store = value,
+      state: AudiobooksState(isLoaded: true, folders: [_folder], books: [book]),
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('Reading'), findsNothing);
@@ -517,9 +670,76 @@ void main() {
     expect(find.text('Reading 12 of 40'), findsOneWidget);
     expect(find.byType(Dialog), findsNothing);
 
+    // Reporting each file updates the line without replacing the grid or
+    // querying Continue again until the scanner publishes actual books.
+    final tile = find.byKey(ValueKey('audiobook:${book.id}'));
+    final first = tester.widget(tile);
+    final reads = store.batchReads;
+    var replacements = 0;
+    for (var read = 13; read <= 20; read++) {
+      harness.books.scan(
+        AudiobookScanProgress(
+          folderId: book.folderId,
+          found: 40,
+          read: read,
+          total: 40,
+          running: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (!identical(tester.widget(tile), first)) replacements++;
+    }
+    expect(find.text('Reading 20 of 40'), findsOneWidget);
+    expect((replacements, store.batchReads - reads), (0, 0));
+
+    harness.books.publish([book.copyWith(title: 'Revised title')]);
+    await tester.pumpAndSettle();
+    expect(find.text('Revised title'), findsWidgets);
+    expect(store.batchReads, reads + 1);
+
     harness.books.scan(AudiobookScanProgress.idle);
     await tester.pumpAndSettle();
-    expect(find.text('Reading 12 of 40'), findsNothing);
+    expect(find.text('Reading 20 of 40'), findsNothing);
+    expect(store.batchReads, reads + 1);
+  });
+
+  _forBothStyles('a book in the grid answers a press on a phone', (
+    tester,
+    mosix,
+  ) async {
+    await _pump(
+      tester,
+      mosix: mosix,
+      state: AudiobooksState(
+        isLoaded: true,
+        folders: [_folder],
+        books: [_book('Novel')],
+      ),
+    );
+    await tester.pumpAndSettle();
+    final title = find.text('Novel').last;
+    final width = tester.getRect(title).width;
+    final gesture = await tester.startGesture(tester.getCenter(title));
+    await tester.pump(kPressTimeout);
+    // Frame by frame, as a screen draws: in a scroll view the press
+    // deepens after its first frames, which one long pump skips.
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final pressed = tester.getRect(title).width / width;
+    final inked = find.ancestor(of: title, matching: find.byType(InkWell));
+    if (mosix) {
+      // Mosix keeps its plain tile.
+      expect(pressed, 1);
+      expect(inked, findsNothing);
+    } else {
+      expect(pressed, lessThan(1));
+      expect(inked, findsOneWidget);
+    }
+    await gesture.up();
+    await _step(tester);
+    // The tap still opens the book.
+    expect(find.byType(AudiobookScreen), findsOneWidget);
   });
 
   _forBothStyles('More rescans and opens the folders page', (
@@ -549,6 +769,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Books'), findsOneWidget);
     expect(find.textContaining('1 book'), findsOneWidget);
+  });
+
+  _forBothStyles('only the scanning folder rebuilds as files are read', (
+    tester,
+    mosix,
+  ) async {
+    final other = AudiobookFolder.create(
+      kind: AudiobookFolderKind.localPath,
+      location: '/storage/more',
+      name: 'More books',
+    );
+    final harness = await _pump(
+      tester,
+      mosix: mosix,
+      home: const AudiobookFoldersScreen(),
+      state: AudiobooksState(
+        isLoaded: true,
+        folders: [_folder, other],
+        books: [_book('Novel')],
+        failures: {_folder.id: AudiobookScanFailure.failed},
+      ),
+    );
+    await tester.pumpAndSettle();
+    final first = find.widgetWithText(SettingsItem, _folder.name);
+    final before = tester.widget<SettingsItem>(first);
+    expect(before.subtitle, contains('1 book'));
+    harness.books.scan(
+      AudiobookScanProgress(
+        folderId: other.id,
+        running: true,
+        read: 3,
+        total: 8,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Reading 3 of 8'), findsOneWidget);
+    expect(tester.widget<SettingsItem>(first), same(before));
+    await tester.tap(find.text('Retry'), warnIfMissed: false);
+    expect(harness.books.rescans, isEmpty);
+
+    harness.books.publish([_book('Novel'), _book('Story')]);
+    harness.books.scan(AudiobookScanProgress.idle);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SettingsItem>(first).subtitle, contains('2 books'));
+    expect(find.textContaining('Reading 3 of 8'), findsNothing);
+    await tester.tap(find.text('Retry'));
+    expect(harness.books.rescans, [_folder.id]);
   });
 
   _forBothStyles('the folders page confirms a removal and keeps the files', (
@@ -680,11 +947,168 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Audiobooks'), findsNothing);
     expect(find.text('1 book'), findsOneWidget);
+    // A phone sets the count under the headings' 24 and ends More on the
+    // page margin.
+    expect(tester.getTopLeft(find.text('1 book')).dx, 24);
+    expect(tester.getTopRight(findByTooltip('Show menu')).dx, 390 - 16);
 
     await tester.tap(findByTooltip('Show menu'));
     await tester.pumpAndSettle();
     expect(find.text('Add a folder'), findsOneWidget);
     expect(find.text('Sort'), findsOneWidget);
+  });
+
+  // One sheet from the first question to the folder, with Back in between.
+  for (final fromMenu in [true, false]) {
+    testWidgets('adding a folder stays in one sheet, started from '
+        '${fromMenu ? 'More' : 'the page'}', (tester) async {
+      final harness = await _pump(
+        tester,
+        mosix: false,
+        home: fromMenu
+            ? const Scaffold(body: AudiobooksView(showHeader: false))
+            : const AudiobooksScreen(),
+        state: AudiobooksState(
+          isLoaded: true,
+          folders: [if (fromMenu) _folder],
+          books: [if (fromMenu) _book('Novel')],
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (fromMenu) {
+        await tester.tap(findByTooltip('Show menu'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('Add a folder'));
+      await tester.pumpAndSettle();
+      expect(openSurfaces(), 1);
+      expect(backButton(), fromMenu ? findsOne : findsNothing);
+
+      // The system's picker is left without a folder: the places stay.
+      await tester.tap(find.text('On this device'));
+      await tester.pumpAndSettle();
+      expect(find.text('On network storage'), findsOne);
+      expect(harness.books.added, isEmpty);
+
+      await tester.tap(find.text('On network storage'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Home server'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('audiobook-network-folder:Audiobooks')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Novel').hitTestable(), findsOne);
+      expect(openSurfaces(), 1);
+
+      // Back goes up the folders and the servers to the two places.
+      await tester.tap(backButton());
+      await tester.pumpAndSettle();
+      expect(find.text('nas.example.com/'), findsOne);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Home server'), findsOne);
+      await tester.tap(backButton());
+      await tester.pumpAndSettle();
+      expect(find.text('On this device').hitTestable(), findsOne);
+      if (fromMenu) {
+        await tester.tap(backButton());
+        await tester.pumpAndSettle();
+        expect(find.text('Rescan').hitTestable(), findsOne);
+        await tester.tap(find.text('Add a folder'));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(find.text('On network storage'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Home server'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use this folder'));
+      await _step(tester);
+      expect(openSurfaces(), 0);
+      expect(harness.books.added.single.kind, AudiobookFolderKind.network);
+    });
+  }
+
+  for (final (label, home, row) in [
+    ('folders', const AudiobookFoldersScreen(), 'Add another folder'),
+    ('servers', const AudiobookNetworkFolderScreen(), 'Home server'),
+  ]) {
+    testWidgets('a 1440 dp Material computer starts the $label group where '
+        'the Settings pages start theirs', (tester) async {
+      debugDesktopPlatformOverride = true;
+      addTearDown(() => debugDesktopPlatformOverride = null);
+      await _pump(
+        tester,
+        mosix: false,
+        home: home,
+        size: const Size(1440, 900),
+        state: AudiobooksState(isLoaded: true, folders: [_folder]),
+      );
+      await tester.pumpAndSettle();
+      // The page pads its content by the 80 dp wide inset; the group adds
+      // only its own 16, not the inset again.
+      final surface = tester.getRect(
+        find
+            .ancestor(of: find.text(row), matching: find.byType(Material))
+            .first,
+      );
+      expect((surface.left, surface.right), (96, 1344));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a tablet takes the phone look and sets Continue in two '
+      'columns', (tester) async {
+    final books = [
+      for (final title in ['First', 'Second', 'Third']) _book(title, parts: 1),
+    ];
+    await _pump(
+      tester,
+      mosix: false,
+      home: const Scaffold(body: AudiobooksView(showHeader: false)),
+      size: const Size(1000, 1200),
+      state: AudiobooksState(isLoaded: true, folders: [_folder], books: books),
+      progress: (store) {
+        for (final (index, book) in books.indexed) {
+          store.put(
+            book,
+            0,
+            position: const Duration(minutes: 10),
+            at: DateTime(2026, 11, 3 - index),
+          );
+        }
+      },
+    );
+    await tester.pumpAndSettle();
+    // The count and More stand as on a phone.
+    expect(tester.getTopLeft(find.text('3 books')).dx, 24);
+    // The page's More comes before the rows' own.
+    expect(tester.getTopRight(findByTooltip('Show menu').first).dx, 1000 - 16);
+    // Down the first column, then the second.
+    Rect row(String title) => tester.getRect(
+      find
+          .ancestor(of: find.text(title).first, matching: find.byType(Material))
+          .first,
+    );
+    final first = row('First');
+    final second = row('Second');
+    final third = row('Third');
+    expect(second.left, first.left);
+    expect(second.top, greaterThan(first.top));
+    expect(third.top, first.top);
+    expect(third.left, greaterThan(first.center.dx));
+    // A book without a cover shows its title on a colour, or only a glyph
+    // beside its title in a row.
+    Finder jacket(String title) => find.byWidgetPredicate(
+      (widget) => widget is AudiobookTitleCover && widget.book.title == title,
+    );
+    expect(jacket('First'), findsNWidgets(2));
+    expect(
+      find.descendant(of: jacket('First'), matching: find.text('First')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   test('the outline lists files, or the chapters inside a file', () {

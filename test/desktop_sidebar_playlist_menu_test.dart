@@ -7,6 +7,7 @@ import 'package:mosix/providers/collection_track_sort_provider.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/playback_provider.dart';
+import 'package:mosix/services/playable_media.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/compact_menu.dart' show CompactMenu;
@@ -38,6 +39,7 @@ final _playlist = UserPlaylistCollection(
 
 class _Collections extends LibraryCollectionsNotifier {
   final deleted = <String>[];
+  (String, String)? _renamed;
 
   @override
   LibraryCollectionsState build() =>
@@ -45,6 +47,11 @@ class _Collections extends LibraryCollectionsNotifier {
 
   @override
   Future<void> ensurePlaylistLoaded(String playlistId) async {}
+
+  @override
+  Future<void> renamePlaylist(String playlistId, String newName) async {
+    _renamed = (playlistId, newName);
+  }
 
   @override
   Future<int> deletePlaylists(Iterable<String> playlistIds) async {
@@ -75,6 +82,18 @@ class _Playback extends PlaybackController {
     String? startPath,
   }) async =>
       played.add(([for (final track in tracks) track.name], startIndex));
+
+  /// The songs that have a file.
+  final files = <String>{};
+
+  @override
+  Future<List<String?>> resolveTrackFilePaths(
+    List<Track> tracks, {
+    bool Function()? isCancelled,
+  }) async => [
+    for (final track in tracks)
+      files.contains(track.name) ? '/music/${track.name}.flac' : null,
+  ];
 }
 
 class _Player implements MusicPlayerController {
@@ -82,6 +101,14 @@ class _Player implements MusicPlayerController {
 
   @override
   Future<void> setShuffle(bool enabled) async => shuffles.add(enabled);
+
+  final queued = <(List<String>, bool)>[];
+
+  @override
+  Future<void> enqueueMedia(
+    List<PlayableMedia> media, {
+    bool playNext = false,
+  }) async => queued.add(([for (final item in media) item.title], playNext));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -183,6 +210,46 @@ void main() {
     await choose(tester, 'Shuffle');
     expect(playback.played.single.$1, hasLength(2));
     expect(player.shuffles, [true]);
+  });
+
+  testWidgets('Add to queue skips songs without a file and says so', (
+    tester,
+  ) async {
+    await open(tester);
+    playback.files.add('First song');
+    await choose(tester, 'Add to queue');
+    expect(player.queued.single.$1, ['First song']);
+    expect(player.queued.single.$2, isFalse);
+    expect(
+      find.text('Added to queue. 1 song without a file was skipped'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Play next with no file at all queues nothing', (tester) async {
+    await open(tester);
+    await choose(tester, 'Play next');
+    expect(player.queued.single.$1, isEmpty);
+    expect(find.text('None of these songs has a file to play'), findsOneWidget);
+  });
+
+  testWidgets('Rename survives the sidebar closing under the dialog', (
+    tester,
+  ) async {
+    await open(tester);
+    final page = ModalRoute.of(tester.element(find.text('menu')))!;
+    await choose(tester, 'Rename playlist');
+    page.navigator!.replace(
+      oldRoute: page,
+      newRoute: MaterialPageRoute<void>(builder: (_) => const Scaffold()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('menu', skipOffstage: false), findsNothing);
+    await tester.enterText(find.byType(EditableText), '  Evening  ');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(collections._renamed, ('mix', 'Evening'));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Delete asks first and then tells the sidebar', (tester) async {

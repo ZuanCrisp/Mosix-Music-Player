@@ -47,10 +47,13 @@ class PlayerTimelinePillBox extends StatelessWidget {
 
   final Widget child;
 
+  /// The height it keeps clear for a finger.
+  static double heightOf(BuildContext context) => context.isMosix ? 44 : 48;
+
   @override
   Widget build(BuildContext context) {
     final mosix = context.isMosix;
-    final target = mosix ? 44.0 : 48.0;
+    final target = heightOf(context);
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: target, minWidth: target),
       child: mosix

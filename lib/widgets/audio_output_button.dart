@@ -1,10 +1,15 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/providers/music_player_provider.dart'
+    show activeRemotePlaybackProvider;
+import 'package:mosix/services/link/features/link_phone_client.dart';
 import 'package:mosix/services/cast_output.dart';
 import 'package:mosix/services/local_network_access.dart';
 import 'package:mosix/services/music_player_service.dart';
+import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/logger.dart';
 import 'package:mosix/widgets/app_bottom_sheet.dart';
@@ -13,9 +18,13 @@ import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/cast_device_picker.dart';
 import 'package:mosix/widgets/expressive_icon_button.dart';
+import 'package:mosix/widgets/link/link_devices_sheet.dart'
+    show LinkDevicesPage, showLinkDevicesSheet;
 import 'package:mosix/widgets/output_waves_glyph.dart';
+import 'package:mosix/widgets/settings_group.dart' show materialRefreshedLayout;
+import 'package:mosix/widgets/sheet_pages.dart';
 
-enum _OutputChoice { system, cast, otherCast, disconnect }
+enum _OutputChoice { system, cast, otherCast, disconnect, linkDevices }
 
 /// The glyph for this device's own outputs: the pointer under rings on iOS
 /// and in the Mosix style, the speaker group in Material on Android.
@@ -36,9 +45,15 @@ class AudioOutputButton extends StatefulWidget {
     this.width = 48,
     this.onPickerChanged,
     this.output,
+    this.linkDevices = false,
   });
 
   final Color? color;
+
+  /// Also leads to a paired computer: the sheet lists its Devices row and
+  /// the button shows the computer while it plays, for a player without a
+  /// Devices button of its own.
+  final bool linkDevices;
 
   /// Fills a pill [width] wide behind the icon, as Material's player footer
   /// does beside its shuffle and repeat group; transparent when null.
@@ -74,106 +89,25 @@ class _AudioOutputButtonState extends State<AudioOutputButton> {
       // With Google's dialog, the Cast row is Google Cast only and a second
       // row lists the other kinds in the app.
       final split = output.nativePicker;
-      final choice = await showAppBottomSheet<_OutputChoice>(
-        context: context,
-        title: context.l10n.nowPlayingAudioOutput,
-        builder: (context) => ListenableBuilder(
-          listenable: output,
-          builder: (context, _) {
-            final l10n = context.l10n;
-            final other = output.kind != CastKind.cast;
-            final castLive = output.connected && (!split || !other);
-            final otherLive = split && output.connected && other;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AppSheetOptions(
-                  children: [
-                    AppSheetOption(
-                      title: Text(
-                        _ios ? l10n.audioOutputAirPlay : l10n.audioOutputSystem,
-                      ),
-                      leading: systemOutputGlyph(context),
-                      onTap: () => Navigator.pop(context, _OutputChoice.system),
-                    ),
-                    AppSheetOption(
-                      key: const ValueKey('audio-output-cast'),
-                      title: Text(
-                        castLive
-                            ? output.deviceName ?? l10n.audioOutputCast
-                            : l10n.audioOutputCast,
-                      ),
-                      subtitle: Text(
-                        l10n.audioOutputCastDescription(
-                          castKindNames(l10n, split ? {CastKind.cast} : null),
-                        ),
-                      ),
-                      leading: Icon(
-                        castLive ? Icons.cast_connected : Icons.cast,
-                      ),
-                      onTap: () => Navigator.pop(context, _OutputChoice.cast),
-                    ),
-                    if (split)
-                      AppSheetOption(
-                        key: const ValueKey('audio-output-cast-other'),
-                        title: Text(
-                          otherLive
-                              ? output.deviceName ?? l10n.audioOutputCastOther
-                              : l10n.audioOutputCastOther,
-                        ),
-                        subtitle: Text(
-                          l10n.audioOutputCastDescription(
-                            castKindNames(l10n, CastKind.others),
-                          ),
-                        ),
-                        leading: Icon(
-                          otherLive
-                              ? Icons.cast_connected
-                              : Icons.speaker_outlined,
-                        ),
-                        onTap: () =>
-                            Navigator.pop(context, _OutputChoice.otherCast),
-                      ),
-                    if (output.connected)
-                      AppSheetOption(
-                        key: const ValueKey('audio-output-stop'),
-                        title: Text(l10n.audioOutputStopCasting),
-                        leading: const Icon(Icons.stop_circle_outlined),
-                        onTap: () =>
-                            Navigator.pop(context, _OutputChoice.disconnect),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-              ],
-            );
-          },
-        ),
-      );
+      final choice = await SheetFlow.run(context, (flow) async {
+        final options = _optionsStep(flow, output, split);
+        while (true) {
+          final choice = chosen = await options.ask();
+          if (!await _showPageOf(flow, choice, output)) return choice;
+        }
+      });
       if (choice == null || !mounted) return;
-      chosen = choice;
       switch (choice) {
         case _OutputChoice.system:
           opened = await _systemChannel.invokeMethod<bool>('show') ?? false;
-        case _OutputChoice.cast when output.nativePicker:
+        case _OutputChoice.cast:
           await LocalNetworkAccess.instance.ensureGranted();
           await initMusicPlayer();
           opened = await output.showPicker();
-        case _OutputChoice.cast:
-          await showCastDevicePicker(context, output: output);
-          opened = true;
-        case _OutputChoice.otherCast:
-          // Finding receivers from the app needs local network access.
-          await LocalNetworkAccess.instance.ensureGranted();
-          if (!mounted) return;
-          await showCastDevicePicker(
-            context,
-            output: output,
-            kinds: CastKind.others,
-          );
-          opened = true;
         case _OutputChoice.disconnect:
           await output.command('disconnect');
+          opened = true;
+        case _OutputChoice.otherCast || _OutputChoice.linkDevices:
           opened = true;
       }
     } on PlatformException {
@@ -204,6 +138,161 @@ class _AudioOutputButtonState extends State<AudioOutputButton> {
     }
   }
 
+  /// The first page: which kind of output.
+  SheetStep<_OutputChoice> _optionsStep(
+    SheetFlow flow,
+    CastOutput output,
+    bool split,
+  ) {
+    Widget options() => Consumer(
+      builder: (context, ref, _) => ListenableBuilder(
+        listenable: output,
+        builder: (context, _) => _options(context, ref, output, split),
+      ),
+    );
+    final title = context.l10n.nowPlayingAudioOutput;
+    return flow.step<_OutputChoice>(
+      (_) => AppBottomSheet(title: title, child: options()),
+      otherwise: () => showAppBottomSheet<_OutputChoice>(
+        context: context,
+        title: title,
+        builder: (_) => options(),
+      ),
+    );
+  }
+
+  /// Shows the app's own list for [choice] in the same sheet, and returns
+  /// once it is left. False for a choice that has none.
+  Future<bool> _showPageOf(
+    SheetFlow flow,
+    _OutputChoice? choice,
+    CastOutput output,
+  ) async {
+    final WidgetBuilder page;
+    final Future<void> Function() sheet;
+    switch (choice) {
+      case _OutputChoice.cast when !output.nativePicker:
+        page = (_) => CastDevicePage(output: output);
+        sheet = () => showCastDevicePicker(context, output: output);
+      case _OutputChoice.otherCast:
+        // Finding receivers from the app needs local network access.
+        await LocalNetworkAccess.instance.ensureGranted();
+        page = (_) => CastDevicePage(output: output, kinds: CastKind.others);
+        sheet = () => showCastDevicePicker(
+          context,
+          output: output,
+          kinds: CastKind.others,
+        );
+      case _OutputChoice.linkDevices:
+        page = (_) => const LinkDevicesPage();
+        sheet = () => showLinkDevicesSheet(context);
+      default:
+        return false;
+    }
+    await flow
+        .step<Object>(
+          page,
+          otherwise: () async {
+            if (mounted) await sheet();
+            return null;
+          },
+        )
+        .ask();
+    return true;
+  }
+
+  /// The rows of the output sheet: this device, casting and, with
+  /// [AudioOutputButton.linkDevices], the paired computer.
+  Widget _options(
+    BuildContext context,
+    WidgetRef ref,
+    CastOutput output,
+    bool split,
+  ) {
+    final l10n = context.l10n;
+    final client = widget.linkDevices
+        ? ref.watch(linkPhoneClientProvider)
+        : null;
+    final remote = client == null
+        ? null
+        : ref.watch(activeRemotePlaybackProvider);
+    final other = output.kind != CastKind.cast;
+    final castLive = output.connected && (!split || !other);
+    final otherLive = split && output.connected && other;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AppSheetOptions(
+          children: [
+            AppSheetOption(
+              title: Text(
+                _ios ? l10n.audioOutputAirPlay : l10n.audioOutputSystem,
+              ),
+              leading: systemOutputGlyph(context),
+              onTap: () => SheetFlow.answer(context, _OutputChoice.system),
+            ),
+            AppSheetOption(
+              key: const ValueKey('audio-output-cast'),
+              title: Text(
+                castLive
+                    ? output.deviceName ?? l10n.audioOutputCast
+                    : l10n.audioOutputCast,
+              ),
+              subtitle: Text(
+                l10n.audioOutputCastDescription(
+                  castKindNames(l10n, split ? {CastKind.cast} : null),
+                ),
+              ),
+              leading: Icon(castLive ? Icons.cast_connected : Icons.cast),
+              onTap: () => SheetFlow.answer(context, _OutputChoice.cast),
+            ),
+            if (split)
+              AppSheetOption(
+                key: const ValueKey('audio-output-cast-other'),
+                title: Text(
+                  otherLive
+                      ? output.deviceName ?? l10n.audioOutputCastOther
+                      : l10n.audioOutputCastOther,
+                ),
+                subtitle: Text(
+                  l10n.audioOutputCastDescription(
+                    castKindNames(l10n, CastKind.others),
+                  ),
+                ),
+                leading: Icon(
+                  otherLive ? Icons.cast_connected : Icons.speaker_outlined,
+                ),
+                onTap: () => SheetFlow.answer(context, _OutputChoice.otherCast),
+              ),
+            // The paired computer, which can play in this phone's place.
+            if (client != null)
+              AppSheetOption(
+                key: const ValueKey('audio-output-link'),
+                title: Text(l10n.linkDevicesTitle),
+                subtitle: Text(
+                  remote == null
+                      ? linkDesktopName(client)
+                      : l10n.linkPlayingOn(remote.name),
+                ),
+                leading: const Icon(Icons.computer),
+                onTap: () =>
+                    SheetFlow.answer(context, _OutputChoice.linkDevices),
+              ),
+            if (output.connected)
+              AppSheetOption(
+                key: const ValueKey('audio-output-stop'),
+                title: Text(l10n.audioOutputStopCasting),
+                leading: const Icon(Icons.stop_circle_outlined),
+                onTap: () =>
+                    SheetFlow.answer(context, _OutputChoice.disconnect),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (kIsWeb) return const SizedBox.shrink();
@@ -217,9 +306,40 @@ class _AudioOutputButtonState extends State<AudioOutputButton> {
   }
 
   Widget _button(BuildContext context) {
-    final icon = _output.connected
+    if (widget.linkDevices) {
+      return Consumer(
+        builder: (context, ref, _) => _iconButton(
+          context,
+          computer: ref.watch(activeRemotePlaybackProvider) != null,
+        ),
+      );
+    }
+    return _iconButton(context);
+  }
+
+  /// [computer] while the paired computer plays in this phone's place.
+  Widget _iconButton(BuildContext context, {bool computer = false}) {
+    Widget icon = computer
+        ? const Icon(Icons.computer)
+        : _output.connected
         ? const Icon(Icons.cast_connected)
         : systemOutputGlyph(context);
+    if (materialRefreshedLayout(context)) {
+      // Material eases from one output's glyph to the next.
+      final swap = AppMotion.effectsFast(
+        context,
+        const AppMotionSpec(Duration.zero, Curves.linear),
+      );
+      icon = AnimatedSwitcher(
+        duration: swap.duration,
+        switchInCurve: swap.curve,
+        switchOutCurve: swap.leaving,
+        child: KeyedSubtree(
+          key: ValueKey((computer, _output.connected)),
+          child: symbolIconWidget(icon),
+        ),
+      );
+    }
     if (widget.backgroundColor case final background?) {
       return ExpressiveIconButton(
         tooltip: context.l10n.nowPlayingAudioOutput,

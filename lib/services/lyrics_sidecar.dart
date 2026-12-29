@@ -7,6 +7,7 @@ import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/services/saf_siblings.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/file_access.dart';
+import 'package:mosix/utils/logger.dart';
 import 'package:mosix/utils/lyric_supplement_tags.dart';
 import 'package:mosix/utils/lyrics_draft.dart';
 import 'package:mosix/utils/lyrics_parser.dart';
@@ -265,6 +266,25 @@ class LyricsSidecarStore {
 
   bool canWrite(String source) =>
       _localPath(source) != null || _isDocument(source);
+
+  /// Read saved translations and pronunciation, falling back to the song's
+  /// lyrics if the sidecar is missing, empty or unreadable.
+  Future<ParsedLyrics?> readSaved(
+    String source,
+    Future<ParsedLyrics> Function(String) parse,
+  ) async {
+    try {
+      final raw = await read(source);
+      if (raw == null || raw.trim().isEmpty) return null;
+      final saved = await readMlrc(raw, parse);
+      return saved.isEmpty ? null : saved;
+    } catch (error) {
+      _log.w('Could not read the .mlrc lyrics: ${error.runtimeType}');
+      return null;
+    }
+  }
+
+  static final _log = AppLogger('LyricsSidecar');
 
   /// The sidecar text next to [source], or null when it has none.
   Future<String?> read(String source) async {

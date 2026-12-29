@@ -18,33 +18,35 @@ import 'package:mosix/screens/lyrics_share_screen.dart'
         ShareCardBackdrop,
         ShareCardBackgroundPicker,
         ShareCardBrand,
+        buildShareCardEditor,
+        buildShareCardPreview,
         saveShareCardWithSystemDialog;
 import 'package:mosix/services/user_profile_store.dart';
 import 'package:mosix/theme/app_tokens.dart';
-import 'package:mosix/theme/cover_palette.dart';
 import 'package:mosix/theme/page_transitions.dart';
+import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/widget_capture.dart';
-import 'package:mosix/widgets/app_icon.dart';
-import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_shape.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
-import 'package:mosix/widgets/expressive_button.dart';
+import 'package:mosix/widgets/desktop/desktop_top_row.dart';
 import 'package:mosix/widgets/hires_report_view.dart' show HiResSongColors;
 import 'package:mosix/widgets/player_artwork.dart';
 import 'package:mosix/widgets/profile_avatar.dart';
 import 'package:mosix/widgets/settings_group.dart';
 
-/// Minutes under an hour, hours above: one decimal under ten hours.
+/// Minutes under an hour, hours above: one decimal under ten hours, and
+/// none for a whole hour.
 String profileDuration(BuildContext context, int milliseconds) {
   final minutes = (milliseconds / 60000).round();
   if (minutes < 60) return context.l10n.listeningStatsMinutes(minutes);
   final hours = milliseconds / 3600000;
-  return context.l10n.profileHours(
-    NumberFormat.decimalPatternDigits(
-      locale: Localizations.localeOf(context).toLanguageTag(),
-      decimalDigits: hours < 10 ? 1 : 0,
-    ).format(hours),
-  );
+  final format =
+      NumberFormat.decimalPattern(
+          Localizations.localeOf(context).toLanguageTag(),
+        )
+        ..minimumFractionDigits = 0
+        ..maximumFractionDigits = hours < 10 ? 1 : 0;
+  return context.l10n.profileHours(format.format(hours));
 }
 
 String _percent(BuildContext context, double share) =>
@@ -396,7 +398,7 @@ class _ProfileShareScreenState extends State<ProfileShareScreen> {
     final l10n = context.l10n;
     final box = _shareButtonKey.currentContext?.findRenderObject();
     final origin = box is RenderBox && box.hasSize
-        ? box.localToGlobal(Offset.zero) & box.size
+        ? AdaptiveUiScale.windowRectOf(context, box)
         : null;
     setState(() => _sharing = true);
     try {
@@ -419,112 +421,32 @@ class _ProfileShareScreenState extends State<ProfileShareScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final tokens = context.tokens;
-    final l10n = context.l10n;
-    final buttonStyle = ButtonStyle(
-      minimumSize: const WidgetStatePropertyAll(Size(64, 56)),
-      textStyle: WidgetStatePropertyAll(theme.textTheme.titleMedium),
-    );
-    return Scaffold(
-      appBar: AppBar(
-        leading: AppIconButton(
-          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-          icon: const AppIcon(Icons.close),
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
-        title: Text(l10n.profileShare),
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            Expanded(
-              flex: 6,
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  vertical: tokens.gapSm,
-                  horizontal: tokens.gapMd,
-                ),
-                child: Center(
-                  child: AspectRatio(
-                    aspectRatio: _style.shape.size.aspectRatio,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(28),
-                        boxShadow: [
-                          BoxShadow(
-                            color: colors.shadow.withValues(alpha: 0.22),
-                            blurRadius: 24,
-                            offset: const Offset(0, 10),
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(28),
-                        child: FittedBox(
-                          child: CoverSourceColorBuilder(
-                            imageSource: _artwork,
-                            builder: (context, coverColor) => RepaintBoundary(
-                              key: _cardKey,
-                              child: ProfileShareCard(
-                                profile: widget.profile,
-                                overview: widget.overview,
-                                traits: widget.traits,
-                                style: _style,
-                                artwork: _artwork,
-                                coverColor: coverColor,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Expanded(flex: 5, child: _stylePane(context)),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                tokens.gapMd,
-                tokens.gapSm,
-                tokens.gapMd,
-                tokens.gapMd,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: ExpressiveButton(
-                      tonal: true,
-                      icon: const AppIcon(Icons.download_outlined),
-                      style: buttonStyle,
-                      onPressed: _sharing ? null : _save,
-                      child: Text(l10n.lyricsShareSave),
-                    ),
-                  ),
-                  if (widget.canShare) ...[
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: ExpressiveButton(
-                        key: _shareButtonKey,
-                        icon: const AppIcon(Icons.ios_share),
-                        style: buttonStyle,
-                        onPressed: _sharing ? null : _share,
-                        child: Text(l10n.lyricsShareAction),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) => DesktopTopRowPage(
+    color: Theme.of(context).scaffoldBackgroundColor,
+    child: buildShareCardEditor(
+      context,
+      title: context.l10n.profileShare,
+      shareButtonKey: _shareButtonKey,
+      canShare: widget.canShare,
+      onSave: _sharing ? null : _save,
+      onShare: _sharing ? null : _share,
+      controls: [Expanded(flex: 5, child: _stylePane(context))],
+      preview: buildShareCardPreview(
+        context,
+        cardKey: _cardKey,
+        shape: _style.shape,
+        artwork: _artwork,
+        builder: (context, coverColor) => ProfileShareCard(
+          profile: widget.profile,
+          overview: widget.overview,
+          traits: widget.traits,
+          style: _style,
+          artwork: _artwork,
+          coverColor: coverColor,
         ),
       ),
-    );
-  }
+    ),
+  );
 
   /// What the card shows, its background and its shape.
   Widget _stylePane(BuildContext context) {
@@ -1418,7 +1340,6 @@ class _ShareRow extends StatelessWidget {
             child: Text(
               '$rank',
               style: TextStyle(
-                // The first place stands out.
                 color: rank == 1 ? ink.foreground : ink.secondary,
                 fontSize: 13,
                 fontWeight: FontWeight.w800,

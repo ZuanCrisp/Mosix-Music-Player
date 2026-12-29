@@ -1,15 +1,11 @@
-import 'dart:io' show exit;
+import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:mosix/constants/app_info.dart';
+import 'package:mosix/services/release_notes.dart';
 import 'package:mosix/services/update_checker.dart';
-import 'package:mosix/services/apk_downloader.dart';
-import 'package:mosix/services/desktop_diagnostics.dart';
-import 'package:mosix/services/desktop_updater.dart';
-import 'package:mosix/services/media_kit_playback_deck.dart';
-import 'package:mosix/services/notification_service.dart';
-import 'package:mosix/services/update_progress_notifications.dart';
+import 'package:mosix/services/update_download.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/string_utils.dart';
@@ -17,20 +13,41 @@ import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
+import 'package:mosix/widgets/settings_group.dart'
+    show materialRefreshedLayout;
 import 'package:mosix/widgets/desktop/desktop_alert_panel.dart';
 import 'package:mosix/widgets/desktop/desktop_push_button.dart';
+import 'package:mosix/widgets/eased_size.dart';
+import 'package:mosix/widgets/update_sheet.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 
+/// A new version in the Mosix style and on a TV; the Material style has the
+/// `UpdateSheet`.
 class UpdateDialog extends StatefulWidget {
   final UpdateInfo updateInfo;
   final VoidCallback onDismiss;
   final VoidCallback onDisableUpdates;
 
+<<<<<<< HEAD
+=======
+  /// When true the dialog cannot be dismissed: the installed version is too
+  /// many releases behind and updating is mandatory.
+  final bool forced;
+
+  /// Starts the download at once, for a notice whose Download was pressed.
+  final bool startNow;
+
+>>>>>>> theirs
   const UpdateDialog({
     super.key,
     required this.updateInfo,
     required this.onDismiss,
     required this.onDisableUpdates,
+<<<<<<< HEAD
+=======
+    this.forced = false,
+    this.startNow = false,
+>>>>>>> theirs
   });
 
   @override
@@ -38,9 +55,48 @@ class UpdateDialog extends StatefulWidget {
 }
 
 class _UpdateDialogState extends State<UpdateDialog> {
-  bool _isDownloading = false;
-  double _progress = 0;
-  String _statusText = '';
+  /// The dialog on screen, which the buttons of update notices reach.
+  static _UpdateDialogState? _open;
+
+  final _download = UpdateDownload.instance;
+  bool _installing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _open = this;
+    _download.addListener(_changed);
+    if (widget.startNow) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _goOn());
+    }
+  }
+
+  @override
+  void dispose() {
+    _download.removeListener(_changed);
+    if (_open == this) _open = null;
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  /// Does what comes next: downloads, tries again, or installs.
+  void _goOn() {
+    if (!mounted || _isDownloading || _desktopFinish != null) return;
+    unawaited(_downloadAndInstall());
+  }
+
+  UpdatePhase get _phase => _download.phaseOf(widget.updateInfo.version);
+  bool get _isDownloading => _installing || _phase == UpdatePhase.downloading;
+  double get _progress => _download.share ?? 0;
+  String get _statusText => _installing
+      ? context.l10n.updateStartingInstaller
+      : _download.total <= 0
+      ? context.l10n.updateStartingDownload
+      : '${formatMegabytes(_download.received)} / '
+            '${formatMegabytes(_download.total)} MB';
 
   /// Why the last attempt failed. Shown in the dialog, as a page message
   /// would sit behind it.
@@ -48,23 +104,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
   /// Room for a release's written notes; a bare commit list is cut here.
   static const int _changelogLimit = 8096;
-  static final RegExp _whatsNewPattern = RegExp(
-    r"###?\s*What'?s\s*New\s*\n",
-    caseSensitive: false,
-  );
-  static final RegExp _cutoffPattern = RegExp(
-    r'\n---|\n###?\s*Downloads',
-    caseSensitive: false,
-  );
   static final RegExp _sectionPattern = RegExp(r'^#{1,3}\s*(.+)$');
   static final RegExp _listPattern = RegExp(r'^[-*]\s+(.+)$');
-  static final RegExp _subListPattern = RegExp(r'^\s+[-*]\s+(.+)$');
-  static final RegExp _boldPattern = RegExp(r'\*\*([^*]+)\*\*');
-  // *Emphasis*, but not a lone asterisk such as in "2 * 3".
-  static final RegExp _emphasisPattern = RegExp(
-    r'(?<![*\w])\*([^*\s][^*]*)\*(?![*\w])',
-  );
-  static final RegExp _codePattern = RegExp(r'`([^`]+)`');
 
   /// Set once a desktop update needs one more step from the user: quitting
   /// (macOS) or restarting (Linux AppImage).
@@ -103,35 +144,28 @@ class _UpdateDialogState extends State<UpdateDialog> {
       await _openReleasePage();
       return;
     }
-    if (widget.updateInfo.hasDesktopPackage) {
-      await _downloadAndInstallDesktop();
+    setState(() => _notice = null);
+    if (_phase != UpdatePhase.ready) await _download.start(widget.updateInfo);
+    if (!mounted) return;
+    if (_phase == UpdatePhase.ready) {
+      await _install();
+    } else if (_phase == UpdatePhase.failed) {
+      setState(() => _notice = context.l10n.updateFailedMessage);
+    }
+  }
+
+  Future<void> _install() async {
+    final kind = widget.updateInfo.installKind;
+    if (kind == UpdateInstallKind.apk) {
+      // A mandatory dialog stays up behind the installer, so backing out of
+      // the install cannot bypass it.
+      if (!widget.forced) Navigator.pop(context);
+      await _download.apply();
       return;
     }
-    final apkUrl = widget.updateInfo.apkDownloadUrl!;
-
-    setState(() {
-      _isDownloading = true;
-      _progress = 0;
-      _statusText = context.l10n.updateStartingDownload;
-      _notice = null;
-    });
-
-    final notificationService = NotificationService();
-
-    // Without a foreground service the download freezes when the screen
-    // turns off; its notification then carries the progress.
-    await notificationService.beginUpdateDownloadWork(
-      version: widget.updateInfo.version,
-    );
-    final progressNotifications = UpdateProgressNotifications(
-      (received, total) => notificationService.showUpdateDownloadProgress(
-        version: widget.updateInfo.version,
-        received: received,
-        total: total,
-      ),
-    );
-    final String? filePath;
+    setState(() => _installing = true);
     try {
+<<<<<<< HEAD
       filePath = await ApkDownloader.downloadApk(
         url: apkUrl,
         version: widget.updateInfo.version,
@@ -207,60 +241,24 @@ class _UpdateDialogState extends State<UpdateDialog> {
       if (!mounted) return;
 
       switch (info.installKind) {
+=======
+      await _download.apply();
+      switch (kind) {
+        // The installer waits for this process to close its files.
+>>>>>>> theirs
         case UpdateInstallKind.windowsInstaller:
-          setState(() => _statusText = context.l10n.updateStartingInstaller);
-          await updater.startWindowsInstaller(file);
-          // The installer waits for this process to close its files. A
-          // planned quit, so the next launch reports no crash.
-          await _quitForUpdate();
-        case UpdateInstallKind.macosDiskImage:
-          await updater.openDiskImage(file);
-          if (mounted) {
-            setState(() {
-              _isDownloading = false;
-              _desktopFinish = _DesktopFinish.quit;
-            });
-          }
+          await _download.leave();
         case UpdateInstallKind.linuxAppImage:
-          await updater.replaceAppImage(file, info.appImagePath!);
-          if (mounted) {
-            setState(() {
-              _isDownloading = false;
-              _desktopFinish = _DesktopFinish.restart;
-            });
-          }
-        case UpdateInstallKind.apk:
-        case UpdateInstallKind.releasePage:
-          break;
+          _desktopFinish = _DesktopFinish.restart;
+        case _:
+          _desktopFinish = _DesktopFinish.quit;
       }
     } catch (_) {
-      // DesktopUpdater logs the cause.
-      if (!mounted) return;
-      setState(() {
-        _isDownloading = false;
-        _statusText = context.l10n.updateDownloadFailed;
-        _notice = context.l10n.updateFailedMessage;
-      });
+      if (mounted) _notice = context.l10n.updateFailedMessage;
     }
+    if (mounted) setState(() => _installing = false);
   }
 
-  Future<void> _finishDesktopUpdate() async {
-    if (_desktopFinish == _DesktopFinish.restart) {
-      await DesktopUpdater().restartAppImage(widget.updateInfo.appImagePath!);
-    }
-    await _quitForUpdate();
-  }
-
-  /// `exit` asks nobody, so the audio device is given back here.
-  Future<Never> _quitForUpdate() async {
-    if (isDesktopPlatform) {
-      await MediaKitPlaybackDeck.releaseOutputs();
-      DesktopDiagnostics.instance?.endSession();
-    }
-    exit(0);
-  }
-
-  /// The main action's label and press, shared by both layouts.
   String _primaryLabel(BuildContext context) => switch (_desktopFinish) {
     _DesktopFinish.restart => context.l10n.updateRestartNow,
     _DesktopFinish.quit => context.l10n.updateQuitApp,
@@ -271,7 +269,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
   };
 
   VoidCallback get _primaryAction =>
-      _desktopFinish != null ? _finishDesktopUpdate : _downloadAndInstall;
+      _desktopFinish != null ? _download.leave : _downloadAndInstall;
 
   void _later() {
     widget.onDismiss();
@@ -282,6 +280,19 @@ class _UpdateDialogState extends State<UpdateDialog> {
     widget.onDisableUpdates();
     Navigator.pop(context);
   }
+
+  /// A column that moves to its new height when the prompt says something
+  /// else, instead of jumping there.
+  Widget _eased(List<Widget> children) => EasedSize(
+    child: SizedBox(
+      width: double.infinity,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
+      ),
+    ),
+  );
 
   /// A Mosix computer shows the update as an alert panel: the app mark, a
   /// small title and note, the notes in a thin-bordered box and push buttons.
@@ -375,6 +386,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+<<<<<<< HEAD
             body,
             if (!_isDownloading && _notice != null) ...[
               const SizedBox(height: 8),
@@ -383,9 +395,25 @@ class _UpdateDialogState extends State<UpdateDialog> {
                 child: Text(
                   _notice!,
                   style: small?.copyWith(color: colorScheme.error),
-                ),
-              ),
+=======
+            if (widget.forced) ...[
+              Text(versions, style: small),
+              const SizedBox(height: 12),
             ],
+            _eased([
+              body,
+              if (!_isDownloading && _notice != null) ...[
+                const SizedBox(height: 8),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _notice!,
+                    style: small?.copyWith(color: colorScheme.error),
+                  ),
+>>>>>>> theirs
+                ),
+              ],
+            ]),
           ],
         ),
         leadingActions: [
@@ -419,10 +447,37 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
   @override
   Widget build(BuildContext context) {
+    // Closing it mid-download stops the download, whether by Cancel, Escape
+    // or a click beside it; a required update cannot be closed.
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _download.stop();
+      },
+      child: _buildDialog(context),
+    );
+  }
+
+  Widget _buildDialog(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     if (isDesktopPlatform && context.isMosix) {
       return _buildDesktopPanel(context);
     }
+    final notice = Text(
+      widget.forced
+          ? context.l10n.updateRequiredNotice(widget.updateInfo.releasesBehind)
+          : context.l10n.updateNewVersionReady,
+      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+        color: widget.forced ? colorScheme.error : colorScheme.onSurfaceVariant,
+      ),
+    );
+    final title = Text(
+      widget.forced
+          ? context.l10n.updateRequiredTitle
+          : context.l10n.updateAvailable,
+      style: Theme.of(
+        context,
+      ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+    );
 
     return PopScope(
       canPop: true,
@@ -434,24 +489,56 @@ class _UpdateDialogState extends State<UpdateDialog> {
           constraints: const BoxConstraints(maxWidth: 480),
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: colorScheme.primaryContainer,
+            child: _eased([
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: colorScheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Icon(
+                      Icons.system_update_rounded,
+                      color: colorScheme.onPrimaryContainer,
+                      size: 28,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [title, const SizedBox(height: 2), notice],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                // Material's version chips carry their own containers, so
+                // the row is not boxed a second time.
+                decoration: context.isMosix
+                    ? BoxDecoration(
+                        color: MosixTheme.controlFill(context),
                         borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Icon(
-                        Icons.system_update_rounded,
-                        color: colorScheme.onPrimaryContainer,
-                        size: 28,
+                      )
+                    : null,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: _VersionChip(
+                        version: AppInfo.displayVersion,
+                        label: context.l10n.updateCurrent,
+                        colorScheme: colorScheme,
                       ),
                     ),
+<<<<<<< HEAD
                     const SizedBox(width: 16),
                     Expanded(
                       child: Column(
@@ -469,170 +556,142 @@ class _UpdateDialogState extends State<UpdateDialog> {
                                 ?.copyWith(color: colorScheme.onSurfaceVariant),
                           ),
                         ],
+=======
+                    const SizedBox(width: 12),
+                    Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 20,
+                      color: colorScheme.primary,
+                    ),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: _VersionChip(
+                        version: widget.updateInfo.version,
+                        label: context.l10n.updateNew,
+                        colorScheme: colorScheme,
+                        isNew: true,
+>>>>>>> theirs
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 20),
+              ),
+              const SizedBox(height: 20),
 
+              if (_isDownloading) ...[
                 Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  // Material's version chips carry their own containers, so
-                  // the row is not boxed a second time.
+                  padding: context.isMosix
+                      ? const EdgeInsets.all(16)
+                      : EdgeInsets.zero,
                   decoration: context.isMosix
                       ? BoxDecoration(
                           color: MosixTheme.controlFill(context),
                           borderRadius: BorderRadius.circular(16),
                         )
                       : null,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Flexible(
-                        child: _VersionChip(
-                          version: AppInfo.displayVersion,
-                          label: context.l10n.updateCurrent,
-                          colorScheme: colorScheme,
+                      Row(
+                        children: [
+                          AppLoadingIndicator(
+                            size: 20,
+                            strokeWidth: 2,
+                            color: colorScheme.primary,
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            context.l10n.updateDownloading,
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: AppProgressIndicator.linear(
+                          value: _progress,
+                          minHeight: 6,
+                          trackColor: colorScheme.surfaceContainerHighest,
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Icon(
-                        Icons.arrow_forward_rounded,
-                        size: 20,
-                        color: colorScheme.primary,
-                      ),
-                      const SizedBox(width: 12),
-                      Flexible(
-                        child: _VersionChip(
-                          version: widget.updateInfo.version,
-                          label: context.l10n.updateNew,
-                          colorScheme: colorScheme,
-                          isNew: true,
-                        ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            _statusText,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: colorScheme.onSurfaceVariant),
+                          ),
+                          Text(
+                            '${(_progress * 100).toInt()}%',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: colorScheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 20),
-
-                if (_isDownloading) ...[
-                  Container(
-                    padding: context.isMosix
-                        ? const EdgeInsets.all(16)
-                        : EdgeInsets.zero,
-                    decoration: context.isMosix
-                        ? BoxDecoration(
-                            color: MosixTheme.controlFill(context),
-                            borderRadius: BorderRadius.circular(16),
-                          )
-                        : null,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            AppLoadingIndicator(
-                              size: 20,
-                              strokeWidth: 2,
-                              color: colorScheme.primary,
-                            ),
-                            const SizedBox(width: 12),
-                            Text(
-                              context.l10n.updateDownloading,
-                              style: Theme.of(context).textTheme.titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.w600),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: AppProgressIndicator.linear(
-                            value: _progress,
-                            minHeight: 6,
-                            trackColor: colorScheme.surfaceContainerHighest,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              _statusText,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(
-                                    color: colorScheme.onSurfaceVariant,
-                                  ),
-                            ),
-                            Text(
-                              '${(_progress * 100).toInt()}%',
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(
-                                    color: colorScheme.primary,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+              ] else if (_desktopFinish != null) ...[
+                Text(
+                  _desktopFinish == _DesktopFinish.restart
+                      ? context.l10n.updateReadyToRestart
+                      : context.l10n.updateMacInstallHint,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ] else ...[
+                Text(
+                  context.l10n.updateWhatsNew,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  constraints: const BoxConstraints(maxHeight: 180),
+                  // The scroll well uses the next tonal step above the
+                  // dialog surface.
+                  decoration: BoxDecoration(
+                    color: context.isMosix
+                        ? MosixTheme.controlFill(context)
+                        : colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(16),
                   ),
-                ] else if (_desktopFinish != null) ...[
-                  Text(
-                    _desktopFinish == _DesktopFinish.restart
-                        ? context.l10n.updateReadyToRestart
-                        : context.l10n.updateMacInstallHint,
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                ] else ...[
-                  Text(
-                    context.l10n.updateWhatsNew,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    constraints: const BoxConstraints(maxHeight: 180),
-                    // The scroll well uses the next tonal step above the
-                    // dialog surface.
-                    decoration: BoxDecoration(
-                      color: context.isMosix
-                          ? MosixTheme.controlFill(context)
-                          : colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        _formatChangelog(
-                          widget.updateInfo.changelog,
-                          context.l10n.updateSeeReleaseNotes,
-                        ),
-                        style: Theme.of(
-                          context,
-                        ).textTheme.bodySmall?.copyWith(height: 1.5),
-                      ),
-                    ),
-                  ),
-                ],
-                if (!_isDownloading && _notice != null) ...[
-                  const SizedBox(height: 12),
-                  Semantics(
-                    liveRegion: true,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
                     child: Text(
-                      _notice!,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.error,
+                      _formatChangelog(
+                        widget.updateInfo.changelog,
+                        context.l10n.updateSeeReleaseNotes,
                       ),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(height: 1.5),
                     ),
                   ),
-                ],
-                const SizedBox(height: 24),
+                ),
+              ],
+              if (!_isDownloading && _notice != null) ...[
+                const SizedBox(height: 12),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _notice!,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodyMedium?.copyWith(color: colorScheme.error),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 24),
 
+<<<<<<< HEAD
                 if (_isDownloading)
                   SizedBox(
                     width: double.infinity,
@@ -676,10 +735,49 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           }),
                           style: FilledButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 14),
+=======
+              if (_isDownloading)
+                SizedBox(
+                  width: double.infinity,
+                  child: widget.forced
+                      ? const SizedBox.shrink()
+                      : AppDialogAction(
+                          outlined: true,
+                          onPressed: () => Navigator.pop(context),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+>>>>>>> theirs
                           ),
+                          child: Text(context.l10n.dialogCancel),
+                        ),
+                )
+              else
+                Column(
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      child: AppActionButton(
+                        onPressed: _primaryAction,
+                        icon: Icon(switch (_desktopFinish) {
+                          _DesktopFinish.restart => Icons.restart_alt_rounded,
+                          _DesktopFinish.quit => Icons.exit_to_app_rounded,
+                          null =>
+                            _opensReleasePage
+                                ? Icons.open_in_new_rounded
+                                : Icons.download_rounded,
+                        }, size: 20),
+                        label: Text(_primaryLabel(context)),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
                         ),
                       ),
+<<<<<<< HEAD
                       const SizedBox(height: 8),
+=======
+                    ),
+                    if (!widget.forced) const SizedBox(height: 8),
+                    if (!widget.forced)
+>>>>>>> theirs
                       Row(
                         children: [
                           Expanded(
@@ -692,9 +790,12 @@ class _UpdateDialogState extends State<UpdateDialog> {
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 12,
                                 ),
+<<<<<<< HEAD
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(12),
                                 ),
+=======
+>>>>>>> theirs
                               ),
                               child: Text(
                                 context.l10n.updateDontRemind,
@@ -715,9 +816,12 @@ class _UpdateDialogState extends State<UpdateDialog> {
                               style: OutlinedButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 12,
+<<<<<<< HEAD
                                 ),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(12),
+=======
+>>>>>>> theirs
                                 ),
                               ),
                               child: Text(context.l10n.updateLater),
@@ -725,10 +829,16 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           ),
                         ],
                       ),
+<<<<<<< HEAD
                     ],
                   ),
               ],
             ),
+=======
+                  ],
+                ),
+            ]),
+>>>>>>> theirs
           ),
         ),
       ),
@@ -736,22 +846,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
   }
 
   String _formatChangelog(String changelog, String emptyFallback) {
-    var content = changelog;
-
-    final whatsNewMatch = _whatsNewPattern.firstMatch(content);
-    if (whatsNewMatch != null) {
-      content = content.substring(whatsNewMatch.end);
-    }
-
-    final cutoffMatch = _cutoffPattern.firstMatch(content);
-    if (cutoffMatch != null) {
-      content = content.substring(0, cutoffMatch.start);
-    }
-
-    final lines = content.split('\n');
     final formattedLines = <String>[];
 
-    for (var line in lines) {
+    for (var line in ReleaseNotes.linesOf(changelog)) {
       line = line.trim();
       if (line.isEmpty) continue;
 
@@ -767,32 +864,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
 
       final listMatch = _listPattern.firstMatch(line);
       if (listMatch != null) {
-        var itemText = listMatch.group(1) ?? '';
-        itemText = itemText.replaceAllMapped(
-          _boldPattern,
-          (m) => m.group(1) ?? '',
-        );
-        itemText = itemText.replaceAllMapped(
-          _emphasisPattern,
-          (m) => m.group(1) ?? '',
-        );
-        itemText = itemText.replaceAllMapped(
-          _codePattern,
-          (m) => m.group(1) ?? '',
-        );
-        formattedLines.add('• $itemText');
-        continue;
-      }
-
-      final subListMatch = _subListPattern.firstMatch(line);
-      if (subListMatch != null) {
-        var itemText = subListMatch.group(1) ?? '';
-        itemText = itemText.replaceAllMapped(
-          _boldPattern,
-          (m) => m.group(1) ?? '',
-        );
-        formattedLines.add('  - $itemText');
-        continue;
+        formattedLines.add('• ${ReleaseNotes.plain(listMatch.group(1)!)}');
       }
     }
 
@@ -859,11 +931,33 @@ class _VersionChip extends StatelessWidget {
   }
 }
 
+/// Tells of [updateInfo]. A [quiet] one on a Material computer is a small
+/// card in the window's corner first.
 Future<void> showUpdateDialog(
   BuildContext context, {
   required UpdateInfo updateInfo,
   required VoidCallback onDisableUpdates,
+<<<<<<< HEAD
+=======
+  bool forced = false,
+  bool startNow = false,
+  bool quiet = false,
+>>>>>>> theirs
 }) async {
+  // The check at the start and a tapped notice can both come here.
+  if (_UpdateDialogState._open case final open?) {
+    if (startNow) open._goOn();
+    return;
+  }
+  if (materialRefreshedLayout(context)) {
+    return showUpdateSheet(
+      context,
+      info: updateInfo,
+      forced: forced,
+      startNow: startNow,
+      quiet: quiet,
+    );
+  }
   return showAppDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -871,6 +965,21 @@ Future<void> showUpdateDialog(
       updateInfo: updateInfo,
       onDismiss: () {},
       onDisableUpdates: onDisableUpdates,
+<<<<<<< HEAD
+=======
+      forced: forced,
+      startNow: startNow,
+>>>>>>> theirs
     ),
   );
+}
+
+/// Installs [version] if its download is still at hand.
+Future<bool> installReadyUpdate(String? version) async {
+  final download = UpdateDownload.instance;
+  if (version == null || download.phaseOf(version) != UpdatePhase.ready) {
+    return false;
+  }
+  await download.apply();
+  return true;
 }

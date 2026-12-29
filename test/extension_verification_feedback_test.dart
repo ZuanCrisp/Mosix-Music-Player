@@ -9,7 +9,11 @@ import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/providers/extension_provider.dart';
 import 'package:mosix/services/app_navigation_service.dart';
 import 'package:mosix/services/platform_bridge.dart';
+import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/app_alert_dialog.dart';
+import 'package:mosix/widgets/verification_sheet.dart';
+
+import 'support/reduced_motion.dart';
 
 class _NamedExtensions extends ExtensionNotifier {
   @override
@@ -39,14 +43,21 @@ void main() {
         .setMockMethodCallHandler(browser, null);
   });
 
-  Future<void> showApp(WidgetTester tester) => tester.pumpWidget(
-    MaterialApp(
-      navigatorKey: AppNavigationService.rootNavigatorKey,
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: const Scaffold(body: Text('Library')),
-    ),
-  );
+  Future<void> showApp(WidgetTester tester, {bool mosix = false}) {
+    if (!mosix) reduceMotion(tester);
+    return tester.pumpWidget(
+      ProviderScope(
+        overrides: [extensionProvider.overrideWith(ExtensionNotifier.new)],
+        child: MaterialApp(
+          navigatorKey: AppNavigationService.rootNavigatorKey,
+          theme: mosix ? MosixTheme.build(Brightness.dark) : null,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const Scaffold(body: Text('Library')),
+        ),
+      ),
+    );
+  }
 
   testWidgets('missing pending challenge explains why no page opened', (
     tester,
@@ -86,6 +97,38 @@ void main() {
     pending.complete();
     await tester.pump();
     expect(find.byType(SnackBar), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('two different providers open one host-owned verification page', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var launches = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'completeExtensionSessionGrant') return true;
+      expect(call.method, 'getExtensionPendingAuth');
+      return {
+        'auth_url': 'https://example.invalid/verify?state=sample',
+        'verification_owner': 'provider-a',
+      };
+    });
+    messenger.setMockMethodCallHandler(browser, (_) async {
+      launches++;
+      unawaited(
+        PlatformBridge.completeExtensionSessionGrant('provider-a', 'grant'),
+      );
+      return true;
+    });
+    await showApp(tester);
+    final results = await tester.runAsync(
+      () => Future.wait([
+        for (final id in ['provider-a', 'provider-b'])
+          openVerificationAndAwaitGrant(id, browserMode: 'external'),
+      ]).timeout(const Duration(seconds: 3)),
+    );
+    expect(launches, 1);
+    expect(results, [true, true]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -129,14 +172,15 @@ void main() {
             : 1,
       );
       if (blockedStep == 'manual help') {
-        expect(find.byType(AppAlertDialog), findsOneWidget);
+        expect(find.byType(VerificationSheet), findsOneWidget);
+        expect(find.text('Open the Page'), findsOneWidget);
       }
       await tester.pump(extensionVerificationGrantTimeout);
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pumpAndSettle();
       expect(granted, isFalse, reason: 'Every browser step has a deadline');
       await waiting;
-      expect(find.byType(AppAlertDialog), findsNothing);
+      expect(find.byType(VerificationSheet), findsNothing);
 
       // A late native/browser response must not reopen the expired flow.
       blocked.complete(
@@ -154,7 +198,7 @@ void main() {
             : 1,
         reason: 'Late failure must not launch the fallback browser',
       );
-      expect(find.byType(AppAlertDialog), findsNothing);
+      expect(find.byType(VerificationSheet), findsNothing);
       expect(find.byType(SnackBar), findsNothing);
 
       // A fresh attempt can still receive a grant after the timed-out flow.
@@ -184,6 +228,7 @@ void main() {
   testWidgets('the help dialog and the missing page message name the '
       'extension that asked', (tester) async {
     final messenger = tester.binding.defaultBinaryMessenger;
+    reduceMotion(tester);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [extensionProvider.overrideWith(_NamedExtensions.new)],
@@ -216,94 +261,126 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Requested by Provider A'), findsOneWidget);
+    expect(find.textContaining('Provider A wants to know'), findsOneWidget);
     cancellation.complete();
     await tester.pumpAndSettle();
-    expect(find.byType(AppAlertDialog), findsNothing);
+    expect(find.byType(VerificationSheet), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('pasting without a callback says what to do', (tester) async {
-    final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      return call.method == 'Clipboard.getData'
-          ? <String, Object?>{'text': 'not a callback'}
-          : null;
-    });
-    addTearDown(
-      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
-    );
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [extensionProvider.overrideWith(_NamedExtensions.new)],
-        child: MaterialApp(
-          navigatorKey: AppNavigationService.rootNavigatorKey,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: const Scaffold(body: Text('Library')),
+  for (final mosix in [false, true]) {
+    final prompt = find.byType(mosix ? AppAlertDialog : VerificationSheet);
+
+    testWidgets('pasting without a callback says what to do '
+        '(Mosix: $mosix)', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        return call.method == 'Clipboard.getData'
+            ? <String, Object?>{'text': 'not a callback'}
+            : null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await showApp(tester, mosix: mosix);
+      final cancellation = Completer<void>();
+      unawaited(
+        showExtensionVerificationHelpDialog(
+          'provider-a',
+          Uri.parse('https://example.invalid/verify?state=sample'),
+          cancellationSignal: cancellation.future,
         ),
-      ),
-    );
-    final cancellation = Completer<void>();
-    unawaited(
-      showExtensionVerificationHelpDialog(
-        'provider-a',
-        Uri.parse('https://example.invalid/verify?state=sample'),
-        cancellationSignal: cancellation.future,
-      ),
-    );
-    await tester.pumpAndSettle();
-    // A page message would sit behind the dialog's barrier.
-    Finder inDialog(String text) => find.descendant(
-      of: find.byType(AppAlertDialog),
-      matching: find.text(text),
-    );
-    await tester.tap(find.text('Paste callback'));
-    await tester.pumpAndSettle();
-    expect(
-      inDialog(
-        'No verification callback found on the clipboard. Copy it from '
-        'the browser, then paste again.',
-      ),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Copy link'));
-    await tester.pumpAndSettle();
-    expect(inDialog('Verification link copied'), findsOneWidget);
-    expect(find.byType(SnackBar), findsNothing);
-    cancellation.complete();
-    await tester.pumpAndSettle();
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      );
+      await tester.pumpAndSettle();
+      // A page message would sit behind the prompt's barrier.
+      Finder inPrompt(String text) =>
+          find.descendant(of: prompt, matching: find.text(text));
+      await tester.tap(
+        find.text(
+          mosix ? 'Paste callback' : 'Paste the answer from the browser',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        inPrompt(
+          'No verification callback found on the clipboard. Copy it from '
+          'the browser, then paste again.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Copy link'));
+      await tester.pumpAndSettle();
+      expect(inPrompt('Verification link copied'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      cancellation.complete();
+      await tester.pumpAndSettle();
+      expect(prompt, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
 
-  testWidgets('cancelling a wait dismisses its already-visible help dialog', (
+    testWidgets('cancelling a wait dismisses its already-visible help '
+        '(Mosix: $mosix)', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (_) async => {
+          'auth_url': 'https://example.invalid/verify?state=sample',
+        },
+      );
+      messenger.setMockMethodCallHandler(browser, (_) async => true);
+      await showApp(tester, mosix: mosix);
+      final cancellation = Completer<void>();
+      final waiting = openVerificationAndAwaitGrant(
+        'provider-a',
+        browserMode: 'in_app_first',
+        cancellationSignal: cancellation.future,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pumpAndSettle();
+      expect(prompt, findsOneWidget);
+      cancellation.complete();
+      await tester.pump();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      expect(await waiting, isFalse);
+      await tester.pumpAndSettle();
+      expect(prompt, findsNothing);
+      expect(find.text('Library'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('the answer goes on at once, while the sheet still says so', (
     tester,
   ) async {
     final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(
-      channel,
-      (_) async => {'auth_url': 'https://example.invalid/verify?state=sample'},
-    );
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'completeExtensionSessionGrant') return true;
+      return {'auth_url': 'https://example.invalid/verify?state=sample'};
+    });
     messenger.setMockMethodCallHandler(browser, (_) async => true);
     await showApp(tester);
-    final cancellation = Completer<void>();
-    final waiting = openVerificationAndAwaitGrant(
-      'provider-a',
-      browserMode: 'in_app_first',
-      cancellationSignal: cancellation.future,
+    bool? granted;
+    unawaited(
+      openVerificationAndAwaitGrant(
+        'provider-a',
+        browserMode: 'in_app_first',
+      ).then((value) => granted = value),
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 20));
     await tester.pumpAndSettle();
-    expect(find.byType(AppAlertDialog), findsOneWidget);
-    cancellation.complete();
+    expect(find.text('Finish in your browser'), findsOneWidget);
+    await PlatformBridge.completeExtensionSessionGrant('provider-a', 'grant');
     await tester.pump();
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    await tester.pump();
-    expect(await waiting, isFalse);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(granted, isTrue);
+    expect(find.text('Confirmed'), findsOneWidget);
+    await tester.pump(VerificationSheet.farewell);
     await tester.pumpAndSettle();
-    expect(find.byType(AppAlertDialog), findsNothing);
-    expect(find.text('Library'), findsOneWidget);
+    expect(find.byType(VerificationSheet), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

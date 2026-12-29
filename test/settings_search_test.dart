@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart'
     show SynchronousFuture, debugDefaultTargetPlatformOverride;
 import 'package:material_ui/material_ui.dart';
@@ -18,7 +16,6 @@ import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/settings_search_catalog.dart';
-import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/profile_avatar.dart';
 import 'package:mosix/widgets/settings_group.dart';
@@ -82,18 +79,6 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
-
-  const goalConfig = {
-    'donate': {
-      'monthly_goal': {
-        'enabled': true,
-        'active': true,
-        'progress_ratio': 0.09,
-        'progress_percent': 9,
-        'display': {'percentage': true},
-      },
-    },
-  };
 
   testWidgets('Settings scrolls to the last group and back', (tester) async {
     tester.view.physicalSize = const Size(393, 620);

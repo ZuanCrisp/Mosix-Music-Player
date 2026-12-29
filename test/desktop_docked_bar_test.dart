@@ -1,17 +1,14 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:flutter/foundation.dart' show ValueKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/app_localizations.dart';
-import 'package:mosix/models/library_collections.dart';
 import 'package:mosix/models/settings.dart';
 import 'package:mosix/models/track.dart';
 import 'package:mosix/services/user_profile_store.dart';
 import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
-import 'package:mosix/providers/system_volume_provider.dart';
 import 'package:mosix/services/link/desktop/link_desktop_host.dart';
 import 'package:mosix/services/playback_deck.dart' show playbackOutputVolume;
 import 'package:mosix/services/shell_navigation_service.dart';
@@ -23,7 +20,6 @@ import 'package:mosix/widgets/desktop/desktop_inspector.dart';
 import 'package:mosix/widgets/desktop/desktop_navigation.dart';
 import 'package:mosix/widgets/desktop/desktop_player_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_window.dart';
-import 'package:mosix/widgets/player_collection_actions.dart';
 import 'package:mosix/widgets/player_volume_control.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Run the Flutter tests, and the files with a failure once more.
 
-    python3 scripts/run_flutter_tests.py [flutter test arguments]
+    python3 scripts/run_flutter_tests.py [--part 1/4] [flutter test arguments]
+
+--part takes every fourth test file, so four machines can share the work.
 
 Hundreds of tests wait for real files, sockets and timers. On a busy CI
 machine a different one of them now and then runs out of time. A test that is
@@ -48,10 +50,23 @@ def run(arguments: list[str], report: Path) -> int:
     return subprocess.run(["flutter", "test", f"--file-reporter=json:{report}", *arguments]).returncode
 
 
+def part(value: str) -> list[str]:
+    """The test files of one part, such as 2/4."""
+    index, total = map(int, value.split("/"))
+    if not 1 <= index <= total:
+        sys.exit(__doc__)
+    return sorted(path.as_posix() for path in Path("test").rglob("*_test.dart"))[index - 1::total]
+
+
 def main() -> int:
+    arguments = sys.argv[1:]
+    if arguments[:1] == ["--part"]:
+        files = part(arguments[1])
+        print(f"Part {arguments[1]}: {len(files)} test files", flush=True)
+        arguments = arguments[2:] + files
     with tempfile.TemporaryDirectory() as folder:
         first, second = Path(folder, "first.json"), Path(folder, "second.json")
-        code = run(sys.argv[1:], first)
+        code = run(arguments, first)
         if code == 0:
             return 0
         failed = failures(first) if first.exists() else {}

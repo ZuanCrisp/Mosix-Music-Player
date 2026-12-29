@@ -51,7 +51,12 @@ String _paintFingerprint(WidgetTester tester) {
   }
 
   visit(tester.renderObject(find.byType(HomeTab)));
-  return lines.join('\n');
+  // The recorded values name classes and fonts as upstream does, so a rename
+  // alone never changes them.
+  return lines
+      .join('\n')
+      .replaceAll('Mosix', 'Mornye')
+      .replaceAll('mosix', 'mornye');
 }
 
 /// SHA-1 of each fingerprint, recorded on the base layout (commit 44cbb57b)

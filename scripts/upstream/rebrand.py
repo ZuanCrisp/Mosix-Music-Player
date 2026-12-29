@@ -41,11 +41,12 @@ CONTENT = [
     (r"mornyeapp/Mornye", "ZuanCrisp/Mosix-Music-Player"),
     (r"mornyeapp", "ZuanCrisp"),
     # Some names stay as they are, also in new upstream code: the sign-in
-    # address, headers and signature texts that the servers know, and the id
+    # address, headers and signature texts that the servers know, a text whose
+    # hash the tests know, and the id
     # of a lyrics source that saved settings and the backend share.
     (r"MORNYE(?!-V\d-|-DEVICE-)", "MOSIX"),
     (r"(?<![Xx]-)Mornye", "Mosix"),
-    (r"(?<![Xx]-)mornye(?!://|_lyrics\b|-device-catalog\b|-download-action-)"
+    (r"(?<![Xx]-)mornye(?!://|_lyrics\b|-device-catalog\b|-download-action-|-link-compare-)"
      r"(?<!callbackScheme = 'mornye)(?<!'callback_scheme': 'mornye)", "mosix"),
 ]
 _CONTENT = [(re.compile(pattern), replacement) for pattern, replacement in CONTENT]

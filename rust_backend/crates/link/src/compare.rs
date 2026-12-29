@@ -6,7 +6,7 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 
-const VERSION: &str = "mosix-link-compare-v1";
+const VERSION: &str = "mornye-link-compare-v1";
 
 /// A random value, or a commitment to one.
 pub(crate) type Block = [u8; 32];

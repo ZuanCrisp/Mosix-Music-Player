@@ -133,7 +133,7 @@ class UpstreamTest(unittest.TestCase):
                          "mornye://callback mornye_lyrics mosix_glass")
         for kept in ("x-mornye-device-key", "X-Mornye-Download-PoW", "MORNYE-V2-DEVICE-V1",
                      "MORNYE-DEVICE-LINK-1", "/.well-known/mornye-device-catalog.json",
-                     "mornye-download-action-v1"):
+                     "mornye-download-action-v1", "mornye-link-compare-v1"):
             self.assertEqual(rebrand_text(kept), kept)
         self.assertEqual(rebrand_text("String callbackScheme = 'mornye',"), "String callbackScheme = 'mornye',")
         self.assertEqual(rebrand_path("kotlin/com/zarz/mornye/Main.kt"), "kotlin/com/zuancrisp/mosix/Main.kt")

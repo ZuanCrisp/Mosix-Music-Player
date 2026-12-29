@@ -112,23 +112,6 @@ class _OfferedExtensionPageState extends ConsumerState<_OfferedExtensionPage>
                   ),
                 ),
               ),
-<<<<<<< HEAD
-=======
-            // The store row warns about this too; say it before Install.
-            if (liveExtension.requiresNewerApp)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: noticePadding,
-                  child: ErrorCard(
-                    key: const ValueKey('store-requires-newer-app'),
-                    error: context.l10n.storeRequiresNewerApp(
-                      liveExtension.minAppVersion ?? '',
-                    ),
-                    colorScheme: colorScheme,
-                  ),
-                ),
-              ),
->>>>>>> theirs
             _buildSectionHeader(
               context,
               context.l10n.aboutTitle,

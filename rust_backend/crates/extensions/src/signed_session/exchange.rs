@@ -252,9 +252,9 @@ impl SignedSessionClient {
                 })
                 .transpose()?
                 .unwrap_or_default();
-            let proof = headers.get("x-mosix-device-proof").cloned();
+            let proof = headers.get("x-mornye-device-proof").cloned();
             let has_receipt = headers
-                .get("x-mosix-device-receipt")
+                .get("x-mornye-device-receipt")
                 .is_some_and(|value| !value.is_empty());
             self.diagnostic("bootstrap request");
             let received = Instant::now();

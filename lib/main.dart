@@ -260,11 +260,8 @@ void main() {
       };
 
       final prefs = await preferences;
-<<<<<<< HEAD
       await RepoNotifier.seedDefaultRegistry(prefs);
-=======
       PageChoices.restore(prefs);
->>>>>>> theirs
       var bootstrapSettings = loadBootstrapSettings(prefs);
       // The SAF check overlaps the install marker read. An installation
       // reset rewrites the settings, so its result is then replaced.

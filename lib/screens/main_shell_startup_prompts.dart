@@ -146,16 +146,13 @@ extension _MainShellStartupPrompts on _MainShellState {
 
     final settings = ref.read(settingsProvider);
 
-    // Update notices remain optional, so an available release never blocks
-    // normal app use.
+    // Mosix forces no update (UpdateChecker.forceUpdateThreshold), so a
+    // notice shows only while the user keeps them on.
     final updateInfo = await UpdateChecker().checkForUpdate(
       channel: settings.updateChannel,
     );
     if (updateInfo == null || !mounted) return false;
 
-<<<<<<< HEAD
-    if (!settings.checkForUpdates) return false;
-=======
     final forced =
         updateInfo.releasesBehind >= UpdateChecker.forceUpdateThreshold;
     if (!forced && !settings.checkForUpdates) return false;
@@ -165,16 +162,12 @@ extension _MainShellStartupPrompts on _MainShellState {
     // The prompt itself has told of it, so no notice needs to.
     unawaited(VersionMemory.tell(updateInfo.version));
     if (!mounted) return false;
->>>>>>> theirs
 
     showUpdateDialog(
       context,
       updateInfo: updateInfo,
-<<<<<<< HEAD
-=======
       forced: forced,
       quiet: true,
->>>>>>> theirs
       onDisableUpdates: () {
         ref.read(settingsProvider.notifier).setCheckForUpdates(false);
       },
@@ -219,7 +212,6 @@ extension _MainShellStartupPrompts on _MainShellState {
       ),
     );
     return {
-      'donate': screen(const DonatePage()),
       'statistics': screen(const ListeningStatisticsScreen()),
       'extensions': settings(SettingsPart.extensions),
       'appearance': settings(SettingsPart.theme),

@@ -14,8 +14,7 @@ import 'package:mosix/widgets/podcasts/podcasts_view.dart';
 import 'package:mosix/widgets/profile_avatar.dart';
 import 'package:mosix/widgets/radio/radio_tab_toolbar.dart';
 import 'package:mosix/widgets/radio/radio_view.dart';
-import 'package:mosix/widgets/settings_group.dart'
-    show materialRefreshedLayout;
+import 'package:mosix/widgets/settings_group.dart' show materialRefreshedLayout;
 import 'package:mosix/widgets/shared_axis_page_switch.dart';
 
 /// The pages of the Radio tab, in the order its switcher lists them.
@@ -245,20 +244,6 @@ class _RadioTabState extends State<RadioTab> with TickerProviderStateMixin {
                     ? null
                     : ValueListenableBuilder<int>(
                         valueListenable: _nearest,
-<<<<<<< HEAD
-                        builder: (context, nearest, _) => MosixSegmentedControl(
-                          labels: labels,
-                          selectedIndex: nearest,
-                          onChanged: (index) =>
-                              radioTabPage.value = RadioTabPage.values[index],
-                        ),
-                      )
-                    : TabBar(
-                        controller: controller,
-                        isScrollable: true,
-                        tabAlignment: TabAlignment.start,
-                        tabs: [for (final label in labels) Tab(text: label)],
-=======
                         builder: (context, page, _) => Padding(
                           padding: EdgeInsetsDirectional.only(end: inset),
                           child: RadioTabToolsView(
@@ -266,7 +251,6 @@ class _RadioTabState extends State<RadioTab> with TickerProviderStateMixin {
                             page: page,
                           ),
                         ),
->>>>>>> theirs
                       ),
               ),
               if (materialRefreshedLayout(context))

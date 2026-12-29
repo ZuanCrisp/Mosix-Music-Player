@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The holiday icon's mark in a Santa hat, its tip in the snow. The launcher shows the middle 512 units. -->
+<!-- The holiday icon's M in a Santa hat, its feet in the snow. The launcher shows the middle 512 units. Written by scripts/generate_brand_assets.py. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -9,27 +9,24 @@
         android:translateX="128"
         android:translateY="128">
         <group
-            android:scaleX="5.7344"
-            android:scaleY="5.7344"
-            android:translateX="-30.72"
-            android:translateY="20.749">
+            android:scaleX="0.41"
+            android:scaleY="0.41"
+            android:translateX="46.30"
+            android:translateY="80.10">
             <path
-                android:pathData="M50,27V68M38,57L50,69L62,57M35,36V46M65,36V46"
-                android:strokeColor="#BBEBEC"
-                android:strokeWidth="7"
-                android:strokeLineCap="round"
-                android:strokeLineJoin="round" />
+                android:pathData="M170 190 512 515 854 190v570L724 890V472L512 665 300 472V890L170 760Z"
+                android:fillColor="#E0E3E7" />
         </group>
         <group
-            android:rotation="-8"
-            android:scaleX="0.86"
-            android:scaleY="0.86"
-            android:translateX="254"
-            android:translateY="186">
-            <!-- A gap in the background color parts the hat from the stem. -->
+            android:rotation="-12"
+            android:scaleX="0.84"
+            android:scaleY="0.84"
+            android:translateX="157"
+            android:translateY="180">
+            <!-- A gap in the background color parts the hat from the mark. -->
             <path
                 android:pathData="M-50,0C-50,-58 -22,-104 22,-104C64,-104 92,-70 98,-24L70,-10L50,0zM-44,-20H44a20,20 0 0,1 0,40H-44a20,20 0 0,1 0,-40zM64,-8a22,22 0 1,0 44,0a22,22 0 1,0 -44,0z"
-                android:strokeColor="#1E4E4F"
+                android:strokeColor="#000000"
                 android:strokeWidth="16"
                 android:strokeLineJoin="round" />
             <path

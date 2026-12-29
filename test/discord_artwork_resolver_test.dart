@@ -57,11 +57,7 @@ void main() {
         candidate(name: 'Song (Remix)', album: 'Remixes'),
         candidate(name: 'Song (Live)', album: 'On Tour'),
         candidate(artist: 'Other Artist'),
-<<<<<<< HEAD
         candidate(duration: 300, album: 'Other'),
-=======
-        candidate(duration: 300),
->>>>>>> theirs
       ]),
       isNull,
     );
@@ -71,7 +67,6 @@ void main() {
     );
   });
 
-<<<<<<< HEAD
   test('prefers the same album and falls back to another release', () {
     Track release(String album, String cover) => Track(
       id: 'catalog:$album',
@@ -134,36 +129,11 @@ void main() {
       discordMatchedArtwork(local.copyWith(album: 'Elsewhere'), [
         found("We Don't Talk Anymore (Remix)", 'Charlie Puth'),
         found("We Don't Talk Anymore", 'Selena Gomez'),
-=======
-  test('another album lends its cover only for the same length', () {
-    Track release(String album, {int duration = 240}) => Track(
-      id: album,
-      name: 'Song',
-      artistName: 'Artist',
-      albumName: album,
-      duration: duration,
-      coverUrl: 'https://example.com/${album.toLowerCase()}.jpg',
-    );
-    expect(
-      discordMatchedArtwork(item, [release('Single'), release('Deluxe')]),
-      'https://example.com/single.jpg',
-    );
-    expect(
-      discordMatchedArtwork(item, [release('Single'), release('Album')]),
-      'https://example.com/album.jpg',
-      reason: 'its own album comes first, wherever it stands',
-    );
-    expect(
-      discordMatchedArtwork(item, [
-        release('Live', duration: 244),
-        release('Unknown', duration: 0),
->>>>>>> theirs
       ]),
       isNull,
     );
   });
 
-<<<<<<< HEAD
   test('a title keeps its words and loses only guests and editions', () async {
     final queries = <String>[];
     for (final (title, expected) in [
@@ -179,7 +149,8 @@ void main() {
     ]) {
       final resolver = DiscordArtworkResolver(
         historyCover: (_) async => null,
-        search: (query) async {
+        providers: () async => ['one'],
+        search: (_, query) async {
           queries.add(query);
           return const [];
         },
@@ -226,7 +197,8 @@ void main() {
     final queries = <String>[];
     final resolver = DiscordArtworkResolver(
       historyCover: (_) async => null,
-      search: (query) async {
+      providers: () async => ['one'],
+      search: (_, query) async {
         queries.add(query);
         return query.startsWith('Album')
             ? [candidate(name: 'Another Song', album: 'Album (Deluxe)')]
@@ -254,17 +226,6 @@ void main() {
     expect(discordPublicArtwork('https://example.com/${'a' * 300}'), isNull);
   });
 
-=======
-  test('knows the same artists behind another separator', () {
-    final duet = item.copyWith(artist: 'Ana; Ben');
-    expect(discordMatchedArtwork(duet, [candidate(artist: 'Ana')]), isNull);
-    expect(
-      discordMatchedArtwork(duet, [candidate(artist: 'Ana, Ben')]),
-      'https://example.com/cover.jpg',
-    );
-  });
-
->>>>>>> theirs
   test('uses original public history cover without catalog requests', () async {
     final resolver = DiscordArtworkResolver(
       historyCover: (_) async => 'https://example.com/original.jpg',
@@ -283,7 +244,7 @@ void main() {
         asked.add(provider);
         return switch (provider) {
           'failing' => throw StateError('Needs a sign-in'),
-          'other' => [candidate(name: 'Song (Live)')],
+          'other' => [candidate(name: 'Song (Live)', album: 'On Tour')],
           _ => [candidate()],
         };
       },

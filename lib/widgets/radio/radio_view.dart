@@ -893,85 +893,12 @@ class _RadioViewState extends ConsumerState<RadioView> {
     ];
   }
 
-<<<<<<< HEAD
-  /// The genre of the popular list as a pull-down, for a Mosix computer.
-  Widget _genrePullDown(BuildContext context) {
-    final l10n = context.l10n;
-    final tag = _tag;
-    Future<void> choose(BuildContext button) async {
-      final chosen = await showMosixContextMenu<String>(
-        context: button,
-        builder: (menuContext) => MosixContextMenu(
-          dense: true,
-          groups: [
-            [
-              MosixMenuAction(
-                icon: null,
-                label: l10n.historyFilterAll,
-                selected: tag.isEmpty,
-                onPressed: () => Navigator.pop(menuContext, ''),
-              ),
-            ],
-            [
-              for (final genre in _genreTags)
-                MosixMenuAction(
-                  icon: null,
-                  label: radioTagLabel(genre),
-                  selected: genre == tag,
-                  onPressed: () => Navigator.pop(menuContext, genre),
-                ),
-            ],
-          ],
-        ),
-      );
-      if (chosen != null && mounted) setState(() => _tag = chosen);
-    }
-
-    return Builder(
-      builder: (button) => CompactMenuPress(
-        onOpen: () => choose(button),
-        builder: (context, onPressed) => _desktopPullDown(
-          ExpressiveButton(
-            text: true,
-            onPressed: onPressed,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(tag.isEmpty ? l10n.radioGenres : radioTagLabel(tag)),
-                const SizedBox(width: 4),
-                Icon(
-                  CupertinoIcons.chevron_up_chevron_down,
-                  size: context.isMosix && isDesktopPlatform ? 11 : 14,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// On a Mosix computer [button] draws as the gray capsule push button.
-  Widget _desktopPullDown(Widget button) => context.isMosix && isDesktopPlatform
-      ? DesktopPushButtonScope(child: button)
-      : button;
-
-  Future<void> _chooseCountry(BuildContext context, String current) async {
-    final chosen = await showRadioCountryPicker(context, selected: current);
-    if (chosen == null || !mounted) return;
-    ref.read(radioPopularCountryProvider.notifier).choose(chosen.toUpperCase());
-  }
-
-  /// Browse by genre and by country.
-  List<Widget> _browseSlivers(BuildContext context) {
-=======
   /// Browse by genre and by country, [withGenres] with the common genres as
   /// tiles before the two lists.
   List<Widget> _browseSlivers(
     BuildContext context, {
     required bool withGenres,
   }) {
->>>>>>> theirs
     final l10n = context.l10n;
     final entries = [
       (

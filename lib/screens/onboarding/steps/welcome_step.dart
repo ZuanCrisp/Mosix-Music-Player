@@ -55,17 +55,23 @@ class WelcomeStep extends OnboardingStep {
   double _lastTurn = 0;
   bool _seen = false;
 
-  /// The app's mark, in a square of 100.
+  /// The app's M, in a square of 100.
   static final Path mark = Path()
-    ..moveTo(50, 27)
-    ..lineTo(50, 68)
-    ..moveTo(38, 57)
-    ..lineTo(50, 69)
-    ..lineTo(62, 57)
-    ..moveTo(35, 36)
-    ..lineTo(35, 46)
-    ..moveTo(65, 36)
-    ..lineTo(65, 46);
+    ..addPolygon([
+      for (final (x, y) in const [
+        (170, 190),
+        (512, 515),
+        (854, 190),
+        (854, 760),
+        (724, 890),
+        (724, 472),
+        (512, 665),
+        (300, 472),
+        (300, 890),
+        (170, 760),
+      ])
+        Offset(50 + (x - 512) / 14, 48 + (y - 540) / 14),
+    ], true);
   static final _strokes = mark.computeMetrics().toList();
 
   @override
@@ -173,25 +179,33 @@ class WelcomeStep extends OnboardingStep {
     paintMark(canvas, const Offset(206, _centerY), 1.06, t - .3);
   }
 
-  /// The app's mark around [at], drawn stroke by stroke from [t] 0 on.
+  /// The app's mark around [at]: its outline is drawn from [t] 0 on, then it
+  /// fills.
   @protected
   void paintMark(Canvas canvas, Offset at, double scale, double t) {
-    final paint = Paint()
-      ..color = background
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 7
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
+    final drawn = stage.still ? 1.0 : easeOut(segment(t, 0, .6));
+    if (drawn <= .01) return;
+    final filled = stage.still ? 1.0 : easeOut(segment(t, .4, .8));
     canvas
       ..save()
       ..translate(at.dx - 50 * scale, at.dy - 48 * scale)
       ..scale(scale);
-    for (final (i, stroke) in _strokes.indexed) {
-      final drawn = stage.still
-          ? 1.0
-          : easeOut(segment(t, i * .1, .5 + i * .1));
-      if (drawn <= .01) continue;
-      canvas.drawPath(stroke.extractPath(0, stroke.length * drawn), paint);
+    if (filled > 0) {
+      canvas.drawPath(
+        mark,
+        Paint()..color = background.withValues(alpha: background.a * filled),
+      );
+    }
+    if (filled < 1) {
+      final paint = Paint()
+        ..color = background
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      for (final stroke in _strokes) {
+        canvas.drawPath(stroke.extractPath(0, stroke.length * drawn), paint);
+      }
     }
     canvas.restore();
   }

@@ -862,15 +862,6 @@ extension _ArtistScreenSections on _ArtistScreenState {
                 key: const ValueKey('artist-highlights'),
                 controller: controller,
                 scrollDirection: Axis.horizontal,
-<<<<<<< HEAD
-                physics: _ColumnSnapPhysics(extent: width + _mosixHighlightGap),
-                padding: EdgeInsets.symmetric(horizontal: _mosixSectionInset),
-                itemCount: columns.length,
-                separatorBuilder: (_, _) =>
-                    const SizedBox(width: _mosixHighlightGap),
-                itemBuilder: (context, index) =>
-                    SizedBox(width: width, child: columns[index]),
-=======
                 physics: _ColumnSnapPhysics(extent: step),
                 // A jump to the far end can skip the intervening columns.
                 itemExtent: step,
@@ -883,7 +874,6 @@ extension _ArtistScreenSections on _ArtistScreenState {
                   padding: const EdgeInsets.symmetric(horizontal: gutter),
                   child: buildColumn(context, index),
                 ),
->>>>>>> theirs
               ),
             ),
           );

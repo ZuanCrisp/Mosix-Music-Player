@@ -180,10 +180,6 @@ void main() {
     final tickers = ValueNotifier(true);
     addTearDown(tickers.dispose);
     await _pumpHome(tester, mosix: true, mixes: [_mix], tickers: tickers);
-<<<<<<< HEAD
-    // Home builds its shelves in the frame after its header.
-    await tester.pump(const Duration(milliseconds: 16));
-=======
     // A phone mounts a shelf as it enters view.
     await tester.scrollUntilVisible(
       find.text('Hip-Hop Mix'),
@@ -191,7 +187,6 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pump(const Duration(seconds: 1));
->>>>>>> theirs
     final banner = find.byType(MosixMixBanner);
     expect(banner, findsOneWidget);
     final made = tester.widget<MosixMixBanner>(banner);
@@ -263,15 +258,10 @@ void main() {
   }
 
   for (final mosix in [false, true]) {
-<<<<<<< HEAD
-    testWidgets('a station shows three artists in circles, its name and '
-        '"Radio Station", and opens as a mix (Mosix: $mosix)', (tester) async {
-=======
     testWidgets('a station shows its name and "Radio Station", on Mosix with '
         'three artists in circles, and opens as a mix (Mosix: $mosix)', (
       tester,
     ) async {
->>>>>>> theirs
       debugDesktopPlatformOverride = false;
       addTearDown(() => debugDesktopPlatformOverride = null);
       tester.view.physicalSize = const Size(390, 844);
@@ -403,9 +393,7 @@ void main() {
       await _pumpMix(tester, mosix: mosix);
       await tester.pump(const Duration(milliseconds: 600));
       // On a Material phone Play is the round button by the cover.
-      await tester.tap(
-        mosix ? find.text('Play') : find.byType(HeroMainButton),
-      );
+      await tester.tap(mosix ? find.text('Play') : find.byType(HeroMainButton));
       // The files are looked up on disk.
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 200)),

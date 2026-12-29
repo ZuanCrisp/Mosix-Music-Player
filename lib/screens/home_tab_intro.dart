@@ -612,18 +612,6 @@ class _HomeSectionsState extends ConsumerState<_HomeSections> {
       final libraryAlbums = recordsListening
           ? const <LibraryBrowseEntry>[]
           : dayAlbums.skip(pickedAlbums.length).toList();
-<<<<<<< HEAD
-      final mixes = showPlayer && !mosix && reads(HomeSection.mixes)
-          ? shelf(loads, libraryMixesProvider)
-          : null;
-      final newReleases =
-          reads(HomeSection.newReleases) || mosix && reads(HomeSection.topPicks)
-          ? shelf(loads, homeNewReleasesProvider) ?? const <WeeklyRelease>[]
-          : const <WeeklyRelease>[];
-      final recommended = reads(HomeSection.recommended)
-          ? shelf(loads, homeRecommendationsProvider) ?? const <Track>[]
-          : const <Track>[];
-=======
       final readsMixes =
           showPlayer && !mosix && !refreshed && reads(HomeSection.mixes);
       final readsReleases =
@@ -632,7 +620,6 @@ class _HomeSectionsState extends ConsumerState<_HomeSections> {
       final hasReleases =
           readsReleases && hasItems(homeNewReleasesProvider) && !offline;
       final readsRecommendations = reads(HomeSection.recommended);
->>>>>>> theirs
 
       // Shown or not, played albums keep the Continue listening card away.
       final readsRecentlyPlayed =

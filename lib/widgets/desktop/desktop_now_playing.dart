@@ -476,17 +476,11 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
               builder: (context, fullScreen, button) => PositionedDirectional(
                 top: _controlsTop(context),
                 start: desktopTitleBarInContentFor(context) && !fullScreen
-<<<<<<< HEAD
                     ? desktopWindowControlsWidthFor(context) + (mosix ? 23 : 12)
-                    : 20,
-=======
-                    ? desktopWindowControlsWidthFor(context) +
-                          (mosix ? 23 : 12)
                     : _besideWindowButtons(
                         DesktopWindowButtonRoom.leadingOf(context),
                         DesktopNowPlaying._controlsStart,
                       ),
->>>>>>> theirs
                 child: button!,
               ),
               child: mosix
@@ -551,8 +545,7 @@ class _DesktopNowPlayingState extends ConsumerState<DesktopNowPlaying> {
                       final kind = ref.watch(playerMediaKindProvider);
                       // The test [_shownPanel] makes, for the shortcuts.
                       _pageRests =
-                          !mosix &&
-                          _holdsBothPanes(MediaQuery.sizeOf(context));
+                          !mosix && _holdsBothPanes(MediaQuery.sizeOf(context));
                       return Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

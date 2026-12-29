@@ -738,9 +738,7 @@ void main() {
             ),
           ],
           child: MaterialApp(
-            theme: mosix
-                ? MosixTheme.build(Brightness.dark)
-                : AppTheme.dark(),
+            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
             home: NetworkStorageScreen(
@@ -1119,43 +1117,28 @@ void main() {
               ),
             ),
           ),
-<<<<<<< HEAD
         ),
       );
       await tester.pumpAndSettle();
-      final added = find.widgetWithText(
-        AppActionButton,
-        'Folder added to Library',
-      );
-      expect(added, findsOneWidget);
-      expect(tester.widget<AppActionButton>(added).onPressed, isNull);
+      // A button on Mosix, a row of the actions' group on Material.
+      if (mosix) {
+        final added = find.widgetWithText(
+          AppActionButton,
+          'Folder added to Library',
+        );
+        expect(added, findsOneWidget);
+        expect(tester.widget<AppActionButton>(added).onPressed, isNull);
+      } else {
+        final added = find.widgetWithText(
+          SettingsItem,
+          'Folder added to Library',
+        );
+        expect(added, findsOneWidget);
+        expect(tester.widget<SettingsItem>(added).onTap, isNull);
+      }
       expect(find.text('Add folder to Library'), findsNothing);
       expect(tester.takeException(), isNull);
     });
-=======
-        );
-        await tester.pumpAndSettle();
-        // A button on Mosix, a row of the actions' group on Material.
-        if (mosix) {
-          final added = find.widgetWithText(
-            AppActionButton,
-            'Folder added to Library',
-          );
-          expect(added, findsOneWidget);
-          expect(tester.widget<AppActionButton>(added).onPressed, isNull);
-        } else {
-          final added = find.widgetWithText(
-            SettingsItem,
-            'Folder added to Library',
-          );
-          expect(added, findsOneWidget);
-          expect(tester.widget<SettingsItem>(added).onTap, isNull);
-        }
-        expect(find.text('Add folder to Library'), findsNothing);
-        expect(tester.takeException(), isNull);
-      },
-    );
->>>>>>> theirs
     testWidgets('adding during a Library scan says to wait (Mosix: $mosix)', (
       tester,
     ) async {

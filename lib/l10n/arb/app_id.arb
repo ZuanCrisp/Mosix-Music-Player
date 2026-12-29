@@ -2208,8 +2208,6 @@
   "@updateNewVersionReady": {
     "description": "Update subtitle"
   },
-<<<<<<< HEAD
-=======
   "updateRequiredTitle": "Harus update",
   "@updateRequiredTitle": {
     "description": "Title of the mandatory update dialog shown when the installed version is too old"
@@ -2223,7 +2221,6 @@
       }
     }
   },
->>>>>>> theirs
   "updateCurrent": "Saat ini",
   "@updateCurrent": {
     "description": "Label for current version"

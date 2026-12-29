@@ -238,11 +238,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-<<<<<<< HEAD
-  testWidgets('a long desktop popup has one scrollbar', (tester) async {
-=======
   testWidgets('a long popup shows one scrollbar on a computer', (tester) async {
->>>>>>> theirs
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     await tester.pumpWidget(
@@ -268,13 +264,6 @@ void main() {
     final bar = find.descendant(of: popup, matching: find.byType(Scrollbar));
     expect(bar, findsOneWidget);
     expect(
-<<<<<<< HEAD
-      find.descendant(of: popup, matching: find.byType(Scrollbar)),
-      findsOneWidget,
-    );
-    expect(
-=======
->>>>>>> theirs
       find.descendant(of: popup, matching: find.byType(RawScrollbar)),
       findsNothing,
     );

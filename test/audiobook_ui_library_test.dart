@@ -638,16 +638,9 @@ void main() {
     expect(top(), greaterThan(before + 20));
   });
 
-<<<<<<< HEAD
   _forBothStyles('the scan shows a quiet progress line', (tester, mosix) async {
-=======
-  _forBothStyles('the scan shows a quiet progress line', (
-    tester,
-    mosix,
-  ) async {
     final book = _book('Novel');
     late _Store store;
->>>>>>> theirs
     final harness = await _pump(
       tester,
       mosix: mosix,

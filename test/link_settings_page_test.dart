@@ -411,28 +411,6 @@ void main() {
           await tester.scrollUntilVisible(row, 300);
           await tester.ensureVisible(row);
           await tester.pump();
-<<<<<<< HEAD
-          await tester.tap(add);
-          await _settle(tester);
-          await tester.enterText(
-            find.byKey(LinkManualAddDialog.hostKey),
-            '192.168.18.5',
-          );
-          await tester.tap(find.text(_l10n.linkContinue));
-          await _settle(tester);
-
-          expect(find.byType(LinkPinDialog), findsNothing);
-          expect(harness.pairing.pins, ['123456']);
-          expect(harness.sessions, [session]);
-          expect(session.server.address, 'https://192.168.18.5:47710');
-          expect(session.server.connectionId, record.connectionId);
-          // Typed, so the computer seen elsewhere does not take it back.
-          expect(record.typedAddress, isFalse);
-          expect(session.server.typedAddress, isTrue);
-          harness.browser.resolve('a', '10.0.0.2');
-          await _settle(tester);
-          expect(session.server.address, 'https://192.168.18.5:47710');
-=======
           expect(
             find.descendant(
               of: row,
@@ -469,106 +447,10 @@ void main() {
             isFalse,
           );
           expect(computers.allows('other', LinkPermission.player), isTrue);
->>>>>>> theirs
           await tester.pumpWidget(const SizedBox());
           await tester.pump();
         },
       );
-<<<<<<< HEAD
-
-      testWidgets('${mosix ? 'Mosix' : 'Material'}: pairs a nearby computer', (
-        tester,
-      ) async {
-        final harness = await pumpPage(tester, mosix: mosix);
-        expect(find.text(_l10n.linkSearching), findsOneWidget);
-        expect(harness.browser.started, 1);
-        harness.pairing.targets['10.0.0.3'] = linkTestTarget(
-          'b',
-          host: '10.0.0.3',
-        );
-        harness.browser.resolve('b', '10.0.0.3');
-        await _settle(tester);
-        expect(find.text('Desktop b'), findsOneWidget);
-
-        await tester.tap(find.text('Desktop b'));
-        await _settle(tester);
-        expect(
-          harness.pairing.probes.single.expectedFingerprint,
-          linkTestFingerprint('b'),
-        );
-        await tester.enterText(find.byKey(LinkPinDialog.fieldKey), '123456');
-        await tester.pump();
-        await tester.tap(find.text(_l10n.linkPair));
-        await _settle(tester);
-        expect(harness.pairing.pins, ['123456']);
-        expect(find.byType(LinkPinDialog), findsNothing);
-        expect(find.text(_l10n.linkPaired('Desktop b')), findsOneWidget);
-        // The message wears the style's own chrome, as on the other pages.
-        expect(
-          find.ancestor(
-            of: find.text(_l10n.linkPaired('Desktop b')),
-            matching: find.byType(MosixGlassPanel),
-          ),
-          mosix ? findsOneWidget : findsNothing,
-        );
-        expect(find.text(_l10n.linkPairedSection), findsOneWidget);
-        expect(harness.sessions.single.server.serverId, 'b');
-        expect(harness.sessions.single.server.typedAddress, isFalse);
-
-        // What this phone does with the computer shows once paired.
-        expect(find.text(_l10n.linkPhoneSection), findsOneWidget);
-        expect(find.text(_l10n.linkShareSongsTitle), findsOneWidget);
-        final computerSongs = find.text(_l10n.linkShowComputerSongsTitle);
-        await tester.ensureVisible(computerSongs);
-        await tester.pump();
-        await tester.tap(computerSongs);
-        await _settle(tester);
-        final prefs = await SharedPreferences.getInstance();
-        expect(
-          prefs.getBool(LinkPhoneOptionsNotifier.showComputerSongsKey),
-          isFalse,
-        );
-        expect(harness.bridge.librarySources.values, everyElement(isFalse));
-        expect(harness.sessions.single.disposed, isFalse);
-        // The greyed switch below says why.
-        expect(find.text(_l10n.linkHideDisconnectedNeedsSongs), findsOneWidget);
-        await tester.tap(computerSongs);
-        await _settle(tester);
-        expect(harness.bridge.librarySources.values, everyElement(isTrue));
-        expect(find.text(_l10n.linkHideDisconnectedNeedsSongs), findsNothing);
-        expect(find.text(_l10n.linkHideDisconnectedSubtitle), findsOneWidget);
-
-        // Lossless unless the listener asks for smaller copies.
-        final compress = find.text(_l10n.linkCompressUploadsTitle);
-        await tester.ensureVisible(compress);
-        await tester.pump();
-        expect(
-          prefs.getBool(LinkPhoneOptionsNotifier.compressUploadsKey),
-          isNull,
-        );
-        await tester.tap(compress);
-        await _settle(tester);
-        expect(
-          prefs.getBool(LinkPhoneOptionsNotifier.compressUploadsKey),
-          isTrue,
-        );
-
-        final follow = find.text(_l10n.linkFollowDesktopTitle);
-        await tester.ensureVisible(follow);
-        await tester.pump();
-        await tester.tap(follow);
-        await _settle(tester);
-        expect(
-          prefs.getBool(LinkPhoneOptionsNotifier.followDesktopKey),
-          isFalse,
-        );
-
-        // Leaving the page stops discovery.
-        await tester.pumpWidget(const SizedBox());
-        await tester.pump();
-      });
-=======
->>>>>>> theirs
 
       testWidgets(
         '${mosix ? 'Mosix' : 'Material'}: the code fits a phone on its side',
@@ -1257,11 +1139,7 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         final scanner = _Scanner();
-        final harness = await pumpPage(
-          tester,
-          mosix: mosix,
-          scanner: scanner,
-        );
+        final harness = await pumpPage(tester, mosix: mosix, scanner: scanner);
         harness.pairing.targets['192.168.18.5'] = linkTestTarget(
           'a',
           host: '192.168.18.5',
@@ -1289,11 +1167,7 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         final scanner = _Scanner();
-        final harness = await pumpPage(
-          tester,
-          mosix: mosix,
-          scanner: scanner,
-        );
+        final harness = await pumpPage(tester, mosix: mosix, scanner: scanner);
         for (final (answer, message) in [
           (null, null),
           ('https://example.com', _l10n.linkScanUnknown),

@@ -64,7 +64,7 @@ impl Policy {
     pub(super) fn discovery(headers: &BTreeMap<String, Vec<String>>) -> Option<Vec<u8>> {
         let mut values = headers
             .iter()
-            .filter(|(key, _)| key.eq_ignore_ascii_case("x-mosix-pow-discovery"))
+            .filter(|(key, _)| key.eq_ignore_ascii_case("x-mornye-pow-discovery"))
             .flat_map(|(_, values)| values);
         let value = values.next()?;
         if values.next().is_some() || value.len() > 2048 {
@@ -484,7 +484,7 @@ impl SignedSessionClient {
         let scope = &device.catalog.scope;
         let digest = &package.sha256;
         let signature = device.sign(&[
-            "MOSIX-V2-POW-OPT-1",
+            "MORNYE-V2-POW-OPT-1",
             &scope.origin,
             &scope.base_path,
             &scope.namespace,
@@ -492,12 +492,12 @@ impl SignedSessionClient {
             digest,
             proof,
         ]);
-        headers.insert("x-mosix-auth-intent".into(), "free".into());
-        headers.insert("x-mosix-pow-opt-in".into(), "1".into());
-        headers.insert("x-mosix-package-sha256".into(), digest.clone());
+        headers.insert("x-mornye-auth-intent".into(), "free".into());
+        headers.insert("x-mornye-pow-opt-in".into(), "1".into());
+        headers.insert("x-mornye-package-sha256".into(), digest.clone());
         if policy.download.is_some() {
             let opt = device.sign(&[
-                "MOSIX-V2-DOWNLOAD-POW-OPT-1",
+                "MORNYE-V2-DOWNLOAD-POW-OPT-1",
                 &scope.origin,
                 &scope.base_path,
                 &scope.namespace,
@@ -505,10 +505,10 @@ impl SignedSessionClient {
                 digest,
                 &signature,
             ]);
-            headers.insert("x-mosix-download-pow-opt-in".into(), "1".into());
-            headers.insert("x-mosix-download-pow-opt-signature".into(), opt);
+            headers.insert("x-mornye-download-pow-opt-in".into(), "1".into());
+            headers.insert("x-mornye-download-pow-opt-signature".into(), opt);
         }
-        headers.insert("x-mosix-pow-opt-signature".into(), signature);
+        headers.insert("x-mornye-pow-opt-signature".into(), signature);
         Some(policy)
     }
 
@@ -548,9 +548,9 @@ impl SignedSessionClient {
         };
         let mut fields = vec![
             if download_id.is_some() {
-                "MOSIX-V2-DOWNLOAD-POW-ANSWER-1"
+                "MORNYE-V2-DOWNLOAD-POW-ANSWER-1"
             } else {
-                "MOSIX-V2-POW-ANSWER-1"
+                "MORNYE-V2-POW-ANSWER-1"
             },
             &scope.origin,
             &scope.base_path,
@@ -563,9 +563,9 @@ impl SignedSessionClient {
         let proof = device.sign(&fields);
         if let Some(cid) = download_id {
             headers.insert(download::ID.into(), cid.into());
-            headers.insert("X-Mosix-Download-PoW-Answer-Signature".into(), proof);
+            headers.insert("X-Mornye-Download-PoW-Answer-Signature".into(), proof);
         } else {
-            headers.insert("X-Mosix-PoW-Answer-Signature".into(), proof);
+            headers.insert("X-Mornye-PoW-Answer-Signature".into(), proof);
         }
         headers.insert("Content-Type".into(), "application/json".into());
         Ok(HttpRequest {

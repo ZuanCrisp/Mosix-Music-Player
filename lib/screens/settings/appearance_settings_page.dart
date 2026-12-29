@@ -480,10 +480,9 @@ class _AppearancePhonePageState extends ConsumerState<_AppearancePhonePage> {
           children: [
             for (final style in AppThemeStyle.values)
               SettingsItem(
-                title: style == AppThemeStyle.mosix ? 'Mosix' : 'Material',
-                titleTrailing: style == AppThemeStyle.mosix
-                    ? const BetaBadge()
-                    : null,
+                title: style == AppThemeStyle.mosix
+                    ? 'Mosix Theme'
+                    : 'Material',
                 icon: style == AppThemeStyle.mosix
                     ? Icons.music_note_outlined
                     : Icons.palette_outlined,

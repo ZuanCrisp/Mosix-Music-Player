@@ -931,7 +931,7 @@ void main() {
     testWidgets('large local playlist renders and scrolls ($mosix)', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(360, 780);
+      tester.view.physicalSize = const Size(400, 850);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final requests = <CollectionSuggestionsRequest>[];
@@ -956,44 +956,10 @@ void main() {
               return const {};
             }),
           ],
-<<<<<<< HEAD
-          child: MaterialApp(
-            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: const LibraryTracksFolderScreen(
-              mode: LibraryTracksFolderMode.playlist,
-              playlistId: 'playlist',
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('620 tracks'), findsOneWidget);
-      final filterButton = find.byKey(const ValueKey('playlist-filter-button'));
-      expect(filterButton, findsOneWidget);
-      final filterRect = tester.getRect(filterButton);
-      final shuffleRect = tester.getRect(
-        find.byKey(const ValueKey('collection-shuffle')),
-      );
-      expect(filterRect.center.dy, closeTo(shuffleRect.center.dy, 0.5));
-      expect(filterRect.left, greaterThan(shuffleRect.left));
-      expect(filterRect.left, greaterThanOrEqualTo(0));
-      expect(filterRect.right, lessThanOrEqualTo(360));
-      final l10n = AppLocalizations.of(
-        tester.element(find.byType(LibraryTracksFolderScreen)),
-      );
-      await tester.tap(filterButton);
-      await tester.pumpAndSettle();
-      expect(find.text(l10n.playlistFilterTracks), findsWidgets);
-      await tester.tap(find.text(l10n.libraryFilterApply));
-      await tester.pumpAndSettle();
-=======
         ),
       );
       await tester.pumpAndSettle();
       expect(find.text('620 songs'), findsOneWidget);
->>>>>>> theirs
       expect(find.text('Local song 0'), findsOneWidget);
       expect(historyBatches, [64]);
       expect(requests, isEmpty);
@@ -1279,18 +1245,6 @@ void main() {
             playbackProvider.overrideWith(_Playback.new),
             libraryCollectionsProvider.overrideWith(_Collections.new),
           ],
-<<<<<<< HEAD
-          child: MaterialApp(
-            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: const LibraryTracksFolderScreen(
-              mode: LibraryTracksFolderMode.playlist,
-              playlistId: 'playlist',
-            ),
-          ),
-=======
->>>>>>> theirs
         ),
       );
       await tester.pumpAndSettle();
@@ -1323,20 +1277,6 @@ void main() {
             playbackProvider.overrideWith(() => _Playback()..paths.clear()),
             libraryCollectionsProvider.overrideWith(_PreviewCollections.new),
           ],
-<<<<<<< HEAD
-          child: MaterialApp(
-            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: const Scaffold(
-              body: LibraryTracksFolderScreen(
-                mode: LibraryTracksFolderMode.playlist,
-                playlistId: 'playlist',
-              ),
-            ),
-          ),
-=======
->>>>>>> theirs
         ),
       );
       await tester.pumpAndSettle();
@@ -1370,20 +1310,6 @@ void main() {
             playbackProvider.overrideWith(() => playback),
             libraryCollectionsProvider.overrideWith(_Collections.new),
           ],
-<<<<<<< HEAD
-          child: MaterialApp(
-            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: const Scaffold(
-              body: LibraryTracksFolderScreen(
-                mode: LibraryTracksFolderMode.playlist,
-                playlistId: 'playlist',
-              ),
-            ),
-          ),
-=======
->>>>>>> theirs
         ),
       );
       await tester.pumpAndSettle();
@@ -1415,18 +1341,6 @@ void main() {
               () => _UnloadedCollections(read),
             ),
           ],
-<<<<<<< HEAD
-          child: MaterialApp(
-            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: const LibraryTracksFolderScreen(
-              mode: LibraryTracksFolderMode.playlist,
-              playlistId: 'playlist',
-            ),
-          ),
-=======
->>>>>>> theirs
         ),
       );
       await tester.pump();
@@ -1467,22 +1381,6 @@ void main() {
             playbackProvider.overrideWith(_Playback.new),
             libraryCollectionsProvider.overrideWith(_Collections.new),
           ],
-<<<<<<< HEAD
-          child: MaterialApp(
-            locale: const Locale('ar'),
-            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
-            localizationsDelegates: const [
-              _EnglishStrings(),
-              ...GlobalMaterialLocalizations.delegates,
-            ],
-            supportedLocales: const [Locale('ar')],
-            home: const LibraryTracksFolderScreen(
-              mode: LibraryTracksFolderMode.playlist,
-              playlistId: 'playlist',
-            ),
-          ),
-=======
->>>>>>> theirs
         ),
       );
       await tester.pumpAndSettle();

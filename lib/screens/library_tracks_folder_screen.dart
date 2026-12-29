@@ -4,10 +4,8 @@ import 'dart:math';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/collection_scaffold.dart';
-import 'package:mosix/widgets/playlist_filter_field.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_link_transfer_actions.dart';
@@ -266,66 +264,6 @@ class _LibraryTracksFolderScreenState
     }
   }
 
-  String _playlistFilterQuery = '';
-
-  /// Playlist songs whose title, artist, or album contain the filter text.
-  /// The order is whatever the playlist's sort button picked. Reordering
-  /// always works on the whole playlist.
-  List<CollectionTrackEntry> _visibleEntries(
-    List<CollectionTrackEntry> entries,
-  ) {
-    if (widget.mode != LibraryTracksFolderMode.playlist || _editingOrder) {
-      return entries;
-    }
-    final query = _playlistFilterQuery.trim().toLowerCase();
-    if (query.isEmpty) return entries;
-    return entries
-        .where((entry) {
-          final track = entry.track;
-          return track.name.toLowerCase().contains(query) ||
-              track.artistName.toLowerCase().contains(query) ||
-              track.albumName.toLowerCase().contains(query);
-        })
-        .toList(growable: false);
-  }
-
-  Future<void> _showPlaylistFilterSheet(BuildContext context) async {
-    var filterQuery = _playlistFilterQuery;
-    await showAppBottomSheet<void>(
-      context: context,
-      title: context.l10n.playlistFilterTracks,
-      maxHeightFactor: 0.9,
-      builder: (sheetContext) => SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: PlaylistFilterField(
-                initialValue: filterQuery,
-                autofocus: true,
-                onChanged: (value) => filterQuery = value,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: FilledButton(
-                onPressed: () {
-                  Navigator.of(sheetContext).pop();
-                  if (!mounted) return;
-                  exitSelectionMode();
-                  setState(() => _playlistFilterQuery = filterQuery);
-                },
-                child: Text(context.l10n.libraryFilterApply),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   /// Why the playlist's songs could not be read; null while none failed.
   Object? _playlistLoadError;
 
@@ -552,8 +490,6 @@ class _LibraryTracksFolderScreenState
       ),
     );
     entries = _orderDraft ?? _sortedEntries(entries, sort);
-    final allEntries = entries;
-    entries = _visibleEntries(entries);
     _folderData.update(entries);
     // Where each shown song stands in the whole list, while Find narrows it.
     final folderTracks = _folderData.tracks;
@@ -648,9 +584,6 @@ class _LibraryTracksFolderScreenState
       selectionBarBuilder: showsSelectionBar
           ? _selectionBarBuilder(context, colorScheme, ids)
           : null,
-<<<<<<< HEAD
-      appBar: _buildAppBar(context, colorScheme, title, allEntries, playlist),
-=======
       appBar: _find.isOpen && !isDesktopPlatform
           ? CollectionFindBar(find: _find, title: title, onClose: _closeFind)
           : _buildAppBar(
@@ -663,7 +596,6 @@ class _LibraryTracksFolderScreenState
                   ? playlist?.trackCount ?? 0
                   : entries.length,
             ),
->>>>>>> theirs
       slivers: [
         if (_editingOrder && isDesktopPlatform && context.isMosix)
           // A quiet note over the song covers, as the table's footer.
@@ -708,7 +640,7 @@ class _LibraryTracksFolderScreenState
               ),
             ),
           )
-        else if (_playlistLoadError != null && allEntries.isEmpty)
+        else if (_playlistLoadError != null && entries.isEmpty)
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.all(context.tokens.gapLg),
@@ -719,7 +651,7 @@ class _LibraryTracksFolderScreenState
               ),
             ),
           )
-        else if (allEntries.isEmpty)
+        else if (entries.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
             child: EmptyState(
@@ -728,16 +660,8 @@ class _LibraryTracksFolderScreenState
               message: emptySubtitle,
             ),
           )
-<<<<<<< HEAD
-        else if (entries.isEmpty)
-          SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(child: Text(context.l10n.errorNoTracksFound)),
-          )
-=======
         else if (ids.isEmpty)
           const CollectionFindNoMatch()
->>>>>>> theirs
         else if (_editingOrder)
           CollectionReorderSliver(
             entries: entries,
@@ -1678,39 +1602,6 @@ class _LibraryTracksFolderScreenState
               children: [
                 _buildShuffleButton(),
                 _buildPlayAllCenterButton(_folderData.tracks),
-<<<<<<< HEAD
-                _buildDownloadAllCenterButton(_folderData.tracks),
-                if (isPlaylistMode)
-                  HeaderCircleButton(
-                    key: const ValueKey('playlist-filter-button'),
-                    icon: _playlistFilterQuery.trim().isEmpty
-                        ? Icons.filter_list
-                        : Icons.filter_alt,
-                    tooltip: context.l10n.playlistFilterTracks,
-                    tonal: true,
-                    onPressed: () => _showPlaylistFilterSheet(context),
-                  ),
-              ],
-            )
-          : ExpressiveButtonGroup(
-              flexible: const {1},
-              spacing: 8,
-              children: [
-                _buildDownloadAllCenterButton(_folderData.tracks),
-                _buildPlayAllCenterButton(_folderData.tracks),
-                _buildShuffleButton(),
-                if (isPlaylistMode)
-                  HeaderCircleButton(
-                    key: const ValueKey('playlist-filter-button'),
-                    icon: _playlistFilterQuery.trim().isEmpty
-                        ? Icons.filter_list
-                        : Icons.filter_alt,
-                    tooltip: context.l10n.playlistFilterTracks,
-                    tonal: true,
-                    onPressed: () => _showPlaylistFilterSheet(context),
-                  ),
-              ],
-=======
                 _buildDownloadAllCenterButton(_folderData.tracks, count),
               ],
             )
@@ -1755,7 +1646,6 @@ class _LibraryTracksFolderScreenState
                   ],
                 ),
               },
->>>>>>> theirs
             ),
       appBarActions: [
         if (toolbarActions.isNotEmpty)

@@ -31,8 +31,7 @@ import 'package:mosix/widgets/desktop/desktop_media_row.dart';
 import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/library_search_results.dart';
 import 'package:mosix/widgets/library_view_toggle.dart' show LibraryPill;
-import 'package:mosix/widgets/loaded_sliver_fade_in.dart'
-    show loadingMarkDelay;
+import 'package:mosix/widgets/loaded_sliver_fade_in.dart' show loadingMarkDelay;
 import 'package:mosix/widgets/song_row_tap.dart';
 import 'package:mosix/widgets/track_card.dart';
 
@@ -1009,7 +1008,6 @@ void main() {
   });
 
   for (final mosix in [false, true]) {
-<<<<<<< HEAD
     testWidgets('long-press selects songs for Library batch actions ($mosix)', (
       tester,
     ) async {
@@ -1033,6 +1031,7 @@ void main() {
       final query = ValueNotifier('Song');
       addTearDown(query.dispose);
       final player = LibraryPlaybackRecorder();
+      Completer<UnifiedLibraryItem>? pending;
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -1056,9 +1055,10 @@ void main() {
                 _ => [],
               },
             ),
-            librarySearchTrackProvider.overrideWith(
-              (ref, key) async => local(key.id),
-            ),
+            librarySearchTrackProvider.overrideWith((ref, key) async {
+              if (key.id == 'b' && pending != null) return pending.future;
+              return local(key.id);
+            }),
           ],
           child: MaterialApp(
             theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
@@ -1071,72 +1071,6 @@ void main() {
                   slivers: [
                     LibrarySearchResults(query: value, onOpenArtist: (_) {}),
                   ],
-=======
-    testWidgets(
-      'long-press selects songs for Library batch actions ($mosix)',
-      (tester) async {
-        SharedPreferences.setMockInitialValues({});
-        FlutterSecureStorage.setMockInitialValues({});
-        // Tall enough that the selection bar never covers a result row.
-        tester.view.physicalSize = const Size(800, 1600);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        UnifiedLibraryItem local(String id) =>
-            UnifiedLibraryItem.fromLocalLibrary(
-              LocalLibraryItem(
-                id: id,
-                trackName: 'Song $id',
-                artistName: 'Artist',
-                albumName: 'Album',
-                filePath: '/music/$id.mp3',
-                scannedAt: DateTime(2026),
-              ),
-            );
-        final query = ValueNotifier('Song');
-        addTearDown(query.dispose);
-        final player = LibraryPlaybackRecorder();
-        Completer<UnifiedLibraryItem>? pending;
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              librarySongTapPlaysProvider.overrideWithValue(true),
-              playbackProvider.overrideWith(() => player),
-              ...emptyLibraryLyrics,
-              librarySearchProvider.overrideWith(
-                (ref, request) async => switch (request.kind) {
-                  LibrarySearchKind.songs => [
-                    for (final id in ['a', 'b'])
-                      LibrarySearchHit(
-                        kind: LibrarySearchKind.songs,
-                        id: id,
-                        title: 'Song $id',
-                        source: 'local',
-                      ),
-                  ],
-                  LibrarySearchKind.albums => [
-                    _hit(LibrarySearchKind.albums, 0, query: 'Song'),
-                  ],
-                  _ => [],
-                },
-              ),
-              librarySearchTrackProvider.overrideWith((ref, key) async {
-                if (key.id == 'b' && pending != null) return pending.future;
-                return local(key.id);
-              }),
-            ],
-            child: MaterialApp(
-              theme: mosix ? MosixTheme.build(Brightness.dark) : ThemeData(),
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              home: Scaffold(
-                body: ValueListenableBuilder(
-                  valueListenable: query,
-                  builder: (context, value, _) => CustomScrollView(
-                    slivers: [
-                      LibrarySearchResults(query: value, onOpenArtist: (_) {}),
-                    ],
-                  ),
->>>>>>> theirs
                 ),
               ),
             ),
@@ -1146,19 +1080,30 @@ void main() {
       await tester.pumpAndSettle();
       expect(findByTooltip('Show details'), findsNWidgets(2));
 
-<<<<<<< HEAD
       await tester.longPress(find.text('Song a'));
       await tester.pumpAndSettle();
       expect(find.text('1 selected'), findsOneWidget);
-      expect(find.text('Re-enrich (1)'), findsOneWidget);
-      expect(find.text('Convert 1 track'), findsOneWidget);
-      expect(find.text('Delete 1 track'), findsOneWidget);
+      if (mosix) {
+        expect(find.text('Re-enrich (1)'), findsOneWidget);
+        expect(find.text('Convert 1 song'), findsOneWidget);
+        expect(find.text('Delete 1 song'), findsOneWidget);
+      } else {
+        // The refreshed bar lists the file actions under More.
+        await tester.tap(findByTooltip('More'));
+        await tester.pumpAndSettle();
+        for (final label in ['Re-enrich', 'Convert Format', 'Delete']) {
+          expect(find.text(label), findsOneWidget);
+        }
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
       // Selecting hides row actions and keeps taps on the selection.
       expect(findByTooltip('Show details'), findsNothing);
       await tester.tap(find.text('Song b'));
       await tester.pumpAndSettle();
       expect(find.text('2 selected'), findsOneWidget);
-      expect(find.text('All tracks selected'), findsOneWidget);
+      // The refreshed bar is two rows, with no line under its title.
+      if (mosix) expect(find.text('All songs selected'), findsOneWidget);
       await tester.tap(find.text('Song albums 0'));
       await tester.pumpAndSettle();
       expect(find.byType(LibrarySearchResults), findsOneWidget);
@@ -1168,57 +1113,17 @@ void main() {
       await tester.tap(find.text('Song b'));
       await tester.pumpAndSettle();
       expect(find.text('1 selected'), findsOneWidget);
-      // Back leaves selection mode instead of the screen.
+      // Back ends selection even when another row is still resolving.
+      pending = Completer<UnifiedLibraryItem>();
+      await tester.tap(find.text('Song b'));
+      await tester.pump();
+      expect(find.text('1 selected'), findsOneWidget);
       await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      pending.complete(local('b'));
       await tester.pumpAndSettle();
       expect(find.textContaining('selected'), findsNothing);
       expect(findByTooltip('Show details'), findsNWidgets(2));
-=======
-        await tester.longPress(find.text('Song a'));
-        await tester.pumpAndSettle();
-        expect(find.text('1 selected'), findsOneWidget);
-        if (mosix) {
-          expect(find.text('Re-enrich (1)'), findsOneWidget);
-          expect(find.text('Convert 1 song'), findsOneWidget);
-          expect(find.text('Delete 1 song'), findsOneWidget);
-        } else {
-          // The refreshed bar lists the file actions under More.
-          await tester.tap(findByTooltip('More'));
-          await tester.pumpAndSettle();
-          for (final label in ['Re-enrich', 'Convert Format', 'Delete']) {
-            expect(find.text(label), findsOneWidget);
-          }
-          await tester.binding.handlePopRoute();
-          await tester.pumpAndSettle();
-        }
-        // Selecting hides row actions and keeps taps on the selection.
-        expect(findByTooltip('Show details'), findsNothing);
-        await tester.tap(find.text('Song b'));
-        await tester.pumpAndSettle();
-        expect(find.text('2 selected'), findsOneWidget);
-        // The refreshed bar is two rows, with no line under its title.
-        if (mosix) expect(find.text('All songs selected'), findsOneWidget);
-        await tester.tap(find.text('Song albums 0'));
-        await tester.pumpAndSettle();
-        expect(find.byType(LibrarySearchResults), findsOneWidget);
-        expect(find.text('2 selected'), findsOneWidget);
-        expect(player.paths, isEmpty);
-
-        await tester.tap(find.text('Song b'));
-        await tester.pumpAndSettle();
-        expect(find.text('1 selected'), findsOneWidget);
-        // Back ends selection even when another row is still resolving.
-        pending = Completer<UnifiedLibraryItem>();
-        await tester.tap(find.text('Song b'));
-        await tester.pump();
-        expect(find.text('1 selected'), findsOneWidget);
-        await tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
-        pending.complete(local('b'));
-        await tester.pumpAndSettle();
-        expect(find.textContaining('selected'), findsNothing);
-        expect(findByTooltip('Show details'), findsNWidgets(2));
->>>>>>> theirs
 
       await tester.longPress(find.text('Song a'));
       await tester.pumpAndSettle();

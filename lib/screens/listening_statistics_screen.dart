@@ -20,10 +20,6 @@ import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/nav_bar_inset.dart';
-<<<<<<< HEAD
-import 'package:mosix/widgets/album_detail_header.dart' show HeaderFilledButton;
-=======
->>>>>>> theirs
 import 'package:mosix/widgets/animation_utils.dart' show SkeletonBox;
 import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_content_card.dart';

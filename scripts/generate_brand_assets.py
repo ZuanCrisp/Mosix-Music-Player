@@ -3,20 +3,26 @@
 
 Writes the brand set in assets/brand/logo (SVG and PNG at 1x, 2x and 4x), the
 iOS and macOS app icon sets, the Windows .ico, the Linux packaging icons and
-the Android TV wordmark. The wordmark is set in Google Sans Flex, the app's
-own font, so the SVG files carry outlines and need no installed font.
+the Android TV wordmark; then the app's other icons: the colored iOS sets, the
+holiday icon in a Santa hat and the mark of the opening. The wordmark is set in
+Google Sans Flex, the app's own font, so the SVG files carry outlines and need
+no installed font. scripts/brand_images.json lists every icon file, and
+scripts/upstream/check_brand.py fails when one of them is not in it.
 
-Requires Pillow and fontTools:
+Requires Pillow, fontTools and CairoSVG:
 
-    pip install pillow fonttools
+    pip install pillow fonttools cairosvg
     python3 scripts/generate_brand_assets.py
 """
 
+import hashlib
 import io
 import json
 import math
+import re
 from pathlib import Path
 
+import cairosvg
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
@@ -335,7 +341,207 @@ def write_platform_icons():
         ROOT / "android/app/src/main/res/drawable-nodpi/tv_wordmark.png", optimize=True)
 
 
+# ------------------------------------------------------- icon variants ---
+
+RES = ROOT / "android/app/src/main/res"
+IOS = ROOT / "ios/Runner/Assets.xcassets"
+
+# The M in overlapping parts, for an opening whose legs play: a V that stands
+# still and two legs whose tops stay hidden in it. lib/widgets/motion/
+# brand_mark.dart draws the same three.
+M_VALLEY = "M170,190 512,515 854,190 854,354 512,665 170,354Z"
+M_LEGS = {
+    "left": "M170,272 300,393 300,890 170,760Z",
+    "right": "M854,272 724,393 724,890 854,760Z",
+}
+
+SANTA_HAT = """<g transform="translate({x} {y}) rotate({turn}) scale({scale})">
+<path d="M-50,0C-50,-58 -22,-104 22,-104C64,-104 92,-70 98,-24L70,-10L50,0zM-44,-20H44a20,20 0 0,1 0,40H-44a20,20 0 0,1 0,-40zM64,-8a22,22 0 1,0 44,0a22,22 0 1,0 -44,0z" fill="none" stroke="#000000" stroke-width="16" stroke-linejoin="round"/>
+<path d="M-50,0C-50,-58 -22,-104 22,-104C64,-104 92,-70 98,-24L70,-10L50,0z" fill="#E2493F"/>
+<path d="M24,-60C50,-58 66,-42 71,-18L52,-8C50,-32 42,-48 24,-60z" fill="#B8322B"/>
+<path d="M-44,-20H44a20,20 0 0,1 0,40H-44a20,20 0 0,1 0,-40zM64,-8a22,22 0 1,0 44,0a22,22 0 1,0 -44,0z" fill="#FFFFFF"/>
+</g>"""
+HAT = {"x": 157, "y": 180, "turn": -12, "scale": 0.84}
+SNOW = [(92, 112, 9, .9), (70, 236, 6, .55), (60, 336, 8, .8), (450, 300, 9, .9),
+        (446, 190, 6, .55), (300, 64, 6, .5), (404, 84, 7, .7)]
+BANK_BEHIND = ("M-128,478C-90,478 -40,463 0,446C80,412 150,406 236,424C330,444 410,404 "
+               "512,410C560,412.8 600,420 640,424V640H-128z")
+BANK = ("M-128,462C-90,462 -40,454.7 0,440C60,418 124,420 176,434C206,442 218,414 "
+        "256,412C294,410 308,440 344,430C380,420 462,432 512,448C552,460.8 600,468 640,468V640H-128z")
+HOLIDAY_M = {"x": 116, "y": 158, "scale": 0.41}  # its feet stand in the snow
+
+
+def variant_colors():
+    """Each icon's background and mark, from lib/models/app_icon_variant.dart."""
+    source = (ROOT / "lib/models/app_icon_variant.dart").read_text()
+    return {name: (f"#{back}", f"#{mark}") for name, back, mark in re.findall(
+        r"\n  \w+\('(\w+)', 0xFF([0-9A-F]{6}), 0xFF([0-9A-F]{6})\)", source)}
+
+
+def flat_icon(size, background, mark):
+    def paint(c, f):
+        c.paste(rgb(background) + (255,), (0, 0) + c.size)
+        m = size * f * 0.62
+        draw_mark(c, ((size * f - m) / 2, (size * f - m) / 2, m, m), mark)
+    return supersample((size, size), paint, factor=2)
+
+
+def holiday_svg(radius=0, inset=0):
+    """The M in a Santa hat, standing in the snow, on a 512 tile."""
+    k = (512 - 2 * inset) / 512
+    m = HOLIDAY_M
+    flakes = "".join(f'<circle cx="{x}" cy="{y}" r="{r}" fill="#fff" opacity="{a}"/>'
+                     for x, y, r, a in SNOW)
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
+        + f'<clipPath id="tile"><rect width="512" height="512" rx="{radius * 512}"/></clipPath>'
+        + f'<g transform="translate({inset} {inset}) scale({k})"><g clip-path="url(#tile)">'
+        + f'<rect width="512" height="512" fill="#000000"/>{flakes}'
+        + f'<path d="{BANK_BEHIND}" fill="{MIST}" opacity=".38"/>'
+        + f'<g transform="translate({m["x"] - 170 * m["scale"]:.2f} {m["y"] - 190 * m["scale"]:.2f}) '
+          f'scale({m["scale"]})"><path d="{M_PATH}" fill="{variant_colors()["holiday"][1]}"/></g>'
+        + SANTA_HAT.format(**HAT) + f'<path d="{BANK}" fill="#fff"/></g></g></svg>\n')
+
+
+def holiday_png(size, radius=0.0, inset=0):
+    data = cairosvg.svg2png(holiday_svg(radius, inset).encode(),
+                            output_width=size * 2, output_height=size * 2)
+    return Image.open(io.BytesIO(data)).convert("RGBA").resize((size, size), Image.LANCZOS)
+
+
+VECTOR = """<?xml version="1.0" encoding="utf-8"?>
+<!-- {about} Written by scripts/generate_brand_assets.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="{dp}dp"
+    android:height="{dp}dp"
+    android:viewportWidth="{view}"
+    android:viewportHeight="{view}">
+{body}</vector>
+"""
+
+
+def vector_path(data, color, alpha=None, name=None, indent=8, stroke=False):
+    pad = " " * indent
+    lines = [f'{pad}<path']
+    if name:
+        lines.append(f'{pad}    android:name="{name}"')
+    lines.append(f'{pad}    android:pathData="{data}"')
+    if stroke:
+        lines += [f'{pad}    android:strokeColor="{color}"', f'{pad}    android:strokeWidth="16"',
+                  f'{pad}    android:strokeLineJoin="round" />']
+    elif alpha is not None:
+        lines += [f'{pad}    android:fillColor="{color}"', f'{pad}    android:fillAlpha="{alpha}" />']
+    else:
+        lines.append(f'{pad}    android:fillColor="{color}" />')
+    return "\n".join(lines) + "\n"
+
+
+def write_android_holiday():
+    circle = lambda x, y, r: f"M{x - r},{y}a{r},{r} 0 1,0 {2 * r},0a{r},{r} 0 1,0 {-2 * r},0z"
+    group = '    <group\n        android:translateX="128"\n        android:translateY="128">\n'
+    body = vector_path("M0,0h768v768h-768z", "#000000", indent=4) + group
+    body += "".join(vector_path(circle(x, y, r), "#FFFFFF", a) for x, y, r, a in SNOW)
+    body += vector_path(BANK_BEHIND, "#" + MIST[1:].upper(), 0.38) + "    </group>\n"
+    (RES / "drawable/app_icon_holiday_background.xml").write_text(VECTOR.format(
+        about="The holiday icon's sky: black, snowflakes and the bank behind. The launcher "
+              "shows the middle 512 units.", dp=108, view=768, body=body))
+    m, hat = HOLIDAY_M, HAT
+    parts = re.findall(r'<path d="([^"]+)" fill="([^"]+)"(?: stroke="([^"]+)")?', SANTA_HAT)
+    body = group + (
+        f'        <group\n            android:scaleX="{m["scale"]}"\n            android:scaleY="{m["scale"]}"\n'
+        f'            android:translateX="{m["x"] - 170 * m["scale"]:.2f}"\n'
+        f'            android:translateY="{m["y"] - 190 * m["scale"]:.2f}">\n'
+        + vector_path(M_PATH, variant_colors()["brand"][1], indent=12) + "        </group>\n"
+        f'        <group\n            android:rotation="{hat["turn"]}"\n            android:scaleX="{hat["scale"]}"\n'
+        f'            android:scaleY="{hat["scale"]}"\n            android:translateX="{hat["x"]}"\n'
+        f'            android:translateY="{hat["y"]}">\n'
+        "            <!-- A gap in the background color parts the hat from the mark. -->\n"
+        + "".join(vector_path(d, stroke or fill, indent=12, stroke=bool(stroke))
+                  for d, fill, stroke in parts)
+        + "        </group>\n" + vector_path(BANK, "#FFFFFF") + "    </group>\n")
+    (RES / "drawable/app_icon_holiday_foreground.xml").write_text(VECTOR.format(
+        about="The holiday icon's M in a Santa hat, its feet in the snow. The launcher shows "
+              "the middle 512 units.", dp=108, view=768, body=body))
+
+
+def write_opening_mark():
+    """The M of Android's splash screen, 96 dp high in the middle of 288."""
+    s = 96 / (M_BOX[3] - M_BOX[1])
+    body = (
+        f'    <group\n        android:scaleX="{s:.6f}"\n        android:scaleY="{s:.6f}"\n'
+        f'        android:translateX="{144 - 512 * s:.4f}"\n        android:translateY="{144 - 540 * s:.4f}">\n'
+        + vector_path(M_VALLEY, "?attr/openingMark"))
+    for name, data in M_LEGS.items():
+        body += f'        <group android:name="{name}">\n' + vector_path(
+            data, "?attr/openingMark", indent=12) + "        </group>\n"
+    (RES / "drawable/opening_mark.xml").write_text(VECTOR.format(
+        about="The M mark in the middle of a splash screen icon. Its legs are groups of "
+              "their own, for opening_mark_playing to move.", dp=288, view=288,
+        body=body + "    </group>\n"))
+    # The beat of lib/widgets/opening/opening_beat.dart, which goes on with it.
+    beat = (ROOT / "lib/widgets/opening/opening_beat.dart").read_text()
+    reach = float(re.search(r"legReach = ([\d.]+);", beat)[1])
+    length = float(re.search(r"length = ([\d.]+);", beat)[1])
+    out = ('<?xml version="1.0" encoding="utf-8"?>\n'
+           "<!-- The mark while the app loads: its legs play. The same beat as\n"
+           "     lib/widgets/opening/opening_beat.dart, which goes on with it. Written by\n"
+           "     scripts/generate_brand_assets.py. -->\n"
+           '<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+           '    xmlns:aapt="http://schemas.android.com/aapt"\n'
+           '    android:drawable="@drawable/opening_mark">\n')
+    for name in M_LEGS:
+        keys = re.search(rf"static const {name} = \[(.*?)\];", beat, re.S)[1]
+        out += (f'    <target android:name="{name}">\n        <aapt:attr name="android:animation">\n'
+                f'            <objectAnimator\n                android:duration="{round(length * 1000)}"\n'
+                '                android:interpolator="@android:interpolator/linear"\n'
+                '                android:repeatCount="infinite">\n'
+                '                <propertyValuesHolder android:propertyName="translateY">\n')
+        for at, value in re.findall(r"\(([\d.]+), (-?[\d.]+)\)", keys):
+            out += (f'                    <keyframe\n                        android:fraction="{float(at) / length:.5g}"\n'
+                    '                        android:interpolator="@android:interpolator/accelerate_decelerate"\n'
+                    f'                        android:value="{float(value) * reach:g}"\n'
+                    '                        android:valueType="floatType" />\n')
+        out += ("                </propertyValuesHolder>\n            </objectAnimator>\n"
+                "        </aapt:attr>\n    </target>\n")
+    (RES / "drawable/opening_mark_playing.xml").write_text(out + "</animated-vector>\n")
+
+
+def write_icon_variants():
+    colors = variant_colors()
+    for name, (background, mark) in colors.items():
+        folder = IOS / f"AppIcon{name.capitalize()}.appiconset"
+        if name == "brand" or not folder.is_dir():
+            continue
+        icon = holiday_png(1024) if name == "holiday" else flat_icon(1024, background, mark)
+        icon.convert("RGB").save(folder / f"AppIcon{name.capitalize()}.png", optimize=True)
+    for scale, suffix in ((1, ""), (2, "@2x"), (3, "@3x")):
+        side = 120 * scale
+        def paint(c, f):
+            h = 96 * scale * f
+            draw_mark(c, ((side * f - h) / 2, (side * f - h) / 2, h, h), colors["brand"][1])
+        supersample((side, side), paint).save(
+            IOS / f"LaunchImage.imageset/LaunchImage{suffix}.png", optimize=True)
+    holiday_png(256).convert("RGB").save(ROOT / "assets/images/app_icon_holiday.png", optimize=True)
+    holiday_png(512, 0.225, 50).save(
+        ROOT / "macos/Runner/Assets.xcassets/HolidayIcon.imageset/HolidayIcon.png", optimize=True)
+    holiday_png(256, 0.2).save(ROOT / "windows/runner/resources/holiday_icon.ico", sizes=[(256, 256)])
+    write_android_holiday()
+    write_opening_mark()
+
+
+def write_manifest():
+    """Lists every icon file, so one that upstream adds or changes stands out."""
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts/upstream"))
+    from check_brand import icon_files
+    (ROOT / "scripts/brand_images.json").write_text(json.dumps(
+        {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
+         for path in icon_files(ROOT)}, indent=2) + "\n")
+
+
 if __name__ == "__main__":
     write_brand()
     write_platform_icons()
+    write_icon_variants()
+    write_manifest()
     print("Brand assets written.")

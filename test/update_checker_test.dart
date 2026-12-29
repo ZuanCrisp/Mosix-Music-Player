@@ -310,15 +310,11 @@ void main() {
     );
     final stable = await checker.checkForUpdate();
     expect(stable?.version, '5.0.5');
-<<<<<<< HEAD
     expect(stable?.releasesBehind, 3);
-=======
-    expect(stable?.releasesBehind, UpdateChecker.forceUpdateThreshold);
     expect(stable?.missed, [
       for (final version in ['5.0.5', '5.0.0', '4.9.6'])
         (version: version, notes: '- Release notes'),
     ]);
->>>>>>> theirs
     expect(
       (await checker.checkForUpdate(channel: 'preview'))?.version,
       '5.0.6-preview',
@@ -382,7 +378,6 @@ void main() {
   });
 
   for (final mosix in [false, true]) {
-<<<<<<< HEAD
     testWidgets('freshly discovered release opens the update dialog ($mosix)', (
       tester,
     ) async {
@@ -390,6 +385,8 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      if (!mosix) reduceMotion(tester);
+      final prompt = find.byType(mosix ? UpdateDialog : UpdateSheet);
       final checker = UpdateChecker(
         installedVersion: '5.0.0',
         isAndroid: true,
@@ -419,52 +416,10 @@ void main() {
                     }
                   },
                   child: const Text('Check now'),
-=======
-    testWidgets(
-      'freshly discovered release opens the update dialog ($mosix)',
-      (tester) async {
-        tester.view.physicalSize = const Size(390, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        if (!mosix) reduceMotion(tester);
-        final prompt = find.byType(mosix ? UpdateDialog : UpdateSheet);
-        final checker = UpdateChecker(
-          installedVersion: '5.0.0',
-          isAndroid: true,
-          supportedAbis: ['arm64-v8a'],
-          client: MockClient(
-            (_) async => http.Response(jsonEncode([release('5.0.5')]), 200),
-          ),
-        );
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [lowEndDeviceProvider.overrideWithValue(false)],
-            child: MaterialApp(
-              theme: mosix ? MosixTheme.build(Brightness.dark) : null,
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              home: Scaffold(
-                body: Builder(
-                  builder: (context) => TextButton(
-                    onPressed: () async {
-                      final update = await checker.checkForUpdate();
-                      if (context.mounted && update != null) {
-                        await showUpdateDialog(
-                          context,
-                          updateInfo: update,
-                          onDisableUpdates: () {},
-                        );
-                      }
-                    },
-                    child: const Text('Check now'),
-                  ),
->>>>>>> theirs
                 ),
               ),
             ),
           ),
-<<<<<<< HEAD
         ),
       );
       await tester.runAsync(() async {
@@ -472,38 +427,19 @@ void main() {
         for (var i = 0; i < 100; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
           await tester.pump();
-          if (find.byType(UpdateDialog).evaluate().isNotEmpty) return;
+          if (prompt.evaluate().isNotEmpty) return;
         }
       });
       await tester.pumpAndSettle();
-      expect(find.byType(UpdateDialog), findsOneWidget);
-      expect(find.text('v5.0.5'), findsOneWidget);
+      expect(prompt, findsOneWidget);
+      expect(find.textContaining('5.0.5'), findsWidgets);
       expect(find.textContaining('Release notes'), findsOneWidget);
-      expect(find.text('Download & Install').hitTestable(), findsOneWidget);
+      expect(
+        find.text(mosix ? 'Download & Install' : 'Download').hitTestable(),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     });
-=======
-        );
-        await tester.runAsync(() async {
-          await tester.tap(find.text('Check now'));
-          for (var i = 0; i < 100; i++) {
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-            await tester.pump();
-            if (prompt.evaluate().isNotEmpty) return;
-          }
-        });
-        await tester.pumpAndSettle();
-        expect(prompt, findsOneWidget);
-        expect(find.textContaining('5.0.5'), findsWidgets);
-        expect(find.textContaining('Release notes'), findsOneWidget);
-        expect(
-          find.text(mosix ? 'Download & Install' : 'Download').hitTestable(),
-          findsOneWidget,
-        );
-        expect(tester.takeException(), isNull);
-      },
-    );
->>>>>>> theirs
   }
 
   testWidgets('installs without a package offer the release page', (

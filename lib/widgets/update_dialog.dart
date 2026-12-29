@@ -13,8 +13,7 @@ import 'package:mosix/widgets/app_alert_dialog.dart';
 import 'package:mosix/widgets/app_action_button.dart';
 import 'package:mosix/widgets/app_loading_indicator.dart';
 import 'package:mosix/widgets/app_progress_indicator.dart';
-import 'package:mosix/widgets/settings_group.dart'
-    show materialRefreshedLayout;
+import 'package:mosix/widgets/settings_group.dart' show materialRefreshedLayout;
 import 'package:mosix/widgets/desktop/desktop_alert_panel.dart';
 import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/eased_size.dart';
@@ -28,8 +27,6 @@ class UpdateDialog extends StatefulWidget {
   final VoidCallback onDismiss;
   final VoidCallback onDisableUpdates;
 
-<<<<<<< HEAD
-=======
   /// When true the dialog cannot be dismissed: the installed version is too
   /// many releases behind and updating is mandatory.
   final bool forced;
@@ -37,17 +34,13 @@ class UpdateDialog extends StatefulWidget {
   /// Starts the download at once, for a notice whose Download was pressed.
   final bool startNow;
 
->>>>>>> theirs
   const UpdateDialog({
     super.key,
     required this.updateInfo,
     required this.onDismiss,
     required this.onDisableUpdates,
-<<<<<<< HEAD
-=======
     this.forced = false,
     this.startNow = false,
->>>>>>> theirs
   });
 
   @override
@@ -134,7 +127,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     if (!mounted) return;
     if (!opened) {
       setState(() => _notice = context.l10n.announcementUnableToOpenLink);
-    } else {
+    } else if (!widget.forced) {
       Navigator.pop(context);
     }
   }
@@ -165,87 +158,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
     }
     setState(() => _installing = true);
     try {
-<<<<<<< HEAD
-      filePath = await ApkDownloader.downloadApk(
-        url: apkUrl,
-        version: widget.updateInfo.version,
-        expectedSha256: widget.updateInfo.apkSha256,
-        onProgress: (received, total) {
-          if (mounted) {
-            setState(() {
-              _progress = total > 0 ? received / total : 0;
-              final receivedMB = formatMegabytes(received);
-              final totalMB = formatMegabytes(total);
-              _statusText = '$receivedMB / $totalMB MB';
-            });
-          }
-          progressNotifications.update(received, total);
-        },
-      );
-    } finally {
-      await progressNotifications.finish();
-      await notificationService.endBackgroundWork(
-        NotificationService.updateDownloadWorkKind,
-      );
-    }
-
-    if (filePath != null) {
-      await notificationService.cancelUpdateNotification();
-
-      await notificationService.showUpdateDownloadComplete(
-        version: widget.updateInfo.version,
-      );
-
-      if (mounted) {
-        Navigator.pop(context);
-      }
-
-      await ApkDownloader.installApk(filePath);
-    } else {
-      await notificationService.cancelUpdateNotification();
-
-      await notificationService.showUpdateDownloadFailed();
-
-      if (mounted) {
-        setState(() {
-          _isDownloading = false;
-          _statusText = context.l10n.updateDownloadFailed;
-          _notice = context.l10n.updateFailedMessage;
-        });
-      }
-    }
-  }
-
-  Future<void> _downloadAndInstallDesktop() async {
-    final info = widget.updateInfo;
-    final updater = DesktopUpdater();
-    setState(() {
-      _isDownloading = true;
-      _progress = 0;
-      _statusText = context.l10n.updateStartingDownload;
-      _notice = null;
-    });
-
-    try {
-      final file = await updater.download(
-        info,
-        onProgress: (received, total) {
-          if (!mounted) return;
-          setState(() {
-            _progress = total > 0 ? received / total : 0;
-            _statusText =
-                '${formatMegabytes(received)} / ${formatMegabytes(total)} MB';
-          });
-        },
-      );
-      if (!mounted) return;
-
-      switch (info.installKind) {
-=======
       await _download.apply();
       switch (kind) {
         // The installer waits for this process to close its files.
->>>>>>> theirs
         case UpdateInstallKind.windowsInstaller:
           await _download.leave();
         case UpdateInstallKind.linuxAppImage:
@@ -379,23 +294,21 @@ class _UpdateDialogState extends State<UpdateDialog> {
     final versions =
         'v${AppInfo.displayVersion} → v${widget.updateInfo.version}';
     return PopScope(
+      canPop: !widget.forced,
       child: DesktopAlertPanel(
         icon: const DesktopAlertAppMark(),
-        title: context.l10n.updateAvailable,
-        message: '${context.l10n.updateNewVersionReady}\n$versions',
+        title: widget.forced
+            ? context.l10n.updateRequiredTitle
+            : context.l10n.updateAvailable,
+        message: widget.forced
+            ? context.l10n.updateRequiredNotice(
+                widget.updateInfo.releasesBehind,
+              )
+            : '${context.l10n.updateNewVersionReady}\n$versions',
+        messageColor: widget.forced ? colorScheme.error : null,
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-<<<<<<< HEAD
-            body,
-            if (!_isDownloading && _notice != null) ...[
-              const SizedBox(height: 8),
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  _notice!,
-                  style: small?.copyWith(color: colorScheme.error),
-=======
             if (widget.forced) ...[
               Text(versions, style: small),
               const SizedBox(height: 12),
@@ -410,14 +323,13 @@ class _UpdateDialogState extends State<UpdateDialog> {
                     _notice!,
                     style: small?.copyWith(color: colorScheme.error),
                   ),
->>>>>>> theirs
                 ),
               ],
             ]),
           ],
         ),
         leadingActions: [
-          if (!_isDownloading && _desktopFinish == null)
+          if (!widget.forced && !_isDownloading && _desktopFinish == null)
             DesktopPushButton(
               label: context.l10n.updateDontRemind,
               onPressed: _dontRemind,
@@ -425,15 +337,17 @@ class _UpdateDialogState extends State<UpdateDialog> {
         ],
         actions: [
           if (_isDownloading) ...[
-            DesktopPushButton(
-              label: context.l10n.dialogCancel,
-              onPressed: () => Navigator.pop(context),
-            ),
+            if (!widget.forced)
+              DesktopPushButton(
+                label: context.l10n.dialogCancel,
+                onPressed: () => Navigator.pop(context),
+              ),
           ] else ...[
-            DesktopPushButton(
-              label: context.l10n.updateLater,
-              onPressed: _later,
-            ),
+            if (!widget.forced)
+              DesktopPushButton(
+                label: context.l10n.updateLater,
+                onPressed: _later,
+              ),
             DesktopPushButton(
               accent: true,
               label: _primaryLabel(context),
@@ -480,7 +394,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     );
 
     return PopScope(
-      canPop: true,
+      canPop: !widget.forced,
       child: AppDialogSurface(
         backgroundColor: colorScheme.surfaceContainerHigh,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
@@ -538,25 +452,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
                         colorScheme: colorScheme,
                       ),
                     ),
-<<<<<<< HEAD
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            context.l10n.updateAvailable,
-                            style: Theme.of(context).textTheme.titleLarge
-                                ?.copyWith(fontWeight: FontWeight.bold),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            context.l10n.updateNewVersionReady,
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(color: colorScheme.onSurfaceVariant),
-                          ),
-                        ],
-=======
                     const SizedBox(width: 12),
                     Icon(
                       Icons.arrow_forward_rounded,
@@ -570,7 +465,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
                         label: context.l10n.updateNew,
                         colorScheme: colorScheme,
                         isNew: true,
->>>>>>> theirs
                       ),
                     ),
                   ],
@@ -691,51 +585,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
               ],
               const SizedBox(height: 24),
 
-<<<<<<< HEAD
-                if (_isDownloading)
-                  SizedBox(
-                    width: double.infinity,
-                    child: AppDialogAction(
-                      outlined: true,
-                      onPressed: () => Navigator.pop(context),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: Text(context.l10n.dialogCancel),
-                    ),
-                  )
-                else
-                  Column(
-                    children: [
-                      SizedBox(
-                        width: double.infinity,
-                        child: AppActionButton(
-                          onPressed: _desktopFinish != null
-                              ? _finishDesktopUpdate
-                              : _downloadAndInstall,
-                          icon: Icon(switch (_desktopFinish) {
-                            _DesktopFinish.restart => Icons.restart_alt_rounded,
-                            _DesktopFinish.quit => Icons.exit_to_app_rounded,
-                            null =>
-                              _opensReleasePage
-                                  ? Icons.open_in_new_rounded
-                                  : Icons.download_rounded,
-                          }, size: 20),
-                          label: Text(switch (_desktopFinish) {
-                            _DesktopFinish.restart =>
-                              context.l10n.updateRestartNow,
-                            _DesktopFinish.quit => context.l10n.updateQuitApp,
-                            null =>
-                              _opensReleasePage
-                                  ? context.l10n.updateViewRelease
-                                  : context.l10n.updateDownloadInstall,
-                          }),
-                          style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-=======
               if (_isDownloading)
                 SizedBox(
                   width: double.infinity,
@@ -746,7 +595,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           onPressed: () => Navigator.pop(context),
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 12),
->>>>>>> theirs
                           ),
                           child: Text(context.l10n.dialogCancel),
                         ),
@@ -771,13 +619,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           padding: const EdgeInsets.symmetric(vertical: 14),
                         ),
                       ),
-<<<<<<< HEAD
-                      const SizedBox(height: 8),
-=======
                     ),
                     if (!widget.forced) const SizedBox(height: 8),
                     if (!widget.forced)
->>>>>>> theirs
                       Row(
                         children: [
                           Expanded(
@@ -790,12 +634,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 12,
                                 ),
-<<<<<<< HEAD
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-=======
->>>>>>> theirs
                               ),
                               child: Text(
                                 context.l10n.updateDontRemind,
@@ -816,12 +654,6 @@ class _UpdateDialogState extends State<UpdateDialog> {
                               style: OutlinedButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(
                                   vertical: 12,
-<<<<<<< HEAD
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-=======
->>>>>>> theirs
                                 ),
                               ),
                               child: Text(context.l10n.updateLater),
@@ -829,16 +661,9 @@ class _UpdateDialogState extends State<UpdateDialog> {
                           ),
                         ],
                       ),
-<<<<<<< HEAD
-                    ],
-                  ),
-              ],
-            ),
-=======
                   ],
                 ),
             ]),
->>>>>>> theirs
           ),
         ),
       ),
@@ -937,12 +762,9 @@ Future<void> showUpdateDialog(
   BuildContext context, {
   required UpdateInfo updateInfo,
   required VoidCallback onDisableUpdates,
-<<<<<<< HEAD
-=======
   bool forced = false,
   bool startNow = false,
   bool quiet = false,
->>>>>>> theirs
 }) async {
   // The check at the start and a tapped notice can both come here.
   if (_UpdateDialogState._open case final open?) {
@@ -960,16 +782,13 @@ Future<void> showUpdateDialog(
   }
   return showAppDialog<void>(
     context: context,
-    barrierDismissible: true,
+    barrierDismissible: !forced,
     builder: (context) => UpdateDialog(
       updateInfo: updateInfo,
       onDismiss: () {},
       onDisableUpdates: onDisableUpdates,
-<<<<<<< HEAD
-=======
       forced: forced,
       startNow: startNow,
->>>>>>> theirs
     ),
   );
 }

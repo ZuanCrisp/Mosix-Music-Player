@@ -1,32 +1,20 @@
 {
   "name": "apple-music",
   "displayName": "Apple Music",
-<<<<<<< HEAD
   "version": "1.5.9",
   "description": "Apple Music search, metadata and lyrics for Mosix, with lossless, Dolby and AAC downloads.",
   "homepage": "https://github.com/ZuanCrisp/Mosix-Music-Player",
-=======
-  "version": "1.5.12",
-  "description": "Apple Music search, metadata and lyrics, with lossless, Dolby and AAC downloads.",
-  "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
->>>>>>> theirs
   "type": [
     "metadata_provider",
     "lyrics_provider",
     "download_provider"
   ],
-<<<<<<< HEAD
-=======
-  "minAppVersion": "5.6.0",
->>>>>>> theirs
   "requiredRuntimeFeatures": [
     "signedSession@3",
     "sessionGrant@1",
     "preparedContext@1"
   ],
   "signedSession": {
-    "sharedDeviceVerification": true,
-    "proofOfWork": true,
     "namespace": "zarz-v2",
     "baseUrl": "https://api.zarz.moe/v2",
     "appVersion": "apple-music@1.5.2",
@@ -35,7 +23,6 @@
     "headerPrefix": "X-Zarz-",
     "timeWindowSeconds": 300,
     "endpoints": {
-      "tickets": "/tickets",
       "bootstrap": "/bootstrap",
       "challenge": "/challenge",
       "exchange": "/session/exchange",

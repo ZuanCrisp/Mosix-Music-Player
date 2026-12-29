@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mosix/screens/settings/library_settings_page.dart';
+import 'package:mosix/widgets/playlist_from_folder.dart';
 
 void main() {
   test('a folder playlist is named after the last folder', () {

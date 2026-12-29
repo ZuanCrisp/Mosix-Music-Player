@@ -31,6 +31,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -60,6 +61,50 @@ def export(repository: str, ref: str, target: str, prefix: str = "") -> None:
     run("git", "archive", "--format=tar", "-o", archive, tree, cwd=repository)
     run("tar", "-xf", archive, "-C", target)
     os.remove(archive)
+
+
+def format_tree(tree: str) -> None:
+    """Format a renamed upstream tree the way this repository is formatted.
+
+    The new names are shorter, so many lines wrap differently. Without this
+    every such line that upstream also changed would be a conflict.
+    """
+    pubspec = os.path.join(tree, "pubspec.yaml")
+    if os.path.isfile(pubspec):
+        folders = [name for name in ("lib", "test", "integration_test") if os.path.isdir(os.path.join(tree, name))]
+        with open(pubspec, encoding="utf-8") as handle:
+            sdk = re.search(r"^  sdk: \D*(\d+\.\d+)", handle.read(), re.M)
+        if shutil.which("dart"):
+            version = ["--language-version", sdk[1]] if sdk else []
+            run("dart", "format", *version, *folders, cwd=tree, check=False)
+        else:
+            print("dart is not installed: expect conflicts that are only formatting.")
+    rust = os.path.join(tree, "rust_backend")
+    if os.path.isdir(rust):
+        if shutil.which("cargo"):
+            run("cargo", "fmt", "--all", cwd=rust, check=False)
+        else:
+            print("cargo is not installed: expect conflicts that are only formatting.")
+
+
+def drop_min_app_version(tree: str) -> None:
+    """Mosix extensions set no minimum app version. Upstream raises it with
+    nearly every update, which would be a conflict each time."""
+    for current, _, files in os.walk(tree):
+        for name in files:
+            path = os.path.join(current, name)
+            if name != "manifest.json" and not name.endswith(".test.cjs"):
+                continue
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            if name == "manifest.json":
+                changed = re.sub(r'\n[ \t]*"minAppVersion"[ \t]*:[^\n]*,(?=[ \t]*\n)', "", text)
+                changed = re.sub(r',\s*"minAppVersion"[ \t]*:[ \t]*"[^"]*"', "", changed)
+            else:
+                changed = re.sub(r"(\bminAppVersion, )(['\"])[^'\"]*\2", r"\1undefined", text)
+            if changed != text:
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(changed)
 
 
 def replace_tree(repository: str, source: str) -> None:
@@ -125,6 +170,9 @@ def main() -> None:
             export(upstream, ref, raw)
             trees[name] = os.path.join(work, name)
             rebrand_tree(raw, trees[name])
+            format_tree(trees[name])
+            if part == "extension":
+                drop_min_app_version(trees[name])
         trees["ours"] = os.path.join(work, "ours")
         export(ROOT, "HEAD", trees["ours"], prefix)
         if part == "app":
@@ -157,6 +205,7 @@ def main() -> None:
         # Per-part rules from upstream.json (paths relative to the part):
         #   keep_deleted: files Mosix removed stay removed, even if upstream
         #                 changed them.
+        #   hold:         see below.
         #   ours:         generated files keep the Mosix side when both sides
         #                 changed; the "after" command regenerates them from
         #                 the merged sources.
@@ -173,8 +222,20 @@ def main() -> None:
                      if path in ours_files and matches(path, config.get("ours", []))]
         for path in generated:
             run("git", "checkout", "-q", "--ours", "--", path, cwd=merge)
+        # "hold": files that stay exactly as Mosix has them. Upstream changes
+        # to them are left out until the entry is removed from upstream.json.
+        held = config.get("hold", [])
+        for path in sorted(files_under(trees["ours"]) | files_under(merge)):
+            if not matches(path, held):
+                continue
+            source, target = os.path.join(trees["ours"], path), os.path.join(merge, path)
+            if os.path.lexists(target):
+                os.remove(target)
+            if os.path.lexists(source):
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                shutil.copy2(source, target, follow_symlinks=False)
         conflicts = [path for path in conflicts
-                     if path not in generated and os.path.lexists(os.path.join(merge, path))]
+                     if path not in generated and not matches(path, held) and os.path.lexists(os.path.join(merge, path))]
 
         print("Writing the result into the checkout ...")
         destination = os.path.join(ROOT, prefix) if prefix else ROOT

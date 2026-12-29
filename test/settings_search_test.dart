@@ -1,29 +1,26 @@
-<<<<<<< HEAD
-=======
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart'
     show SynchronousFuture, debugDefaultTargetPlatformOverride;
->>>>>>> theirs
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/l10n/app_localizations_en.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/settings/about_page.dart';
 import 'package:mosix/screens/settings/settings_tab.dart';
+import 'package:mosix/services/app_remote_config_service.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/settings_search_catalog.dart';
-<<<<<<< HEAD
-=======
 import 'package:mosix/widgets/app_progress_indicator.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/profile_avatar.dart';
->>>>>>> theirs
 import 'package:mosix/widgets/settings_group.dart';
 
 import 'support/page_back.dart';
@@ -57,15 +54,11 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-<<<<<<< HEAD
-  Future<void> pumpSettings(WidgetTester tester, {ThemeData? theme}) async {
-=======
   Future<void> pumpSettings(
     WidgetTester tester, {
     AppRemoteConfigService? service,
     _SearchDelegate? delegate,
   }) async {
->>>>>>> theirs
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
@@ -75,49 +68,21 @@ void main() {
             ...AppLocalizations.localizationsDelegates,
           ],
           supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(body: SettingsTab()),
+          home: Scaffold(
+            body: SettingsTab(
+              remoteConfigService:
+                  service ??
+                  AppRemoteConfigService(
+                    client: MockClient((_) async => http.Response('{}', 200)),
+                  ),
+            ),
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
   }
 
-<<<<<<< HEAD
-  for (final mosix in [false, true]) {
-    testWidgets('Settings scrolls to the last group and back ($mosix)', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(393, 620);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await pumpSettings(
-        tester,
-        theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.light(),
-      );
-      final l10n = lookupAppLocalizations(const Locale('en'));
-      final about = find.text(l10n.settingsAbout);
-      expect(find.text(l10n.settingsAppearance), findsOneWidget);
-      if (!mosix) expect(about, findsNothing);
-      final scroll = find
-          .descendant(
-            of: find.byType(CustomScrollView),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      await tester.scrollUntilVisible(about, 240, scrollable: scroll);
-      await tester.pumpAndSettle();
-      expect(about.hitTestable(), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text(l10n.settingsAppearance),
-        -240,
-        scrollable: scroll,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text(l10n.settingsAppearance).hitTestable(), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-  }
-=======
   const goalConfig = {
     'donate': {
       'monthly_goal': {
@@ -157,43 +122,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('support row sits beside About without goal progress', (
-    tester,
-  ) async {
-    SharedPreferences.setMockInitialValues({
-      'app_remote_config_cached_json': jsonEncode(goalConfig),
-    });
-    var requests = 0;
-    final service = AppRemoteConfigService(
-      client: MockClient((_) async {
-        requests++;
-        return http.Response(jsonEncode(goalConfig), 200);
-      }),
-    );
-    // Tall enough to build every row.
-    tester.view.physicalSize = const Size(800, 2400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await pumpSettings(tester, service: service);
-    final l10n = lookupAppLocalizations(const Locale('en'));
-    double top(String title) => tester
-        .getTopLeft(
-          find.byWidgetPredicate(
-            (widget) => widget is SettingsItem && widget.title == title,
-          ),
-        )
-        .dy;
-
-    final support = top(l10n.settingsDonate);
-    expect(support, greaterThan(top(l10n.logTitle)));
-    expect(support, lessThan(top(l10n.settingsAbout)));
-    // The goal and its percentage belong to the page the row opens.
-    expect(find.byType(AppProgressIndicator), findsNothing);
-    expect(find.text('9%'), findsNothing);
-    expect(requests, 0);
-    expect(tester.takeException(), isNull);
-  });
-
   testWidgets('Settings reads the search catalog only on first use', (
     tester,
   ) async {
@@ -222,7 +150,6 @@ void main() {
     }
     expect(find.byType(SettingsItem), findsWidgets);
   });
->>>>>>> theirs
 
   testWidgets('comment finds the download tag settings', (tester) async {
     await pumpSettings(tester);

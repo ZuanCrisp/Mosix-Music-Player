@@ -1251,11 +1251,7 @@ void main() {
     await tester.pumpWidget(_app(_bandMask(_item(_cover), true)));
     // Both copies of the cover, above the fade and in it, fade together.
     final width = PlayerArtwork.transitionCacheWidth(
-<<<<<<< HEAD
-      tester.element(find.byType(PlayerArtwork).first),
-=======
       tester.element(find.byType(MaterialPlayerBackdrop)),
->>>>>>> theirs
     );
     final covers = tester.widgetList<PlayerArtwork>(
       find.byWidgetPredicate(

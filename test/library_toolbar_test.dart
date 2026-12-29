@@ -58,17 +58,12 @@ import 'package:mosix/widgets/genre_card.dart';
 import 'package:mosix/widgets/library_directory_view.dart';
 import 'package:mosix/widgets/library_fast_scroller.dart';
 import 'package:mosix/widgets/library_track_selection_bar.dart';
-<<<<<<< HEAD
-import 'package:mosix/widgets/settings_form_choice.dart' show SettingsFormPopUp;
-=======
 import 'package:mosix/widgets/library_view_toggle.dart';
 import 'package:mosix/widgets/motion/fold_away.dart';
 import 'package:mosix/widgets/search_tools_row.dart';
 import 'package:mosix/widgets/selection_bottom_bar.dart';
-import 'package:mosix/widgets/settings_form_choice.dart'
-    show SettingsFormPopUp;
+import 'package:mosix/widgets/settings_form_choice.dart' show SettingsFormPopUp;
 import 'package:mosix/widgets/settings_group.dart' show settingsGroupColor;
->>>>>>> theirs
 import 'package:mosix/widgets/song_row_tap.dart';
 import 'package:mosix/widgets/track_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -2215,9 +2210,7 @@ void main() {
     });
   }
 
-  testWidgets('a Mosix phone keeps its Library pages and rows', (
-    tester,
-  ) async {
+  testWidgets('a Mosix phone keeps its Library pages and rows', (tester) async {
     await pumpLibrary(tester, mosix: true, size: const Size(390, 844));
     expect(find.byKey(const ValueKey('library-page-pills')), findsNothing);
     for (final card in tester.widgetList<TrackCard>(find.byType(TrackCard))) {

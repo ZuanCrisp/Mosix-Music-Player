@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mosix/l10n/app_localizations.dart';
 import 'package:mosix/models/download_item.dart';
@@ -15,6 +17,7 @@ import 'package:mosix/providers/download_queue_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/system_volume_provider.dart';
 import 'package:mosix/screens/settings/settings_tab.dart';
+import 'package:mosix/services/app_remote_config_service.dart';
 import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/theme/app_theme.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -25,7 +28,6 @@ import 'package:mosix/widgets/cover_viewer.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart';
 import 'package:mosix/widgets/desktop/desktop_downloads_button.dart';
 import 'package:mosix/widgets/desktop/desktop_inspector.dart';
-import 'package:mosix/widgets/desktop/desktop_player_bar.dart';
 import 'package:mosix/widgets/desktop/desktop_navigation.dart';
 import 'package:mosix/widgets/desktop/desktop_now_playing.dart';
 import 'package:mosix/widgets/playback_seek_slider.dart';
@@ -104,6 +106,9 @@ Future<void> _tapInPlayer(WidgetTester tester, String key) async {
 
 void main() {
   setUp(() {
+    // Mosix docks the player (desktop_docked_bar_test.dart); these tests are
+    // about the capsule of a narrow window.
+    debugDockDesktopPlayer = false;
     SharedPreferences.setMockInitialValues({});
     debugDesktopPlatformOverride = true;
     desktopNowPlayingOpen.value = false;
@@ -185,19 +190,6 @@ void main() {
   for (final mosix in [false, true]) {
     final style = mosix ? 'Mosix' : 'Material';
 
-<<<<<<< HEAD
-    group('$style settings', () {
-      testWidgets('shows categories beside the selected page', (tester) async {
-        final semantics = tester.ensureSemantics();
-        await setWindow(tester, 1400);
-        await tester.pumpWidget(
-          app(
-            mosix: mosix,
-            home: Scaffold(body: const SettingsTab()),
-          ),
-        );
-        await tester.pumpAndSettle();
-=======
     // Material has places instead, see settings_places_test.dart.
     if (mosix) {
       group('Mosix settings', () {
@@ -219,7 +211,6 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
->>>>>>> theirs
 
           final list = find.byKey(const ValueKey('settings-category-list'));
           expect(list, findsOneWidget);
@@ -251,83 +242,7 @@ void main() {
           expect(tester.takeException(), isNull);
         });
 
-<<<<<<< HEAD
-      testWidgets('a new category ${mosix ? 'cuts in' : 'fades in'}', (
-        tester,
-      ) async {
-        await setWindow(tester, 1400);
-        await tester.pumpWidget(
-          app(
-            mosix: mosix,
-            home: Scaffold(body: const SettingsTab()),
-          ),
-        );
-        await tester.pump();
-        final fade = find.byKey(const ValueKey('settings-detail-fade'));
-        // Opening Settings shows the first page without a fade.
-        expect(tester.widget<Opacity>(fade).opacity, 1);
-        await tester.pumpAndSettle();
-
-        final other = find.byWidgetPredicate((widget) {
-          final key = widget.key;
-          return key is ValueKey<String> &&
-              key.value.startsWith('settings-category:') &&
-              // The profile page spins until its overview has loaded.
-              key.value != 'settings-category:profile' &&
-              key.value != 'settings-category:Appearance';
-        }).first;
-        await tester.tap(other);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 40));
-        final opacity = tester.widget<Opacity>(fade).opacity;
-        if (mosix) {
-          expect(opacity, 1);
-        } else {
-          expect(opacity, greaterThan(0));
-          expect(opacity, lessThan(1));
-        }
-        // The previous category's navigator is gone at once.
-        expect(find.byType(Navigator), findsNWidgets(2));
-        await tester.pumpAndSettle();
-        expect(tester.widget<Opacity>(fade).opacity, 1);
-        expect(tester.takeException(), isNull);
-      });
-
-      testWidgets('shows a scrollbar and the wheel reaches the last category', (
-        tester,
-      ) async {
-        // A short window: the last categories start below the fold.
-        tester.view.physicalSize = const Size(1400, 480);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        await tester.pumpWidget(
-          app(
-            mosix: mosix,
-            home: Scaffold(body: const SettingsTab()),
-          ),
-        );
-        await tester.pumpAndSettle();
-        final list = find.byKey(const ValueKey('settings-category-list'));
-        // Without a wheel, the bar is the only way down with a mouse.
-        expect(
-          find.descendant(of: list, matching: find.byType(Scrollbar)),
-          findsOneWidget,
-        );
-        expect(
-          find.descendant(
-            of: find.byType(Navigator).last,
-            matching: find.byType(Scrollbar),
-          ),
-          findsWidgets,
-        );
-        final about = find.byKey(const ValueKey('settings-category:About'));
-        expect(about.hitTestable(), findsNothing);
-        final wheel = TestPointer(1, PointerDeviceKind.mouse);
-        await tester.sendEventToBinding(wheel.hover(tester.getCenter(list)));
-        for (var i = 0; i < 20 && about.hitTestable().evaluate().isEmpty; i++) {
-          await tester.sendEventToBinding(wheel.scroll(const Offset(0, 120)));
-=======
-        testWidgets('opens on the first category, with support beside About', (
+        testWidgets('opens on the first category and ends with About', (
           tester,
         ) async {
           final semantics = tester.ensureSemantics();
@@ -354,36 +269,8 @@ void main() {
               ),
             ),
           );
->>>>>>> theirs
           await tester.pumpAndSettle();
 
-<<<<<<< HEAD
-      testWidgets('the single list shows a scrollbar', (tester) async {
-        await setWindow(tester, 600);
-        await tester.pumpWidget(
-          app(
-            mosix: mosix,
-            home: Scaffold(body: const SettingsTab()),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.byType(Scrollbar), findsWidgets);
-      }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
-
-      testWidgets('keeps the single list in narrow panes', (tester) async {
-        await setWindow(tester, 600);
-        await tester.pumpWidget(
-          app(
-            mosix: mosix,
-            home: Scaffold(body: const SettingsTab()),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey('settings-category-list')),
-          findsNothing,
-        );
-=======
           final list = find.byKey(const ValueKey('settings-category-list'));
           final categories = [
             for (final element
@@ -403,10 +290,7 @@ void main() {
             'settings-category:profile',
             'settings-category:Appearance',
           ]);
-          expect(categories.sublist(categories.length - 2), [
-            'settings-category:Support Development',
-            'settings-category:About',
-          ]);
+          expect(categories.last, 'settings-category:About');
           expect(
             tester.getSemantics(
               find.descendant(
@@ -546,7 +430,6 @@ void main() {
             findsNothing,
           );
         });
->>>>>>> theirs
       });
     }
 
@@ -633,13 +516,8 @@ void main() {
           ),
         );
         expect(content.right, tester.getRect(lyrics).left);
-        // Mosix's side panel runs down to the docked player bar.
-        if (mosix) {
-          expect(
-            tester.getRect(lyrics).height,
-            800 - DesktopPlayerBar.dockedHeight,
-          );
-        }
+        // Mosix's side panel runs the window's height.
+        if (mosix) expect(tester.getRect(lyrics).height, 800);
 
         await pressShortcut(tester, LogicalKeyboardKey.keyU);
         expect(lyrics, findsNothing);
@@ -665,10 +543,7 @@ void main() {
           await pressShortcut(tester, LogicalKeyboardKey.keyU);
           final upNext = find.byKey(const ValueKey('desktop-inspector-upNext'));
           expect(tester.getSize(upNext).width, mosixInspectorWidth);
-          expect(
-            tester.getRect(upNext).height,
-            800 - DesktopPlayerBar.dockedHeight,
-          );
+          expect(tester.getRect(upNext).height, 800);
           expect(tester.takeException(), isNull);
         });
       }

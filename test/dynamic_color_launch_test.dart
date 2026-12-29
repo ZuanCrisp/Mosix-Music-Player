@@ -64,21 +64,12 @@ class _Launch {
   int themeBuilds = 0;
   late ProviderContainer container;
 
-<<<<<<< HEAD
-  Future<void> pump(WidgetTester tester, {DynamicColors? colors}) async {
-    // Mosix defaults to its own theme on Android; these tests read the
-    // Material scheme that dynamic colors build.
-    SharedPreferences.setMockInitialValues({
-      kThemeStyleKey: AppThemeStyle.material.name,
-    });
-=======
   Future<void> pump(
     WidgetTester tester, {
     DynamicColors? colors,
     Map<String, Object> preferences = const {},
   }) async {
     SharedPreferences.setMockInitialValues(preferences);
->>>>>>> theirs
     final prefs = await SharedPreferences.getInstance();
     container = ProviderContainer(
       overrides: [

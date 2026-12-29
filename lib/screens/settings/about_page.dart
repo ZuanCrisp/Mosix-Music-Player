@@ -6,7 +6,6 @@ import 'package:mosix/services/headphones/autoeq_directory.dart';
 import 'package:mosix/constants/app_info.dart';
 import 'package:mosix/controllers/clickable_metadata.dart' show pushPage;
 import 'package:mosix/l10n/l10n.dart';
-import 'package:mosix/screens/settings/donate_page.dart';
 import 'package:mosix/screens/settings/log_screen.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_icons.dart';
@@ -39,13 +38,6 @@ class AboutPage extends StatelessWidget {
               child: SettingsGroup(
                 connected: true,
                 children: [
-                  SettingsItem(
-                    icon: Icons.favorite_border,
-                    title: context.l10n.settingsDonate,
-                    subtitle: context.l10n.settingsDonateSubtitle,
-                    onTap: () =>
-                        pushPage<void>(context, (_) => const DonatePage()),
-                  ),
                   SettingsItem(
                     icon: Icons.article_outlined,
                     title: context.l10n.logTitle,
@@ -174,33 +166,6 @@ class AboutPage extends StatelessWidget {
             ],
           ),
 
-<<<<<<< HEAD
-            ...settingsSectionSlivers(
-              title: context.l10n.aboutApp,
-              connected: true,
-              children: [
-                _AboutSettingsItem(
-                  icon: Icons.info_outline,
-                  title: context.l10n.aboutVersion,
-                  subtitle:
-                      'v${AppInfo.displayVersion} (build ${AppInfo.buildNumber})',
-                  showDivider: true,
-                ),
-                _AboutSettingsItem(
-                  icon: Icons.policy_outlined,
-                  title: MaterialLocalizations.of(context).licensesPageTitle,
-                  subtitle: AppInfo.license,
-                  onTap: () => showLicensePage(
-                    context: context,
-                    applicationName: AppInfo.appName,
-                    applicationVersion: AppInfo.displayVersion,
-                    applicationLegalese: AppInfo.copyright,
-                  ),
-                  showDivider: false,
-                ),
-              ],
-            ),
-=======
           ...settingsSectionSlivers(
             title: context.l10n.aboutLinks,
             connected: true,
@@ -247,29 +212,6 @@ class AboutPage extends StatelessWidget {
               ),
             ],
           ),
-
-          ...settingsSectionSlivers(
-            title: context.l10n.aboutSocial,
-            connected: true,
-            children: [
-              _AboutSettingsItem(
-                icon: Icons.telegram,
-                title: context.l10n.aboutTelegramChannel,
-                subtitle: context.l10n.aboutTelegramChannelSubtitle,
-                onTap: () => _launchUrl(context, 'https://t.me/mosixupdates'),
-                showDivider: true,
-              ),
-              _AboutSettingsItem(
-                icon: Icons.forum_outlined,
-                title: context.l10n.aboutTelegramChat,
-                subtitle: context.l10n.aboutTelegramChatSubtitle,
-                onTap: () =>
-                    _launchUrl(context, 'https://t.me/mosixcommunity'),
-                showDivider: false,
-              ),
-            ],
-          ),
->>>>>>> theirs
 
           ...settingsSectionSlivers(
             title: context.l10n.aboutApp,

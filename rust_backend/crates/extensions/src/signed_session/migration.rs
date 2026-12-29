@@ -221,8 +221,8 @@ pub(super) fn link_message<'a>(
     nonce: &'a str,
 ) -> [&'a str; 16] {
     [
-        "MOSIX-V2-DEVICE-V1",
-        "MOSIX-DEVICE-LINK-1",
+        "MORNYE-V2-DEVICE-V1",
+        "MORNYE-DEVICE-LINK-1",
         origin,
         base,
         namespace,

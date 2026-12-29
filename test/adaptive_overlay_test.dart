@@ -8,6 +8,7 @@ import 'package:mosix/models/settings.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/screens/settings/download_settings_page.dart';
 import 'package:mosix/services/app_remote_config_service.dart';
+import 'package:mosix/services/update_checker.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/theme/material_symbols.dart';
 import 'package:mosix/theme/mosix_icons.dart';
@@ -18,11 +19,8 @@ import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/app_choice_chip.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/mosix_chrome.dart';
-<<<<<<< HEAD
-=======
 import 'package:mosix/widgets/update_dialog.dart';
 import 'package:mosix/widgets/update_sheet.dart';
->>>>>>> theirs
 
 import 'support/reduced_motion.dart';
 import 'support/tooltip_finder.dart';
@@ -611,8 +609,6 @@ void main() {
         expect(find.text('Open import'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
-<<<<<<< HEAD
-=======
 
       testWidgets('required update resists back and barrier ($variant)', (
         tester,
@@ -652,13 +648,9 @@ void main() {
         await tester.tapAt(const Offset(5, 5));
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
-        expect(
-          find.byType(mosix ? UpdateDialog : UpdateSheet),
-          findsOneWidget,
-        );
+        expect(find.byType(mosix ? UpdateDialog : UpdateSheet), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
->>>>>>> theirs
     }
 
     testWidgets('announcement keeps explicit dismissal (Mosix: $mosix)', (

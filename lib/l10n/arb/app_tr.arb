@@ -2093,6 +2093,19 @@
   "@updateNewVersionReady": {
     "description": "Update subtitle"
   },
+  "updateRequiredTitle": "Güncelleme gerekli",
+  "@updateRequiredTitle": {
+    "description": "Title of the mandatory update dialog shown when the installed version is too old"
+  },
+  "updateRequiredNotice": "Bu sürüm {count} sürüm geride ve artık desteklenmiyor. Uygulamayı kullanmaya devam etmek için güncelleyin.",
+  "@updateRequiredNotice": {
+    "description": "Subtitle of the mandatory update dialog; explains why the dialog cannot be dismissed",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "updateCurrent": "Şimdiki",
   "@updateCurrent": {
     "description": "Label for current version"

@@ -39,7 +39,6 @@ class CollectionHeaderActions extends StatelessWidget {
     required this.addToPlaylistIcon,
     required this.onAddToPlaylist,
     this.tonalDownload = false,
-    this.trailing,
   });
 
   final List<Track> tracks;
@@ -54,10 +53,6 @@ class CollectionHeaderActions extends StatelessWidget {
   final IconData addToPlaylistIcon;
   final VoidCallback onAddToPlaylist;
 
-<<<<<<< HEAD
-  /// An extra circular button after add to playlist, such as sort and filter.
-  final Widget? trailing;
-=======
   /// The phone menu uses the header's actions, including confirmation and
   /// playlist-specific options. Queue actions require a playable file. With
   /// [shareAsks] the ways to share are the menu's next page.
@@ -129,7 +124,6 @@ class CollectionHeaderActions extends StatelessWidget {
       ],
     );
   }
->>>>>>> theirs
 
   @override
   Widget build(BuildContext context) {
@@ -199,9 +193,6 @@ class CollectionHeaderActions extends StatelessWidget {
       return Row(
         mainAxisSize: MainAxisSize.min,
         spacing: mosix ? 12 : 10,
-<<<<<<< HEAD
-        children: [love, download, addToPlaylist, ?trailing],
-=======
         // A narrow Material header shortens the download label rather than
         // pushing the last button out.
         children: [
@@ -209,7 +200,6 @@ class CollectionHeaderActions extends StatelessWidget {
           mosix ? download : Flexible(child: download),
           addToPlaylist,
         ],
->>>>>>> theirs
       );
     }
     if (mosix) {
@@ -221,13 +211,12 @@ class CollectionHeaderActions extends StatelessWidget {
           Flexible(child: SizedBox(width: 172, child: download)),
           const SizedBox(width: 16),
           addToPlaylist,
-          if (trailing != null) ...[const SizedBox(width: 8), trailing!],
         ],
       );
     }
     return ExpressiveButtonGroup(
       flexible: const {1},
-      children: [love, download, addToPlaylist, ?trailing],
+      children: [love, download, addToPlaylist],
     );
   }
 }

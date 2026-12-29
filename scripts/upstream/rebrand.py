@@ -6,7 +6,7 @@ through this same transform, so their differences line up with the Mosix
 tree. Identifiers that Mosix deliberately keeps under the old name (see
 docs/MOSIX.md, "Nama lama yang sengaja tidak diganti") are already in the
 Mosix tree, and a three-way merge keeps them as long as upstream does not
-change those lines.
+change those lines. The sign-in scheme and the lyrics source are kept here.
 
 Usage: python3 scripts/upstream/rebrand.py SOURCE_DIR TARGET_DIR
 """
@@ -40,9 +40,13 @@ CONTENT = [
     (r"mornyeapp/Mornye-Desktop", "ZuanCrisp/Mosix-Music-Player"),
     (r"mornyeapp/Mornye", "ZuanCrisp/Mosix-Music-Player"),
     (r"mornyeapp", "ZuanCrisp"),
-    (r"MORNYE", "MOSIX"),
-    (r"Mornye", "Mosix"),
-    (r"mornye", "mosix"),
+    # Some names stay as they are, also in new upstream code: the sign-in
+    # address, headers and signature texts that the servers know, and the id
+    # of a lyrics source that saved settings and the backend share.
+    (r"MORNYE(?!-V\d-|-DEVICE-)", "MOSIX"),
+    (r"(?<![Xx]-)Mornye", "Mosix"),
+    (r"(?<![Xx]-)mornye(?!://|_lyrics\b|-device-catalog\b|-download-action-)"
+     r"(?<!callbackScheme = 'mornye)(?<!'callback_scheme': 'mornye)", "mosix"),
 ]
 _CONTENT = [(re.compile(pattern), replacement) for pattern, replacement in CONTENT]
 

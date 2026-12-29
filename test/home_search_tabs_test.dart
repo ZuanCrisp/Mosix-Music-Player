@@ -1328,7 +1328,7 @@ void main() {
       () => ShellNavigationService.unregisterTabSelectionHandler(search),
     );
     await _pumpSearchTabs(tester, search);
-    await links.handle(Uri.parse('mosix://search?q=Artist%20%26%20Title'));
+    await links.handle(Uri.parse('mornye://search?q=Artist%20%26%20Title'));
     await tester.pumpAndSettle();
     expect(search._requests, 0);
     await tester.tap(find.text('Open Search'));
@@ -1366,8 +1366,8 @@ void main() {
     expect(focus.hasFocus, isFalse);
     expect(rebuilds, 0);
 
-    await links.handle(Uri.parse('mosix://search?q=Older'));
-    await links.handle(Uri.parse('mosix://search?q=AB'));
+    await links.handle(Uri.parse('mornye://search?q=Older'));
+    await links.handle(Uri.parse('mornye://search?q=AB'));
     await tester.pumpAndSettle();
     expect(search._requests, 2);
     expect(search._lastQuery, 'AB');
@@ -1376,7 +1376,7 @@ void main() {
     // A request arriving while the retained page is hidden waits for it.
     await tester.tap(find.text('Open Home'));
     await tester.pumpAndSettle();
-    await links.handle(Uri.parse('mosix://search?q=Next'));
+    await links.handle(Uri.parse('mornye://search?q=Next'));
     await tester.pumpAndSettle();
     expect(search._requests, 2);
     await tester.tap(find.text('Open Search'));
@@ -1606,29 +1606,7 @@ void main() {
         ),
       );
       final search = _Search();
-<<<<<<< HEAD
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            settingsProvider.overrideWith(_Settings.new),
-            extensionProvider.overrideWith(_Extensions.new),
-            exploreProvider.overrideWith(_Explore.new),
-            downloadHistoryProvider.overrideWith(_History.new),
-            recentAccessProvider.overrideWith(_Recent.new),
-            trackProvider.overrideWith(() => search),
-          ],
-          child: MaterialApp(
-            theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: const _Tabs(),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-=======
       await _pumpSearchTabs(tester, search, mosix: mosix);
->>>>>>> theirs
       await tester.tap(find.text('Open Search'));
       await tester.pumpAndSettle();
       // Material shows Paste once the field has focus.

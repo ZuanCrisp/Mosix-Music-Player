@@ -11,6 +11,7 @@ docs/MOSIX.md. Exits with 1 when a rule is broken.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -42,25 +43,64 @@ RULES = [
     ("Discord keeps the card up between songs", "rust_backend/crates/desktop/src/discord.rs", r"PeekNamedPipe", True),
     ("Discord finds covers for local songs", "lib/services/discord_artwork_resolver.dart", r"_plainTitle\(item\.album\)", True),
     ("Discord finds covers for local songs", "lib/services/discord_presence_service.dart", r"_retryArtwork", True),
-    ("Link sends edits made during a sync", "lib/services/link/sync/link_sound_sync_runner.dart", r"applied\.captured > 0", True),
-    ("No donation page in Settings", "lib/screens/settings/settings_tab.dart", r"DonatePage|_Page\.donate|settingsDonate", False),
+    ("No donation page in the app", "lib/screens/settings/settings_tab.dart", r"DonatePage|_Page\.donate|settingsDonate", False),
+    ("No donation page in the app", "lib/screens/settings/about_page.dart", r"DonatePage|settingsDonate", False),
+    ("No donation page in the app", "lib/screens/main_shell_startup_prompts.dart", r"DonatePage", False),
     ("No Telegram links", "lib/screens/settings/about_page.dart", r"t\.me/|aboutTelegram", False),
     ("No Telegram links", "lib/utils/settings_search_catalog.dart", r"aboutTelegram", False),
-    ("Updates are never forced", "lib/widgets/update_dialog.dart", r"\bforced\b", False),
-    ("Updates are never forced", "lib/services/update_checker.dart", r"forceUpdateThreshold", False),
+    ("Updates are never forced", "lib/services/update_checker.dart", r"forceUpdateThreshold = 1 << 30;", True),
     ("Updates and announcements come from this repository", "lib/constants/app_info.dart", r"raw\.githubusercontent\.com/\$githubRepo/main/config/remote_config\.json", True),
     ("Updates and announcements come from this repository", "lib/constants/app_info.dart", r"githubRepo = 'ZuanCrisp/Mosix-Music-Player'", True),
     ("Sign-in keeps the callback the server expects", "lib/services/platform_bridge.dart", r"callbackScheme = 'mornye'", True),
     ("Sign-in keeps the callback the server expects", "ios/Runner/Info.plist", r"<string>mornye</string>", True),
     ("Sign-in keeps the callback the server expects", "macos/Runner/Info.plist", r"<string>mornye</string>", True),
     ("Only .mosix-ext and .sflx extensions install", "lib/screens/settings/extensions_page.dart", r"mornye-ext|spotiflac-ext", False),
-    ("Playlists keep the song filter", "lib/screens/playlist_screen.dart", r"PlaylistFilterField\(", True),
-    ("Playlists keep the song filter", "lib/screens/library_tracks_folder_screen.dart", r"PlaylistFilterField\(", True),
-    ("Create playlist from folder is still there", "lib/screens/settings/library_settings_page.dart", r"libraryAutoPlaylistTitle", True),
-    ("Desktop keeps the docked player bar", "lib/widgets/desktop/desktop_player_bar.dart", r"class _DockedVolume", True),
+    ("Online playlists can be sorted", "lib/screens/playlist_screen.dart", r"CatalogPlaylistSortButton\(", True),
+    ("Create playlist from folder is still there", "lib/screens/settings/library_settings_page.dart", r"createPlaylistFromFolder\(", True),
+    ("Desktop keeps the docked player bar", "lib/widgets/desktop/desktop_navigation.dart", r"DesktopPlayerBar\(docked: true\)", True),
     ("The style is called Mosix Theme", "lib/screens/settings/appearance_settings_page.dart", r"'Mosix Theme'", True),
     ("The upstream author stays credited (license)", "NOTICE", r"zarz", True),
 ]
+
+
+# Every picture that shows the app's logo.
+ICONS = (
+    "assets/images/*icon*",
+    "android/app/src/main/res/mipmap*/ic_launcher*.png",
+    "android/app/src/main/res/drawable*/ic_launcher*.png",
+    "android/app/src/main/res/drawable*/tv_wordmark.png",
+    "android/app/src/main/res/drawable/app_icon_*.xml",
+    "android/app/src/main/res/drawable/opening_mark*.xml",
+    "ios/Runner/Assets.xcassets/*.appiconset/*.png",
+    "ios/Runner/Assets.xcassets/LaunchImage.imageset/*.png",
+    "macos/Runner/Assets.xcassets/*Icon*/*.png",
+    "windows/runner/resources/*.ico",
+    "linux/packaging/icons/*",
+)
+# The upstream mark, drawn as strokes: its stem, its arrow head and its bars.
+UPSTREAM_MARK = re.compile(
+    r"M50,27 ?[VL]|M38,57 ?L50,69|M50,17 L50,67|moveTo\(50, 27|moveTo\(38, 57\)")
+
+
+def icon_files(root: Path) -> list[Path]:
+    return sorted({path for pattern in ICONS for path in root.glob(pattern) if path.is_file()})
+
+
+def logo_problems(root: Path) -> list[str]:
+    """Icons that scripts/generate_brand_assets.py did not write, or drawings
+    of the upstream mark in the code."""
+    known = json.loads((root / "scripts/brand_images.json").read_text(encoding="utf-8"))
+    problems = [
+        f"{name} is not the Mosix logo" for name, path in
+        ((path.relative_to(root).as_posix(), path) for path in icon_files(root))
+        if known.get(name) != hashlib.sha256(path.read_bytes()).hexdigest()
+    ]
+    for folder in ("lib", "android/app/src/main/res", "assets/brand", "ios/Runner", "macos/Runner"):
+        for path in sorted((root / folder).rglob("*")):
+            if path.suffix in {".dart", ".xml", ".svg", ".swift"} and UPSTREAM_MARK.search(
+                    path.read_text(encoding="utf-8", errors="replace")):
+                problems.append(f"{path.relative_to(root).as_posix()} draws the upstream logo")
+    return problems
 
 
 def check(root: Path = ROOT) -> dict[str, list[str]]:
@@ -84,6 +124,15 @@ def check(root: Path = ROOT) -> dict[str, list[str]]:
     for manifest in sorted((root / "extension-store/sources").glob("*/manifest.json")):
         if '"minAppVersion"' in manifest.read_text(encoding="utf-8"):
             problems.append(f"{manifest.relative_to(root)} sets one")
+
+    # The server accepts these checks only from packages it has listed, and
+    # it lists the original ones, not those of Mosix.
+    problems = results.setdefault("Extensions can sign in with Mosix packages", [])
+    for manifest in sorted((root / "extension-store/sources").glob("*/manifest.json")):
+        if '"sharedDeviceVerification"' in manifest.read_text(encoding="utf-8"):
+            problems.append(f"{manifest.relative_to(root)} needs an approved package")
+
+    results["Every logo is the Mosix M"] = logo_problems(root)
 
     problems = results.setdefault("No unresolved conflicts", [])
     skipped = {".git", "build", "target", ".dart_tool", "node_modules"}

@@ -16,8 +16,7 @@ import 'package:mosix/widgets/bar_back_button.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_top_row.dart';
 import 'package:mosix/widgets/desktop/track_table.dart';
-import 'package:mosix/widgets/settings_group.dart'
-    show materialRefreshedLayout;
+import 'package:mosix/widgets/settings_group.dart' show materialRefreshedLayout;
 import 'package:mosix/widgets/sliver_layout_info_builder.dart';
 import 'package:mosix/widgets/top_bar_frost.dart';
 
@@ -125,9 +124,6 @@ List<Widget> desktopDetailHeaderSlivers(
     );
     // A short Material window keeps rows in view under a smaller cover.
     final side =
-<<<<<<< HEAD
-        compact ?? desktopDetailArtworkSize(constraints.maxWidth, mosix: mosix);
-=======
         compact ??
         (mosix
             ? fromWidth
@@ -135,7 +131,6 @@ List<Widget> desktopDetailHeaderSlivers(
                 fromWidth,
                 math.max(120.0, MediaQuery.sizeOf(context).height * 0.4),
               ));
->>>>>>> theirs
     final gap = compact != null ? 20.0 : (mosix ? 32.0 : 28.0);
     final textWidth = (constraints.maxWidth - side - gap).clamp(
       0.0,

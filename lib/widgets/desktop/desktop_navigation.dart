@@ -25,8 +25,7 @@ import 'package:mosix/utils/adaptive_layout.dart';
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_button.dart';
 import 'package:mosix/widgets/app_icon_mark.dart';
-import 'package:mosix/widgets/app_snack_bar.dart'
-    show messageLift, messagePane;
+import 'package:mosix/widgets/app_snack_bar.dart' show messageLift, messagePane;
 import 'package:mosix/widgets/cached_cover_image.dart';
 import 'package:mosix/widgets/desktop/context_menu.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart';
@@ -415,39 +414,6 @@ class DesktopShellLayout extends ConsumerWidget {
           )
         : null;
     if (context.isMosix) {
-<<<<<<< HEAD
-      // The sidebar always shows, from the window's top edge down to the
-      // player bar, which runs the window's width along its bottom.
-      return ColoredBox(
-        color: Theme.of(context).colorScheme.surface,
-        child: Column(
-          children: [
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  DesktopSidebar(
-                    destinations: destinations,
-                    selected: selected,
-                    onSelected: onSelected,
-                    libraryLinks: libraryLinks,
-                    onOpenLibraryLink: onOpenLibraryLink,
-                    onOpenProfile: onOpenProfile,
-                  ),
-                  Expanded(
-                    key: const ValueKey('desktop-content'),
-                    child: _DesktopContentArea(
-                      inspectorFitsBeside: breakpoints.besideFits,
-                      body: body,
-                      showPlayer: showPlayer,
-                      titleBarDrag: true,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (showPlayer) playerBar,
-=======
       Widget sidebar({bool icons = false}) {
         // A choice in the drawer closes it.
         void left() => desktopSidebarDrawerOpen.value = false;
@@ -477,37 +443,44 @@ class DesktopShellLayout extends ConsumerWidget {
         );
       }
 
-      // The sidebar stands full height against the window's edges. A narrow
-      // window opens it over the page.
+      // The sidebar stands against the window's edges. A narrow window opens
+      // it over the page. A window with room docks the player under both.
+      final docked =
+          showPlayer &&
+          MediaQuery.sizeOf(context).width >= DesktopPlayerBar.dockedMinWidth &&
+          debugDockDesktopPlayer;
       return ColoredBox(
         color: Theme.of(context).colorScheme.surface,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (narrow)
-                  const SizedBox.shrink()
-                else
-                  _SidebarRoom(
-                    builder: ({required icons}) => sidebar(icons: icons),
+        child: _DockedPlayer(
+          bar: docked ? const DesktopPlayerBar(docked: true) : null,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (narrow)
+                    const SizedBox.shrink()
+                  else
+                    _SidebarRoom(
+                      builder: ({required icons}) => sidebar(icons: icons),
+                    ),
+                  Expanded(
+                    key: const ValueKey('desktop-content'),
+                    child: _DesktopContentArea(
+                      inspectorFitsBeside: breakpoints.besideFits,
+                      body: body,
+                      player: playerBar,
+                      showPlayer: showPlayer,
+                      docked: docked,
+                      navigation: navigation,
+                    ),
                   ),
-                Expanded(
-                  key: const ValueKey('desktop-content'),
-                  child: _DesktopContentArea(
-                    inspectorFitsBeside: breakpoints.besideFits,
-                    body: body,
-                    player: playerBar,
-                    showPlayer: showPlayer,
-                    navigation: navigation,
-                  ),
-                ),
-              ],
-            ),
-            if (narrow) _SidebarDrawer(child: sidebar()),
->>>>>>> theirs
-          ],
+                ],
+              ),
+              if (narrow) _SidebarDrawer(child: sidebar()),
+            ],
+          ),
         ),
       );
     }
@@ -1063,26 +1036,22 @@ class _DesktopContentArea extends StatelessWidget {
   const _DesktopContentArea({
     required this.inspectorFitsBeside,
     required this.body,
-<<<<<<< HEAD
-    this.showPlayer = true,
-    this.titleBarDrag = false,
-=======
     required this.player,
     required this.showPlayer,
+    this.docked = false,
     this.navigation,
->>>>>>> theirs
   });
 
   /// Whether the window is wide enough for the inspector beside the pane.
   final bool inspectorFitsBeside;
   final Widget body;
 
-<<<<<<< HEAD
-=======
   /// Floats over the bottom of the pane while [showPlayer].
   final Widget player;
->>>>>>> theirs
   final bool showPlayer;
+
+  /// The player stands under the pane instead of floating over it.
+  final bool docked;
 
   /// The bar at the bottom of a narrow window, under the player.
   final Widget? navigation;
@@ -1097,15 +1066,11 @@ class _DesktopContentArea extends StatelessWidget {
 
   double _bottomInset(BuildContext context) =>
       _navigationInset(context) +
-      (showPlayer ? DesktopPlayerBar.insetOf(context) : 0);
+      (showPlayer && !docked ? DesktopPlayerBar.insetOf(context) : 0);
 
   @override
   Widget build(BuildContext context) {
-<<<<<<< HEAD
-    const playerInset = 0.0;
-=======
     final playerInset = _bottomInset(context);
->>>>>>> theirs
     final mosix = context.isMosix;
     final pages = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1131,26 +1096,6 @@ class _DesktopContentArea extends StatelessWidget {
       listenable: _chromeListenable,
       builder: (context, _) {
         final panel = showPlayer ? desktopInspectorPanel.value : null;
-<<<<<<< HEAD
-        final overlayInspector = !inspectorFitsBeside;
-        Widget buildContent(bool beside) {
-          final stack = Stack(
-            fit: StackFit.expand,
-            children: [
-              pages,
-              // A narrow window's inspector floats above the player.
-              PositionedDirectional(
-                top: 0,
-                bottom: beside ? 0 : playerInset,
-                end: 0,
-                width: mosix ? mosixGlassInspectorWidth : desktopInspectorWidth,
-                child: DesktopInspectorTransition(
-                  key: const ValueKey('desktop-inspector-overlay'),
-                  panel: overlayInspector ? panel : null,
-                  overlay: true,
-                  builder: (context, panel) =>
-                      DesktopInspector(panel: panel, overlay: true),
-=======
         // Material keeps the inspector beside a page with room left for it,
         // and floats it over the page as a side sheet otherwise.
         if (!mosix) {
@@ -1217,7 +1162,7 @@ class _DesktopContentArea extends StatelessWidget {
                   _MessageRoom(lift: playerInset + room, end: inspectorRoom),
             ),
           ),
-          if (mosix && showPlayer)
+          if (mosix && showPlayer && !docked)
             Positioned(
               left: 0,
               right: 0,
@@ -1236,7 +1181,6 @@ class _DesktopContentArea extends StatelessWidget {
                       child: player,
                     ),
                   ),
->>>>>>> theirs
                 ),
               ),
             ),
@@ -1376,6 +1320,29 @@ class _DesktopContentArea extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Off, a wide Mosix window floats the player's capsule like a narrow one.
+/// The tests of the capsule turn it off.
+@visibleForTesting
+bool debugDockDesktopPlayer = true;
+
+/// [child] over the docked player [bar], or alone without one. The child
+/// keeps its state while the bar comes and goes.
+class _DockedPlayer extends StatelessWidget {
+  const _DockedPlayer({required this.bar, required this.child});
+
+  final Widget? bar;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Expanded(child: child),
+      ?bar,
+    ],
+  );
 }
 
 /// Builds with the room the running sleep timer's pill takes over the

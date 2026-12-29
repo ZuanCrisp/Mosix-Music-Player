@@ -12,6 +12,7 @@ Bisa dikerjakan oleh manusia atau agent AI yang punya terminal.
 | `rebrand.py` | Aturan ganti nama Mornye → Mosix (ID `com.zarz.mornye` → `com.zuancrisp.mosix`, path file, nama repo) |
 | `check_brand.py` | Mengecek branding dan aturan Mosix masih utuh (dipakai juga oleh CI) |
 | `pr_body.py` | Menulis judul dan isi pull request |
+| `test_upstream.py` | Tes untuk script-script ini (jalan di CI) |
 | `latest.py` | Mencari versi upstream terbaru yang belum masuk |
 | `upstream.json` | Versi upstream yang terakhir dimasukkan. Diperbarui otomatis oleh `merge_upstream.py` |
 
@@ -24,21 +25,30 @@ Workflow `.github/workflows/upstream.yml` dijalankan manual (tidak terjadwal):
 Actions → Upstream update → Run workflow. Aplikasi dan store extension dicek
 sendiri-sendiri. Kalau ada versi baru, workflow:
 
-1. menggabungkannya di branch `upstream/app-vX.Y.Z` atau
+1. memformat versi Mornye lama dan baru dengan cara yang sama seperti Mosix,
+   supaya beda format tidak dihitung bentrok, lalu menggabungkannya di branch `upstream/app-vX.Y.Z` atau
    `upstream/extension-<commit>`;
 2. merapikan format kode Dart dan Rust;
-3. mengecek aturan branding Mosix (`check_brand.py`);
+3. mengecek aturan branding Mosix (`check_brand.py`), termasuk semua gambar
+   dan gambar vektor logo;
 4. membuka **pull request** berbahasa Inggris: ringkasan, daftar perubahan
    (Added / Improved / Fixed), versi extension lama dan baru, hasil cek
    branding, file yang bentrok, dan langkah setelah merge;
 5. menjalankan CI di branch itu, kalau tidak ada bentrok.
 
+Kalau ada bentrok atau aturan yang rusak, PR dibuat sebagai **draft**. PR draft
+tidak punya tombol Merge, jadi update yang belum jadi tidak bisa masuk ke
+`main` karena salah klik. Workflow Release juga berhenti di langkah pertama
+kalau `check_brand.py` gagal.
+
 Cara membaca PR-nya:
 
 - **"No conflicts and all Mosix checks passed"** dan centang CI di bawah hijau:
   klik Merge. Untuk aplikasi, lanjut Actions → Release.
-- **"Do not merge yet"**: ada bentrok atau aturan Mosix yang rusak. Minta agent
-  membereskan branch PR itu, atau selesaikan sendiri dengan langkah di bawah.
+- **Draft / "Do not merge yet"**: ada bentrok atau aturan Mosix yang rusak.
+  Jangan klik "Ready for review". Minta agent membereskan branch PR itu, atau
+  selesaikan sendiri dengan langkah di bawah. Setelah beres: push ke branch
+  itu, tunggu CI hijau, klik "Ready for review", lalu Merge.
 
 Tidak ada yang masuk ke `main` sebelum PR di-merge. PR yang ditutup tidak
 ditawarkan lagi, dan PR lama otomatis ditutup kalau ada versi yang lebih baru.
@@ -108,7 +118,14 @@ Semua hasil sudah di-stage, tapi belum di-commit.
 - ID `com.zuancrisp.mosix`, nama Mosix, `mosix.exe`, logo M, Mosix Theme.
 - Installer Windows: publisher ZuanCrisp, AppId `{161CFA76-E04E-4C06-ADEC-C755046A6274}`,
   folder data `ZuanCrisp\Mosix` (dan pemindahan folder lama di `windows/runner/main.cpp`).
-- Tanpa paksaan update dan tanpa menu donasi.
+- Tanpa paksaan update (`UpdateChecker.forceUpdateThreshold` dibuat tidak
+  pernah tercapai) dan tanpa menu donasi atau Telegram.
+- Logo M di semua ikon, layar pembuka, onboarding dan QR. Kalau upstream
+  menambah ikon baru: `python3 scripts/generate_brand_assets.py`, yang juga
+  memperbarui `scripts/brand_images.json`.
+- Kode khas Mosix ada di file sendiri supaya jarang bentrok:
+  `lib/widgets/desktop/desktop_docked_bar.dart` (bar pemutar bawah),
+  `lib/widgets/playlist_from_folder.dart`, `lib/widgets/catalog_playlist_sort.dart`.
 - Update, pengumuman (`config/remote_config.json`), store extension dan
   AltStore dari repo ZuanCrisp/Mosix-Music-Player.
 - Format extension hanya `.mosix-ext` dan `.sflx`.
@@ -116,7 +133,7 @@ Semua hasil sudah di-stage, tapi belum di-commit.
   Android di `third_party/discord/`.
 - Folder playlist ("Create playlist from folder") jangan disentuh.
 - Server zarz dan identitas kompatibilitas (`mornye://`, `X-Zarz-Ticket`,
-  dan lain-lain) tetap seperti upstream.
+  `x-mornye-...`, `MORNYE-V2-...`) tetap seperti upstream.
 - `NOTICE` (credit zarzet) wajib tetap ada.
 
 ## Kalau ada yang salah
@@ -152,5 +169,11 @@ Hati-hati: perintah ini membuang **semua** perubahan yang belum di-commit.
   ada yang tertinggal (pernah terjadi pada Apple Music), ambil versi upstream
   utuh lalu terapkan lagi kustomisasi Mosix (homepage, deskripsi, tanpa
   `minAppVersion`, user agent `Mosix`).
+- `hold` di `upstream.json`: file yang tetap persis versi Mosix. Saat ini enam
+  extension yang login lewat server (Amazon, Apple Music, Beatport, Deezer,
+  Qobuz, Tidal). Versi barunya memakai `sharedDeviceVerification`: server hanya
+  menerima paket yang hash-nya ada di daftarnya, dan itu paket asli upstream,
+  bukan paket Mosix. Versi yang sekarang tidak memakai pengecekan itu. Hapus
+  dari `hold` hanya kalau paket Mosix sudah disetujui server.
 - `latest.py` mencari versi upstream terbaru yang belum masuk (tag stabil
   `vX.Y.Z` untuk aplikasi, commit terbaru `main` untuk store extension).

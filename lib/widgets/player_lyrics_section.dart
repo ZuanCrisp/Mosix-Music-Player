@@ -226,12 +226,8 @@ class PlayerLyricsSection extends ConsumerWidget {
     );
   }
 
-<<<<<<< HEAD
-  Widget _noLyrics(BuildContext context) => context.isMosix && isDesktopPlatform
-=======
   Widget _noLyrics(BuildContext context, {double? room}) =>
       context.isMosix && isDesktopPlatform
->>>>>>> theirs
       ? _desktopNoLyrics(context)
       : _phoneNoLyrics(context, icon: _noLyricsIconFits(context, room));
 

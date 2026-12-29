@@ -44,43 +44,6 @@ class _HomeStatusLine extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-<<<<<<< HEAD
-    final l10n = context.l10n;
-    final arrivals = ref.watch(homeArrivalsProvider);
-    // Download focus shows the queue in its own section.
-    final downloading = ref.watch(playerUiEnabledProvider)
-        ? ref.watch(homeActiveDownloadsProvider)
-        : 0;
-    final parts = <(String, VoidCallback)>[
-      if (arrivals.count > 0)
-        (
-          arrivals.sinceYesterday
-              ? l10n.homeStatusAddedSinceYesterday(arrivals.count)
-              : l10n.homeStatusAddedSinceLastVisit(arrivals.count),
-          () => ShellNavigationService.requestTab(ShellTab.library),
-        ),
-      if (downloading > 0)
-        (
-          l10n.homeStatusDownloading(downloading),
-          () => _openHomeDownloads(context),
-        ),
-    ];
-    final inset =
-        (context.isMosix ? mosixPageMargin() : 24) + homeContentInset(context);
-    return _HomeTabState._resizeSection(
-      AppMotion.surface(context),
-      parts.isEmpty
-          ? const SizedBox.shrink()
-          : Padding(
-              // Each part's press area reaches 4 past its text.
-              padding: EdgeInsetsDirectional.fromSTEB(
-                inset - 4,
-                0,
-                inset - 4,
-                4,
-              ),
-              child: _HomeStatusParts(parts: parts),
-=======
     final parts = _homeStatusParts(context, ref);
     final inset = _homeDesktop(context)
         ? _homeCoversStart
@@ -95,7 +58,6 @@ class _HomeStatusLine extends ConsumerWidget {
           : _HomeTabState._resizeSection(
               AppMotion.surface(context),
               _HomeStatusParts(parts: parts),
->>>>>>> theirs
             ),
     );
   }

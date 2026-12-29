@@ -34,7 +34,7 @@ fn discovery(gateway: &Gateway) {
     other["id"] = "other".into();
     packages.push(other);
     let header = B64.encode(r#"{"device_verification":1,"device_migration_v1":1}"#);
-    catalog["fixture_headers"] = format!("X-Mosix-PoW-Discovery: {header}\r\n").into();
+    catalog["fixture_headers"] = format!("X-Mornye-PoW-Discovery: {header}\r\n").into();
     *gateway.discovery.lock().unwrap() = Some(catalog);
 }
 
@@ -151,27 +151,27 @@ fn upgrades_link_existing_providers_then_share_one_natural_verification() {
     }
     let last = requests.last().unwrap();
     assert!(last.path.contains(&b));
-    assert!(!last.headers["x-mosix-device-receipt"].is_empty());
-    let key = &last.headers["x-mosix-device-key"];
+    assert!(!last.headers["x-mornye-device-receipt"].is_empty());
+    let key = &last.headers["x-mornye-device-key"];
     let verify = signature::UnparsedPublicKey::new(&signature::ED25519, B64.decode(key).unwrap());
     let boots: Vec<_> = requests
         .iter()
-        .filter(|r| r.headers.contains_key("x-mosix-device-key"))
+        .filter(|r| r.headers.contains_key("x-mornye-device-key"))
         .collect();
     assert_eq!(boots.len(), 2);
     for (request, app, owner) in [(boots[0], "example", &a), (boots[1], "other", &b)] {
         assert!(request.path.contains(owner));
         let h = &request.headers;
-        assert_eq!(&h["x-mosix-device-key"], key);
-        let receipt = h.get("x-mosix-device-receipt").map_or("", String::as_str);
+        assert_eq!(&h["x-mornye-device-key"], key);
+        let receipt = h.get("x-mornye-device-receipt").map_or("", String::as_str);
         let message = format!(
-            "MOSIX-V2-DEVICE-V1\nbootstrap\n{app}@1.0.0\n{owner}\nextension\n{}\n{}\n{receipt}",
-            h["x-mosix-device-time"], h["x-mosix-device-nonce"]
+            "MORNYE-V2-DEVICE-V1\nbootstrap\n{app}@1.0.0\n{owner}\nextension\n{}\n{}\n{receipt}",
+            h["x-mornye-device-time"], h["x-mornye-device-nonce"]
         );
         verify
             .verify(
                 message.as_bytes(),
-                &B64.decode(&h["x-mosix-device-proof"]).unwrap(),
+                &B64.decode(&h["x-mornye-device-proof"]).unwrap(),
             )
             .unwrap();
     }
@@ -182,7 +182,7 @@ fn upgrades_link_existing_providers_then_share_one_natural_verification() {
     let data: Value = serde_json::from_str(&exchange.body).unwrap();
     assert_eq!(data["install_id"], a);
     let message = format!(
-        "MOSIX-V2-DEVICE-V1\nexchange\nexample@1.0.0\n{a}\nextension\n{}",
+        "MORNYE-V2-DEVICE-V1\nexchange\nexample@1.0.0\n{a}\nextension\n{}",
         data["grant"].as_str().unwrap()
     );
     verify
@@ -550,7 +550,7 @@ fn discovery_withdrawal_suspends_device_proofs_but_keeps_the_link_and_old_id() {
         !ordinary
             .headers
             .keys()
-            .any(|h| h.starts_with("x-mosix-device"))
+            .any(|h| h.starts_with("x-mornye-device"))
     );
     assert_eq!(client.load().unwrap().session_id, "ordinary");
 }

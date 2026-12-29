@@ -43,7 +43,7 @@ void main() {
       '',
       'hello',
       'https://example.com/a/b/c/d/e',
-      'mosix://pair/${parts.skip(1).join('/')}',
+      'mornye://pair/${parts.skip(1).join('/')}',
       changed(0, 'MOSIX2'),
       changed(1, 'AB' * 31),
       changed(1, 'XY' * 32),

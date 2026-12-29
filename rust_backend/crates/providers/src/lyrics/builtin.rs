@@ -58,18 +58,8 @@ impl BuiltinLyricsClient {
         check().map_err(LyricsError::Cancelled)?;
         match provider {
             "lrclib" => self.lrclib.fetch_lyrics(request, check),
-<<<<<<< HEAD
-            "netease" => self.netease(request, check),
-            "musixmatch" => self.musixmatch(request, check),
-            "apple_music" => self.apple(request, check),
-            "mornye_lyrics" | "spotiflac_lyrics" => self.zarz_lrc_lyrics(request, check),
-            "spotify" => self.spotify(request, check),
-            "deezer" => self.deezer(request, check),
-            "youtube" => self.youtube(request, check),
-=======
             "apple_music" => self.paxsenix(request, check),
-            "mosix_lyrics" | "spotiflac_lyrics" => self.zarz_lrc_lyrics(request, check),
->>>>>>> theirs
+            "mornye_lyrics" | "spotiflac_lyrics" => self.zarz_lrc_lyrics(request, check),
             "lyricsplus" => self.lyrics_plus(request, "", check),
             "qqmusic" | "kugou" | "genius" => self.direct(provider, request, check, false),
             "lrcred" => self.lrc_red(request, check),

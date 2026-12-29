@@ -140,9 +140,6 @@ import 'package:mosix/screens/home_first/home_first_scope.dart';
 import 'package:mosix/screens/home_first/home_first_view.dart';
 import 'package:mosix/screens/home_first/home_places.dart' show HomePlaceArt;
 import 'package:mosix/screens/library_mix_screen.dart';
-<<<<<<< HEAD
-import 'package:mosix/widgets/album_related_shelves.dart' show openLibraryAlbum;
-=======
 import 'package:mosix/screens/onboarding/onboarding_motion.dart'
     show mix, segment;
 import 'package:mosix/screens/onboarding/onboarding_shapes.dart'
@@ -150,9 +147,7 @@ import 'package:mosix/screens/onboarding/onboarding_shapes.dart'
 import 'package:mosix/theme/player_artwork_theme.dart'
     show PlayerArtworkSurface;
 import 'package:mosix/utils/home_sections.dart';
-import 'package:mosix/widgets/album_related_shelves.dart'
-    show openLibraryAlbum;
->>>>>>> theirs
+import 'package:mosix/widgets/album_related_shelves.dart' show openLibraryAlbum;
 import 'package:mosix/screens/library_tracks_folder_screen.dart';
 import 'package:mosix/screens/listening_statistics_screen.dart';
 import 'package:mosix/screens/settings/extensions_page.dart';

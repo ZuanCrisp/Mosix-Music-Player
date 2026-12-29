@@ -24,13 +24,9 @@ import 'package:mosix/providers/library_collections_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/playing_playlist_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
-<<<<<<< HEAD
-import 'package:mosix/providers/system_volume_provider.dart';
-=======
 import 'package:mosix/services/backend/native_backend_transport.dart';
 import 'package:mosix/services/backend/rust_ffi_backend.dart';
 import 'package:mosix/services/playback_deck.dart';
->>>>>>> theirs
 import 'package:mosix/services/link/desktop/link_desktop_host.dart';
 import 'package:mosix/services/remote_playback.dart';
 import 'package:mosix/services/music_player_service.dart' show SleepTimerMode;
@@ -46,12 +42,9 @@ import 'package:mosix/widgets/app_bottom_sheet.dart' show showAppBottomSheet;
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_icon_mark.dart';
 import 'package:mosix/widgets/app_slider.dart';
-<<<<<<< HEAD
-=======
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/audio_quality_badges.dart';
 import 'package:mosix/widgets/cached_cover_image.dart';
->>>>>>> theirs
 import 'package:mosix/widgets/desktop/compact_menu.dart' show CompactMenu;
 import 'package:mosix/widgets/desktop/desktop_airplay_button.dart';
 import 'package:mosix/widgets/desktop/desktop_commands.dart';
@@ -60,21 +53,18 @@ import 'package:mosix/widgets/desktop/desktop_inspector.dart';
 import 'package:mosix/widgets/desktop/desktop_navigation.dart';
 import 'package:mosix/widgets/desktop/desktop_now_playing.dart';
 import 'package:mosix/widgets/desktop/desktop_player_bar.dart';
-<<<<<<< HEAD
-=======
 import 'package:mosix/widgets/desktop/desktop_selection.dart'
     show DesktopListScope;
 import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart';
->>>>>>> theirs
 import 'package:mosix/widgets/desktop/desktop_shortcuts.dart';
+import 'package:mosix/widgets/settings_group.dart' show SettingsItem;
 import 'package:mosix/widgets/desktop/desktop_window.dart';
+import 'package:mosix/widgets/desktop/track_table.dart';
 import 'package:mosix/widgets/expressive_navigation_bar.dart';
 import 'package:mosix/widgets/expressive_pressable.dart';
 import 'package:mosix/widgets/mini_player.dart';
 import 'package:mosix/widgets/expressive_playback_transport.dart';
 import 'package:mosix/widgets/mosix_bottom_bar.dart';
-<<<<<<< HEAD
-=======
 import 'package:mosix/widgets/mosix_chrome.dart' show MosixGlassPanel;
 import 'package:mosix/widgets/overflow_marquee.dart';
 import 'package:mosix/widgets/playback_seek_slider.dart';
@@ -83,7 +73,6 @@ import 'package:mosix/widgets/player_next_artwork_prewarmer.dart';
 import 'package:mosix/widgets/player_volume_control.dart';
 import 'package:mosix/widgets/playlist_cover.dart';
 import 'package:mosix/widgets/profile_avatar.dart';
->>>>>>> theirs
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fixed_settings.dart';
@@ -223,6 +212,9 @@ void main() {
   late List<ShellTab> selections;
 
   setUp(() {
+    // Mosix docks the player (desktop_docked_bar_test.dart); these tests are
+    // about the capsule of a narrow window.
+    debugDockDesktopPlayer = false;
     // The rail's menu button saves its state.
     SharedPreferences.setMockInitialValues({});
     debugDesktopPlatformOverride = true;
@@ -704,17 +696,12 @@ void main() {
       await tester.pumpAndSettle();
       desktopInspectorPanel.value = DesktopInspectorPanel.upNext;
       await tester.pumpAndSettle();
-<<<<<<< HEAD
-      if (!mosix) expect(findByTooltip('Dismiss'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('desktop-player-dismiss')));
-=======
       // Both offer it in their More.
       expect(findByTooltip('Dismiss'), findsNothing);
       if (!mosix) await openIsland(tester);
       await tester.tap(find.byKey(const ValueKey('desktop-player-more')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Dismiss'));
->>>>>>> theirs
       await tester.pumpAndSettle();
 
       expect(controller.calls, ['dismiss']);
@@ -747,12 +734,6 @@ void main() {
           loading: state == 'loading',
           remote: state == 'remote' ? _RemotePlayback() : null,
         );
-<<<<<<< HEAD
-        expect(
-          find.byKey(const ValueKey('desktop-player-dismiss')),
-          findsNothing,
-        );
-=======
         // A loading spinner never settles, so these pump a set time.
         if (!mosix) await openIsland(tester, settle: false);
         if (!mosix || state != 'idle') {
@@ -763,7 +744,6 @@ void main() {
           await tester.tapAt(Offset.zero);
           await tester.pump(const Duration(milliseconds: 400));
         }
->>>>>>> theirs
         expect(controller.calls, isEmpty);
         expect(tester.takeException(), isNull);
       });
@@ -1039,6 +1019,11 @@ void main() {
     ) async {
       await pumpShell(tester, mosix: mosix, width: 1400, downloads: 2);
       final button = find.byKey(const ValueKey('desktop-downloads-button'));
+      // The Mosix capsule keeps downloads in its More.
+      if (mosix) {
+        expect(button, findsNothing);
+        return;
+      }
       double popoverOpacity() => tester
           .widgetList<FadeTransition>(
             find.ancestor(
@@ -3245,12 +3230,7 @@ void main() {
         'Tab past the last row ${mosix ? 'loops in the list in '
                   'Mosix' : 'goes on to the next pane in Material'}',
         (tester) async {
-          await pumpShell(
-            tester,
-            mosix: mosix,
-            width: 1400,
-            body: list(rows),
-          );
+          await pumpShell(tester, mosix: mosix, width: 1400, body: list(rows));
           rows.last.requestFocus();
           await tester.pump();
           await tab(tester);
@@ -3372,9 +3352,6 @@ void main() {
       });
     }
 
-<<<<<<< HEAD
-    testWidgets('player bar docks along the window bottom', (tester) async {
-=======
     testWidgets(
       'Linux CPU playback keeps long capsule lines readable and still',
       (tester) async {
@@ -3424,23 +3401,12 @@ void main() {
     testWidgets('player capsule floats centered over the content pane', (
       tester,
     ) async {
->>>>>>> theirs
       await pumpShell(tester, mosix: true, width: 1235);
 
       final player = tester.getRect(find.byType(DesktopPlayerBar));
       final pane = tester.getRect(
         find.byKey(const ValueKey('desktop-content')),
       );
-<<<<<<< HEAD
-      expect(player.height, DesktopPlayerBar.dockedHeight);
-      expect(player.bottom, 800);
-      expect(player.left, 0);
-      expect(player.width, 1235);
-      // The pane ends where the bar starts.
-      expect(pane.bottom, player.top);
-      expect(find.byKey(const ValueKey('desktop-player-play')), findsOneWidget);
-      expect(tester.takeException(), isNull);
-=======
       expect(player.height, DesktopPlayerBar.mosixHeight);
       expect(player.bottom, 800 - DesktopPlayerBar.floatingMargin);
       expect(player.center.dx, closeTo(pane.center.dx, 0.5));
@@ -3712,7 +3678,6 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('desktop-player-more')));
       await tester.pumpAndSettle();
       expect(find.text('Cast to TV'), findsOneWidget);
->>>>>>> theirs
     });
 
     testWidgets('idle capsule shows the glyph and dims its controls', (
@@ -3741,6 +3706,39 @@ void main() {
       await tester.tap(shuffle);
       await tester.tap(repeat);
       expect(controller.calls, ['shuffle true', 'repeat all']);
+    });
+
+    testWidgets('capsule buttons show no tooltip and More opens on release', (
+      tester,
+    ) async {
+      await pumpShell(tester, mosix: true, width: 1400);
+
+      // The reference app's capsule names its buttons to screen readers only.
+      expect(findByTooltip('Next track (Ctrl+Right)'), findsNothing);
+      expect(findByTooltip('Lyrics (Ctrl+Shift+L)'), findsNothing);
+      expect(find.bySemanticsLabel('Lyrics (Ctrl+Shift+L)'), findsOneWidget);
+
+      final more = find.byKey(const ValueKey('desktop-player-more'));
+      final center = tester.getCenter(more);
+      final mouse = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Downloads'), findsNothing);
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Downloads'), findsOneWidget);
+      // Measured: the menu ends 40pt above the button's center.
+      final menu = find.ancestor(
+        of: find.text('Downloads'),
+        matching: find.byType(CompactMenu),
+      );
+      expect(tester.getRect(menu).bottom, closeTo(center.dy - 40, 0.5));
+      expect(
+        tester.getRect(menu).left,
+        closeTo(tester.getRect(more).left, 0.5),
+      );
     });
 
     testWidgets('sidebar rows select destinations without tooltips', (
@@ -3808,8 +3806,7 @@ void main() {
       final sidebar = tester.getRect(find.byType(DesktopSidebar));
       expect(sidebar.left, window.left);
       expect(sidebar.top, window.top);
-      // It ends where the docked player bar starts.
-      expect(sidebar.bottom, tester.getRect(find.byType(DesktopPlayerBar)).top);
+      expect(sidebar.bottom, window.bottom);
       expect(
         tester.getRect(find.byKey(const ValueKey('desktop-content'))).left,
         sidebar.right,
@@ -4094,12 +4091,7 @@ void main() {
     for (final direction in TextDirection.values) {
       testWidgets('its edge drags it wider and down to icons '
           '(${direction.name})', (tester) async {
-        await pumpShell(
-          tester,
-          mosix: true,
-          width: 1200,
-          direction: direction,
-        );
+        await pumpShell(tester, mosix: true, width: 1200, direction: direction);
         final edge = find.byKey(const ValueKey('desktop-sidebar-edge'));
         final forward = direction == TextDirection.ltr ? 1.0 : -1.0;
         double width() => tester
@@ -4651,8 +4643,6 @@ void main() {
     await swipeTitle();
     expect(controller.calls, ['next']);
   });
-<<<<<<< HEAD
-=======
 
   testWidgets('the Mosix capsule marks an explicit song with the library '
       'square', (tester) async {
@@ -4982,12 +4972,7 @@ void main() {
     );
     final items = StreamController<MediaItem?>()..add(song('one', 'flac'));
     addTearDown(items.close);
-    await pumpShell(
-      tester,
-      mosix: true,
-      width: 1400,
-      mediaItems: items.stream,
-    );
+    await pumpShell(tester, mosix: true, width: 1400, mediaItems: items.stream);
     final mark = find.byKey(const ValueKey('desktop-player-lossless'));
     Future<void> wait() async {
       for (var i = 0; i < 60; i++) {
@@ -5044,5 +5029,4 @@ class _SlowReads implements NativeBackendTransport {
 
   @override
   void unsubscribe(int kind) {}
->>>>>>> theirs
 }

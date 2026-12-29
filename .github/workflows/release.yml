@@ -37,6 +37,14 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Stops here, before any build, when a file still has conflict markers or
+      # an update took something of Mosix away.
+      - name: Check that this is a complete Mosix
+        run: python3 scripts/upstream/check_brand.py
+
       - name: Get version
         id: version
         env:

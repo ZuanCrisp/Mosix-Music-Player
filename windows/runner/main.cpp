@@ -160,9 +160,6 @@ flutter::ImpellerSwitch ChosenImpellerSwitch() {
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
-<<<<<<< HEAD
-  // Single instance. A second launch (for example a mornye:// callback from
-=======
   const std::vector<std::string> arguments = GetCommandLineArguments();
   if (arguments.size() == 1 && arguments[0] == kRemoveJumpListArgument) {
     if (SUCCEEDED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
@@ -173,8 +170,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
   const auto action = AppActionArgument(arguments);
 
-  // Single instance. A second launch (for example a mosix:// callback from
->>>>>>> theirs
+  // Single instance. A second launch (for example a mornye:// callback from
   // the browser: the installer and RegisterUrlScheme register
   // `"mosix.exe" "%1"` under HKCU\Software\Classes\mosix) hands its URL
   // to the running window with WM_COPYDATA, raises that window and exits.

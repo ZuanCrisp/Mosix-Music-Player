@@ -3222,6 +3222,19 @@
   "@updateNewVersionReady": {
     "description": "Update subtitle"
   },
+  "updateRequiredTitle": "Update required",
+  "@updateRequiredTitle": {
+    "description": "Title of the mandatory update dialog shown when the installed version is too old"
+  },
+  "updateRequiredNotice": "This version is {count} releases behind and is no longer supported. Update to keep using the app.",
+  "@updateRequiredNotice": {
+    "description": "Subtitle of the mandatory update dialog; explains why the dialog cannot be dismissed",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "updateCurrent": "Current",
   "@updateCurrent": {
     "description": "Label for current version"
@@ -14835,33 +14848,9 @@
     }
   },
   "listeningStatsMinutes": "{minutes} min",
-<<<<<<< HEAD
-  "@listeningStatsMinutes": {
-    "placeholders": {
-      "minutes": {
-        "type": "int"
-      }
-    }
-  },
-  "listeningStatsTotals": "{plays, plural, =1{1 play} other{{plays} plays}} · {tracks, plural, =1{1 track} other{{tracks} tracks}} · {days, plural, =1{1 active day} other{{days} active days}}",
-  "@listeningStatsTotals": {
-    "placeholders": {
-      "plays": {
-        "type": "int"
-      },
-      "tracks": {
-        "type": "int"
-      },
-      "days": {
-        "type": "int"
-      }
-    }
-  },
-=======
   "@listeningStatsMinutes": { "placeholders": { "minutes": { "type": "int" } } },
   "listeningStatsTotals": "{plays, plural, =1{1 play} other{{plays} plays}} · {tracks, plural, =1{1 song} other{{tracks} songs}} · {days, plural, =1{1 active day} other{{days} active days}}",
   "@listeningStatsTotals": { "placeholders": { "plays": { "type": "int" }, "tracks": { "type": "int" }, "days": { "type": "int" } } },
->>>>>>> theirs
   "listeningStatsPreviousYear": "Previous year",
   "listeningStatsNextYear": "Next year",
   "listeningStatsActivity": "Recent listening days · minutes",
@@ -15067,15 +15056,6 @@
   },
   "listeningRewindFirstSongTitle": "Where your year began",
   "listeningRewindFirstSongBody": "Your most-played song on your first listening day, {date}",
-<<<<<<< HEAD
-  "@listeningRewindFirstSongBody": {
-    "placeholders": {
-      "date": {
-        "type": "String"
-      }
-    }
-  },
-=======
   "@listeningRewindFirstSongBody": { "placeholders": { "date": { "type": "String" } } },
   "listeningRewindYearReady": "Your year in music is here",
   "@listeningRewindYearReady": { "description": "Title of the December Rewind card in the Library" },
@@ -15103,7 +15083,6 @@
   "@listeningRewindRings": { "description": "Explains the rings drawn around the cover of the top song" },
   "listeningRewindFavoriteDayTitle": "{day} is your day",
   "@listeningRewindFavoriteDayTitle": { "description": "The weekday with the most listening, for example Friday", "placeholders": { "day": { "type": "String" } } },
->>>>>>> theirs
   "listeningRewindYearOutroTitle": "That was your {year}",
   "@listeningRewindYearOutroTitle": {
     "placeholders": {

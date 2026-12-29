@@ -7,13 +7,8 @@ import 'package:mosix/utils/logger.dart';
 
 final _log = AppLogger('DeepLinks');
 
-<<<<<<< HEAD
-/// Receives `mornye://` URLs on desktop. The mobile hosts handle the scheme
-/// natively; desktop gets the launch URL and later ones through app_links
-=======
 /// Receives Search links on every platform. Mobile handles authentication
 /// natively. Desktop gets the launch URL and later ones through app_links
->>>>>>> theirs
 /// (Apple events on macOS, the single-instance forwarding in the Windows and
 /// Linux runners). Extension callbacks go to the backend inbox, which then
 /// raises `extensionAuthCallbackReceived` like the mobile hosts do.

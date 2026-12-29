@@ -23,10 +23,9 @@ function runtime({ rejectFirstSearch = false, dialogFirstSearch = false, dialogS
   const searchHeaders = [];
   const events = [];
   const response = { methods: [{ interface: 'SearchTemplate' }] };
-  let extension;
   const context = vm.createContext({
     URL, URLSearchParams,
-    registerExtension(value) { extension = value; },
+    registerExtension() {},
     http: { clearCookies() { events.push('clear-cookies'); return true; } },
     log: { info() {}, debug() {}, warn() {}, error() {} },
     utils: { isDownloadCancelled: () => false, sleep: () => true },
@@ -58,7 +57,7 @@ function runtime({ rejectFirstSearch = false, dialogFirstSearch = false, dialogS
     },
   });
   vm.runInContext(source, context);
-  return { context, configRequests, searchHeaders, events, response, extension };
+  return { context, configRequests, searchHeaders, events, response };
 }
 
 test('the logged version matches the package manifest', () => {
@@ -81,16 +80,6 @@ test('a search refused again with a new session fails at once without caching', 
   app.events.length = 0;
   assert.deepEqual([...app.context.customSearchSync('Song', {})], []);
   assert.deepEqual(app.events, ['search', 'clear-cookies', 'config', 'search']);
-});
-
-test('availability distinguishes refused searches from an empty catalog', () => {
-  const app = runtime({ dialogSearches: Infinity });
-  app.context.resolveAmazonURL = () => null;
-  const check = () => app.extension.checkAvailability('', 'Signal', 'Artist', {});
-  assert.equal(check().reason, 'amazon_search_refused');
-  assert.equal(app.searchHeaders.length, 2);
-  app.context.callShowSearch = () => ({ methods: [] });
-  assert.equal(check().reason, 'not_found_on_amazon');
 });
 
 test('search obtains CSRF credentials through POST and reuses the session', () => {

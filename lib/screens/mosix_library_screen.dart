@@ -20,13 +20,8 @@ import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/providers/music_player_provider.dart';
 import 'package:mosix/providers/settings_provider.dart';
 import 'package:mosix/routes/mosix_zoom_route.dart';
-<<<<<<< HEAD
-import 'package:mosix/widgets/album_related_shelves.dart' show openLibraryAlbum;
-=======
 import 'package:mosix/widgets/album_gap_fill_sheet.dart';
-import 'package:mosix/widgets/album_related_shelves.dart'
-    show openLibraryAlbum;
->>>>>>> theirs
+import 'package:mosix/widgets/album_related_shelves.dart' show openLibraryAlbum;
 import 'package:mosix/providers/library_song_reads.dart';
 import 'package:mosix/screens/library_artist_screen.dart';
 import 'package:mosix/screens/library_directory_screen.dart';
@@ -1766,20 +1761,6 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
                                                 onTap: open,
                                               ),
                                       ),
-<<<<<<< HEAD
-                                    ),
-                                  )
-                                : ListTile(
-                                    contentPadding: EdgeInsets.symmetric(
-                                      horizontal: mosixPageMargin() + listInset,
-                                      vertical: 8,
-                                    ),
-                                    leading: leading,
-                                    title: Text(name),
-                                    subtitle: Text(
-                                      context.l10n.queueTrackCount(
-                                        entry.trackCount,
-=======
                                       Divider(
                                         height: 1,
                                         thickness: desktop ? 1 : null,
@@ -1792,11 +1773,8 @@ class _MosixLibraryScreenState extends ConsumerState<MosixLibraryScreen>
                                             : null,
                                         indent: (desktop ? 64 : 92) + listInset,
                                         endIndent:
-                                            (desktop
-                                                ? 19
-                                                : mosixPageMargin()) +
+                                            (desktop ? 19 : mosixPageMargin()) +
                                             listInset,
->>>>>>> theirs
                                       ),
                                     ],
                                   );

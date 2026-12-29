@@ -2096,9 +2096,6 @@
   "@updateNewVersionReady": {
     "description": "Update subtitle"
   },
-<<<<<<< HEAD
-  "updateCurrent": "Current",
-=======
   "updateRequiredTitle": "Aggiornamento necessario",
   "@updateRequiredTitle": {
     "description": "Title of the mandatory update dialog shown when the installed version is too old"
@@ -2113,7 +2110,6 @@
     }
   },
   "updateCurrent": "Attuale",
->>>>>>> theirs
   "@updateCurrent": {
     "description": "Label for current version"
   },

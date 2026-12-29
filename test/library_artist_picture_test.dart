@@ -309,20 +309,12 @@ void main() {
       await tester.pump();
     }
 
-<<<<<<< HEAD
-    // Started outside the test clock as well, or its first read never ends.
-    await tester.runAsync(() async {
-      pictures.listen(libraryArtistPictureProvider(_artist), (_, _) {});
-      await pictures.read(libraryArtistPictureProvider(_artist).future);
-    });
-=======
     // Started on the test clock, the first read would never end.
     await tester.runAsync(
       () async =>
           pictures.listen(libraryArtistPictureProvider(_artist), (_, _) {}),
     );
     await settle();
->>>>>>> theirs
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: pictures,

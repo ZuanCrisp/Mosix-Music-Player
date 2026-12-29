@@ -606,23 +606,24 @@ function signedJSON(method, path, body, headers) {
   if (typeof session === "undefined" || !session || typeof session.signedFetch !== "function") {
     throw new Error("signed session runtime is not available");
   }
-  var timeoutMs = path === "/tickets" ? 20000 : 40000;
-  var response = session.signedFetch(method, path, body || null, headers || {}, timeoutMs);
-  if (!response || response.error || response.needsVerification || response.statusCode !== 200) {
-    var error = response && response.error ? response.error :
-      (response && response.statusCode ? "HTTP " + response.statusCode + " for " + path : "signed request failed");
+  var response = session.signedFetch(method, path, body || null, headers || {});
+  if (!response || response.error || response.needsVerification) {
+    var error = response && response.error ? response.error : "signed request failed";
     var signedError = new Error(error);
     signedError.retryAfterMs = retryAfterMilliseconds(response);
-    signedError.retryMode = String(response && (response.retryMode || response.retry_mode) || "");
-    signedError.retryable = !!(response && response.retryable === true);
+    signedError.retryMode = response && response.retryMode ? String(response.retryMode) : "";
+    signedError.retryable = !!(response && response.retryable);
     signedError.code = response && response.code ? String(response.code) : "";
-    signedError.statusCode = Number(response && response.statusCode || 0);
-    signedError.busy = signedError.statusCode === 429 && signedError.code === "V2_BUSY" &&
-      (!response.origin || response.origin === "gateway");
-    signedError.retryBusy = signedError.busy && !response.retryHandled &&
-      response.retryable !== false && (!signedError.retryMode || signedError.retryMode === "same_operation");
     signedError.needsVerification = !!(response && response.needsVerification);
     throw signedError;
+  }
+  if (response.statusCode !== 200) {
+    var statusError = new Error("HTTP " + response.statusCode + " for " + path);
+    statusError.retryAfterMs = retryAfterMilliseconds(response);
+    statusError.retryMode = response.retryMode ? String(response.retryMode) : "";
+    statusError.retryable = !!response.retryable;
+    statusError.code = response.code ? String(response.code) : "";
+    throw statusError;
   }
   return JSON.parse(response.body || "{}");
 }
@@ -641,7 +642,7 @@ function responseHeader(headers, name) {
 function retryAfterMilliseconds(response) {
   var raw = responseHeader(response && response.headers, "Retry-After").trim();
   if (!raw) {
-    var seconds = Number(response && (response.retryAfterSeconds || response.retry_after_seconds || response.retry_after) || 0);
+    var seconds = Number(response && response.retryAfterSeconds || 0);
     return seconds > 0 ? Math.round(seconds * 1000) : 0;
   }
   if (/^\d+(?:\.\d+)?$/.test(raw)) return Math.max(0, Math.round(Number(raw) * 1000));
@@ -668,7 +669,7 @@ function waitBeforeRetry(attempt, retryAfterMs) {
   delay += Math.floor(Math.random() * Math.max(25, Math.floor(exponential / 4)));
   requireResolutionBudget(delay, retryAfterMs);
   if (utils && typeof utils.sleep === "function") return utils.sleep(delay);
-  return false;
+  return true;
 }
 
 // A long "Temporarily blocked" answer (HTTP 429 with a large Retry-After) applies to the
@@ -680,7 +681,7 @@ var TICKET_BLOCK_MIN_MS = 60 * 1000;
 var TICKET_BLOCK_MAX_MS = 15 * 60 * 1000;
 var ticketBlock = { until: 0 };
 
-function signedTicket(provider, type, id, operation) {
+function signedTicket(provider, type, id) {
   var blockedMs = ticketBlock.until - Date.now();
   if (blockedMs > 0) {
     var blocked = new Error(
@@ -700,24 +701,17 @@ function signedTicket(provider, type, id, operation) {
     });
   } catch (ticketError) {
     var waitMs = Number(ticketError && ticketError.retryAfterMs || 0);
-    if (ticketError.statusCode === 429 && !ticketError.busy && waitMs >= TICKET_BLOCK_MIN_MS) {
-      ticketBlock.until = Date.now() + Math.min(waitMs, TICKET_BLOCK_MAX_MS);
-    }
+    if (waitMs >= TICKET_BLOCK_MIN_MS) ticketBlock.until = Date.now() + Math.min(waitMs, TICKET_BLOCK_MAX_MS);
     throw ticketError;
   }
   var ticketID = String(payload.ticket_id || payload.ticket || "").trim();
   if (!ticketID) {
     throw new Error("signed ticket response missing ticket_id");
   }
-  if (operation) {
-    var seconds = Number(payload.expires_in || 0);
-    operation.expiresAt = seconds > 0 ? Date.now() + seconds * 1000 : 0;
-  }
   return ticketID;
 }
 
 function isVerificationRequiredError(error) {
-  if (error && typeof error.needsVerification === "boolean") return error.needsVerification;
   var message = String(error && error.message || error || "");
   return !!(error && error.needsVerification) || message.indexOf("VERIFY_REQUIRED") >= 0 || message.indexOf("verification_required") >= 0;
 }
@@ -1531,8 +1525,6 @@ function fetchDownloadInfo(trackID, quality, rejectedCandidates, allowFallback) 
     var apiCandidateKey = sourceCandidateKey("api", CONFIG.downloadAPIURL, candidate);
     var apiExhausted = !!rejectedCandidates[apiCandidateKey];
     var apiTicketID = "";
-    var operation = {};
-    var lastFailure = null;
 
     for (var attempt = 0; attempt < maxRetries; attempt++) {
       if (utils && typeof utils.isDownloadCancelled === "function" && utils.isDownloadCancelled()) {
@@ -1549,9 +1541,7 @@ function fetchDownloadInfo(trackID, quality, rejectedCandidates, allowFallback) 
       }
       if (!apiExhausted) {
         try {
-          if (!apiTicketID) apiTicketID = signedTicket("tid", "track", trackID, operation);
-          requireResolutionBudget(0, 0);
-          if (utils.isDownloadCancelled && utils.isDownloadCancelled()) throw new Error("download cancelled");
+          if (!apiTicketID) apiTicketID = signedTicket("tid", "track", trackID);
           var apiDownloadInfo = fetchAPIDownloadInfo(trackID, candidate, apiTicketID);
           apiTicketID = "";
           if (satisfiesQuality(apiDownloadInfo, candidate, strict)) {
@@ -1575,17 +1565,18 @@ function fetchDownloadInfo(trackID, quality, rejectedCandidates, allowFallback) 
           }
           var apiMessage = apiError && apiError.message ? apiError.message : String(apiError);
           qualityErrors.push(candidate + " API attempt " + (attempt + 1) + ": " + apiMessage);
-          // Only an explicit pre-admission refusal can be retried on an
-          // older host. Current hosts already handle safe retries natively.
-          var safeRetry = apiError.retryBusy;
-          lastFailure = apiError;
-          deterministic = isDeterministicDownloadError(apiError) || !safeRetry;
+          var retryMode = String(apiError && apiError.retryMode || "");
+          var contractStopsRetry = retryMode === "same_operation" || retryMode === "none" ||
+            (retryMode && retryMode !== "new_ticket" && retryMode !== "poll_existing") ||
+            (!!(apiError && apiError.code) && !apiError.retryable);
+          deterministic = isDeterministicDownloadError(apiError) || contractStopsRetry;
           missingTrack = apiError && !apiError.retryable &&
             /^(TRACK_NOT_FOUND|TRACK_UNAVAILABLE|TRACK_NOT_AVAILABLE)$/.test(String(apiError.code || "").toUpperCase());
           retryAfterMs = Math.max(retryAfterMs, Number(apiError && apiError.retryAfterMs || 0));
           if (isDeterministicDownloadError(apiError)) confirmedUnavailable = true;
           if (deterministic) apiExhausted = true;
-          if (apiError.busy && (apiExhausted || attempt + 1 === maxRetries)) throw apiError;
+          // poll_existing must retain the ticket that owns the operation.
+          if (retryMode !== "poll_existing") apiTicketID = "";
         }
       }
 
@@ -1602,20 +1593,13 @@ function fetchDownloadInfo(trackID, quality, rejectedCandidates, allowFallback) 
       if (attempt + 1 < maxRetries && !waitBeforeRetry(attempt, retryAfterMs)) {
         throw new Error("download cancelled");
       }
-      if (apiTicketID && operation.expiresAt && Date.now() >= operation.expiresAt) {
-        if (!lastFailure || !lastFailure.retryBusy) throw lastFailure;
-        apiTicketID = "";
-      }
     }
 
     allErrors = allErrors.concat(qualityErrors);
     if (i + 1 < fallbacks.length && !confirmedUnavailable) {
-      var unresolved = new Error(
+      throw new Error(
         "Quality " + candidate + " failed without confirmation that the requested tier is unavailable | " + qualityErrors.join("; ")
       );
-      unresolved.retryAfterMs = lastFailure && lastFailure.retryAfterMs;
-      unresolved.statusCode = lastFailure && lastFailure.statusCode;
-      throw unresolved;
     }
     if (i + 1 < fallbacks.length) {
       log.debug("[TidalWeb] Quality " + candidate + " unavailable, falling back to FLAC");
@@ -1624,7 +1608,6 @@ function fetchDownloadInfo(trackID, quality, rejectedCandidates, allowFallback) 
     }
   }
 
-  if (!confirmedUnavailable && lastFailure) throw lastFailure;
   var failure = new Error(
     "No TIDAL download source returned a usable payload | " + allErrors.join("; ")
   );
@@ -2423,19 +2406,10 @@ function fetchTrackRadio(trackID, limit) {
   var key = "radio:" + id + ":" + Number(limit || 0);
   var cached = metadataCacheGet(key);
   if (cached) return cached;
-  var radio;
-  try {
-    radio = getJSON(buildMetadataURL("tracks/" + encodeURIComponent(id) + "/radio", {
-      limit: limit,
-      offset: 0
-    }));
-  } catch (e) {
-    // TIDAL answers 404 ("Track radio cannot be generated") for a song it
-    // has no similar songs for: an empty answer, not a failure.
-    if (String(e && e.message).indexOf("HTTP 404 ") !== 0) throw e;
-    radio = { items: [] };
-  }
-  return metadataCacheSet(key, radio);
+  return metadataCacheSet(key, getJSON(buildMetadataURL("tracks/" + encodeURIComponent(id) + "/radio", {
+    limit: limit,
+    offset: 0
+  })));
 }
 
 function getTrack(trackID) {
@@ -3254,8 +3228,6 @@ function download(trackID, quality, outputPath, onProgress, options) {
       success: false,
       error_message: errorMessage,
       error_type: isVerificationRequiredError(e) ? "verification_required" :
-        (e && e.busy) ? "server_busy" :
-        (e && e.statusCode === 429) ? "rate_limited" :
         (e && e.code === "TRACK_UNAVAILABLE") ? "not_found" :
         (/returned lower tier than requested/.test(errorMessage) ? "quality_unavailable" :
         (e && e.code === "RESOLUTION_TIMEOUT" ? "timeout" :

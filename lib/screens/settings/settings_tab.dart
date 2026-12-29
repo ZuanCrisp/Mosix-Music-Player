@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' show min;
 
@@ -39,14 +40,9 @@ import 'package:mosix/screens/settings/places/place_parts.dart'
 import 'package:mosix/screens/settings/places/settings_places_root.dart';
 import 'package:mosix/screens/settings/playback_settings_page.dart';
 import 'package:mosix/utils/settings_search_catalog.dart';
-<<<<<<< HEAD
-import 'package:mosix/services/link/client/link_client_controller.dart';
-import 'package:mosix/services/link/desktop/link_desktop_host.dart';
-=======
 import 'package:mosix/services/app_remote_config_service.dart';
 import 'package:mosix/services/cache_overview.dart';
 import 'package:mosix/services/frame_boost.dart';
->>>>>>> theirs
 import 'package:mosix/services/shell_navigation_service.dart';
 import 'package:mosix/theme/app_tokens.dart';
 import 'package:mosix/theme/mosix_theme.dart';
@@ -158,17 +154,21 @@ class _Group {
 /// Opens Settings as a page sheet, as Mosix phones and tablets show it.
 Future<void> showSettingsSheet(
   BuildContext context, {
+  AppRemoteConfigService? remoteConfigService,
   ValueChanged<Animation<double>>? onSlide,
 }) => showMosixPageSheet<void>(
   context: context,
   onSlide: onSlide,
-  builder: (_) => const Scaffold(body: SettingsTab(asPage: true)),
+  builder: (_) => Scaffold(
+    body: SettingsTab(asPage: true, remoteConfigService: remoteConfigService),
+  ),
 );
 
 class SettingsTab extends ConsumerStatefulWidget {
-  const SettingsTab({super.key, this.asPage = false});
+  const SettingsTab({super.key, this.asPage = false, this.remoteConfigService});
 
   final bool asPage;
+  final AppRemoteConfigService? remoteConfigService;
 
   /// Content pane width from which desktop Settings shows its categories
   /// beside the selected page.
@@ -188,13 +188,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   bool? _cachedMosix;
   bool? _cachedHolidaySeason;
   List<_Group>? _cachedGroups;
-<<<<<<< HEAD
-  String _query = '';
-=======
   final _query = ValueNotifier('');
-  late final AppRemoteConfigService _remoteConfigService =
-      widget.remoteConfigService ?? AppRemoteConfigService();
->>>>>>> theirs
 
   /// Desktop list-detail: the selected category ([_profileSelection] for the
   /// profile), the setting a search result points at, and the detail pane's
@@ -573,12 +567,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         _Group([appearance, playback]),
       ],
       _Group([app, ?outside, ?lockPlayer, ?keyboard, cache, backup]),
-      // Support sits with the pages about the app, after the settings.
-<<<<<<< HEAD
-      _Group(destinations: [logs, about]),
-=======
-      _Group([logs, donate, about]),
->>>>>>> theirs
+      _Group([logs, about]),
     ];
     // The list changes with the player choice; the open category stays open.
     final previous = _cachedGroups;

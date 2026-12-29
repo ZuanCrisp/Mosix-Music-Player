@@ -95,18 +95,6 @@ void main() {
           ),
           ...linkHostOverrides(backend: backend, player: player),
         ],
-<<<<<<< HEAD
-        child: MaterialApp(
-          theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: const Scaffold(
-            body: Align(
-              alignment: Alignment.bottomRight,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [LinkPlayingOnLabel(), DesktopLinkDevicesButton()],
-=======
         child: Consumer(
           builder: (context, ref, child) {
             // As the app root does on a computer.
@@ -131,7 +119,6 @@ void main() {
                   mainAxisSize: MainAxisSize.min,
                   children: [LinkPlayingOnLabel(), DesktopLinkDevicesButton()],
                 ),
->>>>>>> theirs
               ),
             ),
           ),

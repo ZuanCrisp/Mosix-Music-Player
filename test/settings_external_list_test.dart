@@ -107,20 +107,12 @@ void main() {
     final container = await _pump(tester, settings: _external);
     final l10n = _l10n(tester);
 
-<<<<<<< HEAD
-    testWidgets('$style: the player row brings the built-in player back', (
-      tester,
-    ) async {
-      final container = await _pump(tester, settings: _external, mosix: mosix);
-      final l10n = _l10n(tester);
-=======
     await tester.tap(find.byKey(_playerRow));
     await tester.pumpAndSettle();
     // The choice opens over the list, not as a page.
     expect(find.byType(PlaybackSettingsPage), findsNothing);
     await tester.tap(find.text(l10n.libraryBuiltInPreviewPlayer));
     await tester.pumpAndSettle();
->>>>>>> theirs
 
     expect(container.read(settingsProvider).playerMode, 'internal');
     expect(find.byKey(_playerRow), findsNothing);

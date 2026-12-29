@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updated_at": "2026-12-22T00:00:00Z",
+  "updated_at": "2026-12-29T00:00:00Z",
   "extensions": [
     {
       "id": "spotify-web",
       "name": "spotify-web",
       "display_name": "Spotify Web",
-      "version": "1.10.9",
+      "version": "1.10.10",
       "description": "Spotify metadata provider for Mosix with complete native release, disc, catalog ID, credits, and artwork metadata plus guarded genre enrichment.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/spotify-web.sflx",
-      "sha256": "49c92663791bd282adf42ec6b2864f3ce25b057e0f6c8ceedc9894f4655724e1",
+      "sha256": "0e0e7c700fd6b4626cc9da139f5f7ff776daf6ecc750674c59460d4a0325cb10",
       "category": "integration",
       "tags": [
         "spotify",
@@ -18,7 +18,7 @@
         "homefeed"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-22T00:00:00Z"
+      "updated_at": "2026-12-29T00:00:00Z"
     },
     {
       "id": "amazon",
@@ -80,10 +80,10 @@
       "id": "ytmusic-spotiflac",
       "name": "ytmusic-spotiflac",
       "display_name": "YouTube Music",
-      "version": "2.4.10",
+      "version": "2.4.11",
       "description": "YouTube Music metadata and download provider with native album, artist, explicit, release, and song-credit metadata plus validated catalog enrichment.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/ytmusic-spotiflac.sflx",
-      "sha256": "bbf5571b6d62871007d2825b8464b4f8b2a6ef6b41217337055b9ea95a3a2d6e",
+      "sha256": "d2ebf102a1f130a2cdb4aa3c6ab5916cc485213ece92c4020d7d1269b954537f",
       "icon_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/icons/ytmusic-spotiflac.jpg",
       "category": "download",
       "tags": [
@@ -95,7 +95,7 @@
         "download"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-22T00:00:00Z"
+      "updated_at": "2026-12-29T00:00:00Z"
     },
     {
       "id": "deezer",

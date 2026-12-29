@@ -1,16 +1,20 @@
 import 'dart:ui';
 
 import 'package:mosix/screens/onboarding/onboarding_motion.dart';
+import 'package:mosix/widgets/motion/brand_mark.dart';
 
-/// How far the mark's strokes reach beyond their rest, in the units of its
-/// artwork: both ends of the two bars and the top of the stem.
+/// How far the parts of the mark are from their rest, in steps of
+/// [OpeningBeat.legReach]: the two legs of the M, and its still valley.
 typedef MarkReach = ({double left, double right, double stem});
 
-/// The bars of the mark while the app loads. The same beat as Android's
+/// The legs of the mark while the app loads. The same beat as Android's
 /// splash screen, `res/drawable/opening_mark_playing.xml`.
 abstract final class OpeningBeat {
   /// Seconds until the beat starts over.
   static const length = 1.8;
+
+  /// One step of a leg, in the units of the mark's artwork.
+  static const legReach = 9.0;
 
   static const left = [
     (0.0, 0.0),
@@ -62,37 +66,18 @@ abstract final class OpeningBeat {
 }
 
 /// Paints the mark [height] tall around [center], as `BrandMark.paint` does,
-/// with its strokes at [reach].
+/// with its legs at [reach].
 void paintPlayingMark(
   Canvas canvas,
   Offset center,
   double height,
   Color color,
   MarkReach reach,
-) {
-  if (height <= 0 || color.a == 0) return;
-  canvas
-    ..save()
-    ..translate(center.dx, center.dy)
-    ..scale(height / 50)
-    ..translate(-50, -48)
-    ..drawPath(
-      Path()
-        ..moveTo(50, 27 - reach.stem)
-        ..lineTo(50, 68)
-        ..moveTo(38, 57)
-        ..lineTo(50, 69)
-        ..lineTo(62, 57)
-        ..moveTo(35, 36 - reach.left)
-        ..lineTo(35, 46 + reach.left)
-        ..moveTo(65, 36 - reach.right)
-        ..lineTo(65, 46 + reach.right),
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 7
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
-    )
-    ..restore();
-}
+) => BrandMark.paint(
+  canvas,
+  center - Offset(height * BrandMark.aspectRatio / 2, height / 2),
+  height,
+  color,
+  left: reach.left * OpeningBeat.legReach,
+  right: reach.right * OpeningBeat.legReach,
+);

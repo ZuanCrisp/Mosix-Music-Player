@@ -73,15 +73,18 @@ test('unavailable requested codec immediately falls back to FLAC once', () => {
 });
 
 for (const retryMode of ['poll_existing', 'new_ticket']) {
-  test(`unknown mode ${retryMode} cannot authorize a second request`, () => {
+  test(`${retryMode} preserves contract and respects rate limit delay`, () => {
     let attempt = 0;
     const app = load(() => ++attempt === 1
       ? { statusCode: 429, error: 'Operation pending', code: 'OPERATION_PENDING', retryable: true, retryMode, headers: { 'rEtRy-AfTeR': '2' } }
       : ok(audio));
-    assert.equal(app.download().error_type, 'rate_limited');
-    assert.equal(attempt, 1);
-    assert.deepEqual(app.sleeps, []);
-    assert.equal(app.ticketCount(), 1);
+    assert.equal(app.download().success, true);
+    assert.equal(attempt, 2);
+    assert.equal(app.sleeps.length, 1);
+    assert.ok(app.sleeps[0] >= 2000);
+    const tickets = app.mediaCalls().map(call => call.headers['X-Zarz-Ticket']);
+    assert.equal(app.ticketCount(), retryMode === 'poll_existing' ? 1 : 2);
+    assert.equal(tickets[0] === tickets[1], retryMode === 'poll_existing');
   });
 }
 
@@ -100,22 +103,22 @@ test('authentication error cannot be mistaken for catalog absence', () => {
   assert.equal(app.mediaCalls().length, 1);
 });
 
-test('a rate limit preserves the delay and codec without new tickets', () => {
+test('retry exhaustion preserves rate limit rather than downgrading codec', () => {
   const app = load(() => ({ statusCode: 429, error: 'Rate limited', code: 'RATE_LIMITED', retryable: true, retryMode: 'new_ticket', retryAfterSeconds: 3 }));
   const result = app.download('eac3');
   assert.equal(result.error_type, 'rate_limited');
   assert.equal(result.retry_after_seconds, 3);
-  assert.equal(app.mediaCalls().length, 1);
+  assert.equal(app.mediaCalls().length, 5);
   assert.ok(app.mediaCalls().every(call => call.body.codec === 'eac3'));
-  assert.deepEqual(app.sleeps, []);
+  assert.ok(app.sleeps.every(ms => ms >= 3000));
 });
 
-test('Retry-After larger than remaining host budget returns to the queue without an early retry', () => {
+test('Retry-After larger than remaining host budget returns timeout without an early retry', () => {
   const app = load(() => ({ statusCode: 429, error: 'Operation pending', code: 'OPERATION_PENDING', retryable: true, retryMode: 'poll_existing', retryAfterSeconds: 120 }), {
     getResolutionRemainingMs: () => 60000,
   });
   const result = app.download('eac3');
-  assert.equal(result.error_type, 'rate_limited');
+  assert.equal(result.error_type, 'timeout');
   assert.equal(result.retry_after_seconds, 120);
   assert.equal(app.mediaCalls().length, 1);
   assert.deepEqual(app.sleeps, []);
@@ -129,19 +132,10 @@ test('verification preserves auth URL without retry or downgrade', () => {
   assert.equal(app.mediaCalls().length, 1);
 });
 
-test('no retry sleep for an unsupported operation', () => {
-  const app = load(() => ({ statusCode: 503, error: 'HTTP 503', retryable: true, retryMode: 'poll_existing' }));
-  assert.equal(app.download('eac3').error_type, 'api_error');
-  assert.deepEqual(app.sleeps, []);
+test('cancellation during retry sleep stops the operation', () => {
+  const app = load(() => ({ statusCode: 503, error: 'HTTP 503' }), { sleep: () => false });
+  assert.equal(app.download('eac3').error_type, 'cancelled');
   assert.equal(app.mediaCalls().length, 1);
-});
-
-test('an ambiguous signed timeout never requests a second ticket', () => {
-  const app = load(() => ({ error: 'network timeout' }));
-  assert.equal(app.download('eac3').success, false);
-  assert.equal(app.ticketCount(), 1);
-  assert.equal(app.mediaCalls().length, 1);
-  assert.deepEqual(app.sleeps, []);
 });
 
 test('already cancelled download makes no ticket or download request', () => {
@@ -167,8 +161,8 @@ test('explicitly retryable catalog response remains pending rather than confirmi
   const app = load(() => ++attempt === 1
     ? { error: 'track not available', code: 'TRACK_UNAVAILABLE', retryable: true, retryMode: 'poll_existing' }
     : ok(audio));
-  assert.equal(app.download('eac3').success, false);
-  assert.deepEqual(app.mediaCalls().map(call => call.body.codec), ['eac3']);
+  assert.equal(app.download('eac3').success, true);
+  assert.deepEqual(app.mediaCalls().map(call => call.body.codec), ['eac3', 'eac3']);
   assert.equal(app.ticketCount(), 1);
-  assert.deepEqual(app.sleeps, []);
+  assert.equal(app.sleeps.length, 1);
 });

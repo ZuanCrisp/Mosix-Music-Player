@@ -55,7 +55,7 @@ void main() {
 
   test('app links, blank text and other files are not searched for', () async {
     service
-      ..handleSharedMedia([_text('mosix://search?q=blue')])
+      ..handleSharedMedia([_text('mornye://search?q=blue')])
       ..handleSharedMedia([_text(' \n ')])
       ..handleSharedMedia([
         SharedMediaFile(path: '/files/photo.jpg', type: SharedMediaType.image),

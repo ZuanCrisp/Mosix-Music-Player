@@ -5,7 +5,8 @@
 
 SUMMARY is written by merge_upstream.py --summary, BRAND by check_brand.py
 --json, OLD_ROOT is a checkout from before the merge. TITLE and BODY are the
-files to write. Used by .github/workflows/upstream.yml.
+files to write. Prints "ready" when the pull request can be merged as it is and
+"draft" when something still has to be fixed. Used by .github/workflows/upstream.yml.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
+STATE = ROOT / "scripts/upstream/upstream.json"
 # GitHub takes 65536 characters.
 LIMIT = 60000
 # Things upstream has and Mosix does not offer.
@@ -118,9 +120,11 @@ def render(summary: dict, brand: dict[str, list[str]], old: Path, new: Path) -> 
                     f"{summary['changed']} files changed.")
     head += ["", "Nothing reaches `main` until you merge this pull request.", ""]
     if conflicts:
-        head.append(f"> [!WARNING]\n> **Do not merge yet.** {len(conflicts)} files need a decision, listed below.")
+        head.append(f"> [!WARNING]\n> **Do not merge yet.** {len(conflicts)} files need a decision, listed below. "
+                    "The app cannot be built until they are resolved, so this pull request is a draft.")
     elif broken:
-        head.append("> [!WARNING]\n> **Do not merge yet.** The merge broke a Mosix rule, see *Mosix checks*.")
+        head.append("> [!WARNING]\n> **Do not merge yet.** The merge broke a Mosix rule, see *Mosix checks*, "
+                    "so this pull request is a draft.")
     else:
         head.append("> [!NOTE]\n> No conflicts and all Mosix checks passed. "
                     "Merge when the checks at the bottom of the page are green.")
@@ -128,22 +132,32 @@ def render(summary: dict, brand: dict[str, list[str]], old: Path, new: Path) -> 
     table = [] if app else extension_table(old, new)
     if table:
         head += ["", "## Extension versions", "", *table]
+    held = sorted(name.split("/")[1] for name in json.loads(STATE.read_text(encoding="utf-8"))[summary["part"]]
+                  .get("hold", []) if name.startswith("sources/"))
+    if held and not app:
+        head += ["", "## Kept back", "",
+                 "These extensions stay at the version Mosix has. Their newer versions use a server "
+                 "check that only accepts the original packages: " + ", ".join(f"`{name}`" for name in held) + ".",
+                 "The list is `hold` in `scripts/upstream/upstream.json`."]
 
-    tail = ["", "## Mosix checks", ""]
-    for rule, problems in brand.items():
-        tail.append(f"- {'❌' if problems else '✅'} {rule}")
-        tail += [f"  - {problem}" for problem in problems[:10]]
+    # What decides about merging comes before the notes, which can be cut.
     if conflicts:
-        tail += ["", "## Files that need a decision", "",
+        head += ["", "## Files that need a decision", "",
                  "Both Mosix and upstream changed these. In a file, the part after `<<<<<<<` is "
                  "Mosix and the part after `=======` is upstream. Binary files hold the Mosix version.", ""]
-        tail += [f"- `{path}`" for path in conflicts]
-    tail += ["", "## After merging", ""]
+        head += [f"- `{path}`" for path in conflicts[:200]]
+        if len(conflicts) > 200:
+            head.append(f"- and {len(conflicts) - 200} more")
+    head += ["", "## Mosix checks", ""]
+    for rule, problems in brand.items():
+        head.append(f"- {'❌' if problems else '✅'} {rule}")
+        head += [f"  - {problem}" for problem in problems[:10]]
+    head += ["", "## After merging", ""]
     if app:
-        tail.append(f"Run **Actions → Release** with version `{after}`, desktop and mobile.")
+        head.append(f"Run **Actions → Release** with version `{after}`, desktop and mobile.")
     else:
-        tail.append("No release is needed. Mosix offers the new extension versions from `main` by itself.")
-    tail += ["", "Guide: `scripts/upstream/README.md`"]
+        head.append("No release is needed. Mosix offers the new extension versions from `main` by itself.")
+    head += ["", "Guide: `scripts/upstream/README.md`"]
 
     def body(items: dict[str, list[str]]) -> str:
         lines = ["", "## What changed", ""]
@@ -151,7 +165,7 @@ def render(summary: dict, brand: dict[str, list[str]], old: Path, new: Path) -> 
             lines += [f"### {heading}", "", *map(quiet, entries), ""]
         if not items:
             lines.append("Upstream published no notes for this update.")
-        return "\n".join(head + lines + tail) + "\n"
+        return "\n".join(head + lines) + "\n"
 
     text = body(notes)
     if len(text) > LIMIT:
@@ -165,10 +179,12 @@ def main() -> None:
     if len(sys.argv) != 6:
         sys.exit(__doc__)
     summary, brand, old, title_file, body_file = map(Path, sys.argv[1:])
-    title, body = render(json.loads(summary.read_text(encoding="utf-8")),
-                         json.loads(brand.read_text(encoding="utf-8")), old, ROOT)
+    result = json.loads(summary.read_text(encoding="utf-8"))
+    rules = json.loads(brand.read_text(encoding="utf-8"))
+    title, body = render(result, rules, old, ROOT)
     title_file.write_text(title, encoding="utf-8")
     body_file.write_text(body, encoding="utf-8")
+    print("draft" if result["conflicts"] or any(rules.values()) else "ready")
 
 
 if __name__ == "__main__":

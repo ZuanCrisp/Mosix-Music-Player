@@ -337,7 +337,6 @@ void main() {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
-<<<<<<< HEAD
       await tester.pump(const Duration(milliseconds: 300));
     }
     // The page follows the app's light theme instead of a dark cover wash.
@@ -359,7 +358,8 @@ void main() {
     expect(find.text('Get Tickets'), findsOneWidget);
     expect(find.text('Set List'), findsOneWidget);
     expect(find.text('Example Set List'), findsOneWidget);
-    expect(findByTooltip('Add to Calendar'), findsOneWidget);
+    // A computer has no calendar for the app to add to.
+    expect(findByTooltip('Add to Calendar'), findsNothing);
     expect(findByTooltip('Open Maps'), findsOneWidget);
     expect(findByTooltip('Share'), findsOneWidget);
     // Only the play glyph sits tight to its label in the inverse pill.
@@ -380,36 +380,6 @@ void main() {
     expect(find.text('Oct'), findsNothing);
     expect(tester.takeException(), isNull);
   });
-=======
-      expect(find.text('Example Hall'), findsOneWidget);
-      expect(find.text('123 Example Street'), findsOneWidget);
-      expect(find.text('Get Tickets'), findsOneWidget);
-      expect(find.text('Set List'), findsOneWidget);
-      expect(find.text('Example Set List'), findsOneWidget);
-      // A computer has no calendar for the app to add to.
-      expect(findByTooltip('Add to Calendar'), findsNothing);
-      expect(findByTooltip('Open Maps'), findsOneWidget);
-      expect(findByTooltip('Share'), findsOneWidget);
-      // Only the play glyph sits tight to its label in the inverse pill.
-      final ticketIcon = find.descendant(
-        of: find.ancestor(
-          of: find.text('Get Tickets'),
-          matching: find.byType(Row),
-        ),
-        matching: find.byType(Icon),
-      );
-      expect(
-        tester.getTopLeft(find.text('Get Tickets')).dx -
-            tester.getTopRight(ticketIcon.first).dx,
-        6,
-      );
-      final title = tester.widget<Text>(find.text('Example Set List'));
-      expect(title.style?.fontSize, 13);
-      expect(find.text('Oct'), findsNothing);
-      expect(tester.takeException(), isNull);
-    },
-  );
->>>>>>> theirs
 
   test(
     'optional fields and unsafe links cannot create bogus detail actions',

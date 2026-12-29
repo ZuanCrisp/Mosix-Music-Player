@@ -1,7 +1,8 @@
 # Run by hand (Actions → Upstream update → Run workflow). Checks whether
 # upstream has a new version and, if so, merges it
 # into a branch with scripts/upstream/merge_upstream.py and opens a pull
-# request for review. Nothing reaches main until the pull request is merged.
+# request for review: a normal one when it can be merged as it is, a draft when
+# something has to be fixed first. Nothing reaches main until it is merged.
 # No AI involved. Guide: scripts/upstream/README.md.
 #
 # To undo this automation, delete this file.
@@ -69,6 +70,17 @@ jobs:
             echo "label=$label"
           } >> "$GITHUB_OUTPUT"
 
+      # Before the merge, which formats both upstream versions with it: the new
+      # names are shorter than the old ones, so lines wrap differently and
+      # would show up as conflicts.
+      - name: Setup Flutter
+        if: steps.find.outputs.new != '' && matrix.part == 'app'
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: "stable"
+          flutter-version-file: .fvmrc
+          cache: true
+
       - name: Merge upstream
         if: steps.find.outputs.new != ''
         env:
@@ -82,18 +94,6 @@ jobs:
           git checkout -q -b "$BRANCH"
           python3 scripts/upstream/merge_upstream.py "$PART" "$NEW" --summary "$RUNNER_TEMP/summary.json"
 
-      # The new names are shorter than the old ones, so some lines wrap
-      # differently. A file with a conflict cannot be formatted yet; the
-      # others still are.
-      - name: Setup Flutter
-        if: steps.find.outputs.new != '' && matrix.part == 'app'
-        continue-on-error: true
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
-        with:
-          channel: "stable"
-          flutter-version-file: .fvmrc
-          cache: true
-
       - name: Format the merged code
         if: steps.find.outputs.new != '' && matrix.part == 'app'
         continue-on-error: true
@@ -106,6 +106,7 @@ jobs:
           git checkout -q -- pubspec.lock || true
 
       - name: Commit and describe the update
+        id: describe
         if: steps.find.outputs.new != ''
         env:
           BRANCH: ${{ steps.find.outputs.branch }}
@@ -115,8 +116,9 @@ jobs:
           git add -u
           git commit -q -m "Update upstream $LABEL"
           python3 scripts/upstream/check_brand.py --json "$RUNNER_TEMP/brand.json" || true
-          python3 scripts/upstream/pr_body.py "$RUNNER_TEMP/summary.json" "$RUNNER_TEMP/brand.json" \
-            "$RUNNER_TEMP/before" "$RUNNER_TEMP/title.txt" "$RUNNER_TEMP/body.md"
+          state="$(python3 scripts/upstream/pr_body.py "$RUNNER_TEMP/summary.json" "$RUNNER_TEMP/brand.json" \
+            "$RUNNER_TEMP/before" "$RUNNER_TEMP/title.txt" "$RUNNER_TEMP/body.md")"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
           cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
           git push -f origin "$BRANCH"
 
@@ -124,13 +126,18 @@ jobs:
         if: steps.find.outputs.new != ''
         env:
           BRANCH: ${{ steps.find.outputs.branch }}
+          STATE: ${{ steps.describe.outputs.state }}
           ACTIONS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # A draft has no Merge button: an update that cannot be built, or
+          # that lost something of Mosix, never reaches main by accident.
+          draft=true
+          if [ "$STATE" = ready ]; then draft=false; fi
           open_pr() {
             gh api "repos/$REPO/pulls" \
               -F title=@"$RUNNER_TEMP/title.txt" \
-              -f head="$BRANCH" -f base=main \
+              -f head="$BRANCH" -f base=main -F draft="$draft" \
               -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
           }
           if ! url="$(open_pr)"; then
@@ -142,10 +149,13 @@ jobs:
           fi
           echo "Opened $url"
           echo "Pull request: $url" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$draft" = true ]; then
+            echo "::warning::$url is a draft: it needs work before it can be merged. Ask an assistant to finish it, or see scripts/upstream/README.md."
+          fi
 
-          # Files with conflict markers cannot pass; whoever resolves them
-          # pushes to the branch, and that starts the checks.
-          if [ "$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))['conflicts']))" "$RUNNER_TEMP/summary.json")" = 0 ]; then
+          # A draft cannot pass; whoever fixes it pushes to the branch, and
+          # that starts the checks.
+          if [ "$STATE" = ready ]; then
             if [ "$PART" = app ]; then checks="ci.yml desktop.yml"; else checks="ci.yml extension-store.yml"; fi
             for workflow in $checks; do
               GH_TOKEN="$ACTIONS_TOKEN" gh api -X POST "repos/$REPO/actions/workflows/$workflow/dispatches" -f ref="$BRANCH" \

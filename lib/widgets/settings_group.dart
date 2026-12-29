@@ -1380,81 +1380,8 @@ class SettingsItem extends StatelessWidget {
                   subtitle: subtitle,
                   footer: footer,
                 ),
-<<<<<<< HEAD
-                child: Row(
-                  children: [
-                    if (showIcon) ...[
-                      AppIcon.adaptive(
-                        icon!,
-                        color: iconColor ?? colorScheme.onSurfaceVariant,
-                        size: MosixSettingsTheme.desktopList(context) ? 16 : 24,
-                      ),
-                      SizedBox(width: context.tokens.rowIconGap),
-                    ],
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  title,
-                                  style: Theme.of(context).textTheme.bodyLarge
-                                      ?.copyWith(color: titleColor),
-                                ),
-                              ),
-                              if (titleTrailing != null) ...[
-                                const SizedBox(width: 8),
-                                titleTrailing!,
-                              ],
-                            ],
-                          ),
-                          if (subtitle != null) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              subtitle!,
-                              style:
-                                  (context.isMosix
-                                          ? Theme.of(
-                                              context,
-                                            ).textTheme.bodySmall
-                                          : Theme.of(
-                                              context,
-                                            ).textTheme.bodyMedium)
-                                      ?.copyWith(
-                                        color: colorScheme.onSurfaceVariant,
-                                      ),
-                            ),
-                          ],
-                          if (footer != null) ...[
-                            const SizedBox(height: 8),
-                            footer!,
-                          ],
-                        ],
-                      ),
-                    ),
-                    if (trailing != null) ...[
-                      const SizedBox(width: 8),
-                      trailing!,
-                    ] else if (onTap != null) ...[
-                      const SizedBox(width: 8),
-                      AppIcon(
-                        context.isMosix
-                            ? CupertinoIcons.forward
-                            : Icons.chevron_right,
-                        size: context.tokens.rowChevronSize,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-=======
                 if (end != null) ...[const SizedBox(width: 8), end],
               ],
->>>>>>> theirs
             ),
           ),
         ),

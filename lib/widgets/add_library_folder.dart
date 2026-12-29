@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
+import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/providers/local_library_provider.dart';
 import 'package:mosix/services/platform_bridge.dart';
 import 'package:mosix/utils/desktop_folders.dart';
@@ -21,11 +22,15 @@ typedef _PickedFolder = ({
   bool isRemovable,
 });
 
-/// Asks for a music folder, adds it to the Library and scans it.
-Future<void> addLibraryFolder(BuildContext context, WidgetRef ref) async {
+/// Asks for a music folder, adds it to the Library and scans it. Gives the
+/// folder, or null when none was picked.
+Future<LocalLibrarySource?> addLibraryFolder(
+  BuildContext context,
+  WidgetRef ref,
+) async {
   final library = ref.read(localLibraryProvider.notifier);
   final folder = await _pick(context);
-  if (folder == null) return;
+  if (folder == null) return null;
   final source = await library.addSource(
     path: folder.path,
     displayName: folder.name,
@@ -34,6 +39,7 @@ Future<void> addLibraryFolder(BuildContext context, WidgetRef ref) async {
     isRemovable: folder.isRemovable,
   );
   await library.startSourceScan(source.id);
+  return source;
 }
 
 Future<_PickedFolder?> _pick(BuildContext context) async {

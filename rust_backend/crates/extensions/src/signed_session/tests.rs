@@ -114,7 +114,7 @@ impl Gateway {
                     .map_or(0, |n| n.parse().unwrap());
                 let mut body = vec![0; size];
                 stream.read_exact(&mut body).unwrap();
-                let predefined = if path == "/.well-known/mosix-device-catalog.json" {
+                let predefined = if path == "/.well-known/mornye-device-catalog.json" {
                     catalog.lock().unwrap().clone().map(|value| (200, value))
                 } else {
                     None
@@ -321,7 +321,7 @@ fn https_catalog_coalesces_loads_and_rechecks_authorization_after_expiry() {
     let requests = server.requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
     for request in requests.iter() {
-        assert_eq!(request.path, "/.well-known/mosix-device-catalog.json");
+        assert_eq!(request.path, "/.well-known/mornye-device-catalog.json");
         assert!(request.body.is_empty());
         assert!(
             !request
@@ -425,7 +425,7 @@ fn unsigned_claims_cannot_use_shared_state_or_trigger_a_gateway_operation() {
     assert!(!client.store.path().exists());
     let requests = gateway.requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].path, "/.well-known/mosix-device-catalog.json");
+    assert_eq!(requests[0].path, "/.well-known/mornye-device-catalog.json");
     config.shared_device_verification = false;
     assert!(
         !host
@@ -547,9 +547,9 @@ fn backend_routes_pending_auth_by_scope_and_legacy_packages_ignore_catalog_outag
     assert_eq!(legacy["ok"], true);
     let all = gateway.requests.lock().unwrap();
     assert_eq!(all.len(), 7);
-    assert_eq!(all[4].path, "/.well-known/mosix-device-catalog.json");
+    assert_eq!(all[4].path, "/.well-known/mornye-device-catalog.json");
     assert!(all[5].path.starts_with("/v2/bootstrap?"));
-    assert!(!all[5].headers.contains_key("x-mosix-device-proof"));
+    assert!(!all[5].headers.contains_key("x-mornye-device-proof"));
     assert_eq!(all[6].path, "/v2/item");
     drop(all);
     backend.shutdown();
@@ -618,7 +618,7 @@ fn device_catalog_install_upgrade_restart_and_script_replacement() {
     assert_eq!(all.len(), 7);
     let requests: Vec<_> = all.iter().filter(|r| r.path.starts_with("/v2/")).collect();
     assert_eq!(requests.len(), 4);
-    assert!(requests[0].headers.contains_key("x-mosix-device-proof"));
+    assert!(requests[0].headers.contains_key("x-mornye-device-proof"));
     assert!(
         requests[1..]
             .iter()
@@ -724,7 +724,7 @@ fn shared_challenge_and_isolated_sessions_survive_restart() {
     let requests = gateway.requests.lock().unwrap();
     assert_eq!(requests.len(), 5 + peers.len());
     let key = B64
-        .decode(&requests[0].headers["x-mosix-device-key"])
+        .decode(&requests[0].headers["x-mornye-device-key"])
         .unwrap();
     let verifier = signature::UnparsedPublicKey::new(&signature::ED25519, key);
     for (i, req) in requests.iter().enumerate() {
@@ -732,7 +732,7 @@ fn shared_challenge_and_isolated_sessions_survive_restart() {
             assert_eq!(req.path, "/v2/session/exchange");
             let data: Value = serde_json::from_str(&req.body).unwrap();
             let message =
-                format!("MOSIX-V2-DEVICE-V1\nexchange\nexample.a@1.0.0\n{id}\nextension\n{grant}");
+                format!("MORNYE-V2-DEVICE-V1\nexchange\nexample.a@1.0.0\n{id}\nextension\n{grant}");
             verifier
                 .verify(
                     message.as_bytes(),
@@ -740,24 +740,24 @@ fn shared_challenge_and_isolated_sessions_survive_restart() {
                 )
                 .unwrap();
         } else if (2..5).contains(&i) {
-            assert!(!req.headers.contains_key("x-mosix-device-receipt"));
+            assert!(!req.headers.contains_key("x-mornye-device-receipt"));
             assert_eq!(req.headers["x-sig-session"], "first");
         } else {
             let app = if i == 0 { "example.a" } else { peers[i - 5] };
             let h = &req.headers;
             let proof = if i == 0 { "" } else { &receipt };
             assert_eq!(
-                h.get("x-mosix-device-receipt").map_or("", String::as_str),
+                h.get("x-mornye-device-receipt").map_or("", String::as_str),
                 proof
             );
             let message = format!(
-                "MOSIX-V2-DEVICE-V1\nbootstrap\n{app}@1.0.0\n{id}\nextension\n{}\n{}\n{proof}",
-                h["x-mosix-device-time"], h["x-mosix-device-nonce"]
+                "MORNYE-V2-DEVICE-V1\nbootstrap\n{app}@1.0.0\n{id}\nextension\n{}\n{}\n{proof}",
+                h["x-mornye-device-time"], h["x-mornye-device-nonce"]
             );
             verifier
                 .verify(
                     message.as_bytes(),
-                    &B64.decode(&h["x-mosix-device-proof"]).unwrap(),
+                    &B64.decode(&h["x-mornye-device-proof"]).unwrap(),
                 )
                 .unwrap();
         }
@@ -893,15 +893,15 @@ fn gateway_keys_receipts_and_pending_owners_are_private_to_the_exact_scope() {
         second.load().unwrap().install_id
     );
     assert_eq!(
-        one.requests.lock().unwrap()[0].headers["x-mosix-device-receipt"],
+        one.requests.lock().unwrap()[0].headers["x-mornye-device-receipt"],
         receipt
     );
     let requests = two.requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].headers["x-mosix-device-receipt"], "");
+    assert_eq!(requests[0].headers["x-mornye-device-receipt"], "");
     assert_ne!(
-        requests[0].headers["x-mosix-device-key"],
-        one.requests.lock().unwrap()[0].headers["x-mosix-device-key"]
+        requests[0].headers["x-mornye-device-key"],
+        one.requests.lock().unwrap()[0].headers["x-mornye-device-key"]
     );
     let reopened = registry(dir.path(), 1);
     let again = two.client(&reopened, "example.a");
@@ -971,7 +971,11 @@ fn old_package_keeps_its_session_across_restart_and_opt_in_without_discovery() {
         assert!(requests[0].path.starts_with("/v2/bootstrap?"));
         assert_eq!(requests[1].path, "/v2/media");
         for req in requests.iter() {
-            assert!(!req.headers.keys().any(|k| k.starts_with("x-mosix-device-")));
+            assert!(
+                !req.headers
+                    .keys()
+                    .any(|k| k.starts_with("x-mornye-device-"))
+            );
         }
     }
 }
@@ -1022,7 +1026,7 @@ fn expired_receipt_and_unauthorized_gateway_decisions_do_not_loop() {
     assert_eq!(client.device_challenge().unwrap().extension_id, "other");
     let calls = gateway.requests.lock().unwrap();
     assert_eq!(calls.len(), 5);
-    assert_eq!(calls[4].headers["x-mosix-device-receipt"], proof);
+    assert_eq!(calls[4].headers["x-mornye-device-receipt"], proof);
 }
 
 #[test]
@@ -1111,8 +1115,8 @@ fn bootstrap_retry_signs_again_and_remembers_provider_specific_refresh() {
     let requests = gateway.requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
     assert_ne!(
-        requests[0].headers["x-mosix-device-nonce"],
-        requests[1].headers["x-mosix-device-nonce"]
+        requests[0].headers["x-mornye-device-nonce"],
+        requests[1].headers["x-mornye-device-nonce"]
     );
 }
 

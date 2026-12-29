@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn diagnostics_strip_device_credentials_and_account_data() {
-        let input = br#"X-Mosix-Device-Receipt: sample1 {"grant":"sample2","device_proof":"sample3","otp":"sample4","email":"sample5","ticket_id":"sample6"}"#;
+        let input = br#"X-Mornye-Device-Receipt: sample1 {"grant":"sample2","device_proof":"sample3","otp":"sample4","email":"sample5","ticket_id":"sample6"}"#;
         let safe = preview(input, usize::MAX);
         assert!(!safe.contains("sample"));
         assert_eq!(safe.matches("[REDACTED]").count(), 6);

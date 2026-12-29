@@ -533,12 +533,12 @@ impl SignedSessionClient {
         for (key, value) in extras {
             let key = key.to_ascii_lowercase();
             if (headers.contains_key(&key) && key != "content-type")
-                || key.starts_with("x-mosix-device-")
-                || key.starts_with("x-mosix-pow")
+                || key.starts_with("x-mornye-device-")
+                || key.starts_with("x-mornye-pow")
                 || super::pow::host_header(&key)
                 || matches!(
                     key.as_str(),
-                    "x-mosix-auth-intent" | "x-mosix-package-sha256"
+                    "x-mornye-auth-intent" | "x-mornye-package-sha256"
                 )
                 || matches!(
                     key.as_str(),

@@ -293,14 +293,6 @@ class _ExpressiveMenuAnchorState<T extends Object>
           : _removeMenu,
     );
     _entry = OverlayEntry(
-<<<<<<< HEAD
-      builder: (context) => themes.wrap(
-        MaterialExpressiveScope(
-          // A long menu gets its scrollbar from the app's scroll behavior on
-          // a computer: the popup draws none of its own.
-          child: popup,
-        ),
-=======
       builder: (context) => _menuOverlay(
         context,
         themes: themes,
@@ -314,7 +306,6 @@ class _ExpressiveMenuAnchorState<T extends Object>
             : popup,
         theme: popupTheme,
         closing: closing,
->>>>>>> theirs
       ),
     );
     overlay.insert(_entry!);
@@ -649,9 +640,6 @@ Future<T?> showAppMenuPopup<T extends Object>({
   );
   final origin = _menuOrigin(anchor, popupPosition, Directionality.of(context));
   entry = OverlayEntry(
-<<<<<<< HEAD
-    builder: (context) => themes.wrap(MaterialExpressiveScope(child: popup)),
-=======
     builder: (context) => _menuOverlay(
       context,
       themes: themes,
@@ -666,7 +654,6 @@ Future<T?> showAppMenuPopup<T extends Object>({
       theme: popupTheme,
       closing: closing,
     ),
->>>>>>> theirs
   );
   overlay.insert(entry);
   return result.future;

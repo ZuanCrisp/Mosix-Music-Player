@@ -982,18 +982,8 @@ void main() {
     testWidgets('a click marks a row, a double click or Enter plays', (
       tester,
     ) async {
-<<<<<<< HEAD
-      final playback = _Playback();
-      await pumpLibrary(tester, desktop: true, mosix: true, playback: playback);
-=======
       final playback = LibraryPlaybackRecorder();
-      await pumpLibrary(
-        tester,
-        desktop: true,
-        mosix: true,
-        playback: playback,
-      );
->>>>>>> theirs
+      await pumpLibrary(tester, desktop: true, mosix: true, playback: playback);
       final scheme = schemeOf(tester);
 
       await click(tester, find.text('Alpha'));
@@ -1271,9 +1261,7 @@ void main() {
       final cover = mosix
           ? find.text('Alpha')
           : find.byType(RestackCover).first;
-      final other = mosix
-          ? find.text('Bravo')
-          : find.byType(RestackCover).last;
+      final other = mosix ? find.text('Bravo') : find.byType(RestackCover).last;
       double width() =>
           (tester.getTopLeft(cover).dx - tester.getTopLeft(other).dx).abs();
       final before = width();
@@ -1544,18 +1532,10 @@ void main() {
                 filterMode: mode,
                 withPlaylistTracks: true,
               );
-<<<<<<< HEAD
-              // The playlist's row, and the song count where the page
-              // shows one. Mosix's table on a computer is songs alone: its
-              // collections lead All Playlists.
-              expect(
-                find.text('2 tracks'),
-=======
               // The playlist's row and the song count: Mosix's table on a
               // computer lists songs alone and has neither.
               expect(
                 find.text('2 songs'),
->>>>>>> theirs
                 desktop && mosix ? findsNothing : findsWidgets,
               );
               expect(find.text('Alpha'), findsOneWidget);
@@ -1568,7 +1548,6 @@ void main() {
     }
   }
 
-<<<<<<< HEAD
   testWidgets('switching from Mosix to Material keeps playlist songs visible', (
     tester,
   ) async {
@@ -1587,35 +1566,9 @@ void main() {
       withPlaylistTracks: true,
     );
     expect(find.byType(MosixLibraryScreen), findsNothing);
-    expect(find.text('2 tracks'), findsOneWidget);
+    expect(find.text('2 songs'), findsOneWidget);
     expect(find.text('Alpha'), findsOneWidget);
     expect(find.text('Bravo'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-=======
-  testWidgets(
-    'switching from Mosix to Material keeps playlist songs visible',
-    (tester) async {
-      await pumpLibrary(
-        tester,
-        desktop: false,
-        mosix: true,
-        root: true,
-        withPlaylistTracks: true,
-      );
-      expect(find.byType(MosixLibraryScreen), findsOneWidget);
-      await pumpLibrary(
-        tester,
-        desktop: false,
-        viewMode: 'grid',
-        withPlaylistTracks: true,
-      );
-      expect(find.byType(MosixLibraryScreen), findsNothing);
-      expect(find.text('2 songs'), findsOneWidget);
-      expect(find.text('Alpha'), findsOneWidget);
-      expect(find.text('Bravo'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
->>>>>>> theirs
 }

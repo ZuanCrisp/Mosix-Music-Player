@@ -5,11 +5,29 @@
     "keep_deleted": [
       "assets/readme/",
       "icon_macos.png",
-      "icon_monochrome_android.png"
+      "icon_monochrome_android.png",
+      "lib/screens/settings/donate_page.dart",
+      "lib/widgets/donate_icons.dart",
+      "test/donate_page_test.dart"
     ],
     "ours": [
       "README.md",
-      "apps.json"
+      "apps.json",
+      "logo.svg",
+      "assets/brand/",
+      "assets/images/logo*",
+      "assets/images/app_icon_holiday.png",
+      "android/app/src/main/res/mipmap*/ic_launcher*",
+      "android/app/src/main/res/drawable*/ic_launcher*",
+      "android/app/src/main/res/drawable*/*banner*",
+      "android/app/src/main/res/drawable/app_icon_holiday_*",
+      "android/app/src/main/res/drawable/opening_mark*",
+      "ios/Runner/Assets.xcassets/AppIcon*/*.png",
+      "ios/Runner/Assets.xcassets/LaunchImage.imageset/*.png",
+      "macos/Runner/Assets.xcassets/*Icon*/*.png",
+      "windows/runner/resources/*.ico",
+      "linux/packaging/icons/",
+      "lib/widgets/motion/brand_mark.dart"
     ]
   },
   "extension": {
@@ -23,12 +41,28 @@
       "scripts/build_unified_registry.py",
       "extensions/utilities.sflx",
       "*.spotiflac-ext",
-      "tests/*.py"
+      "tests/*.py",
+      "scripts/build_device_packages.py"
     ],
     "ours": [
       "registry.json",
       "extensions/*.sflx"
     ],
-    "after": "python3 scripts/build_packages.py"
+    "after": "python3 scripts/build_packages.py",
+    "hold": [
+      "sources/amazon/",
+      "sources/apple-music/",
+      "sources/beatport/",
+      "sources/deezer/",
+      "sources/qobuz-web/",
+      "sources/tidal-web/",
+      "tests/amazon*.test.cjs",
+      "tests/apple*.test.cjs",
+      "tests/beatport*.test.cjs",
+      "tests/deezer*.test.cjs",
+      "tests/qobuz*.test.cjs",
+      "tests/tidal*.test.cjs",
+      "tests/home_feed_data.test.cjs"
+    ]
   }
 }

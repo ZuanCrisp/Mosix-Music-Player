@@ -1610,28 +1610,17 @@ class AppSettings {
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     final settings = _$AppSettingsFromJson(json);
-<<<<<<< HEAD
-    if (!settings.lyricsProviders.contains('spotiflac_lyrics')) {
-      return settings;
-    }
-    return settings.copyWith(
-      lyricsProviders: {
-        for (final provider in settings.lyricsProviders)
-          provider == 'spotiflac_lyrics' ? 'mornye_lyrics' : provider,
-      }.toList(),
-=======
     final saved = settings.lyricsProviders;
     final providers = {
       for (final provider in saved)
         if (!_retiredLyricsProviders.contains(provider))
-          provider == 'spotiflac_lyrics' ? 'mosix_lyrics' : provider,
+          provider == 'spotiflac_lyrics' ? 'mornye_lyrics' : provider,
     }.toList();
     if (listEquals(saved, providers)) return settings;
     return settings.copyWith(
       lyricsProviders: providers.isEmpty
           ? const AppSettings().lyricsProviders
           : providers,
->>>>>>> theirs
     );
   }
   Map<String, dynamic> toJson() => {

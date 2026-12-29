@@ -141,9 +141,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-<<<<<<< HEAD
-  testWidgets('a Mosix computer can go pure black in the dark', (tester) async {
-=======
   Future<void> openTextAndMotion(
     WidgetTester tester,
     SharedPreferences prefs,
@@ -278,10 +275,7 @@ void main() {
     }, variant: TargetPlatformVariant.desktop());
   }
 
-  testWidgets('a Mosix computer can go pure black in the dark', (
-    tester,
-  ) async {
->>>>>>> theirs
+  testWidgets('a Mosix computer can go pure black in the dark', (tester) async {
     debugDesktopPlatformOverride = true;
     addTearDown(() => debugDesktopPlatformOverride = null);
     SharedPreferences.setMockInitialValues({
@@ -382,31 +376,6 @@ void main() {
 
   // The phone's caching of a sliding preview is Mosix's, tested below.
   for (final lowEnd in [false, true]) {
-<<<<<<< HEAD
-    testWidgets(
-      'the Material preview follows the device profile (low end $lowEnd)',
-      (tester) async {
-        await pushAppearance(tester, lowEnd: lowEnd);
-        final card = findAppIcon(Icons.play_circle_fill);
-        expect(card, findsOneWidget);
-        final preview = find.ancestor(
-          of: card,
-          matching: find.byType(SnapshotWidget),
-        );
-        if (lowEnd) {
-          final picture = tester.widget<SnapshotWidget>(preview).controller;
-          expect(picture.allowSnapshotting, isTrue);
-          await tester.pumpAndSettle();
-          expect(picture.allowSnapshotting, isFalse);
-        } else {
-          expect(preview, findsNothing);
-          await tester.pumpAndSettle();
-        }
-        expect(find.text('Mosix Theme').hitTestable(), findsOneWidget);
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.android),
-    );
-=======
     testWidgets('a TV keeps the Material preview (low end $lowEnd)', (
       tester,
     ) async {
@@ -421,9 +390,8 @@ void main() {
       );
       expect(preview, findsNothing);
       await tester.pumpAndSettle();
-      expect(find.text('Mosix').hitTestable(), findsOneWidget);
+      expect(find.text('Mosix Theme').hitTestable(), findsOneWidget);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
->>>>>>> theirs
   }
 
   testWidgets('the glass sample is cached only while Appearance slides', (

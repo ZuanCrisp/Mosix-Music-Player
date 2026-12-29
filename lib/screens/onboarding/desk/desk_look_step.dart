@@ -201,15 +201,7 @@ class DeskLookStep extends LookStep with DeskStep {
       ..translate(36, 59)
       ..scale(.34)
       ..translate(-50, -48)
-      ..drawPath(
-        WelcomeStep.mark,
-        Paint()
-          ..color = scheme.onPrimary
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 8
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      )
+      ..drawPath(WelcomeStep.mark, Paint()..color = scheme.onPrimary)
       ..restore();
     final places = [
       (Icons.home, l10n.navHome),

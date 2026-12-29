@@ -42,13 +42,8 @@ void main() {
     expect(await load(['lrclib', 'apple_music', 'genius'], 12), [
       'lrclib',
       'apple_music',
-<<<<<<< HEAD
       'mornye_lyrics',
-      'netease',
-=======
-      'mosix_lyrics',
       'genius',
->>>>>>> theirs
     ]);
   });
 

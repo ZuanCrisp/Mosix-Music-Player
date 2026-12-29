@@ -926,45 +926,20 @@ void main() {
         'android/app/src/main/res/drawable/opening_mark_playing.xml',
       ).readAsStringSync(),
     );
-    final drawing = XmlDocument.parse(
-      File(
-        'android/app/src/main/res/drawable/opening_mark.xml',
-      ).readAsStringSync(),
-    );
-    double length(String name) {
-      final path = drawing
-          .findAllElements('path')
-          .firstWhere((path) => path.getAttribute('android:name') == name)
-          .getAttribute('android:pathData')!;
-      final numbers = [
-        for (final match in RegExp(r'[\d.]+').allMatches(path))
-          double.parse(match[0]!),
-      ];
-      return numbers[3] - numbers[1];
-    }
-
     final targets = vector.findAllElements('target').toList();
-    expect(targets, hasLength(3));
+    expect(targets, hasLength(2));
     for (final target in targets) {
-      final name = target.getAttribute('android:name')!;
-      final keys = switch (name) {
+      final keys = switch (target.getAttribute('android:name')) {
         'left' => OpeningBeat.left,
-        'right' => OpeningBeat.right,
-        _ => OpeningBeat.stem,
+        _ => OpeningBeat.right,
       };
-      // The strokes are drawn ten units longer than they show at rest.
-      for (final values in target.findAllElements('propertyValuesHolder')) {
-        final end =
-            values.getAttribute('android:propertyName') == 'trimPathEnd';
-        final frames = values.findAllElements('keyframe').toList();
-        expect(frames, hasLength(keys.length));
-        for (final (index, (at, reach)) in keys.indexed) {
-          double read(String key) =>
-              double.parse(frames[index].getAttribute('android:$key')!);
-          expect(read('fraction'), closeTo(at / OpeningBeat.length, 1e-4));
-          final trim = (10 - reach) / length(name);
-          expect(read('value'), closeTo(end ? 1 - trim : trim, 1e-4));
-        }
+      final frames = target.findAllElements('keyframe').toList();
+      expect(frames, hasLength(keys.length));
+      for (final (index, (at, reach)) in keys.indexed) {
+        double read(String key) =>
+            double.parse(frames[index].getAttribute('android:$key')!);
+        expect(read('fraction'), closeTo(at / OpeningBeat.length, 1e-4));
+        expect(read('value'), closeTo(reach * OpeningBeat.legReach, 1e-4));
       }
     }
   });

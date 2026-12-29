@@ -660,42 +660,6 @@ void main() {
         )
         .color;
 
-<<<<<<< HEAD
-    Widget app(Widget home, {required bool mosix, Stream<MediaItem?>? items}) =>
-        ProviderScope(
-          overrides: [
-            currentMediaItemProvider.overrideWithBuild(
-              (ref, notifier) => items ?? Stream.value(track),
-            ),
-            playbackStateProvider.overrideWith(
-              (ref) => Stream.value(PlaybackState()),
-            ),
-            musicPlayerControllerProvider.overrideWithValue(_Controller()),
-            mosixLiquidGlassProvider.overrideWithValue(false),
-            backdropBlurEnabledProvider.overrideWithValue(false),
-            systemVolumeProvider.overrideWith((ref) => Stream.value(0.5)),
-            systemVolumeWriterProvider.overrideWithValue((value) async {}),
-            playerCollectionTrackProvider.overrideWith(
-              (ref, item) async => Track(
-                id: item.id,
-                name: item.title,
-                artistName: item.artist ?? '',
-                albumName: item.album ?? '',
-                duration: item.duration?.inSeconds ?? 0,
-                source: 'local',
-              ),
-            ),
-            libraryCollectionsProvider.overrideWith(_Collections.new),
-            playQueueProvider.overrideWith((ref) => Stream.value(const [])),
-          ],
-          child: MaterialApp(
-            theme: mosix
-                ? MosixTheme.build(Brightness.light)
-                : AppTheme.light(),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: home,
-=======
     Widget app(
       Widget home, {
       required bool mosix,
@@ -725,9 +689,18 @@ void main() {
             albumName: item.album ?? '',
             duration: item.duration?.inSeconds ?? 0,
             source: 'local',
->>>>>>> theirs
           ),
-        );
+        ),
+        libraryCollectionsProvider.overrideWith(_Collections.new),
+        playQueueProvider.overrideWith((ref) => Stream.value(const [])),
+      ],
+      child: MaterialApp(
+        theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: home,
+      ),
+    );
 
     testWidgets('the Material player bar takes the cover scheme', (
       tester,

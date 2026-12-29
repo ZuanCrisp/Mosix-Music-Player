@@ -269,6 +269,9 @@ class UpdateChecker {
   /// Installed versions this many stable releases (or more) behind must
   /// update before continuing to use the app.
 
+  /// Mosix never forces an update: no release is ever this far behind.
+  static const int forceUpdateThreshold = 1 << 30;
+
   static const String _desktopTagSuffix = '-desktop';
 
   /// The version a release tag names: `v5.4.5` and `v5.4.5-desktop` are 5.4.5.

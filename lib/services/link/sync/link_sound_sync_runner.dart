@@ -392,11 +392,6 @@ class LinkPreferenceSyncRunner extends Notifier<void> {
       if (carrier != null) (items, _) = await carrier.receive(reply, items);
       if (!current()) return;
       final applied = await sync.exchange(items);
-<<<<<<< HEAD
-      // An edit made since [mine] was read is recorded by this exchange, so
-      // the run its debounce starts would find nothing new to send.
-      if (applied.captured > 0) _pendingForce = true;
-=======
       if (!current()) return;
       // Don't echo a peer's own reply. If a different edit landed during
       // the request, only the version we actually sent was acknowledged.
@@ -405,7 +400,6 @@ class LinkPreferenceSyncRunner extends Notifier<void> {
               applied.revision == mine.revision + (applied.applied > 0 ? 1 : 0)
           ? applied.revision
           : mine.revision;
->>>>>>> theirs
       if (applied.applied > 0) {
         _log.i('Applied ${applied.applied} $label from the computer');
       }

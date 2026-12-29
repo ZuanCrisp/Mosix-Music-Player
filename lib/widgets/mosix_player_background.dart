@@ -296,24 +296,12 @@ class MosixControlsDim extends StatelessWidget {
           if (alpha <= 0) return const SizedBox.shrink();
           return DecoratedBox(
             decoration: BoxDecoration(
-<<<<<<< HEAD
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: [start, end],
-                colors: [
-                  Colors.black.withValues(alpha: 0),
-                  // 4.5:1 for white over a white frame mid-fade.
-                  Colors.black.withValues(alpha: mosixControlsDimAlpha * alpha),
-                ],
-=======
               gradient: mosixEasedGradient(
                 Colors.black.withValues(alpha: 0),
                 // 4.5:1 for white over a white frame behind the title.
                 Colors.black.withValues(alpha: mosixControlsDimAlpha * alpha),
                 start: start,
                 end: end,
->>>>>>> theirs
               ),
             ),
           );

@@ -7,19 +7,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mosix/l10n/l10n.dart';
 import 'package:mosix/theme/app_motion.dart';
 import 'package:mosix/utils/adaptive_layout.dart';
-import 'package:mosix/widgets/album_detail_header.dart'
-    show HeaderCircleButton;
+import 'package:mosix/widgets/album_detail_header.dart' show HeaderCircleButton;
 import 'package:mosix/widgets/app_choice_chip.dart' show AppChoiceChipGroup;
 import 'package:mosix/widgets/app_icon.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/desktop/compact_menu.dart' show CompactMenuPress;
-<<<<<<< HEAD
 import 'package:mosix/widgets/desktop/context_menu.dart' show ContextMenuAction;
-=======
-import 'package:mosix/widgets/desktop/context_menu.dart'
-    show ContextMenuAction;
 import 'package:mosix/widgets/desktop/desktop_top_row.dart';
->>>>>>> theirs
 import 'package:mosix/widgets/desktop/desktop_window.dart'
     show desktopWindowActive;
 import 'package:mosix/theme/mosix_theme.dart';

@@ -38,16 +38,11 @@ import 'package:mosix/widgets/batch_progress_dialog.dart';
 import 'package:mosix/widgets/app_slider.dart';
 import 'package:mosix/widgets/app_sliver_header.dart';
 import 'package:mosix/widgets/expressive_button.dart';
-<<<<<<< HEAD
-import 'package:mosix/widgets/album_detail_header.dart' show HeaderFilledButton;
-=======
 import 'package:mosix/widgets/expressive_pressable.dart';
 import 'package:mosix/widgets/holiday_snow.dart';
 import 'package:mosix/widgets/shelf_tile_ink.dart';
-import 'package:mosix/widgets/album_detail_header.dart'
-    show HeaderFilledButton;
+import 'package:mosix/widgets/album_detail_header.dart' show HeaderFilledButton;
 import 'package:mosix/widgets/album_gap_fill_sheet.dart';
->>>>>>> theirs
 import 'package:mosix/widgets/app_search_field.dart';
 import 'package:mosix/widgets/app_snack_bar.dart';
 import 'package:mosix/widgets/library_artist_picture.dart';
@@ -65,8 +60,7 @@ import 'package:mosix/widgets/genre_card.dart';
 import 'package:mosix/widgets/search_tools_row.dart';
 import 'package:mosix/widgets/soft_cover.dart';
 import 'package:mosix/widgets/up_next/song_face.dart' show songShapeOf;
-import 'package:mosix/screens/onboarding/onboarding_shapes.dart'
-    show SoftShape;
+import 'package:mosix/screens/onboarding/onboarding_shapes.dart' show SoftShape;
 import 'package:mosix/utils/genre_tags.dart';
 import 'package:mosix/utils/library_artist_name.dart';
 import 'package:mosix/widgets/library_selection_playback_actions.dart';
@@ -193,14 +187,9 @@ import 'package:mosix/widgets/desktop/desktop_push_button.dart';
 import 'package:mosix/widgets/desktop/desktop_selection.dart';
 import 'package:mosix/widgets/desktop/desktop_sheet_controls.dart'
     show DesktopSheetButtons;
-<<<<<<< HEAD
-import 'package:mosix/widgets/settings_form_choice.dart' show SettingsFormPopUp;
-=======
 import 'package:mosix/widgets/desktop/desktop_sidebar_playlist_menu.dart'
     show showDesktopPlaylistMenu;
-import 'package:mosix/widgets/settings_form_choice.dart'
-    show SettingsFormPopUp;
->>>>>>> theirs
+import 'package:mosix/widgets/settings_form_choice.dart' show SettingsFormPopUp;
 import 'package:mosix/widgets/desktop/desktop_table_columns.dart';
 import 'package:mosix/widgets/desktop/desktop_top_row.dart'
     show DesktopWindowButtonRoom;

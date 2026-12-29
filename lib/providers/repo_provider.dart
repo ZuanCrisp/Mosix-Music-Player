@@ -51,6 +51,7 @@ class RepoExtension {
   final String category;
   final List<String> tags;
   final String updatedAt;
+  final String? minAppVersion;
   final bool isInstalled;
   final String? installedVersion;
   final bool hasUpdate;
@@ -79,6 +80,7 @@ class RepoExtension {
     required this.category,
     this.tags = const [],
     required this.updatedAt,
+    this.minAppVersion,
     this.isInstalled = false,
     this.installedVersion,
     this.hasUpdate = false,
@@ -106,6 +108,7 @@ class RepoExtension {
       category: category,
       tags: tags,
       updatedAt: updatedAt,
+      minAppVersion: minAppVersion,
       isInstalled: isInstalled,
       installedVersion: installedVersion,
       hasUpdate: hasUpdate ?? this.hasUpdate,
@@ -136,6 +139,7 @@ class RepoExtension {
       category: json['category'] as String? ?? 'utility',
       tags: (json['tags'] as List<dynamic>?)?.cast<String>() ?? [],
       updatedAt: json['updated_at'] as String? ?? '',
+      minAppVersion: json['min_app_version'] as String?,
       isInstalled: json['is_installed'] as bool? ?? false,
       installedVersion: json['installed_version'] as String?,
       hasUpdate: json['has_update'] as bool? ?? false,
@@ -143,6 +147,10 @@ class RepoExtension {
       registryName: json['registry_name'] as String? ?? '',
     );
   }
+
+  /// Mosix extensions set no minimum app version, so none asks for a newer
+  /// app.
+  bool get requiresNewerApp => false;
 }
 
 /// One configured repository as the last catalog reported it.

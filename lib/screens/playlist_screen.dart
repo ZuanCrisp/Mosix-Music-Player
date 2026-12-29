@@ -6,6 +6,7 @@ import 'package:mosix/widgets/device_transfer_sheet.dart';
 import 'package:mosix/widgets/song_share_sheet.dart';
 import 'package:mosix/widgets/album_detail_header.dart';
 import 'package:mosix/widgets/header_toolbar_actions.dart';
+import 'package:mosix/widgets/catalog_playlist_sort.dart';
 import 'package:mosix/widgets/collection_find.dart';
 import 'package:mosix/widgets/collection_header_actions.dart';
 import 'package:mosix/widgets/collection_hero/collection_hero.dart';
@@ -38,13 +39,11 @@ import 'package:mosix/widgets/desktop/track_list_table.dart';
 import 'package:mosix/widgets/track_detail_actions.dart';
 import 'package:mosix/controllers/collapsing_header_scroll_mixin.dart';
 import 'package:mosix/widgets/error_card.dart';
-import 'package:mosix/widgets/app_bottom_sheet.dart';
 import 'package:mosix/widgets/collection_suggestions_section.dart';
 import 'package:mosix/widgets/downloadable_cover.dart';
 import 'package:mosix/theme/mosix_icons.dart';
 import 'package:mosix/theme/mosix_theme.dart';
 import 'package:mosix/widgets/mosix_artist_header.dart';
-import 'package:mosix/widgets/playlist_filter_field.dart';
 
 class PlaylistScreen extends ConsumerStatefulWidget implements WideContentPage {
   final String playlistName;
@@ -90,36 +89,29 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
   String? _resolvedPlaylistName;
   String? _resolvedCoverUrl;
   String? _resolvedHeaderVideoUrl;
-  String _sortMode = 'playlist';
-  String _filterQuery = '';
 
-  List<Track> get _tracks => _fetchedTracks ?? widget.tracks;
-  List<Track> get _displayTracks {
-    final query = _filterQuery.trim().toLowerCase();
-    final indexed = _tracks.indexed.where((entry) {
-      if (query.isEmpty) return true;
-      final track = entry.$2;
-      return track.name.toLowerCase().contains(query) ||
-          track.artistName.toLowerCase().contains(query) ||
-          track.albumName.toLowerCase().contains(query);
-    }).toList();
-    int compareText(String first, String second) =>
-        first.trim().toLowerCase().compareTo(second.trim().toLowerCase());
-    indexed.sort((a, b) {
-      final left = a.$2;
-      final right = b.$2;
-      final compared = switch (_sortMode) {
-        'title-asc' => compareText(left.name, right.name),
-        'title-desc' => compareText(right.name, left.name),
-        'artist-asc' => compareText(left.artistName, right.artistName),
-        'artist-desc' => compareText(right.artistName, left.artistName),
-        'album-asc' => compareText(left.albumName, right.albumName),
-        'album-desc' => compareText(right.albumName, left.albumName),
-        _ => a.$1.compareTo(b.$1),
-      };
-      return compared == 0 ? a.$1.compareTo(b.$1) : compared;
-    });
-    return indexed.map((entry) => entry.$2).toList(growable: false);
+  /// How the page lists the songs. Play, Download and the selection follow it.
+  CatalogPlaylistSort _sort = CatalogPlaylistSort.playlist;
+  List<Track>? _sortedFrom;
+  CatalogPlaylistSort? _sortedBy;
+  List<Track> _sorted = const [];
+
+  /// The songs in the page's sort, the same list until either changes.
+  List<Track> get _tracks {
+    final tracks = _fetchedTracks ?? widget.tracks;
+    if (!identical(tracks, _sortedFrom) || _sort != _sortedBy) {
+      _sortedFrom = tracks;
+      _sortedBy = _sort;
+      _sorted = sortCatalogPlaylist(tracks, _sort);
+    }
+    return _sorted;
+  }
+
+  void _setSort(CatalogPlaylistSort sort) {
+    if (!mounted || sort == _sort) return;
+    // The selection counts on the songs' places.
+    if (isSelectionMode) exitSelectionMode();
+    setState(() => _sort = sort);
   }
 
   String get _playlistName => _resolvedPlaylistName ?? widget.playlistName;
@@ -131,16 +123,8 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
   /// keyed by position as well as id (matching the album screen).
   String _trackSelectionId(Track track, int index) => '${track.id}#$index';
 
-<<<<<<< HEAD
-  List<Track> get _selectedTracks => [
-    for (var index = 0; index < _displayTracks.length; index++)
-      if (selectedIds.contains(_trackSelectionId(_displayTracks[index], index)))
-        _displayTracks[index],
-  ];
-=======
   List<Track> get _selectedTracks =>
       _selection.selectedInOrder(_tracks, selectedIds);
->>>>>>> theirs
 
   CollectionSelectionBarBuilder _selectionBarBuilder(
     BuildContext context,
@@ -345,12 +329,6 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
 
   Widget _buildPage(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-<<<<<<< HEAD
-    _selection.update(_displayTracks);
-    final ids = _selection.ids;
-    slideSelectIds = ids;
-    pruneSelection(_selection.validIds);
-=======
     _selection.update(_tracks);
     if (_find.update(
       _tracks,
@@ -361,7 +339,6 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
       if (isSelectionMode) pruneSelection(_find.keys);
     }
     final ids = slideSelectIds;
->>>>>>> theirs
     _activateDesktopRow = null;
 
     return PopScope(
@@ -553,6 +530,8 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
         ),
       ),
       appBarActions: [
+        if (isDesktopPlatform && _findable)
+          CatalogPlaylistSortButton(sort: _sort, onChanged: _setSort),
         if (isDesktopPlatform)
           HeaderToolbarActions(
             actions: (context, ref) => [
@@ -592,105 +571,21 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
                   find: _findable
                       ? collectionFindAction(context, _openFind)
                       : null,
-                  otherActions: () => [?onDesktop, ?_transferPlaylist()],
+                  otherActions: () => [
+                    if (_findable)
+                      catalogPlaylistSortAction(button, _sort, _setSort),
+                    ?onDesktop,
+                    ?_transferPlaylist(),
+                  ],
                 ),
               );
             },
           ),
       ],
-<<<<<<< HEAD
-      actions: CollectionHeaderActions(
-        tracks: _tracks,
-        onLoveAll: () => loveAllTracks(this.context, ref, _tracks),
-        downloadIcon: Icons.download_rounded,
-        tonalDownload: !plain,
-        onDownloadAll: () => confirmDownloadAllDialog(
-          context,
-          _tracks.length,
-          () => _downloadAll(context),
-        ),
-        addToPlaylistIcon: plain ? Icons.add : Icons.playlist_add,
-        onAddToPlaylist: () => showAddTracksToPlaylistSheet(
-          context,
-          ref,
-          _tracks,
-          playlistNamePrefill: widget.playlistName,
-          preserveOccurrences: true,
-        ),
-        trailing: _buildSortButton(context),
-      ),
-    );
-  }
-
-  Widget _buildSortButton(BuildContext context) => HeaderCircleButton(
-    icon: Icons.sort,
-    tooltip: context.l10n.playlistSortAndFilter,
-    onPressed: _tracks.length < 2 ? null : () => _showSortOptions(context),
-  );
-
-  Future<void> _showSortOptions(BuildContext context) async {
-    var temporaryFilter = _filterQuery;
-    final options = <(String, String)>[
-      ('playlist', context.l10n.playlistTrackOrder),
-      ('title-asc', context.l10n.searchSortTitleAZ),
-      ('title-desc', context.l10n.searchSortTitleZA),
-      ('artist-asc', context.l10n.searchSortArtistAZ),
-      ('artist-desc', context.l10n.searchSortArtistZA),
-      ('album-asc', context.l10n.libraryFilterSortAlbumAsc),
-      ('album-desc', context.l10n.libraryFilterSortAlbumDesc),
-    ];
-    await showAppBottomSheet<void>(
-      context: context,
-      title: context.l10n.playlistSortAndFilter,
-      builder: (sheetContext) => SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: PlaylistFilterField(
-                initialValue: temporaryFilter,
-                onChanged: (value) => temporaryFilter = value,
-              ),
-            ),
-            for (final (mode, label) in options)
-              ListTile(
-                title: Text(label),
-                trailing: _sortMode == mode ? const Icon(Icons.check) : null,
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  if (!mounted) return;
-                  exitSelectionMode();
-                  setState(() {
-                    _sortMode = mode;
-                    _filterQuery = temporaryFilter;
-                  });
-                },
-              ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () {
-                    Navigator.of(sheetContext).pop();
-                    if (!mounted) return;
-                    exitSelectionMode();
-                    setState(() => _filterQuery = temporaryFilter);
-                  },
-                  child: Text(context.l10n.libraryFilterApply),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-=======
       toolbarSearch: isDesktopPlatform && _findable
           ? CollectionFindField(find: _find, title: _playlistName)
           : null,
       actions: actions,
->>>>>>> theirs
     );
   }
 
@@ -736,10 +631,6 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
       );
     }
 
-<<<<<<< HEAD
-    final tracks = _displayTracks;
-    if (tracks.isEmpty) {
-=======
     if (_tracks.isEmpty && materialRefreshedLayout(context)) {
       return SliverToBoxAdapter(
         child: EmptyState(
@@ -749,7 +640,6 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
       );
     }
     if (_tracks.isEmpty) {
->>>>>>> theirs
       return SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.all(32),
@@ -763,6 +653,7 @@ class _PlaylistScreenState extends ConsumerState<PlaylistScreen>
       );
     }
 
+    final tracks = _tracks;
     final ids = _selection.ids;
     // Found songs play on through the whole list from their own place.
     final findRows = _find.rows;

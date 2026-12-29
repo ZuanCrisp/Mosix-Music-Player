@@ -70,16 +70,9 @@ void main() {
           ...linkHostOverrides(backend: backend, player: FakeLinkPlayer()),
         ],
         child: MaterialApp(
-<<<<<<< HEAD
           theme: mosix ? MosixTheme.build(Brightness.light) : AppTheme.light(),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-=======
-          theme: mosix
-              ? MosixTheme.build(Brightness.light)
-              : AppTheme.light(),
           locale: locale,
           localizationsDelegates: appLocalizationsDelegates,
->>>>>>> theirs
           supportedLocales: AppLocalizations.supportedLocales,
           // Pushed over a root page, as in the app, so a stray pop shows.
           initialRoute: pushed ? '/link' : '/',

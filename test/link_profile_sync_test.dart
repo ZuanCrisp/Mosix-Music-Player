@@ -157,15 +157,9 @@ const _timing = LinkSoundSyncSettings(
   messageDebounce: Duration(milliseconds: 10),
 );
 
-<<<<<<< HEAD
-Future<void> _eventually(bool Function() condition) async {
-  for (var attempt = 0; attempt < 1500; attempt++) {
-    if (condition()) return;
-=======
 Future<void> _eventually(FutureOr<bool> Function() condition) async {
   for (var attempt = 0; attempt < 300; attempt++) {
     if (await condition()) return;
->>>>>>> theirs
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
   fail('Timed out waiting for profile sync');

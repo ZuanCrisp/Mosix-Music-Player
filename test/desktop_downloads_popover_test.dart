@@ -91,9 +91,6 @@ void main() {
       expect(reads, 0);
     });
 
-<<<<<<< HEAD
-    testWidgets('the popover counts failed downloads ($mosix)', (tester) async {
-=======
     testWidgets('the ring fades in and out with the queue ($mosix)', (
       tester,
     ) async {
@@ -132,10 +129,7 @@ void main() {
       expect(ring, findsNothing);
     });
 
-    testWidgets('the popover counts failed downloads ($mosix)', (
-      tester,
-    ) async {
->>>>>>> theirs
+    testWidgets('the popover counts failed downloads ($mosix)', (tester) async {
       Future<void> pump(List<DownloadItem> items) => tester.pumpWidget(
         ProviderScope(
           overrides: [

@@ -15,7 +15,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BYTES: usize = 256 * 1024;
 const UNAVAILABLE: &str = "Extension verification unavailable. Try again shortly.";
 const DENIED: &str = "This extension version is not approved for shared verification.";
-const DISCOVERY: &str = "/.well-known/mosix-device-catalog.json";
+const DISCOVERY: &str = "/.well-known/mornye-device-catalog.json";
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Scope {

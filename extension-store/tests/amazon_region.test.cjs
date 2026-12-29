@@ -145,13 +145,10 @@ function preparedDownload(failure, resolvedMetadata) {
     assert.equal(asin, sourceTrack);
     return resolvedMetadata;
   };
-  // Exercise the real catalog request. Its track binding is now the
-  // ticket issued for that ASIN, not a third argument to callZarzMedia.
-  context.signedTicket = (_provider, type, id) => type + ':' + id;
-  context.signedJSON = (_method, _path, { asin, codec }, headers) => {
-    requests.push({ asin, codec, ticket: headers['X-Zarz-Ticket'] });
+  context.callZarzMedia = (asin, codec, operation) => {
+    requests.push({ asin, codec, operation });
     if (requests.length === 1) throw failure;
-    return { audio: { url: 'https://audio.example.test/song.flac', codec } };
+    return { streamUrl: 'https://audio.example.test/song.flac' };
   };
   context.file = { download: (_url, output) => ({ success: true, path: output }) };
   return {
@@ -194,7 +191,7 @@ for (const key of ['host_track', 'web_metadata']) {
     assert.equal(app.download(key).success, true);
     assert.deepEqual(app.requests.map(request => request.asin), [sourceTrack, resolvedTrack]);
     assert.deepEqual(app.requests.map(request => request.codec), ['flac', 'flac']);
-    assert.deepEqual(app.requests.map(request => request.ticket), ['track:' + sourceTrack, 'track:' + resolvedTrack]);
+    assert.notEqual(app.requests[0].operation, app.requests[1].operation);
     assert.equal(app.lookups(), 1);
   });
 }

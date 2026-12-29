@@ -1,6 +1,6 @@
 # Mosix: branding, ketergantungan, dan rencana kalau Mornye tutup
 
-Dokumen pemilik proyek. Kondisi per 22 Desember 2026, versi **5.5.5+183**.
+Dokumen pemilik proyek. Kondisi per 29 Desember 2026, versi **5.6.1+185**.
 
 Mosix adalah fork dari pemutar musik open source **Mornye** karya zarzet
 (`mornyeapp/Mornye` untuk aplikasi, `mornyeapp/Mornye-Extension` untuk store
@@ -26,13 +26,15 @@ repo upstream.
 ### Tampilan
 
 - Logo **M** perak (`logo.svg`, `assets/brand/logo/`) dan tulisan "Mosix".
-  Semua ikon platform dibuat oleh `scripts/generate_brand_assets.py`.
+  Semua ikon platform, pilihan ikon warna, ikon Natal (15–31 Desember) dan tanda
+  di layar pembuka dibuat oleh `scripts/generate_brand_assets.py`. Daftarnya ada di
+  `scripts/brand_images.json`; CI gagal kalau ada ikon yang bukan M.
 - Ikon notifikasi Android: M putih
   (`android/app/src/main/res/drawable/ic_notification_mosix.xml`).
 - Gaya tampilan **"Mosix Theme"**, default di Android.
 - **Player bar desktop** gaya Spotify, menempel penuh di bawah jendela
-  (`lib/widgets/desktop/desktop_player_bar.dart`). Saat merge upstream, bar ini
-  dipertahankan dan "capsule" milik upstream tidak dipakai.
+  (`lib/widgets/desktop/desktop_docked_bar.dart`). Jendela yang lebih sempit dari
+  860 px memakai "capsule" upstream karena bar penuh tidak muat.
 
 ### Windows
 
@@ -46,8 +48,14 @@ repo upstream.
 - **Tidak ada paksaan update.** Dialog update selalu bisa ditunda.
 - **Extension tidak punya syarat versi aplikasi minimum.**
 - **Tanpa menu donasi/Support Development** dan tanpa bagian Social/Telegram di About.
-- **Create playlist from folder**, filter lagu di playlist, dan musik pause saat aplikasi
+- **Create playlist from folder**, urutan lagu di playlist online (A–Z dan Z–A),
+  dan musik pause saat aplikasi
   lain memutar suara.
+- Filter lagu di playlist memakai **Find in this list** dari upstream (sejak 5.6.0),
+  yang mencari judul, artis dan album seperti filter Mosix dulu.
+- **Enam extension ditahan versinya** (Amazon, Apple Music, Beatport, Deezer, Qobuz,
+  Tidal): versi barunya memakai pengecekan server yang hanya menerima paket asli
+  upstream. Penjelasan ada di `scripts/upstream/README.md`, bagian `hold`.
 - **Discord** (lihat bagian 3) di **desktop dan Android**, tidak ditawarkan di iPhone.
 - **Backup** baru bernama `mosix_backup_`. Backup lama tetap bisa di-restore.
 - **Format extension:** hanya `.mosix-ext` dan `.sflx`. Store resmi Mosix memakai `.sflx`,
@@ -188,7 +196,8 @@ Ini juga bisa lewat tombol: Actions → **Upstream update** → Run workflow (ma
 tidak terjadwal) mengecek versi baru dan membuka pull
 request kalau ada versi baru (tanpa AI). PR-nya berbahasa Inggris: daftar perubahan,
 versi extension, hasil cek aturan Mosix, dan file yang bentrok. Lu tinggal review,
-Merge, lalu Release. Aturan branding juga dicek CI di setiap PR lewat
+Merge, lalu Release. Kalau ada yang bentrok atau aturan Mosix rusak, PR-nya dibuat
+sebagai **draft** (tidak ada tombol Merge), dan Release menolak membangun. Aturan branding juga dicek CI di setiap PR lewat
 `scripts/upstream/check_brand.py`.
 Hapus `.github/workflows/upstream.yml` untuk mematikannya.
 

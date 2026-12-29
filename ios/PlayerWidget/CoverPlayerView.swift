@@ -150,7 +150,7 @@ struct CoverPlayerView: View {
             CoverPlayerContent(entry: entry, family: family, size: bounds.size, bare: bare)
         }
         .containerBackground(for: .widget) { CoverPlayerBackground(entry: entry, family: family) }
-        .widgetURL(URL(string: "mosix://player"))
+        .widgetURL(URL(string: "mornye://player"))
     }
 }
 

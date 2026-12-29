@@ -1,24 +1,18 @@
 {
   "name": "amazon",
   "displayName": "Amazon Music",
-  "version": "2.3.28",
+  "version": "2.3.24",
   "description": "Amazon Music metadata & download provider for Mosix. Browse tracks, albums, artists, playlists from Amazon Music links and search. Downloads lossless and Dolby Atmos audio.",
   "type": [
     "metadata_provider",
     "download_provider"
   ],
-<<<<<<< HEAD
-=======
-  "minAppVersion": "5.6.0",
->>>>>>> theirs
   "requiredRuntimeFeatures": [
     "signedSession@1",
     "sessionGrant@1",
     "preparedContext@1"
   ],
   "signedSession": {
-    "sharedDeviceVerification": true,
-    "proofOfWork": true,
     "namespace": "zarz-v2",
     "baseUrl": "https://api.zarz.moe/v2",
     "appVersion": "amzn@2.3.12",
@@ -27,7 +21,6 @@
     "headerPrefix": "X-Zarz-",
     "timeWindowSeconds": 300,
     "endpoints": {
-      "tickets": "/tickets",
       "bootstrap": "/bootstrap",
       "challenge": "/challenge",
       "exchange": "/session/exchange",

@@ -65,10 +65,6 @@ String _paintFingerprint(WidgetTester tester) {
 /// under the status bar and the desktop search bar cleared the title bar.
 /// The Mosix phone and tablet values were re-recorded for the reference
 /// phone's 20pt margin, 44pt search field and higher tab title.
-<<<<<<< HEAD
-/// The Material values were re-recorded when Inter became the fallback for
-/// symbols missing from Google Sans Flex; nothing else changed.
-=======
 /// The Material phone, landscape and tablet values were re-recorded for the
 /// refreshed look's neutral surfaces, bold type, pills and plain result rows.
 /// The Mosix and desktop values, stale since their last recording, were
@@ -107,21 +103,10 @@ String _paintFingerprint(WidgetTester tester) {
 /// its scaffold, for the colours of an extension's page; the scaffold's own
 /// line is the only one that changed.
 
->>>>>>> theirs
 /// A narrow layout must paint exactly these.
 /// A deliberate change to
 /// the phone rows records new values; the failure prints the fingerprint.
 const _baseFingerprints = {
-<<<<<<< HEAD
-  'phone Material': '671f5007bd4e03d4a4a162e964d075f1e374ff82',
-  'phone Mosix': '77a774285bc7c74bf9f9e33f41f813ead652c542',
-  'landscape phone Material': '3031b0c93633aae0205175dda04e824058dc7837',
-  'landscape phone Mosix': '53fa75a06649e4ed64cf685c71e7f9a069acc988',
-  'portrait tablet Material': 'e815046fe5014a4d9fcd1a6d7b2f6120eafe6bdd',
-  'portrait tablet Mosix': 'c97a25b634fb5f5daee252f0b8a99f2e38712247',
-  'narrow desktop window Material': '6fa630e3cb61a1d6d732adab2302696b43e88efb',
-  'narrow desktop window Mosix': '4b1a2773fa57cf4ac5a420a3b3a922ef0cac45d0',
-=======
   'phone Material': '5801b547d1f3150788b82ae8b3af770d5d9e568f',
   'phone Mosix': 'be9583d2edb6278275ae1c1c59f817eccb297926',
   'landscape phone Material': 'a1bc6dbc2cc779488eec49e2dd7e5b7d327b64ab',
@@ -130,7 +115,6 @@ const _baseFingerprints = {
   'portrait tablet Mosix': 'f17543567aee71b5e957e55a4aeca3aa802c6779',
   'narrow desktop window Material': '9812b6a48818e4ef47325e01197f3b7270c75c71',
   'narrow desktop window Mosix': 'b0438fd3669f6db9f9cffd9a264c5c58285e5789',
->>>>>>> theirs
 };
 
 void main() {

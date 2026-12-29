@@ -96,12 +96,8 @@ void main() {
           ? find.byType(MosixSegmentedControl)
           : find.byKey(const ValueKey('radio-page-pills'));
       expect(switcher, findsOneWidget);
-<<<<<<< HEAD
-      expect(find.byType(mosix ? TabBar : MosixSegmentedControl), findsNothing);
-=======
       expect(find.byType(TabBar), findsNothing);
       if (!mosix) expect(find.byType(MosixSegmentedControl), findsNothing);
->>>>>>> theirs
       expect(find.text(l10n.navRadio), findsWidgets);
       expect(find.text('station 0'), findsOneWidget);
 

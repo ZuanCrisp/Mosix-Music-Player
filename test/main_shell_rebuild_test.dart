@@ -189,13 +189,7 @@ void main() {
         child: ValueListenableBuilder<bool>(
           valueListenable: mosixStyle,
           builder: (context, mosix, _) => MaterialApp.router(
-<<<<<<< HEAD
             theme: mosix ? MosixTheme.build(Brightness.dark) : AppTheme.dark(),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-=======
-            theme: mosix
-                ? MosixTheme.build(Brightness.dark)
-                : AppTheme.dark(),
             // The snow falls behind what the app's own lists scroll.
             scrollBehavior: today == null
                 ? null
@@ -205,7 +199,6 @@ void main() {
             localizationsDelegates: locale == null
                 ? AppLocalizations.localizationsDelegates
                 : appLocalizationsDelegates,
->>>>>>> theirs
             supportedLocales: AppLocalizations.supportedLocales,
             routerConfig: router,
             // A tablet's own 1.2 times the Interface size, as the app scales.
@@ -2026,11 +2019,7 @@ void main() {
       );
       await settle(tester);
       final probe = tester.element(find.byType(_ProbePage));
-<<<<<<< HEAD
-      final bar = find.byType(mosix ? MosixBottomBar : ExpressiveNavigationBar);
-=======
       final bar = find.byType(mosix ? MosixBottomBar : FloatingNavigationBar);
->>>>>>> theirs
       expect(bar, findsOneWidget);
       expect(find.byType(ExpressiveNavigationRail), findsNothing);
 
@@ -2384,9 +2373,7 @@ void main() {
     });
   }
 
-  testWidgets('a Mosix sheet from a tab page stays in the tab', (
-    tester,
-  ) async {
+  testWidgets('a Mosix sheet from a tab page stays in the tab', (tester) async {
     await pumpShell(tester, desktop: false, mosix: true);
     final tab = ShellNavigationService.homeTabNavigatorKey.currentState!;
     unawaited(

@@ -5,13 +5,7 @@ import 'package:mosix/models/library_database_models.dart';
 import 'package:mosix/services/link/features/link_save_offline.dart';
 import 'package:mosix/services/link/features/link_track_refs.dart';
 import 'package:mosix/services/link/link_client_api.dart';
-<<<<<<< HEAD
 import 'package:mosix/services/link/link_protocol.dart' show linkFileLyricsText;
-import 'package:mosix/services/metadata_cover_resources.dart';
-=======
-import 'package:mosix/services/link/link_protocol.dart'
-    show linkFileLyricsText;
->>>>>>> theirs
 import 'package:mosix/services/metadata_persistence_service.dart';
 import 'package:mosix/services/network_library_scanner.dart'
     show networkLibraryRow;

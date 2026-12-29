@@ -23,7 +23,7 @@ struct AccessoryPlayerView: View {
     var body: some View {
         content
             .containerBackground(for: .widget) { Color.clear }
-            .widgetURL(URL(string: "mosix://player"))
+            .widgetURL(URL(string: "mornye://player"))
     }
 
     @ViewBuilder private var content: some View {

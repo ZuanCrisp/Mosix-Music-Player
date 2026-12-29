@@ -40,7 +40,6 @@ import 'package:mosix/screens/listening_statistics_screen.dart';
 import 'package:mosix/screens/mosix_library_screen.dart';
 import 'package:mosix/screens/repo_tab.dart';
 import 'package:mosix/screens/queue_tab.dart';
-import 'package:mosix/screens/settings/donate_page.dart';
 import 'package:mosix/screens/settings/places/place_parts.dart'
     show settingsPartPage;
 import 'package:mosix/screens/settings/places/settings_place.dart';

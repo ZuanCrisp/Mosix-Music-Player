@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_brand  # noqa: E402
+import merge_upstream  # noqa: E402
 import pr_body  # noqa: E402
 from rebrand import rebrand_path, rebrand_text  # noqa: E402
 
@@ -79,6 +80,7 @@ class UpstreamTest(unittest.TestCase):
         self.assertIn("| Qobuz | new | 1.0 |", body)
         self.assertNotIn("Deezer", body)
         self.assertIn("No release is needed", body)
+        self.assertIn("## Kept back", body)
         self.assertIn("No conflicts", body)
 
     def test_app_pull_request_warns_and_fits(self):
@@ -94,16 +96,60 @@ class UpstreamTest(unittest.TestCase):
         self.assertIn("- `lib/a.dart`", body)
         self.assertIn("❌ No Telegram links", body)
         self.assertIn("- **Thing 399**: First.\n", body)
+        self.assertLess(body.index("lib/a.dart"), body.index("Thing 0"))
+
+    def test_endless_notes_never_hide_the_conflicts(self):
+        with tempfile.TemporaryDirectory() as new:
+            notes = "".join(f"- **Thing {i}**: {'Long ' * 60}\n" for i in range(900))
+            Path(new, "CHANGELOG.md").write_text(f"## [5.6.0] - x\n\n### Added\n\n{notes}")
+            summary = {"part": "app", "old_ref": "v5.5.5", "new_ref": "v5.6.0", "changed": 9,
+                       "conflicts": [f"lib/{i}.dart" for i in range(300)], "subjects": []}
+            _, body = pr_body.render(summary, {"No Telegram links": ["about.dart:1"]}, Path(new), Path(new))
+        self.assertLess(len(body), 65536)
+        self.assertIn("- `lib/0.dart`", body)
+        self.assertIn("- and 100 more", body)
+        self.assertIn("❌ No Telegram links", body)
+
+    def test_extensions_lose_their_minimum_app_version(self):
+        with tempfile.TemporaryDirectory() as tree:
+            for name, text in {
+                "middle/manifest.json": '{\n  "name": "a",\n  "minAppVersion": "5.6.0",\n  "type": []\n}\n',
+                "last/manifest.json": '{\n  "name": "a",\n  "minAppVersion": "5.6.0"\n}\n',
+                "line/manifest.json": '{"name":"a","minAppVersion":"5.6.0","type":[]}\n',
+            }.items():
+                path = Path(tree, name)
+                path.parent.mkdir()
+                path.write_text(text)
+            Path(tree, "a.test.cjs").write_text("assert.equal(manifest.minAppVersion, '5.6.0');\n")
+            merge_upstream.drop_min_app_version(tree)
+            for path in Path(tree).glob("*/manifest.json"):
+                self.assertNotIn("minAppVersion", json.loads(path.read_text()), path)
+            self.assertEqual(Path(tree, "a.test.cjs").read_text(),
+                             "assert.equal(manifest.minAppVersion, undefined);\n")
 
     def test_renaming(self):
         self.assertEqual(rebrand_text("Mornye com.zarz.mornye"), "Mosix com.zuancrisp.mosix")
+        self.assertEqual(rebrand_text("mornye://callback mornye_lyrics mornye_glass"),
+                         "mornye://callback mornye_lyrics mosix_glass")
+        for kept in ("x-mornye-device-key", "X-Mornye-Download-PoW", "MORNYE-V2-DEVICE-V1",
+                     "MORNYE-DEVICE-LINK-1", "/.well-known/mornye-device-catalog.json",
+                     "mornye-download-action-v1"):
+            self.assertEqual(rebrand_text(kept), kept)
+        self.assertEqual(rebrand_text("String callbackScheme = 'mornye',"), "String callbackScheme = 'mornye',")
         self.assertEqual(rebrand_path("kotlin/com/zarz/mornye/Main.kt"), "kotlin/com/zuancrisp/mosix/Main.kt")
 
     def test_brand_rules_notice_what_is_missing(self):
         with tempfile.TemporaryDirectory() as empty:
+            Path(empty, "scripts").mkdir()
+            Path(empty, "scripts/brand_images.json").write_text("{}")
+            icon = Path(empty, "ios/Runner/Assets.xcassets/AppIconNew.appiconset/AppIconNew.png")
+            icon.parent.mkdir(parents=True)
+            icon.write_bytes(b"upstream")
             results = check_brand.check(Path(empty))
         self.assertTrue(results["App ID is com.zuancrisp.mosix"])
         self.assertEqual(results["No unresolved conflicts"], [])
+        self.assertEqual(results["Every logo is the Mosix M"], [
+            "ios/Runner/Assets.xcassets/AppIconNew.appiconset/AppIconNew.png is not the Mosix logo"])
 
 
 if __name__ == "__main__":

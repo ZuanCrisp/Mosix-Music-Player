@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Launcher icon variants (AppIcons.kt): Deep Teal and Mist in other hues.
-     Keep in step with lib/models/app_icon.dart and the iOS AppIcon sets. -->
+<!-- Launcher icon variants (AppIcons.kt): the M in other hues.
+     Keep in step with lib/models/app_icon_variant.dart and the iOS AppIcon sets. -->
 <resources>
     <color name="app_icon_green_background">#304E33</color>
     <color name="app_icon_green_mark">#C8EBC8</color>
@@ -17,7 +17,7 @@
     <color name="app_icon_ink_background">#121616</color>
     <color name="app_icon_ink_mark">#BBEBEC</color>
     <color name="app_icon_white_background">#FFFFFF</color>
-    <color name="app_icon_white_mark">#1E4E4F</color>
+    <color name="app_icon_white_mark">#030304</color>
 
     <!-- Android 7 has no adaptive icons and never enables a variant; its
          aliases fall back to the brand icon. -->

@@ -82,21 +82,21 @@ void main() {
 
   test('search links accept one short text query decoded once', () {
     String? parse(String path) => DesktopDeepLinks.searchQuery(Uri.parse(path));
-    expect(parse('mosix://search?q=Artist%20Title'), 'Artist Title');
+    expect(parse('mornye://search?q=Artist%20Title'), 'Artist Title');
     expect(parse('MOSIX://search/?q=Bj%C3%B6rk+%26+C%2B%2B'), 'Björk & C++');
-    expect(parse('mosix://search?q=100%2525'), '100%25');
+    expect(parse('mornye://search?q=100%2525'), '100%25');
     for (final link in [
       'https://search?q=Artist',
-      'mosix://artist?q=Artist',
-      'mosix://search/anything?q=Artist',
-      'mosix://search?q=Artist#other',
-      'mosix://search?q=',
-      'mosix://search?q=%20',
-      'mosix://search?q=a&q=b',
-      'mosix://search?q=Artist&play=true',
-      'mosix://search?q=https%3A%2F%2Fexample.org',
-      'mosix://search?q=ab%00cd',
-      'mosix://search?q=${'a' * 513}',
+      'mornye://artist?q=Artist',
+      'mornye://search/anything?q=Artist',
+      'mornye://search?q=Artist#other',
+      'mornye://search?q=',
+      'mornye://search?q=%20',
+      'mornye://search?q=a&q=b',
+      'mornye://search?q=Artist&play=true',
+      'mornye://search?q=https%3A%2F%2Fexample.org',
+      'mornye://search?q=ab%00cd',
+      'mornye://search?q=${'a' * 513}',
     ]) {
       expect(parse(link), isNull, reason: link);
     }
@@ -116,7 +116,7 @@ void main() {
         ShellNavigationService.searchRequests.removeListener(receive);
         ShellNavigationService.unregisterTabSelectionHandler(owner);
       });
-      expect(await links.handle(Uri.parse('mosix://search?q=Cold')), isTrue);
+      expect(await links.handle(Uri.parse('mornye://search?q=Cold')), isTrue);
       expect(requests, isEmpty);
       ShellNavigationService.registerTabSelectionHandler(
         owner: owner,
@@ -131,12 +131,12 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(requests, ['Cold']);
-      await links.handle(Uri.parse('mosix://search?q=Warm+search'));
+      await links.handle(Uri.parse('mornye://search?q=Warm+search'));
       await tester.pump();
-      expect(await links.handle(Uri.parse('mosix://search?code=x')), isFalse);
+      expect(await links.handle(Uri.parse('mornye://search?code=x')), isFalse);
       if (!desktop) {
         expect(
-          await links.handle(Uri.parse('mosix://callback?code=x&state=y')),
+          await links.handle(Uri.parse('mornye://callback?code=x&state=y')),
           isFalse,
         );
       }

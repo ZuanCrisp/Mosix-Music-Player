@@ -18,7 +18,7 @@ fn discovery() -> Value {
 fn advertised() -> Reply {
     let mut catalog = inventory();
     let encoded = B64.encode(discovery().to_string());
-    catalog["fixture_headers"] = format!("X-Mosix-PoW-Discovery: {encoded}\r\n").into();
+    catalog["fixture_headers"] = format!("X-Mornye-PoW-Discovery: {encoded}\r\n").into();
     (200, catalog)
 }
 
@@ -69,23 +69,23 @@ fn with_receipt(gateway: &Gateway, dir: &Path) -> Arc<SignedSessionClient> {
 
 fn assert_opt_in(request: &Request, origin: &str, key: &[u8]) {
     let h = &request.headers;
-    assert_eq!(h["x-mosix-auth-intent"], "free");
-    assert_eq!(h["x-mosix-pow-opt-in"], "1");
-    assert_eq!(h["x-mosix-package-sha256"], hash("archive"));
+    assert_eq!(h["x-mornye-auth-intent"], "free");
+    assert_eq!(h["x-mornye-pow-opt-in"], "1");
+    assert_eq!(h["x-mornye-package-sha256"], hash("archive"));
     let proof = if request.method == "GET" {
-        h["x-mosix-device-proof"].clone()
+        h["x-mornye-device-proof"].clone()
     } else {
         let body: Value = serde_json::from_str(&request.body).unwrap();
         body["device_proof"].as_str().unwrap().to_owned()
     };
     let text = format!(
-        "MOSIX-V2-POW-OPT-1\n{origin}\n/v2\nexample\nfree\n{}\n{proof}",
+        "MORNYE-V2-POW-OPT-1\n{origin}\n/v2\nexample\nfree\n{}\n{proof}",
         hash("archive")
     );
     signature::UnparsedPublicKey::new(&signature::ED25519, key)
         .verify(
             text.as_bytes(),
-            &B64.decode(&h["x-mosix-pow-opt-signature"]).unwrap(),
+            &B64.decode(&h["x-mornye-pow-opt-signature"]).unwrap(),
         )
         .unwrap();
 }
@@ -99,7 +99,7 @@ fn assert_answer(client: &SignedSessionClient, request: &Request, origin: &str, 
     assert_eq!(h["x-sig-app-version"], "example@1.0.0");
     assert_eq!(h["x-sig-platform"], "extension");
     assert!(!h.contains_key("x-sig-ticket"));
-    assert!(!h.contains_key("x-mosix-device-receipt"));
+    assert!(!h.contains_key("x-mornye-device-receipt"));
     let body: Value = serde_json::from_str(&request.body).unwrap();
     let counter = body["counter"].as_u64().unwrap();
     assert!(counter < 262_144);
@@ -127,13 +127,13 @@ fn assert_answer(client: &SignedSessionClient, request: &Request, origin: &str, 
     .unwrap();
     assert_eq!(h["x-sig-signature"], expected["X-Sig-Signature"]);
     let text = format!(
-        "MOSIX-V2-POW-ANSWER-1\n{origin}\n/v2\nexample\ncurrent\n{}\n{timestamp}\n{nonce}\n{digest}",
+        "MORNYE-V2-POW-ANSWER-1\n{origin}\n/v2\nexample\ncurrent\n{}\n{timestamp}\n{nonce}\n{digest}",
         hash("archive")
     );
     signature::UnparsedPublicKey::new(&signature::ED25519, key)
         .verify(
             text.as_bytes(),
-            &B64.decode(&h["x-mosix-pow-answer-signature"]).unwrap(),
+            &B64.decode(&h["x-mornye-pow-answer-signature"]).unwrap(),
         )
         .unwrap();
 }
@@ -160,9 +160,9 @@ fn receipt_bootstrap_single_flight_and_lost_response_keep_the_same_answer() {
     assert_eq!(requests.len(), 4);
     let origin = gateway.url.trim_end_matches("/v2");
     let key = B64
-        .decode(&requests[1].headers["x-mosix-device-key"])
+        .decode(&requests[1].headers["x-mornye-device-key"])
         .unwrap();
-    assert_eq!(requests[1].headers["x-mosix-device-receipt"], receipt);
+    assert_eq!(requests[1].headers["x-mornye-device-receipt"], receipt);
     assert_opt_in(&requests[1], origin, &key);
     for answer in &requests[2..] {
         assert_answer(&client, answer, origin, &key);
@@ -171,7 +171,7 @@ fn receipt_bootstrap_single_flight_and_lost_response_keep_the_same_answer() {
     for header in [
         "x-sig-nonce",
         "x-sig-signature",
-        "x-mosix-pow-answer-signature",
+        "x-mornye-pow-answer-signature",
     ] {
         assert_ne!(requests[2].headers[header], requests[3].headers[header]);
     }
@@ -194,7 +194,7 @@ fn exchange_only_answers_after_grant_and_never_replays_after_restart() {
         let requests = gateway.requests.lock().unwrap();
         assert_eq!(requests.len(), 4);
         let key = B64
-            .decode(&requests[1].headers["x-mosix-device-key"])
+            .decode(&requests[1].headers["x-mornye-device-key"])
             .unwrap();
         assert_eq!(requests[2].path, "/v2/session/exchange");
         assert_opt_in(&requests[2], origin, &key);
@@ -227,12 +227,12 @@ fn only_a_supported_package_and_current_discovery_can_enable_work() {
                     .repeat(2)
                     .into();
             }
-            "invalid" => catalog.1["fixture_headers"] = "X-Mosix-PoW-Discovery: %bad\r\n".into(),
+            "invalid" => catalog.1["fixture_headers"] = "X-Mornye-PoW-Discovery: %bad\r\n".into(),
             "redirect_path" => {
                 let mut health = discovery();
                 health["pow_v2"]["answer_path"] = "https://example.invalid/answer".into();
                 catalog.1["fixture_headers"] = format!(
-                    "X-Mosix-PoW-Discovery: {}\r\n",
+                    "X-Mornye-PoW-Discovery: {}\r\n",
                     B64.encode(health.to_string())
                 )
                 .into();
@@ -262,9 +262,9 @@ fn only_a_supported_package_and_current_discovery_can_enable_work() {
                 !requests[1]
                     .headers
                     .keys()
-                    .any(|key| key.starts_with("x-mosix-pow")
-                        || key == "x-mosix-auth-intent"
-                        || key == "x-mosix-package-sha256"),
+                    .any(|key| key.starts_with("x-mornye-pow")
+                        || key == "x-mornye-auth-intent"
+                        || key == "x-mornye-package-sha256"),
                 "{scenario}"
             );
         }
@@ -399,14 +399,14 @@ fn session_routes_and_proof_headers_are_not_script_controls() {
     assert!(send(&client, "/PoW/answer/?query", "").is_err());
     assert!(send(&client, "/pow/download/answer", "").is_err());
     for header in [
-        "X-Mosix-Download-PoW-Answer-Signature",
-        "X-Mosix-Download-ID",
-        "x-mosix-download-signature",
-        "X-Mosix-Download-PoW-Opt-In",
-        "X-Mosix-PoW-Answer-Signature",
-        "x-mosix-package-sha256",
-        "X-Mosix-Auth-Intent",
-        "X-Mosix-PoW-Opt-In",
+        "X-Mornye-Download-PoW-Answer-Signature",
+        "X-Mornye-Download-ID",
+        "x-mornye-download-signature",
+        "X-Mornye-Download-PoW-Opt-In",
+        "X-Mornye-PoW-Answer-Signature",
+        "x-mornye-package-sha256",
+        "X-Mornye-Auth-Intent",
+        "X-Mornye-PoW-Opt-In",
     ] {
         let extras = BTreeMap::from([(header.to_owned(), "sample".into())]);
         assert!(
@@ -443,7 +443,7 @@ fn catalog_no_store_is_per_request_and_duplicate_versions_are_denied() {
 #[test]
 fn expiry_limits_and_duplicate_fields_fail_closed_without_a_network_request() {
     let policy = Policy::from_headers(&BTreeMap::from([(
-        "X-Mosix-PoW-Discovery".into(),
+        "X-Mornye-PoW-Discovery".into(),
         vec![B64.encode(discovery().to_string())],
     )]));
     let data = offer().1;
@@ -469,7 +469,7 @@ fn expiry_limits_and_duplicate_fields_fail_closed_without_a_network_request() {
     broken["pow_v2"]["max_bits"] = 17.into();
     assert!(
         Policy::from_headers(&BTreeMap::from([(
-            "x-mosix-pow-discovery".into(),
+            "x-mornye-pow-discovery".into(),
             vec![B64.encode(broken.to_string())]
         )]))
         .is_none()
@@ -515,14 +515,14 @@ fn gateway_interoperability_fixture() {
         let sample = &data[name];
         let headers = &sample["headers"];
         let proof = if name == "bootstrap" {
-            &headers["X-Mosix-Device-Proof"]
+            &headers["X-Mornye-Device-Proof"]
         } else {
             &sample["body"]["device_proof"]
         };
         verify(sample["device_message_utf8"].as_str().unwrap(), proof);
         verify(
             sample["opt_message_utf8"].as_str().unwrap(),
-            &headers["X-Mosix-PoW-Opt-Signature"],
+            &headers["X-Mornye-PoW-Opt-Signature"],
         );
     }
     for name in ["invalid_first", "valid", "retry", "different_after_success"] {
@@ -563,7 +563,7 @@ fn gateway_interoperability_fixture() {
             assert_eq!(headers[name.to_ascii_lowercase()], value);
         }
         let message = [
-            "MOSIX-V2-POW-ANSWER-1",
+            "MORNYE-V2-POW-ANSWER-1",
             text("origin"),
             text("base_path"),
             text("namespace"),
@@ -575,7 +575,7 @@ fn gateway_interoperability_fixture() {
         ]
         .join("\n");
         assert_eq!(case["answer_message_utf8"], message);
-        verify(&message, &headers["x-mosix-pow-answer-signature"]);
+        verify(&message, &headers["x-mornye-pow-answer-signature"]);
     }
 }
 
@@ -615,8 +615,8 @@ fn approved_versions_keep_distinct_permissions_and_refresh_cannot_offer_work() {
     finished(&client);
     let calls = gateway.requests.lock().unwrap();
     assert_eq!(calls.len(), 3);
-    assert_eq!(calls[1].headers["x-mosix-package-sha256"], hash("archive"));
+    assert_eq!(calls[1].headers["x-mornye-package-sha256"], hash("archive"));
     assert_eq!(calls[2].path, "/v2/session/refresh");
-    assert!(!calls[2].headers.contains_key("x-mosix-pow-opt-in"));
+    assert!(!calls[2].headers.contains_key("x-mornye-pow-opt-in"));
     assert_eq!(client.load().unwrap().session_id, "current");
 }

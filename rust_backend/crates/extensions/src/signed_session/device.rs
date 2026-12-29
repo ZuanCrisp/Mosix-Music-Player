@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use zeroize::{Zeroize, Zeroizing};
 
-const SCHEME: &str = "MOSIX-V2-DEVICE-V1";
+const SCHEME: &str = "MORNYE-V2-DEVICE-V1";
 
 #[derive(Default, Serialize, Deserialize)]
 struct Saved {
@@ -232,12 +232,12 @@ impl Device {
             &state.receipt,
         ]);
         Ok(BTreeMap::from([
-            ("x-mosix-device-key".into(), self.public_key()),
-            ("x-mosix-device-platform".into(), "extension".into()),
-            ("x-mosix-device-time".into(), time),
-            ("x-mosix-device-nonce".into(), nonce),
-            ("x-mosix-device-receipt".into(), state.receipt.clone()),
-            ("x-mosix-device-proof".into(), proof),
+            ("x-mornye-device-key".into(), self.public_key()),
+            ("x-mornye-device-platform".into(), "extension".into()),
+            ("x-mornye-device-time".into(), time),
+            ("x-mornye-device-nonce".into(), nonce),
+            ("x-mornye-device-receipt".into(), state.receipt.clone()),
+            ("x-mornye-device-proof".into(), proof),
         ]))
     }
 

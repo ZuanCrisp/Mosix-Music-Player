@@ -3,6 +3,7 @@
 
     python3 scripts/upstream/check_brand.py             # this checkout
     python3 scripts/upstream/check_brand.py --json FILE  # also write the results
+    python3 scripts/upstream/check_brand.py --online     # also ask the extension server
 
 An upstream merge can bring back something Mosix changed or removed without a
 conflict. CI runs this on every pull request; the rules are explained in
@@ -16,11 +17,14 @@ import json
 import os
 import re
 import sys
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CERTIFICATE = "F4:00:9D:B0:18:02:1C:BE:D8:A2:C0:CC:70:85:DE:43"
 DISCORD_ID = "808019919231909898"
+# Public list of the extension packages the verification server accepts.
+CATALOG = "https://api.zarz.moe/.well-known/mornye-device-catalog.json"
 
 # (rule, file, pattern, whether the pattern must be there)
 RULES = [
@@ -103,6 +107,42 @@ def logo_problems(root: Path) -> list[str]:
     return problems
 
 
+def original_extensions(root: Path) -> set[str]:
+    """Extensions Mosix passes on exactly as upstream published them."""
+    state = root / "scripts/upstream/upstream.json"
+    if not state.is_file():
+        return set()
+    paths = json.loads(state.read_text(encoding="utf-8")).get("extension", {}).get("original", [])
+    return {path.split("/")[1] for path in paths if path.startswith("sources/")}
+
+
+def unapproved(root: Path, catalog: dict) -> list[str]:
+    """Original packages that the server's public list does not name."""
+    listed = {(package["id"], package["version"], package["sha256"])
+              for scope in catalog["scopes"] for package in scope["packages"]}
+    registry = json.loads((root / "extension-store/registry.json").read_text(encoding="utf-8"))
+    entries = {entry["id"]: entry for entry in registry["extensions"]}
+    problems = []
+    for name in sorted(original_extensions(root)):
+        manifest = json.loads((root / "extension-store/sources" / name / "manifest.json").read_text(encoding="utf-8"))
+        entry = entries.get(manifest["name"])
+        if not entry:
+            problems.append(f"{name} is not in registry.json")
+        elif (entry["id"], entry["version"], entry["sha256"]) not in listed:
+            problems.append(f"{name} {entry['version']} is not approved by its server")
+    return problems
+
+
+def fetch_catalog() -> dict | None:
+    try:
+        request = urllib.request.Request(CATALOG, headers={"User-Agent": "Mosix"})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.load(response)
+    except (OSError, ValueError) as error:
+        print(f"note: the list of approved packages could not be read ({error})")
+        return None
+
+
 def check(root: Path = ROOT) -> dict[str, list[str]]:
     """The problems found for each rule; an empty list means it holds."""
     results: dict[str, list[str]] = {}
@@ -120,17 +160,21 @@ def check(root: Path = ROOT) -> dict[str, list[str]]:
             line = text.count("\n", 0, match.start()) + 1
             problems.append(f"{name}:{line} has `{match[0]}`")
 
+    originals = original_extensions(root)
     problems = results.setdefault("Extensions set no minimum app version", [])
     for manifest in sorted((root / "extension-store/sources").glob("*/manifest.json")):
-        if '"minAppVersion"' in manifest.read_text(encoding="utf-8"):
+        # The store decides what is offered; an original package keeps its text.
+        if manifest.parent.name not in originals and '"minAppVersion"' in manifest.read_text(encoding="utf-8"):
             problems.append(f"{manifest.relative_to(root)} sets one")
+    registry = root / "extension-store/registry.json"
+    if registry.is_file() and '"min_app_version"' in registry.read_text(encoding="utf-8"):
+        problems.append("extension-store/registry.json sets one")
 
-    # The server accepts these checks only from packages it has listed, and
-    # it lists the original ones, not those of Mosix.
-    problems = results.setdefault("Extensions can sign in with Mosix packages", [])
+    # The server accepts these checks only from the packages upstream published.
+    problems = results.setdefault("Extensions with a server check are the original packages", [])
     for manifest in sorted((root / "extension-store/sources").glob("*/manifest.json")):
-        if '"sharedDeviceVerification"' in manifest.read_text(encoding="utf-8"):
-            problems.append(f"{manifest.relative_to(root)} needs an approved package")
+        if manifest.parent.name not in originals and '"sharedDeviceVerification"' in manifest.read_text(encoding="utf-8"):
+            problems.append(f"{manifest.relative_to(root)} is not listed as original in upstream.json")
 
     results["Every logo is the Mosix M"] = logo_problems(root)
 
@@ -150,10 +194,16 @@ def check(root: Path = ROOT) -> dict[str, list[str]]:
 
 
 def main() -> int:
+    args = sys.argv[1:]
     results = check()
-    if len(sys.argv) == 3 and sys.argv[1] == "--json":
-        Path(sys.argv[2]).write_text(json.dumps(results), encoding="utf-8")
-    elif len(sys.argv) != 1:
+    if "--online" in args:
+        args.remove("--online")
+        catalog = fetch_catalog()
+        if catalog:
+            results["The server accepts the original packages"] = unapproved(ROOT, catalog)
+    if len(args) == 2 and args[0] == "--json":
+        Path(args[1]).write_text(json.dumps(results), encoding="utf-8")
+    elif args:
         sys.exit(__doc__)
     broken = 0
     for rule, problems in results.items():

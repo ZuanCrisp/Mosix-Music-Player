@@ -30,7 +30,12 @@ https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-st
 Spotify, Amazon, Apple Music, YouTube Music, SoundCloud, Tidal, Qobuz, Deezer, JioSaavn, Bugs Music,
 Melon, Genie, Beatport, and Jellyfin have reviewable source in `sources/<provider>/` and
 offline regression tests in `tests/`. Edit the source, bump its manifest
-version, and run:
+version, and run the commands below.
+
+Amazon, Apple Music, Beatport, Deezer, Qobuz and Tidal are the exception. Their
+server only accepts the packages upstream published, so their sources and
+`.sflx` files are passed on byte for byte. Do not edit them: the build script
+refuses a package that differs from its source, and only updates the registry.
 
 ```sh
 node --test tests/*.test.cjs
@@ -42,7 +47,7 @@ The tests use Node.js 22 or newer and mock provider responses; they do not
 contact music services. The Python 3 script creates reproducible `.sflx`
 archives and updates their versions and SHA-256 digests in `registry.json`.
 Pass provider directory names to rebuild a subset, for example
-`python3 scripts/build_packages.py amazon tidal-web`.
+`python3 scripts/build_packages.py spotify-web soundcloud`.
 
 Spotify, Amazon Music, Apple Music, Deezer, Qobuz, TIDAL and YouTube Music each
 offer **Prefer explicit versions** in their extension settings. It defaults to
@@ -61,7 +66,7 @@ above from the `extension-store/` folder. Keep `host_app_version.txt` aligned
 with `version` in the player's `pubspec.yaml`; it records the host release the
 packages were last checked against. Extension manifests and registry entries
 omit minimum app-version restrictions, and `scripts/build_packages.py` rejects
-them.
+them. The original packages keep the text they came with; Mosix ignores it.
 
 The Python runtime package and shared catalogs of the upstream project are not
 part of this store: `registry.json` stays JavaScript-only.

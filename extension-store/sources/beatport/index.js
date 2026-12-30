@@ -1,4 +1,4 @@
-/* Mosix Beatport extension. Provider credentials stay on the server. */
+/* Mornye Beatport extension. Provider credentials stay on the server. */
 (function () {
   "use strict";
   var PROVIDER = "beatport", resolved = {};
@@ -16,12 +16,12 @@
     error.needsVerification = !!verify;
     error.code = String(data.code || response.code || "");
     error.status = response.statusCode || response.status || 0;
-    error.retryAfterSeconds = Math.max(0, Number(data.retry_after_seconds || response.retryAfterSeconds || 0));
+    error.retryAfterSeconds = Math.max(0, Number(response.retryAfterSeconds || data.retry_after_seconds || data.retry_after || 0));
     error.retryable = !!(data.retryable || response.retryable);
     throw error;
   }
   function request(method, path, body, headers) {
-    if (typeof session === "undefined" || typeof session.signedFetch !== "function") throw new Error("Mosix 5.3.0 or newer is required");
+    if (typeof session === "undefined" || typeof session.signedFetch !== "function") throw new Error("Mornye 5.3.0 or newer is required");
     var r = session.signedFetch(method, path, body || null, headers || {});
     if (!r || r.error || r.needsVerification || r.statusCode !== 200) fail(r || {});
     return JSON.parse(r.body || "{}");
@@ -180,7 +180,7 @@
       var path = String(outputPath || ""); if (!path) throw new Error("Download destination required");
       var slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")), dot = path.lastIndexOf(".");
       path = (dot > slash ? path.slice(0, dot) : path) + ext;
-      var userAgent = typeof utils.appUserAgent === "function" ? utils.appUserAgent() : "Mosix/5.3.0";
+      var userAgent = typeof utils.appUserAgent === "function" ? utils.appUserAgent() : "Mornye/5.3.0";
       var transfer;
       for (var attempt = 0; attempt < 2; attempt++) {
         transfer = file.download(result.download_url, path, { headers: { "User-Agent": userAgent }, resume: true, persistentCheckpoint: true, trackItemBytes: true,
@@ -202,6 +202,7 @@
         actual_extension: ext, output_extension: ext, requires_container_conversion: false });
     } catch (e) {
       return { success: false, error_message: e.message, error_type: e.needsVerification ? "verification_required" :
+        e.status === 429 && e.code === "V2_BUSY" ? "server_busy" :
         e.status === 429 ? "rate_limited" : e.code === "QUALITY_UNAVAILABLE" ? "quality_unavailable" : e.retryable || e.status === 503 ? "api_error" : "runtime_error",
         retry_after_seconds: e.retryAfterSeconds || 0 };
     }

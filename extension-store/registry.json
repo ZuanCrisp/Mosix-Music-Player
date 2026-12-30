@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-12-29T00:00:00Z",
+  "updated_at": "2026-12-30T00:00:00Z",
   "extensions": [
     {
       "id": "spotify-web",
@@ -24,10 +24,10 @@
       "id": "amazon",
       "name": "amazon",
       "display_name": "Amazon Music",
-      "version": "2.3.24",
+      "version": "2.3.28",
       "description": "Amazon Music metadata and downloads with per-track Dolby Atmos tags when provided by Amazon, complete release metadata, original artwork, lossless audio, and AC-4.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/amzn.sflx",
-      "sha256": "60ff6c1dcfee049751d0f01b757497a1cbd492ca2fb0b032133e549d798f6c1d",
+      "sha256": "4e9cb902b84529b5b46e57ce0a4186220aea8acb4da8f8cd234d132e8f6b4e64",
       "category": "download",
       "tags": [
         "amazon",
@@ -37,16 +37,16 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-22T00:00:00Z"
+      "updated_at": "2026-12-30T00:00:00Z"
     },
     {
       "id": "apple-music",
       "name": "apple-music",
       "display_name": "Apple Music",
-      "version": "1.5.9",
+      "version": "1.5.12",
       "description": "Apple Music search, metadata and lyrics for Mosix, with lossless, Dolby and AAC downloads.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/apple-music.sflx",
-      "sha256": "82e921a527883d271ac37e3e88b8fabf4123b8a37ca35d4f131e19ac19bc1846",
+      "sha256": "38e17d14c4b14ad284976d03491482313affb7b03901cb000da61f7de27cc536",
       "category": "download",
       "tags": [
         "apple",
@@ -56,7 +56,7 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-22T00:00:00Z"
+      "updated_at": "2026-12-30T00:00:00Z"
     },
     {
       "id": "soundcloud",
@@ -101,10 +101,10 @@
       "id": "deezer",
       "name": "deezer",
       "display_name": "Deezer",
-      "version": "1.3.13",
+      "version": "1.3.15",
       "description": "Deezer metadata and lossless download provider with complete release, disc, barcode, credits, explicit, genre, rights, link, and high-resolution artwork metadata.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/deezer.sflx",
-      "sha256": "aef9ed62ba2c87f71800cd154282f726a1766412226e58ff56e1b56307725f29",
+      "sha256": "f0d41d0ce182f60053b22a1ff919133455c79d73d800a469790a7f67e9ab6c2a",
       "category": "download",
       "tags": [
         "deezer",
@@ -114,16 +114,16 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-22T00:00:00Z"
+      "updated_at": "2026-12-30T00:00:00Z"
     },
     {
       "id": "qobuz-web",
       "name": "qobuz-web",
       "display_name": "Qobuz",
-      "version": "1.2.31",
+      "version": "1.2.33",
       "description": "Qobuz metadata and download provider for Mosix with resilient album search and track recovery, complete release metadata, credits, multi-disc totals, and original artwork.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/qobuz-web.sflx",
-      "sha256": "5e91421debdec3f9495e3a2441dbed9fd488d7febc6a6bdf52d727cc2ce6bc6a",
+      "sha256": "c2ffd236d1789f8f053fbf1a0a3cc6f8dc517ed223b2ec1be37ccffc7d44da0d",
       "category": "download",
       "tags": [
         "qobuz",
@@ -133,16 +133,16 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-22T00:00:00Z"
+      "updated_at": "2026-12-30T00:00:00Z"
     },
     {
       "id": "tidal-web",
       "name": "tidal-web",
       "display_name": "Tidal",
-      "version": "1.2.23",
+      "version": "1.2.26",
       "description": "TIDAL metadata, search, and download provider for Mosix with complete release, credits, explicit, and disc metadata from TIDAL Web.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/tidal-web.sflx",
-      "sha256": "ba018dff0bb39b04509f6ffc50fd8db120dabdb11c713909e884d3a10f06b98f",
+      "sha256": "9722c792b5e2eb5f32a72db0ffcd83b3d96bab5877d1c6da1e9e1a7cbf61f3e2",
       "category": "download",
       "tags": [
         "tidal",
@@ -152,7 +152,7 @@
         "search"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-22T00:00:00Z"
+      "updated_at": "2026-12-30T00:00:00Z"
     },
     {
       "id": "bugs-music",
@@ -239,10 +239,10 @@
       "id": "beatport",
       "name": "beatport",
       "display_name": "Beatport",
-      "version": "1.0.2",
+      "version": "1.0.4",
       "description": "Beatport track, artist and release search, artist discographies, and original FLAC or AAC 256 kbps downloads.",
       "download_url": "https://raw.githubusercontent.com/ZuanCrisp/Mosix-Music-Player/main/extension-store/extensions/beatport.sflx",
-      "sha256": "d9aecaf9097cb83e321b2a13898a60baf08692d12a7d50a5e02849ea6fe66970",
+      "sha256": "dcf290d1679ae2c2000f8f987306965bc404c8e5d088c5f63389b944b26c4712",
       "category": "download",
       "tags": [
         "beatport",
@@ -251,7 +251,7 @@
         "metadata"
       ],
       "downloads": 0,
-      "updated_at": "2026-12-01T00:00:00Z"
+      "updated_at": "2026-12-30T00:00:00Z"
     },
     {
       "id": "jellyfin",

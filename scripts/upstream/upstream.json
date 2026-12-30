@@ -42,27 +42,34 @@
       "extensions/utilities.sflx",
       "*.spotiflac-ext",
       "tests/*.py",
-      "scripts/build_device_packages.py"
+      "scripts/build_device_packages.py",
+      "tests/fixtures/mosix-5.3.0/"
     ],
     "ours": [
       "registry.json",
       "extensions/*.sflx"
     ],
     "after": "python3 scripts/build_packages.py",
-    "hold": [
+    "original": [
       "sources/amazon/",
       "sources/apple-music/",
       "sources/beatport/",
       "sources/deezer/",
       "sources/qobuz-web/",
       "sources/tidal-web/",
+      "extensions/amzn.sflx",
+      "extensions/apple-music.sflx",
+      "extensions/beatport.sflx",
+      "extensions/deezer.sflx",
+      "extensions/qobuz-web.sflx",
+      "extensions/tidal-web.sflx",
       "tests/amazon*.test.cjs",
       "tests/apple*.test.cjs",
       "tests/beatport*.test.cjs",
       "tests/deezer*.test.cjs",
       "tests/qobuz*.test.cjs",
       "tests/tidal*.test.cjs",
-      "tests/home_feed_data.test.cjs"
+      "tests/fixtures/mornye-5.3.0/"
     ]
   }
 }

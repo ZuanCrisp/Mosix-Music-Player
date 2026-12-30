@@ -128,7 +128,11 @@ class Extension {
       displayName:
           json['display_name'] as String? ?? json['name'] as String? ?? '',
       version: json['version'] as String? ?? '0.0.0',
-      description: json['description'] as String? ?? '',
+      // Some packages are passed on exactly as upstream published them.
+      description: (json['description'] as String? ?? '').replaceAll(
+        'Mornye',
+        'Mosix',
+      ),
       enabled: json['enabled'] as bool? ?? false,
       status: json['status'] as String? ?? 'loaded',
       errorMessage: json['error_message'] as String?,

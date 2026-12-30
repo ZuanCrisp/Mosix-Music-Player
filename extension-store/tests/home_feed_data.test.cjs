@@ -23,6 +23,106 @@ function runtime(provider, globals) {
 // Values from the extension's context have other prototypes.
 const plain = value => JSON.parse(JSON.stringify(value));
 
+// ---------- Amazon ----------
+
+const listId = '00000000-0000-4000-8000-00000000000a';
+const widget = 'Web.TemplatesInterface.v1_0.Touch.WidgetsInterface.';
+const amazonSong = n => ({
+  primaryText: `Song ${n}`, secondaryText: 'Artist',
+  primaryLink: { deeplink: `/albums/B00000000${n}?trackAsin=B00000001${n}` },
+});
+const seeAll = kind => ({ primaryLink: { onItemSelected: [{ template: {
+  templateData: { deeplink: `/browse/${kind}/home/recommendation/${listId}` },
+} }] } });
+
+function amazon(answer) {
+  const calls = [];
+  const { extension } = runtime('amazon', { fetch(url, options) {
+    const { pathname, hostname } = new URL(url);
+    if (pathname === '/config.json') {
+      return { ok: true, status: 200, json: () => ({
+        deviceId: 'fixture', sessionId: 'fixture', csrf: { token: 'fixture', ts: '1', rnd: '2' },
+      }) };
+    }
+    const body = JSON.parse(options.body);
+    calls.push({ pathname, hostname, body, page: JSON.parse(body.headers)['x-amzn-page-url'] });
+    const data = answer(pathname, body);
+    return { ok: !!data, status: data ? 200 : 503, text: () => JSON.stringify(data) };
+  } });
+  return { extension, calls };
+}
+const amazonHome = () => ({ methods: [
+  { interface: widget + 'DescriptiveShovelerWidgetElement', header: 'Hot', items: [amazonSong(1)], seeMoreItem: seeAll('tracks') },
+  { interface: widget + 'VisualShovelerWidgetElement', header: 'Fresh', seeMoreItem: seeAll('music-items'),
+    items: [{ primaryText: 'List', primaryLink: { deeplink: '/playlists/B000000021' },
+      image: 'https://example.test/images/I/list-A+b._UX250_.jpg' }] },
+  { interface: widget + 'VisualShovelerWidgetElement', header: 'Other', seeMoreItem: seeAll('elsewhere'),
+    items: [{ primaryText: 'Album', primaryLink: { deeplink: '/albums/B000000022' },
+      image: 'https://example.test/images/I/album._UX250_.jpg' }] },
+] });
+
+test('Amazon marks its song chart and names the page behind each section', () => {
+  const { extension } = amazon(amazonHome);
+  const sections = plain(extension.getHomeFeed().sections);
+  const byTitle = Object.fromEntries(sections.map(section => [section.title, section]));
+  assert.equal(byTitle.Hot.layout, 'quick-picks');
+  assert.equal(byTitle.Hot.ranked, true);
+  assert.equal(byTitle.Hot.more, `tracks:${listId}`);
+  assert.equal(byTitle.Fresh.more, `music-items:${listId}`);
+  assert.ok(!('ranked' in byTitle.Fresh) && !('layout' in byTitle.Fresh));
+  assert.ok(!('more' in byTitle.Other));
+});
+
+test('Amazon sends screen sizes of pictures that are never saved with a file', () => {
+  const { extension } = amazon(amazonHome);
+  const covers = Object.fromEntries(plain(extension.getHomeFeed().sections)
+    .map(section => [section.title, section.items[0].cover_url]));
+  assert.equal(covers.Fresh, 'https://example.test/images/I/list-A+b._SL1000_.jpg');
+  assert.equal(covers.Other, 'https://example.test/images/I/album.jpg');
+});
+
+function amazonList(kind, next) {
+  return { methods: [{ template: { widgets: [{
+    interface: widget + kind, header: 'Hot', items: [amazonSong(1), amazonSong(2)],
+    onEndOfWidget: next ? [{ url: `https://elsewhere.example/api?next=${encodeURIComponent(JSON.stringify(next))}&x=1` }] : [],
+  }] } }] };
+}
+
+test('Amazon section page joins two requests, stays ranked and is cached', () => {
+  const { extension, calls } = amazon((_, body) => body.next
+    ? { methods: [{ items: [amazonSong(3)] }] }
+    : amazonList('DescriptiveListingWidgetElement', { offset: 20, nextToken: 'fixture' }));
+  const result = plain(extension.getHomeFeed({ section: `tracks:${listId}` }));
+  assert.equal(result.success, true);
+  assert.equal(result.sections.length, 1);
+  assert.equal(result.sections[0].ranked, true);
+  assert.deepEqual(result.sections[0].items.map(item => item.name), ['Song 1', 'Song 2', 'Song 3']);
+  extension.getHomeFeed({ section: `tracks:${listId}` });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(call => call.hostname === 'na.mesk.skill.music.a2z.com'));
+  assert.equal(calls[0].pathname, '/api/showCatalogTracks');
+  assert.equal(calls[0].page, `https://music.amazon.com/browse/tracks/home/recommendation/${listId}`);
+  assert.deepEqual(JSON.parse(calls[1].body.next), { offset: 20, nextToken: 'fixture' });
+  extension.initialize({ homeCountry: 'JP' });
+  extension.getHomeFeed({ section: `tracks:${listId}` });
+  assert.equal(calls.length, 4, 'another country has its own list');
+});
+
+test('Amazon keeps the first page of a list when the second one fails', () => {
+  const { extension } = amazon((_, body) => body.next
+    ? null : amazonList('VisualListingWidgetElement', { offset: 20 }));
+  const result = extension.getHomeFeed({ section: `music-items:${listId}` });
+  assert.equal(result.sections[0].items.length, 2);
+  assert.ok(!('ranked' in result.sections[0]));
+});
+
+test('Amazon reports an error dialog instead of an empty section', () => {
+  const { extension } = amazon(() => ({ methods: [{ template: { header: 'Service error' } }] }));
+  const result = plain(extension.getHomeFeed({ section: `albums:${listId}` }));
+  assert.equal(result.success, false);
+  assert.deepEqual(result.sections, []);
+});
+
 // ---------- Spotify ----------
 
 const sectionUri = 'spotify:section:0000000000000000000abc';
@@ -207,6 +307,7 @@ test('YouTube Music opens the album list and a mood, without music videos', () =
 // ---------- Ids that come back from storage ----------
 
 const badIds = {
+  amazon: ['', 'tracks', `tracks:${listId}/..`, `playlists:${listId}`, 'https://example.test/'],
   'spotify-web': ['', 'spotify:section:short', 'spotify:album:0000000000000000000abc', `${sectionUri}&x`],
   'ytmusic-spotiflac': ['', 'mood:', 'mood:../../browse', 'FEmusic_home', 'albums:1'],
 };

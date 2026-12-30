@@ -1,13 +1,14 @@
 {
   "name": "qobuz-web",
   "displayName": "Qobuz",
-  "version": "1.2.31",
-  "description": "Qobuz metadata and download provider for Mosix with resilient album search and track recovery, complete release metadata, credits, multi-disc totals, and original artwork.",
-  "homepage": "https://github.com/ZuanCrisp/Mosix-Music-Player",
+  "version": "1.2.33",
+  "description": "Qobuz metadata and download provider for Mornye with resilient album search and track recovery, complete release metadata, credits, multi-disc totals, and original artwork.",
+  "homepage": "https://github.com/zarzet/SpotiFLAC-Mobile",
   "type": [
     "metadata_provider",
     "download_provider"
   ],
+  "minAppVersion": "5.6.0",
   "skipMetadataEnrichment": true,
   "requiredRuntimeFeatures": [
     "signedSession@3",
@@ -16,6 +17,8 @@
     "deferredPreview@1"
   ],
   "signedSession": {
+    "sharedDeviceVerification": true,
+    "proofOfWork": true,
     "namespace": "zarz-v2",
     "baseUrl": "https://api.zarz.moe/v2",
     "appVersion": "qobuz-web@1.2.21",
@@ -24,6 +27,7 @@
     "headerPrefix": "X-Zarz-",
     "timeWindowSeconds": 300,
     "endpoints": {
+      "tickets": "/tickets",
       "bootstrap": "/bootstrap",
       "challenge": "/challenge",
       "exchange": "/session/exchange",

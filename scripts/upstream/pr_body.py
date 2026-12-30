@@ -132,13 +132,12 @@ def render(summary: dict, brand: dict[str, list[str]], old: Path, new: Path) -> 
     table = [] if app else extension_table(old, new)
     if table:
         head += ["", "## Extension versions", "", *table]
-    held = sorted(name.split("/")[1] for name in json.loads(STATE.read_text(encoding="utf-8"))[summary["part"]]
-                  .get("hold", []) if name.startswith("sources/"))
-    if held and not app:
-        head += ["", "## Kept back", "",
-                 "These extensions stay at the version Mosix has. Their newer versions use a server "
-                 "check that only accepts the original packages: " + ", ".join(f"`{name}`" for name in held) + ".",
-                 "The list is `hold` in `scripts/upstream/upstream.json`."]
+    originals = sorted(name.split("/")[1] for name in json.loads(STATE.read_text(encoding="utf-8"))[summary["part"]]
+                       .get("original", []) if name.startswith("sources/"))
+    if originals and not app:
+        head += ["", "## Original packages", "",
+                 "The server of these extensions only accepts the packages upstream published, so Mosix "
+                 "passes them on unchanged: " + ", ".join(f"`{name}`" for name in originals) + "."]
 
     # What decides about merging comes before the notes, which can be cut.
     if conflicts:

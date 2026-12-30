@@ -171,11 +171,14 @@ Hati-hati: perintah ini membuang **semua** perubahan yang belum di-commit.
   ada yang tertinggal (pernah terjadi pada Apple Music), ambil versi upstream
   utuh lalu terapkan lagi kustomisasi Mosix (homepage, deskripsi, tanpa
   `minAppVersion`, user agent `Mosix`).
-- `hold` di `upstream.json`: file yang tetap persis versi Mosix. Saat ini enam
-  extension yang login lewat server (Amazon, Apple Music, Beatport, Deezer,
-  Qobuz, Tidal). Versi barunya memakai `sharedDeviceVerification`: server hanya
-  menerima paket yang hash-nya ada di daftarnya, dan itu paket asli upstream,
-  bukan paket Mosix. Versi yang sekarang tidak memakai pengecekan itu. Hapus
-  dari `hold` hanya kalau paket Mosix sudah disetujui server.
+- `original` di `upstream.json`: file yang diambil **persis** dari upstream, tanpa
+  ganti nama. Isinya extension yang server-nya mengecek paket
+  (`sharedDeviceVerification` di manifest): Amazon, Apple Music, Beatport,
+  Deezer, Qobuz, Tidal. Server hanya menerima paket yang hash-nya ada di daftar
+  publiknya, dan itu paket asli upstream. Jangan mengubah satu huruf pun di
+  `sources/` atau `.sflx`-nya. Extension baru yang mulai memakai pengecekan ini
+  dimasukkan ke daftar secara otomatis oleh `merge_upstream.py`.
+- `check_brand.py --online` mencocokkan paket itu dengan daftar server. Workflow
+  Upstream update menjalankannya; kalau ada yang belum disetujui, PR-nya Draft.
 - `latest.py` mencari versi upstream terbaru yang belum masuk (tag stabil
   `vX.Y.Z` untuk aplikasi, commit terbaru `main` untuk store extension).

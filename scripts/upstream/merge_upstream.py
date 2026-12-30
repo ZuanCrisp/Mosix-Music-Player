@@ -107,6 +107,28 @@ def drop_min_app_version(tree: str) -> None:
                     handle.write(changed)
 
 
+def original_paths(tree: str, known: list[str]) -> list[str]:
+    """The "original" list, with extensions that newly need to be on it.
+
+    A manifest with sharedDeviceVerification means the server compares the
+    package with what upstream published."""
+    sources = os.path.join(tree, "sources")
+    paths = list(known)
+    if not os.path.isdir(sources):
+        return paths
+    with open(os.path.join(tree, "registry.json"), encoding="utf-8") as handle:
+        packages = {entry["id"]: entry["download_url"].rsplit("/", 1)[-1] for entry in json.load(handle)["extensions"]}
+    for name in sorted(os.listdir(sources)):
+        manifest = os.path.join(sources, name, "manifest.json")
+        if f"sources/{name}/" in paths or not os.path.isfile(manifest):
+            continue
+        with open(manifest, encoding="utf-8") as handle:
+            data = json.load(handle)
+        if (data.get("signedSession") or {}).get("sharedDeviceVerification") and data["name"] in packages:
+            paths += [f"sources/{name}/", f"extensions/{packages[data['name']]}", f"tests/{name.split('-')[0]}*.test.cjs"]
+    return paths
+
+
 def replace_tree(repository: str, source: str) -> None:
     for name in os.listdir(repository):
         if name != ".git":
@@ -205,7 +227,7 @@ def main() -> None:
         # Per-part rules from upstream.json (paths relative to the part):
         #   keep_deleted: files Mosix removed stay removed, even if upstream
         #                 changed them.
-        #   hold:         see below.
+        #   original:     see below.
         #   ours:         generated files keep the Mosix side when both sides
         #                 changed; the "after" command regenerates them from
         #                 the merged sources.
@@ -222,20 +244,24 @@ def main() -> None:
                      if path in ours_files and matches(path, config.get("ours", []))]
         for path in generated:
             run("git", "checkout", "-q", "--ours", "--", path, cwd=merge)
-        # "hold": files that stay exactly as Mosix has them. Upstream changes
-        # to them are left out until the entry is removed from upstream.json.
-        held = config.get("hold", [])
-        for path in sorted(files_under(trees["ours"]) | files_under(merge)):
-            if not matches(path, held):
+        # "original": files taken from upstream exactly as they are, without
+        # the new name. The server behind these extensions only accepts the
+        # packages upstream published, byte for byte.
+        published = os.path.join(work, "theirs-raw")
+        originals = []
+        if "original" in config:
+            originals = config["original"] = original_paths(published, config["original"])
+        for path in sorted(files_under(published) | files_under(merge)):
+            if not matches(path, originals):
                 continue
-            source, target = os.path.join(trees["ours"], path), os.path.join(merge, path)
+            source, target = os.path.join(published, path), os.path.join(merge, path)
             if os.path.lexists(target):
                 os.remove(target)
             if os.path.lexists(source):
                 os.makedirs(os.path.dirname(target), exist_ok=True)
                 shutil.copy2(source, target, follow_symlinks=False)
         conflicts = [path for path in conflicts
-                     if path not in generated and not matches(path, held) and os.path.lexists(os.path.join(merge, path))]
+                     if path not in generated and not matches(path, originals) and os.path.lexists(os.path.join(merge, path))]
 
         print("Writing the result into the checkout ...")
         destination = os.path.join(ROOT, prefix) if prefix else ROOT

@@ -31,7 +31,7 @@ test('search results carry deferred preview links without sample lookups', () =>
   c.searchTracksWithFallback = () => [track('101'), track('102', unplayable)];
   c.http = { get: () => assert.fail('a deferred preview must not be looked up during search') };
   for (const results of [c.customSearch('Signal', { filter: 'track' }), c.searchTracks('Signal', 2)]) {
-    assert.equal(results[0].preview_url, 'mosix-preview:qobuz-web/101');
+    assert.equal(results[0].preview_url, 'mornye-preview:qobuz-web/101');
     assert.equal(results[1].preview_url, undefined);
   }
 });

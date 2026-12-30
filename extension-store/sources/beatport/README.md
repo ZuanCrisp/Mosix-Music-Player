@@ -1,7 +1,7 @@
 # Beatport
 
-Imported from the supplied `mosix-beatport-1.0.0.zip` and updated to 1.0.2.
-Requires Mosix 5.3.0, signed session features and the existing Beatport V2
+Imported from the supplied `mornye-beatport-1.0.0.zip` and updated to 1.0.2.
+Requires Mornye 5.3.0, signed session features and the existing Beatport V2
 gateway at `api.zarz.moe`. Account credentials remain on that server.
 The signed identity stays `beatport@1.0.0` to retain its session scope.
 
@@ -28,8 +28,8 @@ python3 scripts/build_packages.py beatport
 python3 scripts/build_packages.py beatport --check
 ```
 
-The offline host fixture in `tests/fixtures/mosix-5.3.0/` came with the supplied
-archive. Its `prelude.js` and `provider.js` are from Mosix release commit
+The offline host fixture in `tests/fixtures/mornye-5.3.0/` came with the supplied
+archive. Its `prelude.js` and `provider.js` are from Mornye release commit
 `afee4332a257f1b6aeb288229eddf04ac0777b3c`. It verifies that released host's
 bridge and result schema without calling a live service. Worker sources and
 deployment configuration remain outside this extension repository.

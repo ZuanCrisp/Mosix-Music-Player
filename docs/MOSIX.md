@@ -53,9 +53,10 @@ repo upstream.
   lain memutar suara.
 - Filter lagu di playlist memakai **Find in this list** dari upstream (sejak 5.6.0),
   yang mencari judul, artis dan album seperti filter Mosix dulu.
-- **Enam extension ditahan versinya** (Amazon, Apple Music, Beatport, Deezer, Qobuz,
-  Tidal): versi barunya memakai pengecekan server yang hanya menerima paket asli
-  upstream. Penjelasan ada di `scripts/upstream/README.md`, bagian `hold`.
+- **Enam extension memakai paket asli upstream** (Amazon, Apple Music, Beatport,
+  Deezer, Qobuz, Tidal), tanpa diubah, karena server-nya hanya menerima paket itu.
+  Di layar tetap tertulis Mosix. Penjelasan ada di `scripts/upstream/README.md`,
+  bagian `original`.
 - **Discord** (lihat bagian 3) di **desktop dan Android**, tidak ditawarkan di iPhone.
 - **Backup** baru bernama `mosix_backup_`. Backup lama tetap bisa di-restore.
 - **Format extension:** hanya `.mosix-ext` dan `.sflx`. Store resmi Mosix memakai `.sflx`,

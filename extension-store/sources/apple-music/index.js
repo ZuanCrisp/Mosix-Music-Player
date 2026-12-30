@@ -1,5 +1,5 @@
 // ============================================
-// Apple Music Extension for Mosix
+// Apple Music Extension for Mornye
 // Version: 1.5.7
 //
 // Uses Apple Music's public catalog API (amp-api)
@@ -2821,12 +2821,26 @@ function newFeedArtwork(artwork, featured) {
     .replace("{c}", artwork.cropStyle || "sr").replace("{f}", "jpg");
 }
 
+function newFeedColor(artwork) {
+  var dictionary = artwork && (artwork.dictionary || artwork);
+  var color = String(dictionary && dictionary.bgColor || "");
+  return /^[0-9a-f]{6}$/i.test(color) ? "#" + color.toLowerCase() : "";
+}
+
+// Section headers link to a "room", the public page with the whole list.
+function newFeedRoom(titleLink) {
+  var destination = titleLink && titleLink.segue && titleLink.segue.destination;
+  var intent = destination && destination.intent;
+  if (!intent || intent.$kind !== "RoomPageIntent" || !/^\d{1,20}$/.test(intent.id)) return "";
+  return "room:" + intent.id;
+}
+
 function newFeedLinkText(links) {
   if (!Array.isArray(links)) return "";
   return links.map(function (link) { return link && link.title || ""; }).filter(Boolean).join(", ");
 }
 
-function parseNewFeed(html) {
+function parseNewFeed(html, isRoom) {
   // Read Apple's public page model once; no per-card catalog requests or user token.
   var match = /<script\b[^>]*\bid=["']serialized-server-data["'][^>]*>([\s\S]*?)<\/script>/i.exec(html);
   if (!match) throw new Error("Apple Music New page data is unavailable");
@@ -2842,7 +2856,7 @@ function parseNewFeed(html) {
     var featured = section.itemKind === "flowcaseLockup";
     var seen = Object.create(null);
     var items = [];
-    section.items.slice(0, 40).forEach(function (item) {
+    section.items.slice(0, isRoom ? 100 : 40).forEach(function (item) {
       if (!item || item.isDisabled) return;
       var descriptor = item.contentDescriptor ||
         (item.segue && item.segue.destination && item.segue.destination.contentDescriptor);
@@ -2856,7 +2870,7 @@ function parseNewFeed(html) {
       seen[type + ":" + id] = true;
       var uri = descriptor.url || "";
       var albumMatch = type === "track" && /\/album\/[^/?]+\/(\d+)/.exec(uri);
-      items.push({
+      var entry = {
         id: String(id), uri: uri, type: type, name: name,
         artists: item.subtitle || item.artistName || newFeedLinkText(item.subtitleLinks),
         cover_url: newFeedArtwork(item.coverArtwork || item.artwork, false),
@@ -2866,16 +2880,25 @@ function parseNewFeed(html) {
         description: item.description || "",
         album_id: albumMatch ? albumMatch[1] : "",
         provider_id: "apple-music"
-      });
+      };
+      // Heroes show the wide artwork, so they take its colour.
+      var color = newFeedColor(featured ? item.artwork || item.coverArtwork : item.coverArtwork || item.artwork);
+      if (color) entry.color = color;
+      items.push(entry);
     });
     if (!items.length) return;
-    var header = section.header && section.header.item;
-    sections.push({
+    var titleLink = section.header && section.header.item && section.header.item.titleLink;
+    var roomTitle = isRoom && page.data.header && page.data.header.title;
+    var songs = section.itemKind === "trackLockup";
+    var parsed = {
       uri: String(section.id || "new-" + sections.length),
-      title: header && header.titleLink && header.titleLink.title || (featured ? "New" : "Apple Music"),
-      layout: featured ? "featured" : "shelf",
+      title: titleLink && titleLink.title || roomTitle || (featured ? "New" : "Apple Music"),
+      layout: featured ? "featured" : songs ? "quick-picks" : "shelf",
       items: items
-    });
+    };
+    var room = newFeedRoom(titleLink);
+    if (room) parsed.more = room;
+    sections.push(parsed);
   });
   // Hero cards omit badges; reuse flags from matching album/song shelf entries.
   var explicitByItem = Object.create(null);
@@ -2894,14 +2917,21 @@ function parseNewFeed(html) {
   return { success: true, greeting: "", sections: sections };
 }
 
-function getHomeFeed() {
-  var key = scopedCacheKey("home", "new");
+function getHomeFeed(options) {
+  var sectionId = options && options.section;
+  var room = null;
+  if (sectionId !== undefined && sectionId !== null) {
+    room = /^room:(\d{1,20})$/.exec(String(sectionId));
+    if (!room) return { success: false, error: "Unknown Apple Music section", sections: [] };
+  }
+  var page = room ? "room/" + room[1] : "new";
+  var key = scopedCacheKey("home", page);
   var cached = cacheGet(key);
   if (cached) return cached;
   try {
     if (operationCancelled()) throw new Error("request cancelled");
     var storefront = /^[a-z]{2}$/i.test(state.storefront) ? state.storefront.toLowerCase() : "us";
-    var response = http.get("https://music.apple.com/" + storefront + "/new", {
+    var response = http.get("https://music.apple.com/" + storefront + "/" + page, {
       "User-Agent": utils.randomUserAgent(),
       "Accept": "text/html"
     });
@@ -2909,7 +2939,7 @@ function getHomeFeed() {
       throw new Error("Apple Music New request failed: " +
         (response && (response.error || "HTTP " + response.statusCode) || "no response"));
     }
-    return cacheSet(key, parseNewFeed(response.body), METADATA_CACHE_TTL_MS);
+    return cacheSet(key, parseNewFeed(response.body, !!room), METADATA_CACHE_TTL_MS);
   } catch (error) {
     return { success: false, error: String(error.message || error), sections: [] };
   }
@@ -2942,16 +2972,18 @@ function signedFailure(response) {
   error.needsVerification = !!verify;
   error.code = String(data.code || response.code || "");
   error.status = Number(response.statusCode || response.status || 0);
-  error.retryable = !!(data.retryable || response.retryable);
+  error.retryable = response.retryable === true || (response.retryable == null && data.retryable === true);
+  error.retryMode = String(response.retryMode || data.retry_mode || "");
+  error.retryHandled = response.retryHandled === true;
   error.retryAfterSeconds = Math.max(0, Number(
-    data.retry_after_seconds || response.retryAfterSeconds || 0
+    response.retryAfterSeconds || data.retry_after_seconds || data.retry_after || 0
   ));
   throw error;
 }
 
 function signedJSON(method, path, body, headers) {
   if (typeof session === "undefined" || !session || typeof session.signedFetch !== "function") {
-    throw new Error("Mosix 5.3.0 or newer is required");
+    throw new Error("Mornye 5.3.0 or newer is required");
   }
   var response = session.signedFetch(method, path, body || null, headers || {});
   if (!response || response.error || response.needsVerification || response.statusCode !== 200) {
@@ -3086,6 +3118,7 @@ function validAppleMediaURL(value) {
 }
 
 function waitForAppleJob(jobID, onProgress) {
+  var retries = 0;
   for (var attempt = 0; attempt < 400; attempt++) {
     if (operationCancelled()) throw new Error("request cancelled");
     if (appleResolutionRemainingMs() <= APPLE_REQUEST_RESERVE_MS) throw appleStillPreparing();
@@ -3093,10 +3126,15 @@ function waitForAppleJob(jobID, onProgress) {
     try {
       status = signedJSON("GET", "/dl/app/status/" + encodeURIComponent(jobID), null, {});
     } catch (e) {
-      // The gateway marks a brief upstream 5xx on status as safe to repeat.
-      if (!e.retryable || e.needsVerification) throw e;
+      // A failed status check does not mean the job was lost. Let the host
+      // finish its retries and never submit another job for a polling error.
+      e.keepJob = e.status !== 404 && e.status !== 410;
+      if (!e.retryable || e.needsVerification || e.retryHandled ||
+          e.retryMode !== "same_operation" || e.status < 500 || retries >= 2) throw e;
+      retries++;
       var wait = e.retryAfterSeconds > 0 ? e.retryAfterSeconds * 1000 : 2000;
-      wait = Math.max(APPLE_JOB_POLL_MS, Math.min(APPLE_JOB_POLL_MAX_MS, wait));
+      wait = Math.max(APPLE_JOB_POLL_MS, wait);
+      if (wait > APPLE_JOB_POLL_MAX_MS) throw e;
       if (appleResolutionRemainingMs() <= wait + APPLE_REQUEST_RESERVE_MS) throw appleStillPreparing();
       if (!cancellableSleep(wait)) throw new Error("request cancelled");
       continue;
@@ -3132,7 +3170,7 @@ function finishAppleJob(trackID, quality, jobID, onProgress) {
   try {
     completed = waitForAppleJob(jobID, onProgress);
   } catch (e) {
-    if (!e.needsVerification && !e.retryable && !appleCancelled(e)) {
+    if (!e.keepJob && !e.needsVerification && !e.retryable && !appleCancelled(e)) {
       rememberAppleJob(trackID, quality, "");
     }
     throw e;
@@ -3150,7 +3188,7 @@ function resumeAppleJob(trackID, quality, onProgress) {
   try {
     return finishAppleJob(trackID, quality, jobID, onProgress);
   } catch (e) {
-    if (e.needsVerification || e.retryable || appleCancelled(e)) throw e;
+    if (e.keepJob || e.needsVerification || e.retryable || appleCancelled(e)) throw e;
   }
   return null;
 }
@@ -3219,7 +3257,7 @@ function checkAvailability(isrc, title, artistName, options) {
 function transferAppleMedia(descriptor, path, quality, onProgress) {
   return file.download(descriptor.download_url, path, {
     headers: {
-      "User-Agent": typeof utils.appUserAgent === "function" ? utils.appUserAgent() : "Mosix/5.3.0"
+      "User-Agent": typeof utils.appUserAgent === "function" ? utils.appUserAgent() : "Mornye/5.3.0"
     },
     resume: !quality.lossless,
     persistentCheckpoint: !quality.lossless,
@@ -3283,7 +3321,7 @@ function appleErrorType(e) {
   if (e && e.needsVerification) return "verification_required";
   if (operationCancelled() || /cancel/i.test(String(e && e.message || e))) return "cancelled";
   if (code === "APPLE_STILL_PREPARING") return "network";
-  if (e && e.status === 429) return "rate_limit";
+  if (e && e.status === 429) return code === "V2_BUSY" ? "server_busy" : "rate_limited";
   if (code === "SUPPORTER_REQUIRED" || code === "APPLE_CODEC_UNAVAILABLE") return "quality_unavailable";
   if (e && (e.retryable || e.status === 503)) return "provider_unavailable";
   return "runtime_error";
@@ -3337,8 +3375,6 @@ function download(trackValue, qualityValue, outputPath, onProgress, options) {
     var type = appleErrorType(e);
     var retryAfter = Number(e && e.retryAfterSeconds || 0);
     var message = String(e && e.message || e);
-    // The queue reads the wait from the message.
-    if (type === "rate_limit" && retryAfter > 0) message += " (retry after " + retryAfter + " seconds)";
     return {
       success: false,
       error_message: message,

@@ -115,7 +115,7 @@ jobs:
           set -euo pipefail
           git add -u
           git commit -q -m "Update upstream $LABEL"
-          python3 scripts/upstream/check_brand.py --json "$RUNNER_TEMP/brand.json" || true
+          python3 scripts/upstream/check_brand.py --online --json "$RUNNER_TEMP/brand.json" || true
           state="$(python3 scripts/upstream/pr_body.py "$RUNNER_TEMP/summary.json" "$RUNNER_TEMP/brand.json" \
             "$RUNNER_TEMP/before" "$RUNNER_TEMP/title.txt" "$RUNNER_TEMP/body.md")"
           echo "state=$state" >> "$GITHUB_OUTPUT"

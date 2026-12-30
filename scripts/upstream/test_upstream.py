@@ -80,7 +80,7 @@ class UpstreamTest(unittest.TestCase):
         self.assertIn("| Qobuz | new | 1.0 |", body)
         self.assertNotIn("Deezer", body)
         self.assertIn("No release is needed", body)
-        self.assertIn("## Kept back", body)
+        self.assertIn("## Original packages", body)
         self.assertIn("No conflicts", body)
 
     def test_app_pull_request_warns_and_fits(self):
@@ -126,6 +126,40 @@ class UpstreamTest(unittest.TestCase):
                 self.assertNotIn("minAppVersion", json.loads(path.read_text()), path)
             self.assertEqual(Path(tree, "a.test.cjs").read_text(),
                              "assert.equal(manifest.minAppVersion, undefined);\n")
+
+    def extension(self, root, name, checked):
+        folder = Path(root, "sources", name)
+        folder.mkdir(parents=True)
+        Path(folder, "manifest.json").write_text(json.dumps(
+            {"name": name, "version": "1.0", "signedSession": {"sharedDeviceVerification": checked}}))
+
+    def test_extensions_with_a_server_check_stay_original(self):
+        with tempfile.TemporaryDirectory() as tree:
+            for name, checked in (("known-web", True), ("new-web", True), ("plain", False)):
+                self.extension(tree, name, checked)
+            Path(tree, "registry.json").write_text(json.dumps({"extensions": [
+                {"id": name, "download_url": f"https://example.test/{name}.sflx"}
+                for name in ("known-web", "new-web", "plain")]}))
+            self.assertEqual(
+                merge_upstream.original_paths(tree, ["sources/known-web/"]),
+                ["sources/known-web/", "sources/new-web/", "extensions/new-web.sflx", "tests/new*.test.cjs"])
+
+    def test_an_original_package_must_be_approved(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.extension(Path(root, "extension-store"), "tidal-web", True)
+            state = Path(root, "scripts/upstream/upstream.json")
+            state.parent.mkdir(parents=True)
+            Path(root, "scripts/brand_images.json").write_text("{}")
+            entry = {"id": "tidal-web", "version": "1.0", "sha256": "aa"}
+            Path(root, "extension-store/registry.json").write_text(json.dumps({"extensions": [entry]}))
+            state.write_text(json.dumps({"extension": {"original": []}}))
+            rule = "Extensions with a server check are the original packages"
+            self.assertTrue(check_brand.check(Path(root))[rule])
+            state.write_text(json.dumps({"extension": {"original": ["sources/tidal-web/"]}}))
+            self.assertEqual(check_brand.check(Path(root))[rule], [])
+            self.assertEqual(check_brand.unapproved(Path(root), {"scopes": [{"packages": [entry]}]}), [])
+            self.assertEqual(check_brand.unapproved(Path(root), {"scopes": [{"packages": [{**entry, "sha256": "bb"}]}]}),
+                             ["tidal-web 1.0 is not approved by its server"])
 
     def test_renaming(self):
         self.assertEqual(rebrand_text("Mornye com.zarz.mornye"), "Mosix com.zuancrisp.mosix")

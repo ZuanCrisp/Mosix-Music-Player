@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Build reproducible source-backed extensions and refresh registry digests."""
+"""Build reproducible source-backed extensions and refresh registry digests.
+
+The extensions listed as "original" in scripts/upstream/upstream.json are not
+built here. Their server only accepts the packages upstream published, so those
+files stay exactly as they are and only the registry follows them.
+"""
 
 import argparse
 import hashlib
@@ -12,6 +17,25 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = ROOT.parent / "scripts" / "upstream" / "upstream.json"
+
+
+def original_providers():
+    if not UPSTREAM.is_file():
+        return set()
+    paths = json.loads(UPSTREAM.read_text(encoding="utf-8"))["extension"].get("original", [])
+    return {path.split("/")[1] for path in paths if path.startswith("sources/")}
+
+
+def published_package(source, archive):
+    """The package as upstream published it, which must match its sources."""
+    data = archive.read_bytes()
+    with ZipFile(io.BytesIO(data)) as contents:
+        for name in ("manifest.json", "index.js"):
+            if contents.read(name) != (source / name).read_bytes():
+                raise ValueError(f"{archive.name} and sources/{source.name}/{name} differ. "
+                                 "Take both unchanged from upstream.")
+    return data
 
 
 def provider_script(source, manifest):
@@ -68,12 +92,13 @@ def main():
     stale = []
     # Validate every selected source before writing any artifacts.
     builds = []
+    originals = original_providers()
     for provider in dict.fromkeys(providers):
         if Path(provider).name != provider or provider in (".", ".."):
             parser.error(f"Invalid provider directory: {provider}")
         source = ROOT / "sources" / provider
         manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
-        if manifest.get("minAppVersion") not in (None, ""):
+        if provider not in originals and manifest.get("minAppVersion") not in (None, ""):
             parser.error(f"{provider} must not impose a minimum Mosix app version")
         matches = [entry for entry in registry["extensions"] if entry["id"] == manifest["name"]]
         if len(matches) != 1:
@@ -84,8 +109,14 @@ def main():
         filename = Path(urlparse(entry["download_url"]).path).name
         if not filename.endswith(".sflx"):
             parser.error(f"Expected .sflx download URL for {provider}")
-        script = provider_script(source, manifest)
-        builds.append((provider, manifest, entry, ROOT / "extensions" / filename, package(source, script), script))
+        destination = ROOT / "extensions" / filename
+        if provider in originals:
+            script = (source / "index.js").read_bytes()
+            data = published_package(source, destination)
+        else:
+            script = provider_script(source, manifest)
+            data = package(source, script)
+        builds.append((provider, manifest, entry, destination, data, script))
 
     for provider, manifest, entry, destination, data, script in builds:
         index = ROOT / "sources" / provider / "index.js"

@@ -24,8 +24,8 @@ function runtime(reply) {
 function result(q = 'lossless') { return { track: raw, requested_quality: q, fulfilled_quality: q, quality_changed: false, format: q === 'lossless' ? 'flac' : 'm4a',
  audio: { codec: q === 'lossless' ? 'flac' : 'aac', bit_depth: q === 'lossless' ? 16 : null, sample_rate: 44100 }, size: 100,
  download_url: 'https://api.zarz.moe/v2/media/btp/' + 'a'.repeat(48) + '?token=abc.def', expires_at: new Date(Date.now() + 3500000).toISOString() }; }
-test('manifest uses Mosix 5.3 signed sessions and host callback; no credentials or direct provider networking', () => {
- assert.equal(manifest.minAppVersion, undefined); assert.equal(manifest.signedSession.appVersion, 'beatport@1.0.0');
+test('manifest uses Mornye 5.3 signed sessions and host callback; no credentials or direct provider networking', () => {
+ assert.equal(manifest.minAppVersion, '5.6.0'); assert.equal(manifest.signedSession.appVersion, 'beatport@1.0.0');
  assert.equal(manifest.signedSession.callbackUrl, undefined); assert.deepEqual(manifest.qualityOptions.map(q => q.id), ['LOSSLESS', 'HIGH']);
  assert.ok(!manifest.permissions.network.includes('api.beatport.com')); assert.doesNotMatch(source, /Bearer |client_secret|access_token|refresh_token|@edugit/);
 });
@@ -110,7 +110,7 @@ for (const [label, q, ext] of [['LOSSLESS', 'lossless', '.flac'], ['HIGH', 'high
  assert.equal(a.success, true); assert.equal(a.actual_extension, ext); assert.equal(a.audio_codec, q === 'lossless' ? 'flac' : 'aac');
  assert.equal(r.calls[0].body.resource_hash, crypto.createHash('sha256').update('beatport:track:30759768').digest('hex'));
  assert.equal(r.calls[1].headers['X-Zarz-Ticket'], 'ticket'); assert.equal(r.calls[1].body.allow_fallback, false);
- assert.equal(r.downloads[0].opts.resume, true); assert.ok(r.downloads[0].dest.endsWith(ext)); assert.equal(r.downloads[0].opts.headers['User-Agent'], 'Mosix/5.3.0');
+ assert.equal(r.downloads[0].opts.resume, true); assert.ok(r.downloads[0].dest.endsWith(ext)); assert.equal(r.downloads[0].opts.headers['User-Agent'], 'Mornye/5.3.0');
  r.extension.download('30759768', label, '/tmp/test.flac', () => {}); assert.equal(r.calls.length, 2);
 });
 test('silent quality downgrade and foreign media origins fail before file transfer', () => {
@@ -189,20 +189,20 @@ test('matching without an ISRC requires both known durations', () => {
  assert.equal(r.extension.checkAvailability(raw.isrc, title, 'Beave').available, true);
 });
 
-test('Mosix 5.3.0 actual JavaScript host bridge and provider parsers preserve both download formats', () => {
+test('Mornye 5.3.0 actual JavaScript host bridge and provider parsers preserve both download formats', () => {
  for (const q of ['lossless', 'high']) {
   const calls = [], files = [];
   const host = { networkEnabled: true, sessionEnabled: true, filesEnabled: true,
    logOpaqueType: () => '', providerTrim: s => String(s || '').trim(), providerInteger: n => String(Math.trunc(n)),
-   appUserAgent: () => 'Mosix/5.3.0', sortKeys: keys => keys.sort(), quoteJSON: JSON.stringify, providerAudioTraits: () => [], sha256: s => crypto.createHash('sha256').update(s).digest('hex'),
+   appUserAgent: () => 'Mornye/5.3.0', sortKeys: keys => keys.sort(), quoteJSON: JSON.stringify, providerAudioTraits: () => [], sha256: s => crypto.createHash('sha256').update(s).digest('hex'),
    sessionCall(method, args) { const [verb, route, body] = JSON.parse(args); calls.push({ method, verb, route, body });
     return JSON.stringify({ statusCode: 200, body: JSON.stringify(route === '/tickets' ? { ticket_id: 'ticket' } : result(q)) }); },
    downloadCall(url, dest) { files.push(dest); return JSON.stringify({ success: true, path: dest }); },
    fileCall() { return { success: true, size: 100 }; }
   };
   const c = vm.createContext({});
-  const prelude = vm.runInContext(fs.readFileSync(path.join(root, 'tests/fixtures/mosix-5.3.0/prelude.js'), 'utf8'), c)(host);
-  const provider = vm.runInContext(fs.readFileSync(path.join(root, 'tests/fixtures/mosix-5.3.0/provider.js'), 'utf8'), c)(host, prelude.providerHelpers);
+  const prelude = vm.runInContext(fs.readFileSync(path.join(root, 'tests/fixtures/mornye-5.3.0/prelude.js'), 'utf8'), c)(host);
+  const provider = vm.runInContext(fs.readFileSync(path.join(root, 'tests/fixtures/mornye-5.3.0/provider.js'), 'utf8'), c)(host, prelude.providerHelpers);
   vm.runInContext(source, c);
   const value = prelude.getExtension().download('30759768', q === 'lossless' ? 'LOSSLESS' : 'HIGH', '/tmp/Track.flac');
   assert.equal(value.success, true, JSON.stringify(value));

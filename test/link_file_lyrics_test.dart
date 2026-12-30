@@ -124,7 +124,7 @@ void main() {
   });
 
   test(
-    'concurrent lyric reads are bounded and disposal drops late replies',
+    'concurrent lyric reads are bounded and answered after disposal',
     () async {
       final path = '${directory.path}/song.flac';
       File(path).writeAsStringSync('audio');
@@ -156,7 +156,11 @@ void main() {
         read.complete('late');
       }
       await pumpEventQueue();
-      expect(client.sent, hasLength(1));
+      // The computer still waits for what it asked before.
+      expect(client.sent.skip(1).map((reply) => reply['lyrics']), [
+        'late',
+        'late',
+      ]);
     },
   );
 }

@@ -15,9 +15,8 @@ the project.
 - Never commit credentials, signing files, downloaded media, or generated build
   artifacts.
 
-Translations are managed through the
-[Mosix Crowdin project](@@KEEP_CROWDIN_MOSIX@@).
-The English source strings live in `lib/l10n/arb/app_en.arb`.
+Translations live in `lib/l10n/arb/`, one file per language. The English source
+strings are in `lib/l10n/arb/app_en.arb`.
 
 ## Toolchain
 
@@ -38,8 +37,8 @@ exact Flutter version declared in `.fvmrc` and replace `fvm flutter` with
 1. Fork and clone the repository:
 
    ```bash
-   git clone https://github.com/YOUR_USERNAME/Mosix.git
-   cd Mosix
+   git clone https://github.com/YOUR_USERNAME/Mosix-Music-Player.git
+   cd Mosix-Music-Player
    git remote add upstream https://github.com/ZuanCrisp/Mosix-Music-Player.git
    ```
 

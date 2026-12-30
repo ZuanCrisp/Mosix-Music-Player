@@ -838,7 +838,8 @@ fn a_relay_pairs_with_neither_side() {
 #[test]
 fn a_replayed_or_late_finish_fails() {
     let fixture = Fixture::with(Tuning {
-        pair_session_ttl: Duration::from_millis(100),
+        // Long enough for a slow machine to finish the second pairing.
+        pair_session_ttl: Duration::from_secs(1),
         ..test_tuning()
     });
     let pin = fixture.begin_pairing();
@@ -847,7 +848,7 @@ fn a_replayed_or_late_finish_fails() {
 
     let late = Phone::start(&pin, "phone-1", server_id, fingerprint);
     let started = fixture.start_pairing(&late, "phone-1").json();
-    std::thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(Duration::from_millis(1200));
     let response = fixture.finish_pairing(&late, &started);
     assert_eq!(response.status, 403);
     assert_eq!(response.json(), json!({"error": "session_expired"}));

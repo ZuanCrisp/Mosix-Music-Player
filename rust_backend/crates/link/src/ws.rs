@@ -314,6 +314,7 @@ where
     let (sender, mut outgoing) = mpsc::channel(MAX_OUTGOING);
     let pending_bytes = Arc::new(AtomicUsize::new(0));
     let (closing, mut closed) = watch::channel(None);
+    let ended = closed.clone();
     let id = state.clients.insert(
         info,
         sender,
@@ -362,7 +363,9 @@ where
                                 return None;
                             }
                         }
-                        None => return None,
+                        // Closing a client drops its queue as well. When that is
+                        // seen first, the reason is already here.
+                        None => return *ended.borrow(),
                     },
                     message = socket.next() => match message {
                         Some(Ok(message)) => {

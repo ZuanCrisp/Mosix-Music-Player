@@ -1,0 +1,41 @@
+# GitHub sometimes has no free macOS machine and cancels a job before it starts.
+# The desktop release needs every platform, so it would never appear. This
+# starts such jobs again, at most three times. A job that ran and failed is
+# left alone. It only follows runs that somebody started; it has no schedule.
+
+name: Retry jobs without a machine
+
+on:
+  workflow_run:
+    workflows: [Release, CI, Desktop]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    name: Retry
+    runs-on: ubuntu-latest
+    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 4 }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Start the jobs again that never got a machine
+        run: |
+          set -euo pipefail
+          waiting=0
+          for job in $(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0) | .id'); do
+            if gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' | grep -qi "not acquired by runner"; then
+              waiting=$((waiting + 1))
+            fi
+          done
+          echo "$waiting jobs never got a machine."
+          if [ "$waiting" -gt 0 ]; then
+            sleep 60
+            gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
+          fi

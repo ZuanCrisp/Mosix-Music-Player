@@ -55,7 +55,8 @@ void main() {
     expect(find.text('1 update is ready'), findsOneWidget);
     expect(find.text('Version 2.1.0 is ready'), findsOneWidget);
     expect(find.text('Off'), findsOneWidget);
-    expect(find.text('Needs app version 99.0.0'), findsOneWidget);
+    // Mosix extensions set no minimum app version.
+    expect(find.text('Needs app version 99.0.0'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -659,9 +660,7 @@ void main() {
     expect(repo.installed, [('harbour', other)]);
   });
 
-  testWidgets('an extension for a newer app cannot be installed', (
-    tester,
-  ) async {
+  testWidgets('no extension asks for a newer app', (tester) async {
     final (repo, _) = await pumpShelf(
       tester,
       ExtensionDetailsScreen(extension: shelfOffers.last),
@@ -669,11 +668,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey('store-requires-newer-app')),
-      findsOneWidget,
+      findsNothing,
     );
     await tester.tap(find.byKey(const ValueKey('install')));
     await tester.pumpAndSettle();
-    expect(repo.installed, isEmpty);
+    expect(repo.installed, hasLength(1));
   });
 
   testWidgets('the first repository says why nothing was added', (

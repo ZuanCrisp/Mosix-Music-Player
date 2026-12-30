@@ -1385,7 +1385,8 @@ void main() {
     }
 
     Future<void> elapse(MusicPlayerHandler player) async {
-      for (var i = 0; i < 100 && player.sleepTimerEndsAt != null; i++) {
+      // Longer than the longest timer below, also on a fast machine.
+      for (var i = 0; i < 1000 && player.sleepTimerEndsAt != null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
       await _settle();

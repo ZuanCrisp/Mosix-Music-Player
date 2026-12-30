@@ -81,6 +81,7 @@ class _Queue extends DownloadQueueNotifier {
 Map<String, dynamic> _stableItem(DownloadItem item) =>
     (jsonDecode(jsonEncode(item.toJson())) as Map<String, dynamic>)
       ..remove('id')
+      ..remove('operationSeed')
       ..remove('createdAt');
 
 void main() {

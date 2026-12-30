@@ -427,6 +427,7 @@ class LinkPhoneFileRequests {
         return;
       }
       final lyrics = linkFileLyricsText(await _readLyrics(file.source));
+      if (_disposed) return;
       _say(
         lyrics == null
             ? {...reply, 'error': 'too_large'}

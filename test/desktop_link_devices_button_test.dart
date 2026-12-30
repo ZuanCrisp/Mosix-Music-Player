@@ -256,6 +256,10 @@ void main() {
         ),
       );
       await settle(tester);
+      // The Material player fades the old line out.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
       expect(find.text('Playing on Pixel'), findsNothing);
     });
 

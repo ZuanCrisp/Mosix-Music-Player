@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version tag (e.g., v1.0.0)"
-        required: true
-        default: "v1.0.0"
+        description: "Leave empty to release the version in pubspec.yaml"
+        required: false
+        default: ""
       desktop:
         description: "Build and release desktop packages too"
         type: boolean
@@ -51,8 +51,10 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
+          project="v$(sed -n 's/^version: *\([0-9.]*\).*/\1/p' pubspec.yaml)"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            VERSION="$INPUT_VERSION"
+            VERSION="${INPUT_VERSION:-$project}"
+            VERSION="v${VERSION#v}"
           else
             VERSION="${GITHUB_REF#refs/tags/}"
           fi
@@ -60,6 +62,13 @@ jobs:
             echo "Invalid release version" >&2
             exit 1
           fi
+          # The app names its version from pubspec.yaml, so another number here
+          # would offer an update that never ends.
+          if [[ "$VERSION" != "$project" && "$VERSION" != "$project"[.-]* ]]; then
+            echo "::error::This is Mosix $project, not $VERSION. Leave the version empty to release $project."
+            exit 1
+          fi
+          echo "Releasing Mosix $VERSION" >> "$GITHUB_STEP_SUMMARY"
           printf 'version=%s\n' "$VERSION" >> "$GITHUB_OUTPUT"
 
           # Check if version contains -preview, -beta, -rc, or -alpha (NOT -hotfix)

@@ -154,7 +154,7 @@ def render(summary: dict, brand: dict[str, list[str]], old: Path, new: Path) -> 
         head += [f"  - {problem}" for problem in problems[:10]]
     head += ["", "## After merging", ""]
     if app:
-        head.append(f"Run **Actions → Release** with version `{after}`, desktop and mobile.")
+        head.append(f"Run **Actions → Release → Run workflow**. Leave the version empty: it releases `{after}`.")
     else:
         head.append("No release is needed. Mosix offers the new extension versions from `main` by itself.")
     head += ["", "Guide: `scripts/upstream/README.md`"]

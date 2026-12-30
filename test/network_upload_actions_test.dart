@@ -114,7 +114,7 @@ void main() {
       await tester.tap(findByTooltip(label));
       await settle(tester);
       expect(find.text('Second song'), findsOneWidget);
-      expect(find.text('1 / 3'), findsOneWidget);
+      expect(find.text(mosix ? '1 / 3' : '1 of 3'), findsOneWidget);
 
       Navigator.of(tester.element(find.text('Second song'))).pop();
       await settle(tester);

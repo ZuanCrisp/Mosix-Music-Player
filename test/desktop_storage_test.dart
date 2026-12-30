@@ -17,8 +17,6 @@ import 'package:mosix/utils/desktop_folders.dart';
 import 'package:mosix/utils/desktop_platform.dart';
 import 'package:mosix/utils/native_platform_name.dart';
 
-import 'support/tooltip_finder.dart';
-
 class _Settings extends SettingsNotifier {
   @override
   AppSettings build() => const AppSettings();
@@ -317,6 +315,9 @@ void main() {
         final output = Directory(p.join(music, desktopOutputFolderName));
         final selected = p.join(root.path, 'Albums');
         debugDesktopMusicDirectoryOverride = music;
+        SharedPreferences.setMockInitialValues({
+          'setup_progress_v1': '{"page":"folder"}',
+        });
         final picker = _DirectoryPicker(selected);
         final originalPicker = FilePickerPlatform.instance;
         FilePickerPlatform.instance = picker;
@@ -336,30 +337,36 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
-        expect(find.text('1/3'), findsOneWidget);
-        for (var step = 0; step < 2; step++) {
-          await tester.tap(find.text('Next'));
-          await tester.pumpAndSettle();
+        // The setup's picture never stops moving, so frames are counted.
+        Future<void> frames() async {
+          for (var i = 0; i < 10; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            await tester.pump(const Duration(milliseconds: 200));
+          }
         }
-        expect(find.text('3/3'), findsOneWidget);
+
+        await frames();
         // The default output is selected but only created on setup completion.
-        expect(find.text(output.path), findsOneWidget);
+        expect(
+          find.text(p.join('Music', desktopOutputFolderName)),
+          findsOneWidget,
+        );
         expect(output.existsSync(), isFalse);
 
-        await tester.tap(findByTooltip('Change folder'));
-        for (var frame = 0; picker.calls == 0 && frame < 30; frame++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
-          );
-          await tester.pump();
-        }
-        await tester.pumpAndSettle();
+        await tester.tap(find.text('Change'));
+        await frames();
         expect(picker.calls, 1);
         expect(picker.initialDirectory, music);
-        expect(find.text(selected), findsOneWidget);
+        expect(
+          find.text(p.join(p.basename(root.path), 'Albums')),
+          findsOneWidget,
+        );
         expect(output.existsSync(), isFalse);
         expect(permissionCalls, 0);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 7));
         debugDefaultTargetPlatformOverride = null;
       });
     }

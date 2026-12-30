@@ -77,7 +77,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Keep best for all'));
       // The button spins while the question is open.
-      await tester.pump(const Duration(milliseconds: 400));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
       expect(find.textContaining('Deletion is permanent'), findsOneWidget);
       final preview = find.descendant(
         // In Material the question is a page of the sheet.
@@ -98,8 +100,9 @@ void main() {
       }
       await tester.tap(find.text('Delete').last);
       // The copies stay while they are read again, and cannot be tapped yet.
-      await tester.pump(const Duration(milliseconds: 600));
-      await tester.pump(const Duration(milliseconds: 600));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
       expect(loads, 2);
       expect(find.text('Track 0').hitTestable(), findsOneWidget);
       final keep = find.widgetWithText(ExpressiveButton, 'Keep best').first;

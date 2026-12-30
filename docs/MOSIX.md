@@ -204,8 +204,10 @@ Hapus `.github/workflows/upstream.yml` untuk mematikannya.
 ## 7. Catatan kerja
 
 - Branch: kerja di `dev`, rilis dari `main`.
-- Rilis: GitHub → Actions → **Release** → Run workflow, isi versi (misalnya `v5.5.1`) dan
-  pilih desktop dan/atau mobile.
+- Rilis: GitHub → Actions → **Release** → Run workflow. Versi dikosongkan saja (dibaca
+  dari `pubspec.yaml`); desktop dan mobile sudah tercentang.
+- Kalau GitHub kehabisan mesin macOS, `retry.yml` otomatis mengulang job yang tidak kebagian
+  mesin (maksimal 3 kali). Job yang benar-benar gagal tidak diulang.
 - Merge versi Mornye baru: branding di dokumen ini harus tetap utuh setelah merge.
 - **Jam PC harus tepat** (Set time automatically). Kalau jam meleset lebih dari sekitar
   30 detik, extension Spotify Web gagal mendapat token (error 400) dan link Spotify menjadi

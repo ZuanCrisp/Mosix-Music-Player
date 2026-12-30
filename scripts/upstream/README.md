@@ -44,7 +44,8 @@ kalau `check_brand.py` gagal.
 Cara membaca PR-nya:
 
 - **"No conflicts and all Mosix checks passed"** dan centang CI di bawah hijau:
-  klik Merge. Untuk aplikasi, lanjut Actions → Release.
+  klik Merge. Untuk aplikasi, lanjut Actions → Release → Run workflow dengan
+  versi dikosongkan.
 - **Draft / "Do not merge yet"**: ada bentrok atau aturan Mosix yang rusak.
   Jangan klik "Ready for review". Minta agent membereskan branch PR itu, atau
   selesaikan sendiri dengan langkah di bawah. Setelah beres: push ke branch
@@ -111,7 +112,8 @@ Semua hasil sudah di-stage, tapi belum di-commit.
    git push origin dev && git push origin dev:main
    ```
    Pesan commit **jangan menyebut "Mornye"** (pakai "upstream").
-8. **Rilis:** GitHub → Actions → Release → Run workflow, isi `v5.5.2`.
+8. **Rilis:** GitHub → Actions → Release → Run workflow. Versi dikosongkan saja:
+   dibaca dari `pubspec.yaml`. Versi yang tidak cocok ditolak.
 
 ## Checklist kustomisasi Mosix (jangan sampai hilang)
 

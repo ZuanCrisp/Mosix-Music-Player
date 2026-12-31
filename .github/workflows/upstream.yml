@@ -32,14 +32,31 @@ jobs:
     env:
       PART: ${{ matrix.part }}
       REPO: ${{ github.repository }}
-      GH_TOKEN: ${{ secrets.MOSIX_TOKEN || secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      # MOSIX_TOKEN is only needed to push changed workflow files. Personal
+      # tokens expire, and that must not stop updates.
+      - name: Check MOSIX_TOKEN
+        id: token
+        env:
+          MOSIX_TOKEN: ${{ secrets.MOSIX_TOKEN }}
+        run: |
+          own=false
+          if [ -z "$MOSIX_TOKEN" ]; then
+            echo "MOSIX_TOKEN is not set; using GITHUB_TOKEN."
+          elif [ "$(GH_TOKEN="$MOSIX_TOKEN" gh api "repos/$REPO" --jq .permissions.push 2>/dev/null)" = true ]; then
+            own=true
+          else
+            echo "::warning::MOSIX_TOKEN has expired or cannot write to this repository. The update goes on without it. To renew it: GitHub → Settings → Developer settings → Personal access tokens, then save it in this repository under Settings → Secrets and variables → Actions."
+          fi
+          echo "own=$own" >> "$GITHUB_OUTPUT"
+
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
-          token: ${{ secrets.MOSIX_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ steps.token.outputs.own == 'true' && secrets.MOSIX_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Find a new upstream version
         id: find
@@ -47,7 +64,7 @@ jobs:
           set -euo pipefail
           new="$(python3 scripts/upstream/latest.py "$PART")"
           if [ -z "$new" ]; then
-            echo "Mosix already has the newest upstream $PART."
+            echo "✅ Mosix already has the newest $PART. Nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [ "$PART" = app ]; then
@@ -57,11 +74,11 @@ jobs:
             branch="upstream/extension-${new:0:7}"
             label="extension store ${new:0:7}"
           fi
-          # A pull request for this version already exists (open, merged or
-          # closed): do not offer it again.
-          existing="$(gh api "repos/$REPO/pulls?state=all&head=${REPO%%/*}:$branch" --jq 'length')"
-          if [ "$existing" != "0" ]; then
-            echo "A pull request for $branch already exists; nothing to do."
+          # Someone may be working on an open pull request, so leave it alone.
+          # A closed one is made again, from the newest main.
+          existing="$(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$branch" --jq '.[0].html_url // ""')"
+          if [ -n "$existing" ]; then
+            echo "ℹ️ The pull request for $label is already open: $existing. To make it again from the newest main, close it and run this workflow once more." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           {
@@ -120,11 +137,22 @@ jobs:
             "$RUNNER_TEMP/before" "$RUNNER_TEMP/title.txt" "$RUNNER_TEMP/body.md")"
           echo "state=$state" >> "$GITHUB_OUTPUT"
           cat "$RUNNER_TEMP/body.md" >> "$GITHUB_STEP_SUMMARY"
-          git push -f origin "$BRANCH"
+          if ! git push -f origin "$BRANCH"; then
+            # Without MOSIX_TOKEN, GitHub refuses changed workflow files. Those
+            # only matter for building, so keep the ones of main.
+            if git diff --quiet HEAD~1 HEAD -- .github/workflows; then exit 1; fi
+            git rm -rq .github/workflows
+            git checkout -q HEAD~1 -- .github/workflows
+            git commit -q --amend --no-edit
+            git push -f origin "$BRANCH"
+            printf '\n> [!NOTE]\n> Changes to `.github/workflows` were left out, because `MOSIX_TOKEN` is missing or has expired.\n' >> "$RUNNER_TEMP/body.md"
+            echo "::warning::Changes to .github/workflows were left out, because MOSIX_TOKEN is missing or has expired."
+          fi
 
       - name: Open the pull request
         if: steps.find.outputs.new != ''
         env:
+          GH_TOKEN: ${{ steps.token.outputs.own == 'true' && secrets.MOSIX_TOKEN || secrets.GITHUB_TOKEN }}
           BRANCH: ${{ steps.find.outputs.branch }}
           STATE: ${{ steps.describe.outputs.state }}
           ACTIONS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -172,3 +200,15 @@ jobs:
             GH_TOKEN="$ACTIONS_TOKEN" gh api -X PATCH "repos/$REPO/pulls/$number" -f state=closed >/dev/null
             echo "Closed #$number (superseded)."
           done
+
+      - name: Say what to do when this failed
+        if: failure()
+        run: |
+          {
+            echo "## ❌ The update of $PART did not finish"
+            echo
+            echo "Nothing changed: \`main\` and the released app are as they were."
+            echo
+            echo "1. Click **Re-run failed jobs** once. A network problem is the usual reason."
+            echo "2. If it fails again, give the red step's log to an AI assistant, together with \`scripts/upstream/README.md\`."
+          } >> "$GITHUB_STEP_SUMMARY"

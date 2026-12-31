@@ -46,13 +46,25 @@ Cara membaca PR-nya:
 - **"No conflicts and all Mosix checks passed"** dan centang CI di bawah hijau:
   klik Merge. Untuk aplikasi, lanjut Actions → Release → Run workflow dengan
   versi dikosongkan.
-- **Draft / "Do not merge yet"**: ada bentrok atau aturan Mosix yang rusak.
-  Jangan klik "Ready for review". Minta agent membereskan branch PR itu, atau
-  selesaikan sendiri dengan langkah di bawah. Setelah beres: push ke branch
-  itu, tunggu CI hijau, klik "Ready for review", lalu Merge.
+- **Draft / "Do not merge yet"**: ada bentrok, langkah yang gagal, atau aturan
+  Mosix yang rusak. Jangan klik "Ready for review". Mosix yang sekarang tetap
+  jalan normal, jadi PR ini boleh dibiarkan atau ditutup. Kalau mau dibereskan,
+  isi PR-nya sudah memuat teks siap salin untuk AI apa pun yang bisa mengedit
+  repo (Claude Code, Codex, Copilot, Cursor, Gemini CLI). Setelah beres: tunggu
+  CI hijau, klik "Ready for review", lalu Merge.
+- **CI merah**: jangan Merge. Klik "Re-run failed jobs" sekali; kalau tetap merah,
+  berikan log-nya ke AI seperti di atas.
 
-Tidak ada yang masuk ke `main` sebelum PR di-merge. PR yang ditutup tidak
-ditawarkan lagi, dan PR lama otomatis ditutup kalau ada versi yang lebih baru.
+Tidak ada yang masuk ke `main` sebelum PR di-merge. PR yang ditutup dibuat ulang
+dari `main` terbaru kalau workflow dijalankan lagi, jadi PR yang macet cukup
+ditutup lalu dijalankan ulang. PR lama otomatis ditutup kalau ada versi yang
+lebih baru. Salah merge? Klik **Revert** di PR itu, lalu Merge PR revert-nya;
+versi tadi akan ditawarkan lagi.
+
+`MOSIX_TOKEN` hanya dipakai untuk push file workflow yang berubah. Kalau
+kedaluwarsa, update tetap jalan tanpa perubahan `.github/workflows` dan muncul
+peringatan di halaman run. Release tidak memakai token itu.
+
 Untuk mematikan otomatisasi, hapus file workflow itu.
 
 Aturan branding ada di `check_brand.py` dan juga dicek CI di setiap PR. Kalau
@@ -180,5 +192,9 @@ Hati-hati: perintah ini membuang **semua** perubahan yang belum di-commit.
   dimasukkan ke daftar secara otomatis oleh `merge_upstream.py`.
 - `check_brand.py --online` mencocokkan paket itu dengan daftar server. Workflow
   Upstream update menjalankannya; kalau ada yang belum disetujui, PR-nya Draft.
+- `registry.json` store digabung per extension (`merge_registry`): extension baru
+  ikut masuk, yang dihapus upstream ikut hilang, dan kata-kata Mosix tetap.
+- `commit` di `upstream.json`: commit yang benar-benar digabung, supaya tetap
+  benar walaupun upstream memindahkan tag-nya.
 - `latest.py` mencari versi upstream terbaru yang belum masuk (tag stabil
   `vX.Y.Z` untuk aplikasi, commit terbaru `main` untuk store extension).

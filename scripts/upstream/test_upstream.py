@@ -144,6 +144,63 @@ class UpstreamTest(unittest.TestCase):
                 merge_upstream.original_paths(tree, ["sources/known-web/"]),
                 ["sources/known-web/", "sources/new-web/", "extensions/new-web.sflx", "tests/new*.test.cjs"])
 
+    def test_a_change_of_the_same_size_is_not_lost(self):
+        for _ in range(10):
+            with tempfile.TemporaryDirectory() as work:
+                repository = Path(work, "repository")
+                repository.mkdir()
+                for command in (["init", "-q"], ["config", "user.email", "t@localhost"], ["config", "user.name", "t"]):
+                    merge_upstream.run("git", *command, cwd=str(repository))
+                for name, version in (("old", "1.0.16"), ("new", "1.0.17")):
+                    for number in range(8):
+                        path = Path(work, name, f"file{number}")
+                        path.parent.mkdir(exist_ok=True)
+                        path.write_text(version)
+                    merge_upstream.replace_tree(str(repository), str(Path(work, name)))
+                    merge_upstream.commit_all(str(repository), name)
+                for number in range(8):
+                    self.assertEqual(
+                        merge_upstream.run("git", "show", f"HEAD:file{number}", cwd=str(repository)), "1.0.17")
+
+    def test_the_store_list_follows_upstream_and_keeps_mosix_words(self):
+        def store(*entries):
+            return {"updated_at": "x", "extensions": [
+                {"id": name, "version": version, "description": text, "min_app_version": "5.6.0"}
+                for name, version, text in entries]}
+
+        base = store(("a", "1", "old"), ("b", "1", "old"), ("gone", "1", "old"))
+        theirs = store(("a", "2", "new"), ("b", "2", "new"), ("added", "1", "hello"))
+        ours = store(("a", "1", "old"), ("b", "1", "by Mosix"), ("gone", "1", "old"), ("own", "1", "ours"))
+        merged = merge_upstream.merge_registry(base, theirs, ours)
+        self.assertEqual(
+            [(entry["id"], entry["version"], entry["description"]) for entry in merged["extensions"]],
+            [("a", "2", "new"), ("b", "2", "by Mosix"), ("own", "1", "ours"), ("added", "1", "hello")])
+        self.assertNotIn("min_app_version", json.dumps(merged))
+
+    def test_a_failed_step_makes_a_draft_that_says_what_to_do(self):
+        summary = {"part": "app", "old_ref": "v5.5.5", "new_ref": "v5.6.0", "changed": 1,
+                   "conflicts": [], "subjects": [], "problems": ["`build` failed: no entry"]}
+        with tempfile.TemporaryDirectory() as new:
+            Path(new, "CHANGELOG.md").write_text(CHANGELOG)
+            _, body = pr_body.render(summary, {"Rule": []}, Path(new), Path(new))
+        self.assertIn("Do not merge yet", body)
+        self.assertIn("`build` failed: no entry", body)
+        self.assertIn("branch: upstream/app-v5.6.0", body)
+
+    def test_new_screens_are_checked_too(self):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "scripts").mkdir()
+            Path(root, "scripts/brand_images.json").write_text("{}")
+            for name, text in (("new_card.dart", "Text('https://ko-fi.com/x https://t.me/y')"),
+                               ("l10n/arb/app_en.arb", '{"hello": "Welcome to Mornye"}')):
+                path = Path(root, "lib", name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            results = check_brand.check(Path(root))
+        self.assertEqual(results["Nothing asks for donations"], ["lib/new_card.dart:1 has `ko-fi.com`"])
+        self.assertIn("lib/new_card.dart:1 has `t.me/`", results["No Telegram links"])
+        self.assertEqual(results["The app never says Mornye"], ["lib/l10n/arb/app_en.arb:1 has `Mornye`"])
+
     def test_an_original_package_must_be_approved(self):
         with tempfile.TemporaryDirectory() as root:
             self.extension(Path(root, "extension-store"), "tidal-web", True)

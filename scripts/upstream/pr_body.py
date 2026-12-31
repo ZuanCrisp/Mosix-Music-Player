@@ -99,11 +99,37 @@ def extension_table(old: Path, new: Path) -> list[str]:
     return ["| Extension | Before | After |", "|---|---|---|", *rows] if rows else []
 
 
+def help_text(summary: dict) -> list[str]:
+    """What the owner can do with a draft, also without knowing the code."""
+    new = summary["new_ref"]
+    branch = f"upstream/app-{new}" if summary["part"] == "app" else f"upstream/extension-{new[:7]}"
+    return [
+        "## What to do with this draft", "",
+        "**Nothing is broken.** Mosix keeps working as it is, and you can leave this open or close it. "
+        "The next upstream version gets a new pull request, which often solves it.", "",
+        "To finish it now, give this to an AI assistant that can edit the repository "
+        "(Claude Code, Codex, Copilot, Cursor, Gemini CLI):", "",
+        "```text",
+        f"Repository: ZuanCrisp/Mosix-Music-Player, branch: {branch}.",
+        "Read docs/MOSIX.md and scripts/upstream/README.md first. This branch merges a new",
+        "upstream version into Mosix. Finish it: resolve every conflict marker, take the",
+        "upstream fixes, and keep everything of Mosix that docs/MOSIX.md lists.",
+        "Do not edit files listed as \"original\" in scripts/upstream/upstream.json.",
+        "Then run: python3 scripts/upstream/check_brand.py",
+        "(for extensions also: cd extension-store && python3 scripts/build_packages.py)",
+        "Push to the same branch, not to main. Start the CI workflow on it and fix what fails.",
+        "Do not mention the upstream project's name in commit messages.",
+        "```", "",
+        "When the CI checks are green: **Ready for review**, then **Merge**.",
+    ]
+
+
 def render(summary: dict, brand: dict[str, list[str]], old: Path, new: Path) -> tuple[str, str]:
     app = summary["part"] == "app"
     before, after = summary["old_ref"], summary["new_ref"]
     conflicts = summary["conflicts"]
     broken = {rule: problems for rule, problems in brand.items() if problems}
+    failures = summary.get("problems", [])
     if app:
         title = f"Update Mosix to {after.lstrip('v')}"
         notes = changelog((new / "CHANGELOG.md").read_text(encoding="utf-8"), before, after)
@@ -120,14 +146,22 @@ def render(summary: dict, brand: dict[str, list[str]], old: Path, new: Path) -> 
                     f"{summary['changed']} files changed.")
     head += ["", "Nothing reaches `main` until you merge this pull request.", ""]
     if conflicts:
-        head.append(f"> [!WARNING]\n> **Do not merge yet.** {len(conflicts)} files need a decision, listed below. "
+        head.append(f"> [!WARNING]\n> **Do not merge yet.** {len(conflicts)} file(s) need a decision, listed below. "
                     "The app cannot be built until they are resolved, so this pull request is a draft.")
+    elif failures:
+        head.append("> [!WARNING]\n> **Do not merge yet.** A step of the update failed, see *What failed*, "
+                    "so this pull request is a draft.")
     elif broken:
         head.append("> [!WARNING]\n> **Do not merge yet.** The merge broke a Mosix rule, see *Mosix checks*, "
                     "so this pull request is a draft.")
     else:
         head.append("> [!NOTE]\n> No conflicts and all Mosix checks passed. "
                     "Merge when the checks at the bottom of the page are green.")
+
+    if conflicts or failures or broken:
+        head += ["", *help_text(summary)]
+    if failures:
+        head += ["", "## What failed", "", *(f"- {failure}" for failure in failures)]
 
     table = [] if app else extension_table(old, new)
     if table:
@@ -183,7 +217,7 @@ def main() -> None:
     title, body = render(result, rules, old, ROOT)
     title_file.write_text(title, encoding="utf-8")
     body_file.write_text(body, encoding="utf-8")
-    print("draft" if result["conflicts"] or any(rules.values()) else "ready")
+    print("draft" if result["conflicts"] or result.get("problems") or any(rules.values()) else "ready")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
   "app": {
     "repository": "https://github.com/mornyeapp/Mornye",
     "ref": "v5.6.1",
+    "commit": "0c926e9c7c7243979cc109fdd2af55e4c9f3d043",
     "keep_deleted": [
       "assets/readme/",
       "icon_macos.png",
@@ -12,8 +13,13 @@
     ],
     "ours": [
       "README.md",
+      "assets/readme/",
       "apps.json",
       "logo.svg",
+      "icon.png",
+      "icon_android.png",
+      "icon_foreground_android.png",
+      "android/app/src/main/res/drawable*/tv_wordmark.png",
       "assets/brand/",
       "assets/images/logo*",
       "assets/images/app_icon_holiday.png",
@@ -69,7 +75,7 @@
       "tests/deezer*.test.cjs",
       "tests/qobuz*.test.cjs",
       "tests/tidal*.test.cjs",
-      "tests/fixtures/mornye-5.3.0/"
+      "tests/fixtures/mornye-*"
     ]
   }
 }

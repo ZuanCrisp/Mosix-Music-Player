@@ -67,6 +67,19 @@ RULES = [
 ]
 
 
+# (rule, (pattern for code, pattern for texts), files that may have it). These look
+# at the whole app, so a new screen or button from upstream is noticed too.
+NOTHING = re.compile(r"(?!)")
+EVERYWHERE = [
+    ("Nothing asks for donations", (re.compile(
+        r"ko-?fi\.com|patreon\.com|buymeacoffee|paypal\.(?:me|com)|saweria|trakteer|liberapay|opencollective"
+        r"|DonatePage|\bl10n\.(?:settingsDonate|donate[A-Z])\w*", re.I), NOTHING), set()),
+    ("No Telegram links", (re.compile(r"\bt\.me/|telegram\.(?:me|org)|\baboutTelegram\w*", re.I), NOTHING), set()),
+    ("The app never says Mornye", (re.compile(r"\bMornye\b"), re.compile(r"\bMornye\b")),
+     {"lib/models/extension.dart"}),
+]
+
+
 # Every picture that shows the app's logo.
 ICONS = (
     "assets/images/*icon*",
@@ -159,6 +172,17 @@ def check(root: Path = ROOT) -> dict[str, list[str]]:
         elif not wanted and match:
             line = text.count("\n", 0, match.start()) + 1
             problems.append(f"{name}:{line} has `{match[0]}`")
+
+    for rule, pattern, allowed in EVERYWHERE:
+        problems = results.setdefault(rule, [])
+        for path in sorted((root / "lib").rglob("*")):
+            name = path.relative_to(root).as_posix()
+            texts = path.suffix == ".arb"
+            if name in allowed or not (path.suffix == ".dart" and "lib/l10n/" not in name or texts):
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for match in (pattern[1] if texts else pattern[0]).finditer(text):
+                problems.append(f"{name}:{text.count(chr(10), 0, match.start()) + 1} has `{match[0]}`")
 
     originals = original_extensions(root)
     problems = results.setdefault("Extensions set no minimum app version", [])

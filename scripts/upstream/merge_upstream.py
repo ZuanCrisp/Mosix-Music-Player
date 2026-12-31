@@ -129,6 +129,37 @@ def original_paths(tree: str, known: list[str]) -> list[str]:
     return paths
 
 
+def merge_registry(base: dict, theirs: dict, ours: dict) -> dict:
+    """The store list of Mosix with what upstream changed in its own.
+
+    Both lists change with every update, so a line merge always conflicts and
+    a new extension would be lost. What Mosix worded differently stays.
+    Versions and hashes of the packages built here follow from build_packages.
+    """
+    before = {entry["id"]: entry for entry in base["extensions"]}
+    after = {entry["id"]: entry for entry in theirs["extensions"]}
+    result = []
+    for entry in ours["extensions"]:
+        name = entry["id"]
+        if name in before and name not in after:
+            continue  # upstream took it out of the store
+        old, new = before.get(name, {}), after.get(name, {})
+        for key in new:
+            if new[key] != old.get(key) and entry.get(key) == old.get(key):
+                entry[key] = new[key]
+        result.append(entry)
+    known = {entry["id"] for entry in ours["extensions"]}
+    result += [entry for name, entry in after.items() if name not in known and name not in before]
+    for entry in result:
+        entry.pop("min_app_version", None)
+    return {**ours, "extensions": result}
+
+
+def read_json(*path: str) -> dict:
+    with open(os.path.join(*path), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 def replace_tree(repository: str, source: str) -> None:
     for name in os.listdir(repository):
         if name != ".git":
@@ -138,6 +169,12 @@ def replace_tree(repository: str, source: str) -> None:
 
 
 def commit_all(repository: str, message: str) -> None:
+    # Git skips files whose size and times look the same, and the trees here are
+    # written within the same second: 1.0.16 -> 1.0.17 would silently be lost.
+    # Without its index git reads every file.
+    index = os.path.join(repository, ".git", "index")
+    if os.path.exists(index):
+        os.remove(index)
     run("git", "add", "-A", "-f", ".", cwd=repository)
     run("git", "commit", "-q", "--allow-empty", "-m", message, cwd=repository)
 
@@ -167,6 +204,7 @@ def main() -> None:
     config = state[part]
     prefix = config.get("prefix", "")
     old_ref = config["ref"]
+    problems: list[str] = []
 
     if run("git", "status", "--porcelain", "--untracked-files=no", cwd=ROOT).strip():
         sys.exit("The checkout has uncommitted changes. Commit or stash them first.")
@@ -181,13 +219,20 @@ def main() -> None:
             run("git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", cwd=upstream)
         new_commit = run("git", "rev-parse", f"{new_ref}^{{commit}}", cwd=upstream).strip()
         old_commit = run("git", "rev-parse", f"{old_ref}^{{commit}}", cwd=upstream).strip()
+        # A tag can be moved to another commit later. What was merged is what counts.
+        pinned = config.get("commit")
+        if pinned and pinned != old_commit:
+            run("git", "fetch", "-q", "origin", pinned, cwd=upstream, check=False)
+            if run("git", "rev-parse", "--verify", "-q", f"{pinned}^{{commit}}", cwd=upstream, check=False).strip():
+                print(f"{old_ref} was moved upstream; using the commit Mosix was merged from.")
+                old_commit = pinned
         if old_commit == new_commit:
             print(f"Mosix already has {part} {old_ref}; nothing to merge.")
             return
 
         print(f"Renaming {old_ref} and {new_ref} to Mosix ...")
         trees = {}
-        for name, ref in (("base", old_ref), ("theirs", new_ref)):
+        for name, ref in (("base", old_commit), ("theirs", new_commit)):
             raw = os.path.join(work, f"{name}-raw")
             export(upstream, ref, raw)
             trees[name] = os.path.join(work, name)
@@ -263,6 +308,11 @@ def main() -> None:
         conflicts = [path for path in conflicts
                      if path not in generated and not matches(path, originals) and os.path.lexists(os.path.join(merge, path))]
 
+        if part == "extension":
+            registry = merge_registry(*(read_json(trees[name], "registry.json") for name in ("base", "theirs", "ours")))
+            with open(os.path.join(merge, "registry.json"), "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(registry, indent=2, ensure_ascii=False) + "\n")
+
         print("Writing the result into the checkout ...")
         destination = os.path.join(ROOT, prefix) if prefix else ROOT
         before = files_under(trees["ours"])
@@ -280,9 +330,12 @@ def main() -> None:
             os.makedirs(os.path.dirname(target), exist_ok=True)
             if os.path.lexists(target):
                 os.remove(target)
-            shutil.copy2(source, target, follow_symlinks=False)
+            # Not copy2: a file with a new time is one git looks at again.
+            shutil.copy(source, target, follow_symlinks=False)
 
         config["ref"] = new_ref
+        if "commit" in config:
+            config["commit"] = new_commit
         with open(STATE, "w", encoding="utf-8") as handle:
             json.dump(state, handle, indent=2)
             handle.write("\n")
@@ -294,7 +347,12 @@ def main() -> None:
                 print(f"Skipped {config['after']}: run it after resolving the conflicts.")
             else:
                 print(f"Running {config['after']} ...")
-                subprocess.run(config["after"], shell=True, check=True, cwd=destination)
+                built = subprocess.run(config["after"], shell=True, cwd=destination, capture_output=True, text=True)
+                print(built.stdout + built.stderr)
+                if built.returncode != 0:
+                    # Still worth a pull request: it shows what is missing.
+                    reason = (built.stderr.strip() or built.stdout.strip() or "no message").splitlines()[-1]
+                    problems.append(f"`{config['after']}` failed: {reason}")
 
         run("git", "add", "-A", cwd=ROOT)
         # Upstream tracks a few files this repository's .gitignore skips.
@@ -321,10 +379,13 @@ def main() -> None:
                     "new_ref": new_ref,
                     "changed": len(changed),
                     "conflicts": [os.path.join(prefix, path) if prefix else path for path in conflicts],
+                    "problems": problems,
                     "subjects": [rebrand_text(subject) for subject in subjects],
                 }, handle)
         print()
         print(f"{part}: {old_ref} -> {new_ref}. {len(changed)} files changed and staged.")
+        for problem in problems:
+            print(f"Problem: {problem}")
         if conflicts:
             print(f"{len(conflicts)} files need a decision (search for <<<<<<<):")
             for path in conflicts:
